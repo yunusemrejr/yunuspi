@@ -8,6 +8,7 @@ import { StringDecoder } from "string_decoder";
 import { APP_NAME, getAgentDir as getDefaultAgentDir, getSessionsDir } from "../config.js";
 import { normalizePath, resolvePath } from "../utils/paths.js";
 import { withSessionWriteLock } from "../utils/session-write-lock.js";
+import { syncDirectory } from "../utils/durable-fs.js";
 import { createBranchSummaryMessage, createCompactionSummaryMessage, createCustomMessage, } from "./messages.js";
 export const CURRENT_SESSION_VERSION = 3;
 function createSessionId() {
@@ -496,8 +497,7 @@ function quarantineSessionTail(filePath, source, start, end, buffer) {
         }
         fsyncSync(out);
     } finally { closeSync(out); }
-    const directory = openSync(dirname(filePath), 'r');
-    try { fsyncSync(directory); } finally { closeSync(directory); }
+    syncDirectory(dirname(filePath));
     // Keep the original prefix intact until the exact tail bytes are durable.
     ftruncateSync(source, start);
     fsyncSync(source);
@@ -1226,9 +1226,7 @@ export class SessionManager {
                 }
                 fsyncSync(fd);
                 try { written = fstatSync(fd, { bigint: true }); } catch { /* Only used to start watching. */ }
-                const directory = openSync(dirname(this.sessionFile), "r");
-                try { fsyncSync(directory); }
-                finally { try { closeSync(directory); } catch (error) { console.warn(`Session directory close failed: ${error.message}`); } }
+                syncDirectory(dirname(this.sessionFile));
             }
             catch (error) {
                 // This wx open created the path. A failed first flush must not

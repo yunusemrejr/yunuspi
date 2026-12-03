@@ -25,6 +25,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { randomUUID } from "node:crypto";
 import { withSessionWriteLock } from "@yunuspi/coding-agent/session-write-lock";
+import { syncDirectory } from "@yunuspi/coding-agent/durable-fs";
 
 export const REMINDERS_STATE_DIR = path.join(os.homedir(), ".pi", "reminders");
 const STATE_TTL_MS = 30 * 24 * 3600_000;
@@ -188,11 +189,7 @@ function writeStateFile(file: string, st: ReminderState, commit: (rename: () => 
 		const staged = tmp;
 		commit(() => {
 			fs.renameSync(staged, file);
-			if (st.pendingDelivery) {
-				const dir = fs.openSync(path.dirname(file), "r");
-				try { fs.fsyncSync(dir); }
-				finally { fs.closeSync(dir); }
-			}
+			if (st.pendingDelivery) syncDirectory(path.dirname(file));
 		});
 		tmp = undefined;
 	} finally {

@@ -40,4 +40,8 @@ jobs:
       - name: Emit failures
         if: ${{ always() }}
         shell: pwsh
-        run: node scripts/zz-sweep-emit.mjs (Join-Path $env:RUNNER_TEMP 'failures.jsonl') 'shard ${{ matrix.shard }}'
+        run: node scripts/zz-sweep-emit.mjs (Join-Path $env:RUNNER_TEMP 'failures.jsonl') 'shard ${{ matrix.shard }}' 1
+      - name: Emit more failures
+        if: ${{ always() }}
+        shell: pwsh
+        run: node scripts/zz-sweep-emit.mjs (Join-Path $env:RUNNER_TEMP 'failures.jsonl') 'shard ${{ matrix.shard }}' 2

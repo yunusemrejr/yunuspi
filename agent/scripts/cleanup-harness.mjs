@@ -114,14 +114,18 @@ async function archiveRepair(root, candidate) {
     try {
       await pipeline(fs.createReadStream(candidate.file, { flags: fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW }), createGzip(), output.createWriteStream());
     } finally { await output.close(); }
-    const durable = await fsp.open(tmp, "r");
+    // Windows flushes only through a handle opened for writing.
+    const durable = await fsp.open(tmp, "r+");
     try { await durable.sync(); } finally { await durable.close(); }
     if (await digest(candidate.file) !== await digest(tmp, true)) throw new Error("Archive verification failed");
     if (!unchanged(candidate.stat, await regular(candidate.file))) throw new Error("Repair backup changed during compression; original preserved");
     await fsp.link(tmp, target); // Atomic, collision-safe publication.
     const archivedSize = (await fsp.stat(target)).size;
-    const dir = await fsp.open(parent, "r");
-    try { await dir.sync(); } finally { await dir.close(); }
+    // A directory cannot be flushed on Windows (fsync fails with EPERM).
+    if (process.platform !== "win32") {
+      const dir = await fsp.open(parent, "r");
+      try { await dir.sync(); } finally { await dir.close(); }
+    }
     if (!unchanged(candidate.stat, await regular(candidate.file))) throw new Error("Repair backup changed before removal; original preserved");
     await fsp.unlink(candidate.file);
     return candidate.stat.size - archivedSize;

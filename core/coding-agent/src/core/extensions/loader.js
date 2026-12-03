@@ -1,5 +1,6 @@
 import * as _bundledSessionAccounting from "../session-accounting.js";
 import * as _bundledSessionWriteLock from "../../utils/session-write-lock.js";
+import * as _bundledDurableFs from "../../utils/durable-fs.js";
 import { sessionObservability, withSessionObservability } from "../session-observability.js";
 /**
  * Extension loader - loads TypeScript extension modules using jiti.
@@ -55,6 +56,7 @@ const VIRTUAL_MODULES = {
     "@yunuspi/ai/utils/abort": _bundledPiAiAbort,
     "@yunuspi/coding-agent/session-accounting": _bundledSessionAccounting,
     "@yunuspi/coding-agent/session-write-lock": _bundledSessionWriteLock,
+    "@yunuspi/coding-agent/durable-fs": _bundledDurableFs,
     "@yunuspi/coding-agent": _bundledPiCodingAgent,
     "@mariozechner/pi-agent-core": _bundledPiAgentCore,
     "@earendil-works/pi-agent-core": _bundledPiAgentCore,
@@ -111,6 +113,7 @@ function getAliases() {
         "@yunuspi/coding-agent/model-preferences": path.resolve(__dirname, "../model-preferences.js"),
         "@yunuspi/coding-agent/session-accounting": path.resolve(__dirname, "../session-accounting.js"),
         "@yunuspi/coding-agent/session-write-lock": path.resolve(__dirname, "../../utils/session-write-lock.js"),
+        "@yunuspi/coding-agent/durable-fs": path.resolve(__dirname, "../../utils/durable-fs.js"),
         "@yunuspi/coding-agent": piCodingAgentEntry,
         "@yunuspi/agent-core/node": piAgentCoreNodeEntry,
         "@yunuspi/agent-core": piAgentCoreEntry,

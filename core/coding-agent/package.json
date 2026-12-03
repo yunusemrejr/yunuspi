@@ -27,6 +27,10 @@
       "types": "./dist/core/session-accounting.d.ts",
       "import": "./dist/core/session-accounting.js"
     },
+    "./durable-fs": {
+      "types": "./dist/utils/durable-fs.d.ts",
+      "import": "./dist/utils/durable-fs.js"
+    },
     "./session-write-lock": {
       "types": "./dist/utils/session-write-lock.d.ts",
       "import": "./dist/utils/session-write-lock.js"

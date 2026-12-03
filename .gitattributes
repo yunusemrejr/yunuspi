@@ -1,0 +1,3 @@
+# Every checkout uses LF, also under Git for Windows with core.autocrlf=true: shell scripts,
+# pinned file hashes and line-based parsers all read the bytes as they are committed.
+* text=auto eol=lf

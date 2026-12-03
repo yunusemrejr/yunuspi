@@ -138,12 +138,16 @@ async function keyless(target, scratch, options) {
       api: 'openai-completions', baseUrl: `http://127.0.0.1:${server.address().port}/v1`, apiKey: 'synthetic-example-key',
       models: [{ id: model, name: 'Local fixture', contextWindow: 100_000, maxTokens: 2000 }],
     } } }));
-    const { stdout } = await installedCommand(target, ['--offline', '--no-session', '--no-extensions', '--no-skills', '--no-prompt-templates', '--no-themes', '--no-context-files', '--tools', `${shellTool},read`, '-p', 'smoke-fixture'], {
+    const { stdout } = await installedCommand(target, ['--offline', '--no-extensions', '--no-skills', '--no-prompt-templates', '--no-themes', '--no-context-files', '--tools', `${shellTool},read`, '-p', 'smoke-fixture'], {
       ...options, cwd: workspace, env: { ...options.env, PI_CODING_AGENT_DIR: agent },
     }).catch(error => { throw fixtureError ?? error; });
     if (fixtureError) throw fixtureError;
     assert.equal(request, 3, 'Expected two tool calls and a final model request');
     assert(stdout.includes(answer), `Missing fixture response: ${stdout.trim()}`);
+    // The session is saved, as in everyday use: a platform that cannot write it fails here.
+    const saved = fs.readdirSync(path.join(agent, 'sessions'), { recursive: true }).filter(name => name.endsWith('.jsonl'));
+    assert.equal(saved.length, 1, 'Expected the run to save one session transcript');
+    assert(fs.readFileSync(path.join(agent, 'sessions', saved[0]), 'utf8').includes(answer), 'The saved transcript is missing the answer');
   } finally {
     await new Promise(resolve => { server.close(resolve); server.closeAllConnections(); });
   }
