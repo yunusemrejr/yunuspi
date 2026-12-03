@@ -1,0 +1,43 @@
+# Temporary: the whole test suite on Windows. Lives only on the ci/windows-sweep branch.
+name: Windows full-suite sweep
+on:
+  push:
+    branches: ['ci/windows-sweep*']
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  sweep:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run build:core
+      - name: Suite
+        shell: pwsh
+        env:
+          PI_PUBLIC_TEST_CONCURRENCY: '4'
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $out = (Join-Path $env:RUNNER_TEMP 'failures.jsonl') -replace '\\','/'
+          node scripts/test.mjs --shard ${{ matrix.shard }}/6 --test-reporter=dot --test-reporter-destination=stdout "--test-reporter=./scripts/zz-sweep-reporter.mjs" "--test-reporter-destination=$out"
+          Write-Output "suite exit $LASTEXITCODE"
+          exit $LASTEXITCODE
+      - name: Emit failures
+        if: ${{ always() }}
+        shell: pwsh
+        run: node scripts/zz-sweep-emit.mjs (Join-Path $env:RUNNER_TEMP 'failures.jsonl') 'shard ${{ matrix.shard }}'
