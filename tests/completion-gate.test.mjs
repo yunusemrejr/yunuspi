@@ -85,3 +85,22 @@ test('receipt collection prefers structured sources and fails legacy lines close
     assert.deepEqual(receipts[1], { source: 'legacy', id: 'legacy: something: unresolved: detail here', state: 'unresolved', line: 'legacy: something: unresolved: detail here' });
   } finally { disposers.forEach(dispose => dispose()); }
 });
+
+test('protected reviews give source-specific guidance even when combined', () => {
+  const make = source => ({ source, id: source, state: 'blocked', line: source, requiresUserWaiver: true });
+  const result = completionGateReceipts('plan-complete', [make('taste'), make('media production'), make('other')], new Set());
+  assert.match(result.reason, /agent "taste" in the foreground/);
+  assert.match(result.reason, /video_qa/);
+  assert.match(result.reason, /Resolve other review/);
+  assert.equal(completionGateReceipts('plan-complete', [make('taste')], new Set([result.key])).block, true);
+});
+
+test('receipt ordering does not change retry identity', () => {
+  const first = { source: 'tests', id: 'a', revision: '1', state: 'open', line: 'tests open' };
+  const second = { source: 'review', id: 'b', revision: '1', state: 'open', line: 'review open' };
+  const original = completionGateReceipts('plan-complete', [first, second], new Set());
+  const retry = completionGateReceipts('plan-complete', [second, first], new Set([original.key]));
+  assert.equal(retry.key, original.key);
+  assert.equal(retry.block, false);
+  assert.equal(retry.waived, true);
+});

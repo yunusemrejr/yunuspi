@@ -47,7 +47,7 @@ const judgeChoosing = (best, second, scale) => async (_site, _state, questions) 
 test('an accepted scale is appended to the example line', async () => {
   const line = await designExamplesLineFor({ ...installed, prompt: VISUAL }, judgeChoosing('scrolltide:heroes', 'uncommon:shaders-webgl-3d', ['polish', 0.65]));
   assert.match(line, /Change scale the request implies: polish \(spacing, type, contrast and states; layout and palette stay\); the logo stays unless asked, and colors and layout stay unless the scale or the user says otherwise\.$/);
-  assert.match(line, /Open several, take the parts that fit/);
+  assert.match(line, /The taste agent decides what to take from them/);
 });
 
 /** A judge whose best answer and per-example probabilities are given outright, with a scale. */
@@ -61,7 +61,7 @@ const judgeWith = (best, weights, scale) => async (_site, _state, questions) => 
   const scaleProbabilities = Object.fromEntries(scaleIds.map((id) => [id, id === scale ? 0.8 : 0.2 / (scaleIds.length - 1)]));
   return { ok: true, answers: { best: { choice: best, probabilities }, scale: { choice: scale, probabilities: scaleProbabilities } }, usage };
 };
-const CRAFT = 'Open at least three of them live in the browser, from different sources and past the first familiar one';
+const CRAFT = 'It opens at least three live in the browser, from different sources and past the first familiar one';
 const BOLD_TAIL = /the name, the logo and what the product says stay unless asked; nothing else is kept only because it is there\.$/;
 
 test('a big improvement is the boldest scale: layout may change, each part stays only if it is good', () => {
@@ -72,10 +72,11 @@ test('a big improvement is the boldest scale: layout may change, each part stays
 test('a bold scale reads the bold guide, opens three live examples and iterates twice', async () => {
   for (const scale of ['redesign', 'fresh-build']) {
     const line = await designExamplesLineFor({ ...installed, prompt: VISUAL }, judgeWith('scrolltide:heroes', { 'scrolltide:heroes': 0.6, 'uncommon:shaders-webgl-3d': 0.3 }, scale));
-    assert.match(line, /Read \/installed\/skills\/ui-design\/references\/bold-redesign\.md first/, scale);
+    assert.match(line, /Start with the taste agent in direction mode/, scale);
+    assert.match(line, /It reads \/installed\/skills\/ui-design\/references\/bold-redesign\.md first/, scale);
     assert.ok(line.includes(CRAFT), scale);
-    assert.match(line, /Commit to one strong idea that suits this brand \(3D, scroll motion, a shader, kinetic type or a tactile part where it serves; a tool people work in daily keeps a stable layout\)/, scale);
-    assert.match(line, /iterate on the screenshot at least twice: a first pass that looks nice is usually the median/, scale);
+    assert.match(line, /commits to one strong idea that suits this brand \(3D, scroll motion, a shader, kinetic type or a tactile part where it serves; a tool people work in daily keeps a stable layout\)/, scale);
+    assert.match(line, /run it for the verdict and iterate on the screenshot until it passes: a first pass that looks nice is usually the median/, scale);
     assert.match(line, BOLD_TAIL, scale);
     assert.doesNotMatch(line, /colors and layout stay unless/, scale);
   }
@@ -103,7 +104,7 @@ test('the other scales keep their wording and never name the bold guide', async 
   for (const scale of ['polish', 'improve']) {
     const line = await designExamplesLineFor({ ...installed, prompt: VISUAL }, judgeWith('scrolltide:heroes', { 'scrolltide:heroes': 0.6, 'uncommon:shaders-webgl-3d': 0.3 }, scale));
     assert.doesNotMatch(line, /bold-redesign|at least three/, scale);
-    assert.match(line, /Open several, take the parts that fit/, scale);
+    assert.match(line, /The taste agent decides what to take from them/, scale);
     assert.match(line, /the logo stays unless asked, and colors and layout stay unless the scale or the user says otherwise\.$/, scale);
   }
 });
@@ -153,7 +154,7 @@ test('a scale below one half is not applied', async () => {
 test('keep-design keeps the existing design instead of exploring', async () => {
   const line = await designExamplesLineFor({ ...installed, prompt: VISUAL }, judgeChoosing('scrolltide:heroes', 'uncommon:shaders-webgl-3d', ['keep-design', 0.6]));
   assert.match(line, /Keep the existing design; use the examples only for the detail being fixed\./);
-  assert.doesNotMatch(line, /Open several/);
+  assert.doesNotMatch(line, /The taste agent decides what to take/);
   assert.match(line, /Change scale the request implies: keep-design \(a small fix inside an existing design\)/);
 });
 
@@ -165,7 +166,7 @@ test('a visual prompt gets the judged best and second as readable paths', async 
   assert.match(line, /^Examples for this request: /);
   assert.match(line, /\/installed\/skills\/scrolltide\/references\/heroes\.md/);
   assert.match(line, /\/installed\/skills\/uncommon-web\/references\/shaders-webgl-3d\.md/);
-  assert.match(line, /Open several, take the parts that fit, adapt them to this project, iterate on screenshots\.$/);
+  assert.match(line, /The taste agent decides what to take from them and gives the verdict after the last change; build to its direction and iterate on screenshots\.$/);
   assert.doesNotMatch(line, /landing-pages/, 'an accepted pick is not topped up with the static list');
 });
 

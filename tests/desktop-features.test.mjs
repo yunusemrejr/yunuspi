@@ -9,7 +9,7 @@ import { createModelChoices } from '../desktop/model-choices.mjs';
 import * as prefs from '../core/coding-agent/src/core/model-preferences.js';
 
 test('team roles accept configured providers and offer auto', () => {
-  for (const key of ['helper', 'legwork', 'sublegwork', 'decision', 'decisionSubagent']) {
+  for (const key of ['helper', 'legwork', 'taste', 'sublegwork', 'decision', 'decisionSubagent']) {
     for (const model of ['auto', 'deepseek/chat', 'friendli/model', 'openai-codex/model']) assert.equal(validTeamValue(key, model), true, `${key}: ${model}`);
     const role = TEAM_ROLES.find(item => item.key === key);
     const models = [{ provider: 'deepseek', id: 'chat' }, { provider: 'friendli', id: 'model' }, { provider: 'openai-codex', id: 'model' }];

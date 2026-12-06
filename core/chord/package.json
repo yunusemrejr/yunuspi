@@ -1,6 +1,6 @@
 {
   "name": "@yunuspi/chord",
-  "version": "0.66.1",
+  "version": "0.67.0",
   "description": "Application composition runtime for services, replicated state, RPC, and plugins",
   "type": "module",
   "main": "./dist/index.js",

@@ -69,13 +69,14 @@ test('/team show prints the defaults when no team block exists', async () => {
   const text = f.notices[0].message;
   assert.match(text, /^Helper model\s+same as the session$/m);
   assert.match(text, /^Legwork model\s+same as the session$/m);
+  assert.match(text, /^Taste model\s+same as the session$/m);
   assert.match(text, /^Advisor model\s+off$/m);
   assert.match(text, /^Helper thinking ceiling\s+xhigh$/m);
   assert.match(text, /^Legwork thinking ceiling\s+high$/m);
   assert.match(text, /^Side calls\s+legwork$/m);
   assert.match(text, /^Run budget minutes\s+60$/m);
   assert.match(text, /^Run budget dollars\s+1$/m);
-  for (const [agent, role] of [['scout', 'legwork'], ['researcher', 'legwork'], ['delegate', 'legwork'], ['worker', 'helper'], ['reviewer', 'helper'], ['oracle', 'main']]) {
+  for (const [agent, role] of [['scout', 'legwork'], ['researcher', 'legwork'], ['delegate', 'legwork'], ['worker', 'helper'], ['reviewer', 'helper'], ['oracle', 'main'], ['taste', 'taste']]) {
     assert.match(text, new RegExp(`^\\s+${agent}\\s+${role}$`, 'm'), `${agent} shows its built-in role`);
   }
 });
@@ -140,6 +141,16 @@ test('helper model set to a model and then back to "Same as the session" stores 
   assert.equal(readAgentSettings().team.helper, 'inherit');
 });
 
+test('taste picker saves a model and session inheritance', async () => {
+  const cwd = reset(undefined);
+  const first = fixture(cwd, { selects: [(title, options) => rowOption(options, ROW_LABELS.taste), (title, options) => { assert.deepEqual(options.slice(0, 2), ['Same as the session', 'Auto']); return 'test/model-b'; }, 'Done'] });
+  await first.command.handler('', first.ctx);
+  assert.equal(readAgentSettings().team.taste, 'test/model-b');
+  const back = fixture(cwd, { selects: [(title, options) => rowOption(options, ROW_LABELS.taste), 'Same as the session', 'Done'] });
+  await back.command.handler('', back.ctx);
+  assert.equal(readAgentSettings().team.taste, 'inherit');
+});
+
 test('run budget minutes: "0" switches the limit off and is stored as 0', async () => {
   const cwd = reset({});
   const f = fixture(cwd, {
@@ -197,6 +208,7 @@ test('the picker shows every row with its exact label and current value', async 
   assert.deepEqual(options.slice(0, -1), [
     `${ROW_LABELS.helper} — test/model-a`,
     `${ROW_LABELS.legwork} — same as the session`,
+    `${ROW_LABELS.taste} — same as the session`,
     `${ROW_LABELS.sublegwork} — same as legwork`,
     `${ROW_LABELS.advisor} — off`,
     `${ROW_LABELS.consultant} — off`,

@@ -11,7 +11,7 @@ const scratch = () => fs.mkdtempSync(path.join(os.tmpdir(), 'yunuspi-team-catalo
 const role = key => TEAM_ROLES.find(candidate => candidate.key === key);
 const models = [{ provider: 'desktop-example', id: 'desktop-fixture' }, { provider: 'openrouter', id: 'vendor/model-a' }];
 
-const defaults = { helper: 'inherit', legwork: 'inherit', sublegwork: 'inherit', advisor: 'off', consultant: 'off', decision: 'auto', decisionSubagent: 'inherit', decisionSubsubagent: 'inherit', paidVendors: 'block', subscriptionPoints: 3 };
+const defaults = { helper: 'inherit', legwork: 'inherit', taste: 'inherit', sublegwork: 'inherit', advisor: 'off', consultant: 'off', decision: 'auto', decisionSubagent: 'inherit', decisionSubsubagent: 'inherit', paidVendors: 'block', subscriptionPoints: 3 };
 
 test('a missing team block reads as the session model for the working roles, no advisor or consultant, paid vendors blocked and 3 quota points', () => {
   assert.deepEqual(readTeam(undefined), defaults);
@@ -21,11 +21,12 @@ test('a missing team block reads as the session model for the working roles, no 
   assert.deepEqual(readTeam({ paidVendors: 'maybe', subscriptionPoints: -1 }), defaults, 'a value the harness would refuse reads as the default');
 });
 
-test('helper and legwork offer the session model first, sub-legwork offers legwork, advisor and consultant offer Off', () => {
-  for (const key of ['helper', 'legwork']) assert.deepEqual(teamOptions(role(key), [], 'inherit')[0], { value: 'inherit', label: 'Same as the session', selected: true });
+test('helper, legwork and taste offer the session model first, sub-legwork offers legwork, advisor and consultant offer Off', () => {
+  for (const key of ['helper', 'legwork', 'taste']) assert.deepEqual(teamOptions(role(key), [], 'inherit')[0], { value: 'inherit', label: 'Same as the session', selected: true });
   assert.deepEqual(teamOptions(role('sublegwork'), [], 'inherit')[0], { value: 'inherit', label: 'Same as legwork', selected: true });
   for (const key of ['advisor', 'consultant']) assert.deepEqual(teamOptions(role(key), [], 'off')[0], { value: 'off', label: 'Off', selected: true });
-  assert.deepEqual(TEAM_ROLES.map(item => item.key), ['helper', 'legwork', 'sublegwork', 'advisor', 'consultant', 'decision', 'decisionSubagent', 'decisionSubsubagent']);
+  assert.deepEqual(TEAM_ROLES.map(item => item.key), ['helper', 'legwork', 'taste', 'sublegwork', 'advisor', 'consultant', 'decision', 'decisionSubagent', 'decisionSubsubagent']);
+  assert.deepEqual(teamOptions(role('taste'), models, 'inherit').map(({ value, label }) => [value, label]), teamOptions(role('helper'), models, 'inherit').map(({ value, label }) => [value, label]), 'the taste picker offers the same choices as the helper');
 });
 
 test('latest-tier selectors follow the first option and come before the exact models, each named for what it resolves to', () => {
@@ -64,6 +65,9 @@ test('a saved value the list does not contain stays selected and is shown as its
 
 test('a role accepts its own words and provider/model-id, nothing else', () => {
   assert.equal(validTeamValue('helper', 'inherit'), true);
+  assert.equal(validTeamValue('taste', 'inherit'), true);
+  assert.equal(validTeamValue('taste', 'openrouter/anthropic/claude'), true);
+  assert.equal(validTeamValue('taste', 'no-slash'), false);
   assert.equal(validTeamValue('legwork', 'openrouter/anthropic/claude'), true);
   assert.equal(validTeamValue('advisor', 'off'), true);
   assert.equal(validTeamValue('advisor', 'inherit'), true);
@@ -121,12 +125,13 @@ test('the switches and the new roles are written as the harness reads them: a nu
     assert.equal(applyTeamValue(manager, 'paidVendors', 'allow'), 'allow');
     assert.equal(applyTeamValue(manager, 'consultant', 'openai-codex/latest-astra'), 'openai-codex/latest-astra');
     assert.equal(applyTeamValue(manager, 'sublegwork', 'inherit'), 'inherit');
+    assert.equal(applyTeamValue(manager, 'taste', 'openai-codex/latest-astra'), 'openai-codex/latest-astra');
     assert.equal(applyTeamValue(manager, 'decisionSubagent', 'pplx'), 'pplx');
     assert.equal(applyTeamValue(manager, 'decisionSubsubagent', 'inherit'), 'inherit');
     assert.equal(applyTeamValue(manager, 'decisionSubagent', 'openai-codex/latest-astra'), 'openai-codex/latest-astra');
     await manager.flush();
     const written = JSON.parse(fs.readFileSync(path.join(agentDir, 'settings.json'), 'utf8'));
-    assert.deepEqual(written.team, { helper: 'inherit', sideCalls: 'session', subscriptionPoints: 5, paidVendors: 'allow', consultant: 'openai-codex/latest-astra', sublegwork: 'inherit', decisionSubagent: 'openai-codex/latest-astra', decisionSubsubagent: 'inherit' });
+    assert.deepEqual(written.team, { helper: 'inherit', sideCalls: 'session', subscriptionPoints: 5, paidVendors: 'allow', consultant: 'openai-codex/latest-astra', sublegwork: 'inherit', taste: 'openai-codex/latest-astra', decisionSubagent: 'openai-codex/latest-astra', decisionSubsubagent: 'inherit' });
     assert.deepEqual(written.run, { softMinutes: 30 });
     assert.equal(readTeam(written.team).subscriptionPoints, 5);
   } finally {

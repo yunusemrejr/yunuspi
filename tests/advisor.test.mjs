@@ -11,7 +11,7 @@ import { configureJevClient, resetJevClient } from '../agent/extensions/lib/jev-
 // No test here may reach the decision model over the network.
 process.env.PI_JEV = 'off';
 
-const SYSTEM = `You advise another model that is in the middle of a task. Answer in at most 120 words: the recommendation first, then the reason, then the one risk to watch.\n\n${OWNER_RULE}`;
+const SYSTEM = `You advise another model that is in the middle of a task. Answer in at most 120 words: the recommendation first, then the reason, then the one risk to watch. On how something looks, sounds or reads, give considerations, not a verdict: the session's taste agent decides taste.\n\n${OWNER_RULE}`;
 const DESCRIPTION = 'Put one question (at most 1,500 characters) to a stronger model and get a few lines back. It sees only the question: state the goal, what is known, the options and the one thing to decide. Ask when its judgment can change the outcome: before committing to an approach on a hard or costly task, after two failed attempts at the same problem, before reporting a large piece of work as done. Never for a fact a lookup answers. 3 per run, 12 per session.';
 const ROUTE = 'example/advisor-1';
 

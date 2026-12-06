@@ -258,6 +258,11 @@ export const extensions = [
     'Records the tasks a request breaks into and the evidence for each.'),
   standalone('art-direction', 'Art direction', 'art-direction.ts', 'media', 'result',
     'Records creative intent and reviews rendered surfaces.', ['agent/extensions/lib/creative-direction.ts']),
+  standalone('taste', 'Taste', 'taste.ts', 'quality', 'result',
+    'Records taste directions and verdicts for completion review.', [
+      'agent/extensions/lib/taste-ledger.ts',
+      'agent/extensions/lib/taste-notebook.ts',
+    ]),
   standalone('goal', 'Goal', 'goal.ts', 'goals', 'context',
     'Keeps your goal, its standards and progress across turns.', [
       'agent/extensions/lib/goal-state.ts',

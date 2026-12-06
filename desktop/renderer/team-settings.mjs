@@ -5,6 +5,7 @@
 export const TEAM_ROLES = [
   { key: 'helper', title: 'Helper', hint: 'Long stretches that need judgment', fallback: 'inherit', first: { value: 'inherit', label: 'Same as the session' } },
   { key: 'legwork', title: 'Legwork', hint: 'Finding, reading, checks', fallback: 'inherit', first: { value: 'inherit', label: 'Same as the session' } },
+  { key: 'taste', title: 'Taste model', hint: 'Look, sound and voice decisions', fallback: 'inherit', first: { value: 'inherit', label: 'Same as the session' } },
   { key: 'sublegwork', title: 'Sub-legwork', hint: 'Legwork launched by a legwork child', fallback: 'inherit', first: { value: 'inherit', label: 'Same as legwork' } },
   { key: 'advisor', title: 'Advisor', hint: 'One hard question at a time', fallback: 'off', first: { value: 'off', label: 'Off' } },
   { key: 'consultant', title: 'Consultant', hint: 'A second model for one hard question', fallback: 'off', first: { value: 'off', label: 'Off' } },

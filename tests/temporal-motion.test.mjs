@@ -62,7 +62,7 @@ test('typography evidence counts reading text, excludes inherited wrapper styles
   const capture=await renderCapture({source,output:'both',width:400,height:240,designAudit:true},path.join(dir,'type.png'));
   assert.equal(capture.pageState.design.textElements,1);assert.deepEqual(capture.pageState.design.typography.map(font=>font.sizePx),[18]);
   const review=await visualReviewRun({source,width:400,height:240},dir,undefined,captureToFile);
-  const type=review.sections.find(section=>section.id==='typography');assert.equal(type.verdict,'UNKNOWN');assert.ok(type.needsVision);assert.match(type.evidence[0],/18px/);assert.match(type.evidence.at(-1),/this product/);
+  const type=review.sections.find(section=>section.id==='typography');assert.equal(type.verdict,'UNKNOWN');assert.equal(type.owner,'taste');assert.equal(type.needsVision,undefined);assert.match(type.evidence[0],/18px/);
 });
 
 test('live SVG audit distinguishes paint colors from fragment references and preserves SVG motion owner labels', {timeout:60000},async t => {

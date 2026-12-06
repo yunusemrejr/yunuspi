@@ -21,7 +21,7 @@ const installGuide = (dir, name) => {
 };
 
 test('the built-in notes cover every area a session needs judgment in', () => {
-  for (const heading of ['Where you are', 'Understand the request', 'Working as a team', 'Craft', 'Explaining', 'Nothing leaks', 'Visual work',
+  for (const heading of ['Where you are', 'Understand the request', 'Working as a team', 'Craft', 'Explaining', 'Nothing leaks', 'Taste',
     'Numbers and logic', 'Code and shipping', 'Acting for the user', 'Reporting']) {
     assert.match(WORKING_NOTES, new RegExp(`^${heading}`, 'm'), heading);
   }
@@ -48,7 +48,7 @@ test('the built-in notes cover every area a session needs judgment in', () => {
   assert.match(DELEGATED_NOTES, /Suggestions/);
   // A desktop-only tool is checked at the widths its users have.
   assert.ok(WORKING_NOTES.includes('A tool that only ever runs on a known desktop machine (a plant, lab or admin console) is built and checked at the widths its users have.'));
-  assert.ok(WORKING_NOTES.includes('a rendered page at phone and desktop width (desktop only for a desktop-only tool)'));
+  assert.ok(WORKING_NOTES.includes('a rendered page at phone and desktop width;'));
 });
 
 test('a big improvement is the boldest scale and is worked with the bold guide', () => {
@@ -58,19 +58,19 @@ test('a big improvement is the boldest scale and is worked with the bold guide',
   assert.match(WORKING_NOTES, /improve what is good, redesign what is weak, keep nothing only because it is there; the name, the logo and what the product says stay/);
   assert.match(WORKING_NOTES, /A good design the user is happy with stays when no big change was asked for\./);
   assert.doesNotMatch(WORKING_NOTES, /"redesign" may change layout and flow;/);
-  // The way to work: the guide, a wide study of examples, three.js and friends, one idea, two iterations.
-  assert.match(WORKING_NOTES, /the safe, familiar page is the failure\. Read bold-redesign\.md in the ui-design guide's references first/);
-  assert.match(WORKING_NOTES, /a dozen or more examples skimmed from at least four kinds of source and the best four to six opened in full in the browser, past the first and most familiar ones; reading an index is not looking/);
-  assert.match(WORKING_NOTES, /three\.js and 3D, scroll motion, a shader, kinetic type, a tactile part/);
-  assert.match(WORKING_NOTES, /commit to one strong idea that suits the brand/);
-  assert.match(WORKING_NOTES, /Iterate on the screenshot at least twice: what looks nice at first is usually the median/);
-  // Current AI-slop patterns are searched for and avoided, including the three the owner named.
-  assert.match(WORKING_NOTES, /Search the web for the current AI-slop design patterns and avoid them/);
-  assert.match(WORKING_NOTES, /blinking or glowing dots, a button with a thick darker bottom edge or a bold curved accent under it, common pastels with the usual "aesthetic" fonts/);
-  // Dashboards and daily tools keep a stable layout.
-  assert.match(WORKING_NOTES, /A tool people work in daily keeps a stable layout: there the boldness goes into craft, colour, type and states/);
-  // A delegated task gets the short form.
-  assert.match(DELEGATED_NOTES, /safe, familiar page is the failure: judge what exists part by part .* at least three live examples from different sources, commit to one strong idea .* at least twice\. A good design the user is happy with stays/);
+  // Taste owns every taste call: direction first on a bold brief, the recorded verdict after the last change.
+  assert.match(WORKING_NOTES, /The taste agent \(subagent agent:"taste"\) owns every taste call: the direction before building and the verdict after the last change/);
+  assert.match(WORKING_NOTES, /none of you picks a look on your own or calls taste work good enough or done/);
+  assert.match(WORKING_NOTES, /On taste its verdict stands over everyone's but the user's; on correctness, security, accessibility minimums, scope, cost and time it is one voice/);
+  assert.match(WORKING_NOTES, /A new build, a redesign or an open creative brief starts with taste in direction mode/);
+  assert.match(WORKING_NOTES, /It studies the best current work live, keeps its dated notes on the state of the art fresh/);
+  assert.match(WORKING_NOTES, /after three rounds report the open items as not done/);
+  // The bans the owner named stay in the builders' line.
+  assert.match(WORKING_NOTES, /blinking or glowing dots, pills, glass, emoji icons, a button with a thick darker bottom edge or a bold curved accent under it, common pastels with the usual "aesthetic" fonts/);
+  // Children are drafts until inspected, and a child never judges taste.
+  assert.match(WORKING_NOTES, /treat its report and its changes as a draft of unknown quality until inspected/);
+  assert.match(DELEGATED_NOTES, /a claim nothing you ran supports is treated as false/);
+  assert.match(DELEGATED_NOTES, /whether it is good enough is the taste agent's call, never yours/);
 });
 
 test('a session with no personal notes gets the built-in ones', t => {

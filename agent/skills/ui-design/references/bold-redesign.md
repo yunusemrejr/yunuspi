@@ -2,6 +2,8 @@
 
 How to read a request to build a UI from nothing or to improve an existing one in a big way ("big improvement", "completely improve", "tremendously improve", "redesign", "much better", "amazing", "superior"). When the user says the UI/UX, design or aesthetic needs a big improvement, in these or similar words, the default is big, good, bold changes. This file also holds one index of every gallery, example and library the design skills point to. The safe, familiar result is the failure here.
 
+In a YunusPi session the taste agent works this guide: it studies the examples, writes the directions and decides the one to build, and it gives the verdict on every screenshot. Builders build to its direction and never call the result good enough themselves.
+
 ## What the request means
 
 1. **Look at what exists and what does not.** Nothing there: design from scratch. Something there: work on it.

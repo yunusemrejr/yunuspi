@@ -9,8 +9,8 @@ import { createCreativeEvidence } from '../agent/extensions/lib/creative-evidenc
 import { normalizeVerdict, summarizePageState, summarizeNoise, planUiMatrix } from '../agent/extensions/lib/creative-qa.ts';
 import { collectVerificationReceipts } from '../agent/extensions/lib/continuation-notice.ts';
 
-const capture = (overrides = {}) => ({ runId: 'run-1', source: 'index.html', revision: 'rev-1', consistent: true, file: 'capture.png', sections: [{ id: 'hierarchy', verdict: 'UNKNOWN', needsVision: true }], ...overrides });
-const verdict = value => [{ id: 'hierarchy', verdict: value, evidence: ['Primary form owns the left column; secondary help is below it.'] }];
+const capture = (overrides = {}) => ({ runId: 'run-1', source: 'index.html', revision: 'rev-1', consistent: true, file: 'capture.png', sections: [{ id: 'spacing', verdict: 'UNKNOWN', needsVision: true }], ...overrides });
+const verdict = value => [{ id: 'spacing', verdict: value, evidence: ['Primary form owns the left column; secondary help is below it.'] }];
 
 test('run identity recovers only this session source and does not bypass stale or mismatched evidence', () => {
   const evidence = createCreativeEvidence();
@@ -100,7 +100,7 @@ test('a fabricated, omitted, text-only, stale or changed-dependency verdict cann
   const evidence = createCreativeEvidence(); evidence.observe('index.html', 'h1', 'ui');
   assert.throws(() => evidence.record({ source: 'index.html', revision: 'rev-1', verdict: verdict('PASS') }), /runId/);
   evidence.run(capture(), 'png-hash', false);
-  assert.throws(() => evidence.record({ runId: 'run-1', source: 'index.html', revision: 'rev-1', verdict: [{ id: 'spacing', verdict: 'PASS', evidence: ['8px'] }] }), /every captured rubric/);
+  assert.throws(() => evidence.record({ runId: 'run-1', source: 'index.html', revision: 'rev-1', verdict: [{ id: 'accessibility', verdict: 'PASS', evidence: ['4.8:1'] }] }), /every measured rubric section, including spacing/);
   assert.throws(() => evidence.record({ runId: 'run-1', source: 'index.html', revision: 'rev-1', verdict: verdict('PASS') }), /delivered pixels/);
   evidence.vision('other-image');
   assert.throws(() => evidence.record({ runId: 'run-1', source: 'index.html', revision: 'rev-1', verdict: verdict('PASS') }), /delivered pixels/);
@@ -111,12 +111,34 @@ test('a fabricated, omitted, text-only, stale or changed-dependency verdict cann
   assert.ok(evidence.gaps().some(line => line.includes('stale')));
 });
 
+test('taste sections are the taste agent\'s: not required, never approving, never blocking; measured failures still hold', () => {
+  const sections = [
+    { id: 'spacing', verdict: 'PASS' },
+    { id: 'hierarchy', verdict: 'UNKNOWN', owner: 'taste' },
+    { id: 'slop', verdict: 'WARN', owner: 'taste' },
+  ];
+  const measured = [{ id: 'spacing', verdict: 'PASS', evidence: ['8px grid holds across the page.'] }];
+  const evidence = createCreativeEvidence(); evidence.observe('index.html', 'h1', 'ui');
+  evidence.run(capture({ sections }), 'png', true);
+  const recorded = evidence.record({ runId: 'run-1', source: 'index.html', revision: 'rev-1', verdict: measured });
+  assert.deepEqual([recorded.blocking, recorded.improvements, recorded.sections.map(s => s.id), recorded.taste], [0, 0, ['spacing'], []], 'a taste section needs no entry');
+  const opinion = evidence.record({ runId: 'run-1', source: 'index.html', revision: 'rev-1', verdict: [...measured,
+    { id: 'hierarchy', verdict: 'FAIL', evidence: ['Cards compete with the hero.'] }, { id: 'slop', verdict: 'UNKNOWN', evidence: ['Pill row looks stock.'] }] });
+  assert.deepEqual([opinion.blocking, opinion.improvements, opinion.sections.map(s => s.id), opinion.taste], [0, 0, ['spacing'], ['hierarchy', 'slop']], 'the main model\'s opinion on taste neither blocks nor is kept');
+  assert.equal(normalizeVerdict([{ id: 'typography', verdict: 'FAIL', evidence: ['Body copy is 9px.'] }, ...measured]).blocking, 0);
+  assert.equal(evidence.record({ runId: 'run-1', source: 'index.html', revision: 'rev-1', verdict: [{ id: 'spacing', verdict: 'FAIL', evidence: ['Gutters differ: 3px, 7px, 19px.'] }] }).blocking, 1, 'a measured failure blocks');
+  const failing = createCreativeEvidence(); failing.observe('index.html', 'h1', 'ui');
+  failing.run(capture({ sections: [...sections, { id: 'direction', verdict: 'FAIL', owner: 'taste' }] }), 'png', true);
+  assert.throws(() => failing.record({ runId: 'run-1', source: 'index.html', revision: 'rev-1', verdict: measured }), /Measured direction failure needs repair/, 'a measured failure needs repair or a dismissal even in a taste-owned section');
+  failing.record({ runId: 'run-1', source: 'index.html', revision: 'rev-1', verdict: measured, dismissals: [{ id: 'direction', reason: 'The avoid-list hit is the intentional pill row shown in the crop.' }] });
+});
+
 test('UNKNOWN, measured failures, incomplete capture and uninspected responsive pixels remain open', () => {
   assert.equal(normalizeVerdict(verdict('UNKNOWN')).blocking, 1);
   const evidence = createCreativeEvidence(); evidence.observe('index.html', 'h1', 'ui');
-  evidence.run(capture({ sections: [{ id: 'hierarchy', verdict: 'FAIL', needsVision: true }] }), 'png', true);
+  evidence.run(capture({ sections: [{ id: 'spacing', verdict: 'FAIL', needsVision: true }] }), 'png', true);
   assert.throws(() => evidence.record({ runId: 'run-1', source: 'index.html', revision: 'rev-1', verdict: verdict('PASS') }), /dismissal/);
-  evidence.record({ runId: 'run-1', source: 'index.html', revision: 'rev-1', verdict: verdict('PASS'), dismissals: [{ id: 'hierarchy', reason: 'The sampled overlap belongs to the intentional scroll container shown in the crop.' }] });
+  evidence.record({ runId: 'run-1', source: 'index.html', revision: 'rev-1', verdict: verdict('PASS'), dismissals: [{ id: 'spacing', reason: 'The sampled overlap belongs to the intentional scroll container shown in the crop.' }] });
   evidence.matrix('index.html', matrix(), evidence.stamp(), 'matrix-png');
   assert.ok(evidence.gaps().some(line => line.includes('responsive matrix pixels')));
   evidence.vision('matrix-png'); assert.deepEqual(evidence.gaps(), []);
@@ -372,4 +394,21 @@ test('interaction identity retains query and fragment state without exposing URL
   assert.ok(evidence.gaps().some(line => line.includes('key press and a matching verify')), 'another screen proves nothing about this one');
   evidence.interaction(source, 'keyboard'); evidence.interaction(source, 'verify');
   assert.deepEqual(evidence.gaps(), []);
+});
+
+test('a responsive matrix must hold a recorded capture in every advertised viewport range', () => {
+  const cells = widths => ({ consistent: true, status: 'measured', cells: widths.map(width => ({ ok: true, width, dom: { available: true } })) });
+  const open = widths => {
+    const evidence = createCreativeEvidence(); evidence.observe('index.html', 'h1', 'ui');
+    evidence.run(capture(), 'png', true);
+    evidence.matrix('index.html', cells(widths), evidence.stamp(), 'matrix', true);
+    return evidence.verification().filter(row => row.id === 'responsive:index.html');
+  };
+  assert.equal(open([320, 1024]).length, 1, 'only the narrowest and widest captures leave mobile and tablet open');
+  assert.match(open([320, 1024])[0].line, /mobile \(390px\), tablet \(834px\) and desktop/);
+  assert.equal(open([320, 390, 1440]).length, 1, 'no tablet capture');
+  assert.equal(open([320, 834, 1440]).length, 1, 'no mobile capture');
+  assert.equal(open([390, 834, 1440]).length, 1, 'no narrow capture');
+  assert.equal(open([320, 390, 834, 1440]).length, 0, 'the default matrix covers every range');
+  assert.equal(open([360, 599, 600, 1024]).length, 0, 'the range edges count');
 });

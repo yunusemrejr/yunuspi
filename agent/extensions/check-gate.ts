@@ -20,6 +20,7 @@ import { isEditTool } from "./lib/moments.ts";
 import { SELF_REVIEW, sharedSelfReview } from "./lib/self-review.ts";
 import { isSessionStopped } from "./lib/session-stop.ts";
 import { isDeployCommand } from "./lib/session-hooks.ts";
+import { inspectChildResult } from "./lib/child-inspection.ts";
 
 const WRITE_TOOLS = new Set(["edit", "write"]);
 /** Tools whose successful result shows pixels of the real output. */
@@ -73,6 +74,7 @@ function isLook(name: string, input: Record<string, unknown> | undefined, conten
 }
 
 export default function checkGate(pi: ExtensionAPI): void {
+	pi.on("tool_result", (event: any, ctx: any) => inspectChildResult(event, ctx?.cwd, process.env.PI_SUBAGENT_CHILD !== "1" ? sharedCheckLedger() : undefined));
 	// A child's caller checks its work.
 	if (process.env.PI_SUBAGENT_CHILD === "1" || !checkGateOn()) return;
 	const ledger = sharedCheckLedger();
@@ -156,7 +158,7 @@ export default function checkGate(pi: ExtensionAPI): void {
 			// A stopped, interrupted or still-running session is not a finish.
 			if (finalTurn.stop !== "stop" || isSessionStopped(ctx) || ctx?.signal?.aborted || ctx?.hasPendingMessages?.() || resumesElsewhere(ctx?.sessionManager)) return;
 			// The UI/SVG verification owner asks for the look itself, with its own bounded rounds.
-			const lookOwned = collectVerificationReceipts(8, ctx.sessionManager).some(receipt => receipt.source === "creative");
+			const lookOwned = collectVerificationReceipts(8, ctx.sessionManager).some(receipt => receipt.source === "creative" || receipt.source === "taste");
 			// One continuation per settle: the review waits until the gate itself has nothing to say.
 			const text = ledger.finish(switches(), lookOwned, finalTurn.report) || (selfReview.take("settle") ? SELF_REVIEW : "");
 			if (!text) return;

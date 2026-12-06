@@ -111,6 +111,40 @@ test('verification receipts carry a bounded reader brief and stay distinct from 
  } finally {globalThis[CONTINUATION_SOURCES]=previous;}
 });
 
+test('a source that throws while reporting leaves a visible source-error receipt, not a silent pass',()=>{
+ const previous=globalThis[CONTINUATION_SOURCES];globalThis[CONTINUATION_SOURCES]=[];
+ try {
+  const session={};
+  registerContinuationSource({name:'quality review',session,pending:()=>[],verificationReceipts:()=>{throw new Error('review store\nunreadable '+'x'.repeat(400));}});
+  registerContinuationSource({name:'legacy',session,pending:()=>[],verification:()=>{throw new Error('boom');}});
+  registerContinuationSource({name:'creative',session,pending:()=>[],verificationReceipts:()=>[{id:'c1',state:'unresolved',line:'creative: look at the page'}]});
+  const receipts=collectVerificationReceipts(8,session);
+  assert.deepEqual(receipts.map(r=>[r.source,r.id,r.state]),[['quality review','source-error','unknown'],['legacy','source-error','unknown'],['creative','c1','unresolved']],'one receipt per failing source; healthy sources still report');
+  assert.match(receipts[0].line,/^quality review could not report its verification state: review store unreadable x+$/);
+  assert.equal(receipts[0].line.length,'quality review could not report its verification state: '.length+160,'the error message is clipped to 160 characters');
+  assert.equal(receipts[1].line,'legacy could not report its verification state: boom');
+  assert.ok(receipts.every(r=>!r.requiresUserWaiver),'a reporting failure is disclosed, not a user-only waiver');
+  assert.equal(collectVerificationReceipts(1,session).length,1,'the limit still bounds the list');
+ } finally {globalThis[CONTINUATION_SOURCES]=previous;}
+});
+
+test('a source that needs the user to waive its receipts keeps that policy when it throws',()=>{
+ const previous=globalThis[CONTINUATION_SOURCES];globalThis[CONTINUATION_SOURCES]=[];
+ try {
+  const session={};
+  let broken=false;
+  registerContinuationSource({name:'taste',session,pending:()=>[],verificationReceipts:()=>{if(broken)throw new Error('store locked');return [{id:'t1',state:'unresolved',line:'taste: review open',requiresUserWaiver:true}];}});
+  registerContinuationSource({name:'video',session,pending:()=>[],requiresUserWaiver:true,verificationReceipts:()=>{throw new Error('probe failed');}});
+  registerContinuationSource({name:'plain',session,pending:()=>[],verificationReceipts:()=>{throw new Error('boom');}});
+  assert.equal(collectVerificationReceipts(8,session).find(r=>r.id==='source-error'&&r.source==='taste'),undefined,'it reports normally first');
+  broken=true;
+  const byName=Object.fromEntries(collectVerificationReceipts(8,session).filter(r=>r.id==='source-error').map(r=>[r.source,r]));
+  assert.equal(byName.taste.requiresUserWaiver,true,'remembered from its last receipts');
+  assert.equal(byName.video.requiresUserWaiver,true,'declared at registration, before any receipt was seen');
+  assert.equal(byName.plain.requiresUserWaiver,undefined,'a source with no such policy keeps the repeat-call waiver');
+ } finally {globalThis[CONTINUATION_SOURCES]=previous;}
+});
+
 async function projectFixture(t){
  const cwd=fs.mkdtempSync(path.join(os.tmpdir(),'test-adopt-')),tools={},sent=[];
  const ctx={cwd,isIdle:()=>true,hasPendingMessages:()=>false,sessionManager:{getBranch:()=>[]}};

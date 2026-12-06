@@ -80,6 +80,8 @@ test('a role route to Claude, GPT or Gemini that is not a subscription is refuse
   assert.throws(() => team.resolveRoleRoute('legwork', { helper: 'inherit', legwork: 'openrouter/anthropic/claude-x' }, session), /team\.legwork .* reaches Claude/, 'refused with no model list too');
   assert.equal(team.resolveRoleRoute('legwork', { helper: 'inherit', legwork: 'openrouter/qwen/qwen3.8-flash' }, session, list), 'openrouter/qwen/qwen3.8-flash');
   assert.equal(team.resolveRoleRoute('helper', { helper: 'openai-codex/gpt-6-terra', legwork: 'inherit' }, session, list), 'openai-codex/gpt-6-terra');
+  assert.throws(() => team.resolveRoleRoute('taste', { helper: 'inherit', legwork: 'inherit', taste: 'openrouter/anthropic/claude-x' }, session, list),
+    /team\.taste is set to 'openrouter\/anthropic\/claude-x', which reaches Claude through openrouter, which is not a subscription login.*Pick another with \/team\./, 'a taste model on a paid aggregator route is refused with its field named');
   assert.equal(team.resolveRoleRoute('helper', { helper: 'inherit', legwork: 'inherit' }, { provider: 'anthropic', id: 'claude-x' }), 'anthropic/claude-x', 'the session model is the owner\'s own choice');
 });
 
@@ -119,6 +121,9 @@ test('a legwork child launched by a legwork child runs on team.sublegwork; any o
   assert.equal(withEnv('PI_SUBAGENT_ROLE', 'legwork', () => childRoute().model), 'openrouter/qwen/qwen3.8-flash');
   assert.equal(withEnv('PI_SUBAGENT_ROLE', 'helper', () => childRoute().model), 'deepseek/deepseek-flash', 'a helper launching legwork gives the normal legwork model');
   assert.equal(withEnv('PI_SUBAGENT_ROLE', 'legwork', () => childRoute({ agent: { name: 'worker' } }).model), 'openai-codex/gpt-6-terra', 'a helper child of a legwork child is not nested legwork');
+  assert.equal(withEnv('PI_SUBAGENT_ROLE', 'legwork', () => childRoute({ agent: { name: 'taste' } }).model), 'openai-codex/gpt-6-sol', 'a taste child is never the nested legwork tier: inherit keeps the session model');
+  assert.equal(withEnv('PI_SUBAGENT_ROLE', 'legwork', () => childRoute({ agent: { name: 'taste' }, team: { ...NESTED_TEAM, taste: 'deepseek/deepseek-flash' } }).model), 'deepseek/deepseek-flash', 'a configured taste model survives a legwork parent');
+  assert.equal(withEnv('PI_SUBAGENT_ROLE', 'taste', () => childRoute({ agent: { name: 'delegate' } }).model), 'deepseek/deepseek-flash', 'a legwork child of a taste child is not nested either: only a legwork parent nests');
   assert.equal(withEnv('PI_SUBAGENT_ROLE', 'legwork', () => childRoute({ team: { ...NESTED_TEAM, sublegwork: 'inherit' } }).model), 'deepseek/deepseek-flash', 'inherit keeps the legwork model');
   assert.equal(withEnv('PI_SUBAGENT_ROLE', 'legwork', () => childRoute({ forked: true }).model), 'openai-codex/gpt-6-sol', 'a fork stays on the session model');
   assert.throws(() => withEnv('PI_SUBAGENT_ROLE', 'legwork', () => childRoute({ team: { ...NESTED_TEAM, sublegwork: 'openrouter/qwen/gone' } })), /team\.sublegwork is set to 'openrouter\/qwen\/gone', which is not among the available models/);
@@ -226,7 +231,7 @@ test('subagents nest to depth 3: main, helper, legwork, sublegwork; a child at t
 test('the built-in worker (helper) and delegate (legwork) may launch children; the other built-ins may not', () => {
   const found = agents.discoverAgents(root, 'user').agents;
   const nested = Object.fromEntries(found.filter((agent) => agent.source === 'builtin').map((agent) => [agent.name, agent.allowNestedSubagents === true]));
-  assert.deepEqual(nested, { delegate: true, worker: true, scout: false, researcher: false, reviewer: false, oracle: false });
+  assert.deepEqual(nested, { delegate: true, worker: true, scout: false, researcher: false, reviewer: false, oracle: false, taste: false }, 'taste is a single judge: it never fans out legwork');
 });
 
 test('permission to nest puts the subagent tool in a declared allowlist, and nothing else does', async () => {

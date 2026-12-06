@@ -92,11 +92,19 @@ export function createStaticCompletionCheck(check = checkSourceText) {
 					brief: `${failed.length} changed file(s) do not parse`,
 				});
 			}
-			// Only files that could not be read or parsed are a gap. The size caps are this check's own budget:
-			// a large change is verified by the project's checks, and refusing completion over the cap made
-			// the agent waive a harness limit in front of the user.
+			// Files that could not be read or parsed are a gap, and so are files beyond the audit and syntax caps:
+			// the project's own checks still verify a large change, but it is never silently narrowed to the first files.
 			if (unknown.length) {
 				receipts.push({ source: "static-check", id: "coverage", revision, state: "unknown", line: `static check coverage is partial: ${unknown.slice(0, MAX_LISTED).join(", ")}. Use current project checks or disclose the remaining coverage.`, brief: "static check coverage partial" });
+			}
+			const examined = new Set(files.slice(0, MAX_STATIC_FILES));
+			const skipped = files.filter(file => !examined.has(file) || sourceCheckSupported(file) && !syntaxFiles.has(file));
+			if (skipped.length) {
+				receipts.push({
+					source: "static-check", id: "coverage-cap", revision, state: "unknown", count: skipped.length,
+					line: `static check coverage is incomplete: ${skipped.length} of ${files.length} changed files were not fully checked (limits: ${MAX_STATIC_FILES} audited, ${MAX_SYNTAX_FILES} parsed), such as ${skipped.slice(0, MAX_LISTED).join(", ")}. Use current project checks or disclose the remaining coverage.`,
+					brief: `static check skipped ${skipped.length} changed file(s)`,
+				});
 			}
 		} catch (error) {
 			signal?.throwIfAborted();

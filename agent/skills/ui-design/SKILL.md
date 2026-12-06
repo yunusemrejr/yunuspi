@@ -21,7 +21,7 @@ Any one of these can be a real choice. The tell is several together with no argu
 
 If the user's own words ask for one of the looks above, build exactly that. Their instruction outranks this guide.
 
-For a UI built from scratch or a big improvement of an existing one ("big improvement", "completely improve", "tremendously improve", "redesign", "amazing"), read [bold-redesign.md](references/bold-redesign.md) first and work that way. In short: judge what exists part by part (improve the good, redesign the weak, keep nothing only because it is there), open at least three live examples from different sources, commit to one bold idea that suits the brand, and iterate on the screenshot at least twice, because a first pass that looks nice is usually the median. The same file is the one index of every gallery, example and library the guides point to. When the existing design is good, the user is happy with it and no big change was asked for, it stays as it is.
+For a UI built from scratch or a big improvement of an existing one ("big improvement", "completely improve", "tremendously improve", "redesign", "amazing"), read [bold-redesign.md](references/bold-redesign.md) first and work that way. Judge each part, open at least three live examples from different sources, choose one bold idea that fits the brand, and iterate on screenshots at least twice. That file indexes the referenced galleries, examples and libraries. When the existing design is good, the user is happy with it and no big change was asked for, it stays as it is. In a YunusPi session the taste agent (`subagent` with `agent: "taste"`) makes these calls: the direction before building and the verdict on the screenshots after the last change.
 
 For a filterable inventory, search results, or a confirmation step, open [Equipment checkout](examples/equipment-checkout.html). It combines labeled native filters, a responsive result list with an empty state, and a dialog with keyboard focus restoration. Adapt the component behavior to the existing design system. The page runs directly in a browser with sample data and no dependencies.
 
@@ -41,7 +41,7 @@ For navigation, footer and call-to-action references, open [pattern galleries](r
 
 ## Before reporting
 
-- Render it in a real browser at 360, 768 and 1440 px (`render_see`, or `browser_session` when it needs interaction) and look at the screenshots. Fix what a designer would reject: overflow, overlap, cramped or orphaned text, weak hierarchy.
+- Render it in a real browser at 360, 768 and 1440 px (`render_see`, or `browser_session` when it needs interaction) and look at the screenshots. Fix what is broken (overflow, overlap, cramped or orphaned text) before the taste agent judges the rest.
 - Run the swap test once more on the finished screen.
 - Say which states and widths you looked at, and what you did not check.
 

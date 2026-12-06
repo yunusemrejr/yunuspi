@@ -25,6 +25,41 @@ test('a clean change set produces no static completion receipts', async t => {
   assert.deepEqual(await staticCompletionSteps(dir), []);
 });
 
+const writeMany = (dir, count) => { for (let i = 0; i < count; i++) fs.writeFileSync(path.join(dir, `m${String(i).padStart(2, '0')}.js`), `export const v${i} = ${i};\n`); };
+const passes = async () => ({ status: 'passed' });
+
+test('a change larger than the syntax or audit caps names how many files went unchecked instead of truncating silently', async t => {
+  const within = repo(t);
+  writeMany(within, 20);
+  assert.deepEqual(await createStaticCompletionCheck(passes)(within), [], 'a change inside both caps adds no receipt');
+
+  const syntaxCap = repo(t);
+  writeMany(syntaxCap, 21);
+  const [syntaxReceipt, ...syntaxRest] = await createStaticCompletionCheck(passes)(syntaxCap);
+  assert.deepEqual(syntaxRest, []);
+  assert.equal(syntaxReceipt.id, 'coverage-cap');
+  assert.equal(syntaxReceipt.state, 'unknown');
+  assert.equal(syntaxReceipt.count, 1);
+  assert.match(syntaxReceipt.line, /1 of 21 changed files were not fully checked/);
+  assert.match(syntaxReceipt.line, /coverage is incomplete/);
+
+  const auditCap = repo(t);
+  writeMany(auditCap, 70);
+  const [auditReceipt, ...auditRest] = await createStaticCompletionCheck(passes)(auditCap);
+  assert.deepEqual(auditRest, [], 'one receipt, not one per cap');
+  assert.equal(auditReceipt.count, 50, '20 parsed files are fully checked; the other 50 were audited without parsing or not read at all');
+  assert.match(auditReceipt.line, /50 of 70 changed files were not fully checked/);
+  assert.ok(auditReceipt.revision);
+});
+
+test('the cap receipt sits beside a real parse failure and does not replace it', async t => {
+  const dir = repo(t);
+  writeMany(dir, 25);
+  const check = async file => file === 'm00.js' ? { status: 'failed', message: 'x' } : { status: 'passed' };
+  const receipts = await createStaticCompletionCheck(check)(dir);
+  assert.deepEqual(receipts.map(receipt => receipt.id).sort(), ['coverage-cap', 'parse-failure']);
+});
+
 test('without a Git baseline the static steps stay silent instead of blocking completion', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'completion-check-nogit-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -113,10 +148,9 @@ test('unavailable parsers are explicit gaps and are retried instead of cached as
   assert.equal(calls,2);
 });
 
-test('the check\'s own size cap is not a gap and caller cancellation does not become a passing receipt', async t => {
+test('caller cancellation does not become a passing receipt', async t => {
   const dir=repo(t);
   for(let i=0;i<21;i++)fs.writeFileSync(path.join(dir,`extra-${i}.js`),`export const x=${i};\n`);
-  assert.equal((await staticCompletionSteps(dir)).find(r=>r.source==='static-check'),undefined,'a change larger than the cap is left to the project checks');
   const abort=new AbortController();
   const check=createStaticCompletionCheck(async()=>{abort.abort();abort.signal.throwIfAborted();});
   await assert.rejects(check(dir,abort.signal),/abort/i);

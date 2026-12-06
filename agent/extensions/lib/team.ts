@@ -14,7 +14,7 @@ import { THINKING_LEVELS, type ThinkingLevel } from "../pi-subagents/src/shared/
 import { latestOfTier, routeOf, type ModelRef } from "./model-tiers.ts";
 import { forbiddenPaidRoute } from "./vendor-policy.ts";
 
-export const TEAM_ROLES = ["main", "helper", "legwork"] as const;
+export const TEAM_ROLES = ["main", "helper", "legwork", "taste"] as const;
 export type TeamRole = (typeof TEAM_ROLES)[number];
 export const SIDE_CALL_PLACES = ["legwork", "session"] as const;
 export type SideCallPlace = (typeof SIDE_CALL_PLACES)[number];
@@ -32,6 +32,7 @@ export const BUILTIN_AGENT_ROLES: Readonly<Record<string, TeamRole>> = Object.fr
 	worker: "helper",
 	reviewer: "helper",
 	oracle: "main",
+	taste: "taste",
 });
 
 /** The agent a child runs when it names none, or names only a role: the plain worker of that role. */
@@ -39,6 +40,7 @@ export const ROLE_DEFAULT_AGENT: Readonly<Record<TeamRole, string>> = Object.fre
 	legwork: "delegate",
 	helper: "worker",
 	main: "delegate",
+	taste: "taste",
 });
 
 const isTeamRole = (value: unknown): value is TeamRole => (TEAM_ROLES as readonly unknown[]).includes(value);
@@ -64,6 +66,7 @@ export interface TeamSettings {
 	/** "inherit" (the session's model), "provider/model-id" or "provider/latest-<tier>" (the newest model of that tier the provider lists). */
 	helper: string;
 	legwork: string;
+	taste: string;
 	/** "inherit" (the legwork model) or a model setting: the model of a legwork child launched by a legwork child. */
 	sublegwork: string;
 	/** "off" or a model setting. */
@@ -101,6 +104,7 @@ export interface TeamPatch {
 	team: {
 		helper?: string;
 		legwork?: string;
+		taste?: string;
 		sublegwork?: string;
 		advisor?: string;
 		consultant?: string;
@@ -121,6 +125,7 @@ export const DEFAULT_TEAM_CONFIG: Readonly<TeamConfig> = Object.freeze({
 	team: Object.freeze({
 		helper: "inherit",
 		legwork: "inherit",
+		taste: "inherit",
 		sublegwork: "inherit",
 		advisor: "off",
 		consultant: "off",
@@ -138,7 +143,7 @@ export const DEFAULT_TEAM_CONFIG: Readonly<TeamConfig> = Object.freeze({
 });
 
 const MODEL_ID = /^[^\s/]+\/\S+$/;
-const TEAM_KEYS: readonly string[] = ["helper", "legwork", "advisor", "roles", "maxThinking", "sideCalls", "free", "consultant", "decision", "sublegwork", "subscriptionPoints", "paidVendors", "decisionSubagent", "decisionSubsubagent"];
+const TEAM_KEYS: readonly string[] = ["helper", "legwork", "taste", "advisor", "roles", "maxThinking", "sideCalls", "free", "consultant", "decision", "sublegwork", "subscriptionPoints", "paidVendors", "decisionSubagent", "decisionSubsubagent"];
 
 export function resolveDecisionSetting(team: Pick<TeamSettings, "decision" | "decisionSubagent" | "decisionSubsubagent">, tier: DecisionTier = "main"): string {
 	if (tier === "subsubagent" && team.decisionSubsubagent && team.decisionSubsubagent !== "inherit") return team.decisionSubsubagent;
@@ -187,6 +192,7 @@ export function parseTeamPatch(settings: Record<string, unknown>, file: string):
 		}
 		if ("helper" in team) patch.team.helper = parseModelSetting(team.helper, file, "team.helper", "inherit");
 		if ("legwork" in team) patch.team.legwork = parseModelSetting(team.legwork, file, "team.legwork", "inherit");
+		if ("taste" in team) patch.team.taste = parseModelSetting(team.taste, file, "team.taste", "inherit");
 		if ("advisor" in team) patch.team.advisor = parseModelSetting(team.advisor, file, "team.advisor", "off");
 		if ("consultant" in team) patch.team.consultant = parseModelSetting(team.consultant, file, "team.consultant", "off");
 		for (const key of ["decision", "decisionSubagent", "decisionSubsubagent"] as const) {
@@ -254,6 +260,7 @@ export function mergeTeamPatches(...patches: TeamPatch[]): TeamConfig {
 	for (const { team, run } of patches) {
 		if (team.helper !== undefined) merged.team.helper = team.helper;
 		if (team.legwork !== undefined) merged.team.legwork = team.legwork;
+		if (team.taste !== undefined) merged.team.taste = team.taste;
 		if (team.sublegwork !== undefined) merged.team.sublegwork = team.sublegwork;
 		if (team.advisor !== undefined) merged.team.advisor = team.advisor;
 		if (team.consultant !== undefined) merged.team.consultant = team.consultant;
@@ -336,7 +343,7 @@ export function resolveModelSetting(setting: string, available: readonly ModelRe
  */
 export function resolveTeamModel(field: string, setting: string, models: readonly ModelRef[] | undefined, paidVendors: PaidVendorSetting = "block"): string {
 	if (setting === "auto") {
-		const selected = selectAutoModel(models ?? [], { role: field === "main" ? "main" : field === "helper" ? "helper" : "legwork", paidVendors });
+		const selected = selectAutoModel(models ?? [], { role: field === "main" || field === "taste" ? "main" : field === "helper" ? "helper" : "legwork", paidVendors });
 		return selected ? `${selected.provider}/${selected.id}` : "";
 	}
 	let route = setting;
@@ -361,11 +368,11 @@ export function resolveTeamModel(field: string, setting: string, models: readonl
  */
 export function resolveRoleRoute(
 	role: TeamRole,
-	team: Pick<TeamSettings, "helper" | "legwork"> & Partial<Pick<TeamSettings, "paidVendors">>,
+	team: Pick<TeamSettings, "helper" | "legwork"> & Partial<Pick<TeamSettings, "taste" | "paidVendors">>,
 	sessionModel: ModelRef | undefined,
 	available?: readonly ModelRef[] | (() => readonly ModelRef[]),
 ): string {
-	const setting = role === "main" ? "inherit" : team[role];
+	const setting = role === "main" ? "inherit" : team[role] ?? "inherit";
 	if (setting === "inherit") {
 		if (!sessionModel) {
 			const route = resolveTeamModel(role, "auto", typeof available === "function" ? available() : available, team.paidVendors);
@@ -381,7 +388,7 @@ export function resolveRoleRoute(
 
 /** Thinking ceiling a role adds to the existing caps; the main role has none. */
 export function roleThinkingCeiling(role: TeamRole, team: Pick<TeamSettings, "maxThinking">): ThinkingLevel | undefined {
-	return role === "main" ? undefined : team.maxThinking[role];
+	return role === "main" || role === "taste" ? undefined : team.maxThinking[role];
 }
 
 /**

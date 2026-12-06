@@ -47,6 +47,43 @@ test('ids stay stable across follow-ups; reported items settle, unreported ones 
   assert.equal(all.ledger.next, 7);
 });
 
+test('an id settles only when its report line states an outcome; a bare mention leaves it open', () => {
+  const { ledger } = foldRequirements(emptyRequirementLedger(), '1. Add the chart\n2. Fix the footer\n3. Deploy it\n4. Rename the header\n5. Add alt text\n6. Add dark mode');
+  const ids = result => ({ open: result.open.map(i => i.id), notDone: result.notDone.map(i => i.id) });
+  assert.deepEqual(ids(settleRequirements(ledger, 'Looked at R1, R2 and R3 and R4; R5 is next.')), { open: ['R1', 'R2', 'R3', 'R4', 'R5', 'R6'], notDone: [] }, 'mentions alone settle nothing');
+  assert.deepEqual(ids(settleRequirements(ledger, '- [x] R1 chart added\n✅ R2: footer fixed\n| R3 | deploy | verified live |\nR4 and R5 done.')), { open: ['R6'], notDone: [] }, 'boxes, ticks, table rows and joined ids settle as met');
+  assert.deepEqual(ids(settleRequirements(ledger, 'R1 needs to be verified; R2 is not verified; R3 will be done later')).open.slice(0, 3), ['R1', 'R2', 'R3'], 'a negated or future done word is not an outcome');
+  assert.deepEqual(ids(settleRequirements(ledger, 'R1 done, R2 skipped, R3 shipped')), { open: ['R2', 'R4', 'R5', 'R6'], notDone: [] }, 'skipped without a reason is a bare mention; each id takes its own wording');
+});
+
+test('not done with a reason is settled as disclosed, not met; Turkish wording counts', () => {
+  const { ledger } = foldRequirements(emptyRequirementLedger(), '1. Add the chart\n2. Fix the footer\n3. Deploy it\n4. Rename the header\n5. Add alt text');
+  const first = settleRequirements(ledger, '- [ ] R2 footer: needs the design file, which is missing\nR3 not done: no deploy credentials in this session\nR4 could not be renamed because the header is generated\n❌ R5 alt text: blocked by the CMS lock\nR1 done');
+  assert.deepEqual(first.notDone.map(i => i.id), ['R2', 'R3', 'R4', 'R5']);
+  assert.deepEqual(first.open, []);
+  assert.deepEqual(first.ledger.items, [], 'disclosed requirements leave the ledger so nothing loops');
+  assert.equal(first.ledger.next, 5);
+  const bare = settleRequirements(ledger, 'R2: not done\n[ ] R3\nR4 skipped');
+  assert.deepEqual(bare.notDone, [], 'no reason, no disclosure');
+  assert.deepEqual(bare.open.map(i => i.id), ['R1', 'R2', 'R3', 'R4', 'R5']);
+  const turkish = settleRequirements(ledger, 'R1 tamamlandı, R2 düzeltildi. R3 yapılmadı: erişim yok.\nTAMAM: R4 ve R5');
+  assert.deepEqual(turkish.notDone.map(i => i.id), ['R3']);
+  assert.deepEqual(turkish.open, []);
+  const mixed = settleRequirements(ledger, 'R3 done\nR3 not done in staging: no access there');
+  assert.deepEqual(mixed.notDone.map(i => i.id), ['R3'], 'a disclosed gap outranks a met line for the same id');
+});
+
+test('open requirements stay bounded: an unsettled set keeps its flags and a settled one retires them', () => {
+  let { ledger } = foldRequirements(emptyRequirementLedger(), "1. Add the chart\n2. Fix the footer\nDon't stop until done.");
+  assert.equal(ledger.items.length, 3, "the mandate sentence is itself a requirement");
+  const bare = settleRequirements(ledger, 'Worked on R1, R2 and R3.');
+  assert.deepEqual(bare.open.map(i => i.id), ['R1', 'R2', 'R3']);
+  assert.equal(bare.ledger.unbounded, true);
+  const closed = settleRequirements(bare.ledger, 'R1 done; R3 done; R2 not done: the footer file is read-only');
+  assert.deepEqual(closed.open, []);
+  assert.equal(closed.ledger.unbounded, false, 'the open-ended mandate retires once every id is settled');
+});
+
 test('reviewer packets read the session ledger, or a labeled packet-local extraction', () => {
   const entries = [
     { type: 'message', message: { role: 'user', content: 'noise' } },
@@ -87,4 +124,56 @@ test('a malformed nonempty ledger cannot masquerade as a retirement', () => {
     { type: 'custom', customType: 'requirement-ledger-v1', data: { items: [null, { id: 'bogus', text: 'broken' }], next: 2 } },
   ];
   assert.equal(readSessionLedger(entries).items[0].id, 'R1');
+});
+
+test('the answer footer names requirements reported as not done, once, beside the open set', async () => {
+  const checkpoints = await import(pathToFileURL(path.join(agent, 'extensions/checkpoints.ts')));
+  const handlers = {};
+  const base = { on(name, fn) { (handlers[name] ??= []).push(fn); }, appendEntry() {}, events: { on() {}, emit() {} } };
+  await checkpoints.default(new Proxy(base, { get: (target, key) => key in target ? target[key] : () => undefined }));
+  const ctx = { cwd: '/tmp', sessionManager: { getBranch: () => [], getEntries: () => [] }, hasUI: false, ui: {} };
+  for (const fn of handlers.input) await fn({ source: 'interactive', text: '1. Add the chart\n2. Fix the footer\n3. Deploy it' }, ctx);
+  const answer = async text => {
+    let footer;
+    for (const fn of handlers.message_end) { const result = await fn({ message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text }] } }, ctx); if (result?.message) footer = result.message.content.at(-1).text; }
+    return footer;
+  };
+  const first = await answer('R1 done\nR2 not done: the footer file is read-only\nLooked at R3');
+  assert.match(first, /Requirements not reported in this answer[^]*- R3: Deploy it/);
+  assert.match(first, /- disclosed, not met: R2 — the footer file is read-only/);
+  assert.doesNotMatch(first, /- R1:|- R2:/);
+  assert.equal(await answer('Still looking at R3'), undefined, 'the same open set is announced once and the disclosed one does not repeat');
+  const last = await answer('R3 skipped: no deploy credentials in this session');
+  assert.match(last, /disclosed, not met: R3 — no deploy credentials in this session/);
+  assert.doesNotMatch(last, /not reported in this answer/);
+});
+
+test('open requirements are never evicted by newer ones; only a large hard cap drops the oldest', async () => {
+  const batch = (from, count) => Array.from({ length: count }, (_, i) => `${i + 1}. Handle part ${from + i} of the migration`).join('\n');
+  let { ledger } = foldRequirements(emptyRequirementLedger(), batch(1, 15));
+  ({ ledger } = foldRequirements(ledger, batch(16, 15)));
+  ({ ledger } = foldRequirements(ledger, batch(31, 15)));
+  assert.equal(ledger.items.length, 45, 'none of the 45 unresolved items was dropped');
+  assert.deepEqual(ledger.items.slice(0, 2).map(i => i.id), ['R1', 'R2']);
+  const text = renderRequirementLedger(ledger);
+  assert.equal(text.match(/^R\d+:/gm).length, 20, 'the model sees the 20 most recent');
+  assert.match(text, /\+25 older open requirements stay tracked and are not listed: R1, R2/);
+  for (let from = 46; from <= 300; from += 15) ({ ledger } = foldRequirements(ledger, batch(from, 15)));
+  assert.equal(ledger.items.length, 200, 'the hard cap bounds the ledger');
+  assert.equal(ledger.items.at(-1).id, `R${ledger.next}`);
+  assert.equal(readSessionLedger([{ type: 'custom', customType: 'requirement-ledger-v1', data: { items: ledger.items, next: ledger.next } }]).items.length, 200, 'a saved ledger reads back whole');
+});
+
+test('the footer lists at most eight open requirements and counts the rest', async () => {
+  const checkpoints = await import(pathToFileURL(path.join(agent, 'extensions/checkpoints.ts')));
+  const handlers = {};
+  const base = { on(name, fn) { (handlers[name] ??= []).push(fn); }, appendEntry() {}, events: { on() {}, emit() {} } };
+  await checkpoints.default(new Proxy(base, { get: (target, key) => key in target ? target[key] : () => undefined }));
+  const ctx = { cwd: '/tmp', sessionManager: { getBranch: () => [], getEntries: () => [] }, hasUI: false, ui: {} };
+  const prompt = Array.from({ length: 12 }, (_, i) => `${i + 1}. Handle part ${i + 1} of the migration`).join('\n');
+  for (const fn of handlers.input) await fn({ source: 'interactive', text: prompt }, ctx);
+  let footer;
+  for (const fn of handlers.message_end) { const result = await fn({ message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'Looked into the migration.' }] } }, ctx); if (result?.message) footer = result.message.content.at(-1).text; }
+  assert.equal(footer.match(/^- R\d+:/gm).length, 8);
+  assert.match(footer, /\n\+4 more open\n/);
 });

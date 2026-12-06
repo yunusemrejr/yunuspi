@@ -1,4 +1,4 @@
-/** The model route of a child. Each agent has a role (main, helper or legwork);
+/** The model route of a child. Each agent has a role (main, helper, legwork or taste);
  * a role runs on the model the user set for it in the `team` settings, and on
  * the session's own model unless set. A legwork child launched by a legwork
  * child runs on `team.sublegwork`; a helper on the ChatGPT subscription falls
@@ -112,7 +112,7 @@ export function withCallRole<T extends { role?: TeamRole }>(params: T): T {
 	return mapChildren(params, (item) => (item.role === undefined ? { ...item, role } : item));
 }
 
-/** Refuse a `role` that is not main, helper or legwork on the call or on any task or step. */
+/** Refuse a `role` that is not main, helper, legwork or taste on the call or on any task or step. */
 export function validateCallRoles(params: { role?: unknown; tasks?: unknown[]; chain?: unknown[] }): string | undefined {
 	const values: unknown[] = [params.role];
 	const visit = (item: unknown): void => {

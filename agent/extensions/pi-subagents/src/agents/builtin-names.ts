@@ -5,5 +5,6 @@ export const BUILTIN_AGENT_NAMES = [
 	"researcher",
 	"reviewer",
 	"scout",
+	"taste",
 	"worker",
 ] as const;

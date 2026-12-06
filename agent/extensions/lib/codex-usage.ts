@@ -349,7 +349,7 @@ export async function codexCredentialOf(registry: any): Promise<CodexCredential 
 	}
 }
 
-const TEAM_MODEL_FIELDS = ["helper", "legwork", "sublegwork", "advisor", "consultant"] as const;
+const TEAM_MODEL_FIELDS = ["helper", "legwork", "taste", "sublegwork", "advisor", "consultant"] as const;
 
 /** True when the session or any team role may run on the ChatGPT subscription. */
 export function usesCodex(team: Partial<Record<(typeof TEAM_MODEL_FIELDS)[number], string>>, sessionModel?: { provider?: string }): boolean {

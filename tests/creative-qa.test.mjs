@@ -162,7 +162,7 @@ test("normalizeVerdict requires unique sections with evidence", () => {
   ]);
   assert.equal(verdict.blocking, 1);
   assert.equal(verdict.sections[0].verdict, "FAIL");
-  assert.throws(() => qa.normalizeVerdict([]), /one entry for each rubric section/, "an empty verdict is answered with the shape to send");
+  assert.throws(() => qa.normalizeVerdict([]), /one entry for each measured rubric section/, "an empty verdict is answered with the shape to send");
   assert.throws(() => qa.normalizeVerdict([{ id: "a", verdict: "PASS", evidence: ["x"] }, { id: "a", verdict: "PASS", evidence: ["y"] }]), /unique/);
   assert.throws(() => qa.normalizeVerdict([{ id: "a", verdict: "maybe", evidence: ["x"] }]), /PASS\|WARN\|FAIL\|UNKNOWN/);
   assert.throws(() => qa.normalizeVerdict([{ id: "a", verdict: "PASS", evidence: [] }]), /evidence/);

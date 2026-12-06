@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createJiti } from 'jiti';
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -604,5 +605,179 @@ test('completed output paths are evicted before an older running check', async (
     h.terminal({ id: 'check', status: 'completed', exitCode: 0 });
     await h.reply(); await h.settle();
     assert.match(h.sent[0]?.message.content ?? '', /The last check failed/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+const pass = { failed: false, output: 'ok' };
+const unchecked = ledger => ledger.snapshot().unchecked.sort();
+const changed = (files, cwd = '/p') => { const ledger = ev.createCheckLedger(); for (const file of files) ledger.change(file.startsWith('/') ? file : `${cwd}/${file}`, cwd); return ledger; };
+
+test('a whole-project check clears every earlier change', () => {
+  for (const command of ['npm test', 'pnpm run build', 'cargo test', 'make', 'go test ./...', 'pytest', 'pytest -q -k "slow"', 'tsc', 'tsc -p tsconfig.json', 'npx tsc --build', 'gradle test', 'mvn verify', 'dotnet test X.csproj', './scripts/test.sh', 'curl -s http://localhost:3000/health', 'eslint .']) {
+    const ledger = changed(['a.ts', 'src/b.py', 'lib/c.go']);
+    ledger.check(command, pass);
+    assert.deepEqual(unchecked(ledger), [], command);
+  }
+});
+
+test('a check that names files clears only the changed files it names or holds', () => {
+  const run = (command, files = ['a.ts', 'src/b.js', 'src/deep/c.js', 'lib/d.js']) => { const ledger = changed(files); ledger.check(command, pass); return unchecked(ledger); };
+  assert.deepEqual(run('node --check src/b.js'), ['a.ts', 'lib/d.js', 'src/deep/c.js'], 'one named file');
+  assert.deepEqual(run('node --check ./src/b.js && node --check lib/d.js'), ['a.ts', 'src/deep/c.js'], 'two checks joined, each by name');
+  assert.deepEqual(run('node --check other.js'), ['a.ts', 'lib/d.js', 'src/b.js', 'src/deep/c.js'], 'a check of some other file proves none of these');
+  assert.deepEqual(run('eslint src/'), ['a.ts', 'lib/d.js'], 'a named folder covers what lives under it');
+  assert.deepEqual(run('eslint src --fix'), ['a.ts', 'lib/d.js'], 'a bare folder name counts when a changed file lives in it');
+  assert.deepEqual(run('eslint -c cfg.json --ext .js src/b.js'), ['a.ts', 'lib/d.js', 'src/deep/c.js'], 'config and flag values are not files to check');
+  assert.deepEqual(run('node --check /p/src/b.js'), ['a.ts', 'lib/d.js', 'src/deep/c.js'], 'an absolute path is read against the project');
+  assert.deepEqual(run('cd /p/src && node --check b.js'), ['a.ts', 'lib/d.js', 'src/deep/c.js'], 'a cd in front moves the base');
+  assert.deepEqual(run('python app.py'), ['a.ts', 'lib/d.js', 'src/b.js', 'src/deep/c.js'], 'running a program proves the file it runs');
+});
+
+test('a scoped check keeps the failure handling and the revision rule', () => {
+  const ledger = changed(['a.ts', 'src/b.js']);
+  const outcome = ledger.check('node --check src/b.js', { failed: true, output: 'SyntaxError: nope' });
+  assert.equal(outcome.kind, 'fail');
+  assert.deepEqual(unchecked(ledger), ['a.ts']);
+  assert.equal(ledger.snapshot().failed.command, 'node --check src/b.js');
+  ledger.change('/p/src/b.js', '/p');
+  ledger.check('node --check src/b.js', pass);
+  assert.deepEqual(unchecked(ledger), ['a.ts'], 'the pass clears b.js again and the failure');
+  assert.equal(ledger.snapshot().failed, undefined);
+  assert.match(ledger.finish({ check: true, look: true }), /Code changed after its last check: a\.ts\./);
+});
+
+test('a test run on a test file covers the sources its name or its imports tie to it, and nothing else', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cov-'));
+  try {
+    mkdirSync(join(dir, 'tests')); mkdirSync(join(dir, 'lib')); mkdirSync(join(dir, 'other'));
+    writeFileSync(join(dir, 'tests/parser.test.mjs'), "import test from 'node:test';\nimport { read } from '../lib/reader.mjs';\nconst note = 'writer';\n");
+    const files = ['lib/parser.mjs', 'lib/reader.mjs', 'lib/writer.mjs', 'lib/index.mjs', 'other/index.mjs', 'tests/parser.test.mjs'];
+    const run = command => { const ledger = changed(files.map(file => join(dir, file)), dir); ledger.check(command, pass); return unchecked(ledger); };
+    assert.deepEqual(run('node --test tests/parser.test.mjs'), ['lib/index.mjs', 'lib/writer.mjs', 'other/index.mjs'], 'name (parser), import line (reader) and the test itself; a word in a string is not an import');
+    assert.deepEqual(run(`cd ${dir} && node --test-reporter=spec --test tests/parser.test.mjs`), ['lib/index.mjs', 'lib/writer.mjs', 'other/index.mjs'], 'wrapped and flagged the same way');
+    assert.deepEqual(run('npm test -- tests/parser.test.mjs'), ['lib/index.mjs', 'lib/writer.mjs', 'other/index.mjs'], 'arguments after -- name the tests');
+    assert.deepEqual(run('node --check tests/parser.test.mjs'), files.filter(file => file !== 'tests/parser.test.mjs').sort(), 'a syntax check of a test file is not a test run');
+    assert.deepEqual(run('node --test tests/missing.test.mjs'), [...files].sort(), 'a test file that cannot be read ties nothing');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a common file name needs its folder to match: index in one folder is not index in another', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cov-'));
+  try {
+    mkdirSync(join(dir, 'tests'));
+    writeFileSync(join(dir, 'tests/menu.test.mjs'), "import { open } from '../ui/menu/index.mjs';\n");
+    const ledger = changed(['ui/menu/index.mjs', 'ui/footer/index.mjs'].map(file => join(dir, file)), dir);
+    ledger.check('node --test tests/menu.test.mjs', pass);
+    assert.deepEqual(unchecked(ledger), ['ui/footer/index.mjs']);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a failed check stays failed until a pass covers its files; a whole-project pass clears it', () => {
+  const failing = { failed: true, output: 'SyntaxError: nope' };
+  const ledger = changed(['src/a.js', 'src/b.js', 'lib/c.js']);
+  ledger.check('node --check src/a.js && node --check src/b.js', failing);
+  assert.equal(ledger.snapshot().failed.command, 'node --check src/a.js && node --check src/b.js');
+  ledger.check('node --check lib/c.js', pass);
+  assert.ok(ledger.snapshot().failed, 'a pass on another file does not clear it');
+  ledger.check('node --check src/a.js', pass);
+  assert.ok(ledger.snapshot().failed, 'one of its two files is not enough');
+  ledger.check('node --check ./src/b.js', pass);
+  assert.equal(ledger.snapshot().failed, undefined, 'every file it covered now passed');
+
+  const whole = changed(['src/a.js', 'lib/c.js']);
+  whole.check('npm test', failing);
+  whole.check('node --check src/a.js', pass);
+  assert.ok(whole.snapshot().failed, 'a failed whole-project check needs a whole-project pass');
+  whole.check('npm run build', pass);
+  assert.equal(whole.snapshot().failed, undefined);
+
+  const scoped = changed(['src/a.js', 'lib/c.js']);
+  scoped.check('node --check src/a.js', failing);
+  scoped.check('make', pass);
+  assert.equal(scoped.snapshot().failed, undefined, 'a whole-project pass clears a scoped failure');
+  assert.deepEqual(unchecked(scoped), []);
+
+  const unrelated = changed(['lib/c.js']);
+  unrelated.check('node --check other.js', failing);
+  unrelated.check('node --check lib/c.js', pass);
+  assert.ok(unrelated.snapshot().failed, 'a failure that covered no changed file is cleared by the same command or a whole-project pass');
+  unrelated.check('node --check other.js', pass);
+  assert.equal(unrelated.snapshot().failed, undefined);
+});
+
+test('node flags that take a value may stand before --test, --check and -c', () => {
+  for (const command of ['node --import tsx --test tests/a.test.mjs', 'node --require ./setup.cjs --test tests/a.test.mjs', 'node --loader ts-node/esm --test', 'node --experimental-strip-types --experimental-test-coverage --test tests/a.test.ts', 'node -r ts-node/register --check a.js', 'node --import=tsx --test tests/a.test.mjs', 'node --env-file .env --test']) {
+    assert.equal(ev.isCheckToolStep(command), true, command);
+  }
+  for (const command of ['node --import tsx app.mjs', 'node --import tsx --version', 'node --import tsx']) assert.equal(ev.isCheckToolStep(command), false, command);
+  const ledger = changed(['lib/a.mjs', 'lib/b.mjs']);
+  ledger.check('node --import tsx --test tests/a.test.mjs', pass);
+  assert.deepEqual(unchecked(ledger), ['lib/b.mjs'], 'the import value is not read as a file the command checks');
+});
+
+test('each failed check stays outstanding until a pass answers it', () => {
+  const failing = { failed: true, output: 'SyntaxError: nope' };
+  const ledger = changed(['a.js', 'b.js']);
+  ledger.check('node --check a.js', failing);
+  ledger.check('node --check b.js', failing);
+  assert.equal(ledger.snapshot().failed.command, 'node --check b.js', 'the latest failure is the one named');
+  ledger.check('node --check b.js', pass);
+  assert.equal(ledger.snapshot().failed?.command, 'node --check a.js', 'b passing does not answer a');
+  assert.match(ledger.finish({ check: true, look: true }) ?? '', /The last check failed: `node --check a\.js`/);
+  ledger.check('node --check ./a.js', pass);
+  assert.equal(ledger.snapshot().failed, undefined);
+  const many = changed([]);
+  for (let i = 0; i < 12; i++) many.check(`node --check f${i}.js`, failing);
+  assert.equal(many.snapshot().failed.command, 'node --check f11.js');
+  many.check('make', pass);
+  assert.equal(many.snapshot().failed, undefined, 'a whole-project pass answers every outstanding failure');
+});
+
+test('a file edited again while a background check ran is neither marked checked nor cleared of its failure', () => {
+  const ledger = changed(['a.js']);
+  ledger.check('node --check ./a.js', { failed: true, output: 'SyntaxError: nope' });
+  ledger.check('node --check a.js', { background: true, taskId: 't1' });
+  ledger.change('/p/a.js', '/p');
+  ledger.backgroundEnded('t1', { failed: false, output: 'ok' });
+  assert.deepEqual(unchecked(ledger), ['a.js'], 'the newer edit is still unchecked');
+  assert.equal(ledger.snapshot().failed?.command, 'node --check ./a.js', 'and the earlier failure is not answered by a run that predates the edit');
+  ledger.check('node --check a.js', pass);
+  assert.deepEqual(unchecked(ledger), []);
+  assert.equal(ledger.snapshot().failed, undefined);
+});
+
+test('a whole-project runner after cd covers only that folder', () => {
+  const files = ['packages/a/x.js', 'packages/a/deep/y.js', 'packages/b/z.js', 'root.js'];
+  const run = command => { const ledger = changed(files); ledger.check(command, pass); return unchecked(ledger); };
+  assert.deepEqual(run('cd packages/a && npm test'), ['packages/b/z.js', 'root.js']);
+  assert.deepEqual(run('cd /p/packages/a && npm run build'), ['packages/b/z.js', 'root.js']);
+  assert.deepEqual(run('cd packages/a && pytest'), ['packages/b/z.js', 'root.js'], 'a bare runner is whole-project inside the folder');
+  assert.deepEqual(run('cd packages/a && eslint .'), ['packages/b/z.js', 'root.js']);
+  assert.deepEqual(run('cd packages/b && make test && cd ../.. && npm test'), [], 'back at the root the next runner covers everything');
+});
+
+test('alternatives joined by || cover only what every alternative covers', () => {
+  const files = ['a.js', 'b.js', 'c.js'];
+  const run = command => { const ledger = changed(files); ledger.check(command, pass); return unchecked(ledger); };
+  assert.deepEqual(run('node --check a.js || node --check b.js'), ['a.js', 'b.js', 'c.js'], 'either may have been skipped');
+  assert.deepEqual(run('node --check a.js && node --check b.js'), ['c.js'], 'both ran');
+  assert.deepEqual(run('npm test || npm run lint'), [], 'two whole-project alternatives still cover everything');
+  assert.deepEqual(run('npm test || node --check a.js'), ['b.js', 'c.js'], 'the narrower alternative bounds it');
+  assert.deepEqual(run('node --check a.js && node --check b.js || node --check b.js'), ['a.js', 'c.js'], 'only b is covered by both chains');
+  assert.deepEqual(run('npm test || true'), ['a.js', 'b.js', 'c.js'], 'a check followed by a fallback that checks nothing proves nothing');
+});
+
+test('a test file that is a pipe or a folder is not opened for import lines', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cov-'));
+  try {
+    mkdirSync(join(dir, 'tests')); mkdirSync(join(dir, 'lib'));
+    execFileSync('mkfifo', [join(dir, 'tests/pipe.test.mjs')]);
+    const ledger = changed(['lib/reader.mjs', 'lib/pipe.mjs'].map(file => join(dir, file)), dir);
+    ledger.check('node --test tests/pipe.test.mjs', pass);
+    assert.deepEqual(unchecked(ledger), ['lib/reader.mjs'], 'the name still ties pipe.mjs; a pipe cannot say what else it imports');
+    mkdirSync(join(dir, 'tests/dir.test.mjs'));
+    const second = changed([join(dir, 'lib/reader.mjs')], dir);
+    second.check('node --test tests/dir.test.mjs', pass);
+    assert.deepEqual(unchecked(second), ['lib/reader.mjs']);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

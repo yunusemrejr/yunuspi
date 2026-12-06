@@ -33,6 +33,7 @@ const {
 } = await import(
  pathToFileURL(path.join(agent, "extensions/lib/quality-review.ts"))
 );
+const { sharedTasteLedger, resetSharedTasteLedger } = await import(pathToFileURL(path.join(agent, "extensions/lib/taste-ledger.ts")));
 const { projectTestFacts, isProjectReviewSource } = await import(
  pathToFileURL(path.join(agent, "scripts/workspace-facts.mjs"))
 );
@@ -281,7 +282,7 @@ test('current source and rendered policy cues require repair or a specific asses
 });
 
 test('interface policy is a standing constraint, with baseline and motion evidence for upgrades',()=>{
- const rubric=reviewAspects(['ui.css'],'Improve the interface')[0].rubric;
+ const rubric=reviewAspects(['ui.css'],'Improve the interface').find(a=>a.id==='interface').rubric;
  assert.match(rubric,/generic lightbulb branding/);assert.match(rubric,/muddy orange/);
  assert.match(rubric,/baseline and final captures/);assert.match(rubric,/constraints as blocking/);
  assert.match(rubric,/docs\/ANTI-SLOP-CHECKLIST\.md/,'reviewers get a resolvable checklist path, not just a name');
@@ -358,9 +359,9 @@ test("aspect routing catches semantics without reviewing everything (precision/r
  assert.deepEqual(ids(["src/worker.ts"], "Fix the request timeout", [], [{ key: "quality-fanout" }]), ["correctness", "runtime"]);
  assert.deepEqual(ids(["src/pool.ts"], "Requests deadlock under load"), ["correctness", "runtime"]);
  assert.deepEqual(ids(["scripts/publish.mjs"], "Update the publisher"), ["correctness", "delivery"]);
- assert.deepEqual(ids(["app.css"], "Restyle the header"), ["interface"]);
+ assert.deepEqual(ids(["app.css"], "Restyle the header"), ["correctness", "interface"], "interface files keep a reviewer leg for behaviour and accessibility beside the taste leg");
  // Precision: near-miss prose must not buy extra aspects.
- assert.deepEqual(ids(["styles/login.css"], "Restyle the login page"), ["interface"]);
+ assert.deepEqual(ids(["styles/login.css"], "Restyle the login page"), ["correctness", "interface"]);
  assert.deepEqual(ids(["src/api.ts"], "Redesign the API"), ["correctness"]);
  assert.deepEqual(ids(["docs/plan.md"], "Plan the session timeout"), ["content"]);
  assert.deepEqual(ids(["src/tokens.ts"], "Count tokens per request"), ["correctness"]);
@@ -368,6 +369,51 @@ test("aspect routing catches semantics without reviewing everything (precision/r
  assert.deepEqual(ids(["src/worker.ts"], "Handle the login"), ["correctness", "security"]);
 });
 
+test('interface files put the behaviour and accessibility checks on the correctness reviewer, not the taste-owned interface aspect', () => {
+ const aspects=reviewAspects(['ui.css'],'Improve the interface');
+ const correctness=aspects.find(a=>a.id==='correctness').rubric,ui=aspects.find(a=>a.id==='interface').rubric;
+ for(const part of [/keyboard/,/visible focus indicator/,/hover, focus, empty, error, loading and disabled/,/contrast and readable text size as measured/,/prefers-reduced-motion/,/nothing shifting/,/blocking finding/]) assert.match(correctness,part);
+ assert.match(correctness,/belong to the taste agent/);assert.doesNotMatch(ui,/Check real task completion, native controls, keyboard\/focus/);
+ assert.doesNotMatch(reviewAspects(['src/value.js'],'Fix the parser').find(a=>a.id==='correctness').rubric,/prefers-reduced-motion/,'a non-interface change carries no interface checks');
+});
+const tasteReport = (outcome, text) => ({ aspect: "interface", ok: true, text: JSON.stringify({ outcome, evidence: [text], findings: [], gap: "" }) });
+test('a correctness reviewer still blocks on an interface behaviour defect that the taste pass does not cover',async t=>{
+ const f=await fixture(t,{runner:async()=>[changes('correctness'),tasteReport('pass','Taste verdict PASS for ui.css.')]});
+ await f.mutate('ui.css','.dialog{color:blue}');await f.mutate('src/value.js','export const close=()=>{};');await f.tool({action:'review'});
+ assert.ok(f.state().reports.some(r=>r.aspect==='correctness'&&r.outcome==='changes'),'the behaviour report is kept next to the taste pass');
+ assert.ok(f.state().reports.some(r=>r.aspect==='interface'&&r.outcome==='pass'));
+ await assert.rejects(f.tool({action:'assess',disposition:'accepted',reason:'The taste agent passed the interface and the tests passed.'}),/Resolve correctness-1 /);
+});
+async function tastePolicyRun(t,verdictData,reportEvidence='Taste verdict PASS for ui.css.',outcome='pass'){
+ resetSharedTasteLedger();
+ const file=path.join(os.tmpdir(),`taste-policy-${process.pid}-${Date.now()}.jsonl`);
+ fs.writeFileSync(file,JSON.stringify({type:'custom',customType:'taste-verdict-v1',data:{mode:'verdict',summary:'verdict',evidence:{looked:[{target:'ui.css',note:'narrow and desktop'}]},scope:['ui.css'],at:1,...verdictData}})+'\n');
+ try{sharedTasteLedger().capture({agent:'taste',sessionFile:file,exitCode:0},sharedTasteLedger().revision());}finally{fs.rmSync(file,{force:true});}
+ const f=await fixture(t,{runner:async req=>req.aspects.map(a=>a.id==='interface'?tasteReport(outcome,reportEvidence):pass(a.id))});
+ await f.mutate('ui.css','.answer::before{width:8px;height:8px;border-radius:50%;background:blue}.card{border-left:4px solid #6366f1}.live-pill{animation:pulse 1s infinite;border-radius:999px}.icon-tile{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;background:#eef}');
+ await f.tool({action:'review'});
+ return f;
+}
+test('a taste PASS on the current files addresses every UI policy key',async t=>{
+ const f=await tastePolicyRun(t,{verdict:'PASS'});
+ assert.deepEqual(f.state().policyFindings,[]);
+ assert.equal(f.state().status,'awaiting_assessment');
+ await f.tool({action:'assess',disposition:'accepted',reason:'The taste agent passed the rendered interface on the current files.'});
+});
+test('a taste REVISE leaves only the policy keys its must-fix list names open',async t=>{
+ const f=await tastePolicyRun(t,{verdict:'REVISE',mustFix:['Remove the ui-dot-marker status dot beside the answer']},'Taste verdict REVISE for ui.css.','changes');
+ assert.deepEqual(f.state().policyFindings.map(item=>item.key),['ui-dot-marker'],'the named key stays open; the other detected keys (glow dot, accent rail, icon tile) count as addressed');
+});
+test('a taste BLOCKED verdict, an unavailable taste agent or a report not from the taste agent leave the policy keys open',async t=>{
+ const blocked=await tastePolicyRun(t,{verdict:'BLOCKED',summary:'the model cannot see pixels',mustFix:undefined},'Taste verdict BLOCKED for ui.css.','unknown');
+ assert.deepEqual(blocked.state().policyFindings.map(item=>item.key).sort(),['ui-accent-rail','ui-dot-marker','ui-glow-dot','ui-icon-tile']);
+ resetSharedTasteLedger();
+ const none=await fixture(t,{runner:async req=>req.aspects.map(a=>a.id==='interface'?tasteReport('pass','Taste verdict PASS for ui.css.'):pass(a.id))});
+ await none.mutate('ui.css','.answer::before{width:8px;height:8px;border-radius:50%;background:blue}');await none.tool({action:'review'});
+ assert.ok(none.state().policyFindings.some(item=>item.key==='ui-dot-marker'),'no recorded taste verdict, no credit');
+ const reviewer=await tastePolicyRun(t,{verdict:'PASS'},'src/ui.css:1 checked the markup.');
+ assert.ok(reviewer.state().policyFindings.some(item=>item.key==='ui-dot-marker'),'only a report built from the taste verdict counts');
+});
 test("auth mechanics in ordinary filenames fire a content signal; comments and strings do not", async () => {
  const { qualityReviewSignals } = await import(pathToFileURL(path.join(agent, "extensions/lib/quality-review-signals.ts")));
  const keys = (file, code) => qualityReviewSignals(file, code).map((s) => s.key);

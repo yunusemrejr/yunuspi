@@ -13,7 +13,7 @@ const agentsDir = path.join(repo, 'agent/extensions/pi-subagents/agents');
 test('every extension path named by a built-in agent definition exists', () => {
   const missing = [];
   const definitions = fs.readdirSync(agentsDir).filter(name => name.endsWith('.md'));
-  assert.ok(definitions.length >= 6, 'built-in agent definitions are present');
+  assert.ok(definitions.length >= 7, 'built-in agent definitions are present, taste included');
   for (const name of definitions) {
     const frontmatter = fs.readFileSync(path.join(agentsDir, name), 'utf8').match(/^---\n([\s\S]*?)\n---/)?.[1] ?? '';
     for (const line of frontmatter.split('\n')) {
@@ -43,7 +43,7 @@ test('read-and-answer agents return in the same call; long-running agents start 
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-agent-modes-'));
   try {
     const builtin = new Map(discovery.discoverAgents(work, 'user').agents.filter((agent) => agent.source === 'builtin').map((agent) => [agent.name, agent]));
-    for (const name of ['scout', 'reviewer', 'oracle']) assert.equal(builtin.get(name)?.defaultAsync, false, name);
+    for (const name of ['scout', 'reviewer', 'oracle', 'taste']) assert.equal(builtin.get(name)?.defaultAsync, false, name);
     for (const name of ['worker', 'delegate', 'researcher']) assert.equal(builtin.get(name)?.defaultAsync, undefined, name);
     const scout = builtin.get('scout');
     assert.ok(!scout.tools.includes('write') && !scout.tools.includes('edit'), 'a scout changes nothing');

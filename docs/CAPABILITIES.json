@@ -3120,7 +3120,7 @@
       {
         "name": "team",
         "source": "agent/extensions/team-command.ts",
-        "line": 567
+        "line": 572
       },
       {
         "name": "used",
@@ -3187,7 +3187,7 @@
       {
         "name": "asset_register",
         "source": "agent/extensions/art-direction.ts",
-        "line": 593,
+        "line": 617,
         "kind": "factory"
       },
       {
@@ -3302,7 +3302,7 @@
       {
         "name": "creative_direct",
         "source": "agent/extensions/art-direction.ts",
-        "line": 432,
+        "line": 448,
         "kind": "factory"
       },
       {
@@ -3358,7 +3358,7 @@
       {
         "name": "image_generate",
         "source": "agent/extensions/art-direction.ts",
-        "line": 639,
+        "line": 663,
         "kind": "factory"
       },
       {
@@ -3460,7 +3460,7 @@
       {
         "name": "quality_review",
         "source": "agent/extensions/lib/quality-review.ts",
-        "line": 856,
+        "line": 865,
         "kind": "literal"
       },
       {
@@ -3557,7 +3557,7 @@
       {
         "name": "svg_inspect",
         "source": "agent/extensions/art-direction.ts",
-        "line": 558,
+        "line": 582,
         "kind": "factory"
       },
       {
@@ -3570,6 +3570,18 @@
         "name": "task_state",
         "source": "agent/extensions/task-state.ts",
         "line": 156,
+        "kind": "literal"
+      },
+      {
+        "name": "taste_notes",
+        "source": "agent/extensions/taste.ts",
+        "line": 480,
+        "kind": "literal"
+      },
+      {
+        "name": "taste_verdict",
+        "source": "agent/extensions/taste.ts",
+        "line": 455,
         "kind": "literal"
       },
       {
@@ -3587,7 +3599,7 @@
       {
         "name": "ui_explore",
         "source": "agent/extensions/art-direction.ts",
-        "line": 528,
+        "line": 552,
         "kind": "factory"
       },
       {
@@ -3623,7 +3635,7 @@
       {
         "name": "visual_review",
         "source": "agent/extensions/art-direction.ts",
-        "line": 475,
+        "line": 495,
         "kind": "factory"
       },
       {
@@ -3830,7 +3842,7 @@
       {
         "name": "quality_review",
         "source": "agent/extensions/lib/quality-review.ts",
-        "line": 856,
+        "line": 865,
         "kind": "literal"
       },
       {
@@ -3906,6 +3918,18 @@
         "kind": "literal"
       },
       {
+        "name": "taste_notes",
+        "source": "agent/extensions/taste.ts",
+        "line": 480,
+        "kind": "literal"
+      },
+      {
+        "name": "taste_verdict",
+        "source": "agent/extensions/taste.ts",
+        "line": 455,
+        "kind": "literal"
+      },
+      {
         "name": "tool_search",
         "source": "agent/extensions/lib/tool-discovery.ts",
         "line": 579,
@@ -3958,7 +3982,7 @@
           "registration passes names through a local factory; literal factory call sites are enumerated"
         ],
         "lines": [
-          396
+          412
         ],
         "knownNames": [
           "asset_register",
@@ -4128,6 +4152,19 @@
         ]
       },
       {
+        "source": "agent/extensions/taste.ts",
+        "signals": [
+          "registerTool() receives a computed or indirect definition; the runtime name is not inferred"
+        ],
+        "lines": [
+          420
+        ],
+        "knownNames": [
+          "taste_notes",
+          "taste_verdict"
+        ]
+      },
+      {
         "source": "agent/extensions/utility-tools.ts",
         "signals": [
           "registration loops over the static TOOLS catalog; catalog names are enumerated"
@@ -4159,12 +4196,12 @@
       }
     ],
     "coverage": {
-      "sourceFiles": 694,
-      "registrationSites": 65,
-      "indirectRegistrationSites": 20,
-      "stableRegistrationRows": 82,
-      "uniqueStableTools": 81,
-      "dynamicOwnerCount": 16,
+      "sourceFiles": 699,
+      "registrationSites": 68,
+      "indirectRegistrationSites": 21,
+      "stableRegistrationRows": 84,
+      "uniqueStableTools": 83,
+      "dynamicOwnerCount": 17,
       "excludedGeneratedDirectories": [
         "dist",
         "build",
@@ -4348,6 +4385,10 @@
       },
       {
         "path": "agent/extensions/task-state.ts",
+        "exists": true
+      },
+      {
+        "path": "agent/extensions/taste.ts",
         "exists": true
       },
       {
@@ -5098,6 +5139,14 @@
       },
       {
         "path": "agent/extensions/lib/task-pipelines.ts",
+        "exists": true
+      },
+      {
+        "path": "agent/extensions/lib/taste-ledger.ts",
+        "exists": true
+      },
+      {
+        "path": "agent/extensions/lib/taste-notebook.ts",
         "exists": true
       },
       {

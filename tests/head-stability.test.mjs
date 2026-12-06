@@ -26,7 +26,7 @@ test("the UI brief is added to a cold head once, keeps its exact bytes on later 
  art(host);
  const ctx = session("cold");
  const first = host.handlers.before_agent_start({ prompt: UI_PROMPT, systemPrompt: "BASE" }, ctx);
- assert.match(first.systemPrompt, /^BASE\nUI work: inspect the existing product/);
+ assert.match(first.systemPrompt, /^BASE\nUI work: before the first design decision, run the taste agent/);
  // The reason lapses (a non-UI follow-up) yet the head must not change: a toggled head re-bills the cached transcript.
  host.handlers.input({ source: "interactive", text: "Now fix the typo in the README" }, ctx);
  const later = host.handlers.before_agent_start({ prompt: "Fix the typo in the README", systemPrompt: "BASE" }, session("cold", [warmEntry()]));
@@ -42,7 +42,7 @@ test("in a warm session the brief rides one persisted message and the cached hea
  const first = host.handlers.before_agent_start({ prompt: UI_PROMPT, systemPrompt: "BASE" }, ctx);
  assert.equal(first.systemPrompt, undefined, "no system prompt rewrite on a warm cache");
  assert.equal(first.message.customType, "art-direction");
- assert.match(first.message.content, /^UI work: inspect the existing product/);
+ assert.match(first.message.content, /^UI work: before the first design decision, run the taste agent/);
  assert.equal(first.message.display, false);
  // An aborted run never persisted the message, so the next prompt delivers it again.
  const retried = host.handlers.before_agent_start({ prompt: UI_PROMPT, systemPrompt: "BASE" }, ctx);

@@ -19,10 +19,11 @@ import { isIP } from "node:net";
 import { lookup } from "node:dns/promises";
 import { Type } from "typebox";
 import {
-  directionSummary, normalizeDirection, projectDirectionPath, readProjectDirection, renderDirectionBrief,
+  directionFromTaste, directionSummary, normalizeDirection, projectDirectionPath, readProjectDirection, renderDirectionBrief,
   type CreativeDirection,
 } from "./lib/creative-direction.ts";
-import { creativeVerificationLines, sourceRevision, uiExploreRun, visualReviewRun, compactQAResult, onceStanding, type QACapture, type VisualReceipt, localRenderPath } from "./lib/creative-qa.ts";
+import { sharedTasteLedger, type TasteDirection } from "./lib/taste-ledger.ts";
+import { creativeVerificationLines, sourceRevision, TASTE_SECTIONS, uiExploreRun, visualReviewRun, compactQAResult, onceStanding, type QACapture, type VisualReceipt, localRenderPath } from "./lib/creative-qa.ts";
 import { svgInspectRun, svgMatrixRun } from "./lib/svg-inspect.ts";
 import { workspacePagePath } from "./lib/workspace-page.ts";
 import { svgReviewRun } from "./lib/svg-analysis.ts";
@@ -70,6 +71,8 @@ interface SessionCreative {
 
 const isChild = () => process.env.PI_SUBAGENT_CHILD === "1";
 
+const TASTE_DIRECTION_REFUSAL = 'The design direction is the taste agent\'s decision: run subagent agent:"taste" in direction mode; its direction is applied here automatically.';
+
 async function projectDirectionFile(cwd: string): Promise<string> {
   return projectDirectionPath(await fs.realpath(cwd));
 }
@@ -78,9 +81,15 @@ async function writeProjectDirection(cwd: string, direction: CreativeDirection):
   const file = await projectDirectionFile(cwd);
   await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   await fs.writeFile(path.join(path.dirname(file), ".gitignore"), "*\n", { flag: "wx" }).catch(() => {});
-  const tmp = `${file}.${process.pid}.tmp`;
-  await fs.writeFile(tmp, JSON.stringify(direction), { flag: "wx", mode: 0o600 });
-  await fs.rename(tmp, file);
+  // One temp file per write: concurrent writers never share a name, and a failed write leaves nothing behind to block the next.
+  const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    await fs.writeFile(tmp, JSON.stringify(direction), { flag: "wx", mode: 0o600 });
+    await fs.rename(tmp, file);
+  } catch (error) {
+    await fs.rm(tmp, { force: true }).catch(() => {});
+    throw error;
+  }
   return file;
 }
 
@@ -110,8 +119,21 @@ export default function artDirection(pi: any) {
   const automatic = () => !['off', '0'].includes(process.env.PI_UI_VERIFICATION ?? 'on');
   // One key per reviewed surface: a workspace page is its file whether it was named by path or by its workspace-origin URL.
   const sourceKey = (source: string, cwd: string) => workspacePagePath(source) ?? (/^https?:\/\//i.test(source) ? new URL(source).href : path.relative(cwd, localRenderPath(cwd, source).replace(/[?#].*$/, '')).replaceAll('\\', '/'));
+  // The taste agent's direction becomes the active session's direction as soon as the ledger records it.
+  let unsubscribeTaste: (() => void) | undefined;
+  const applyTasteDirection = (taste: TasteDirection) => {
+    const state = sessions.get(activeKey);
+    if (!state) return;
+    try {
+      const direction = directionFromTaste(taste);
+      state.direction = direction;
+      state.evidence.direction(JSON.stringify(direction));
+      try { pi.appendEntry?.("creative-direction-v1", { scope: "session", source: "taste", summary: directionSummary(direction) }); } catch { /* entries are optional */ }
+    } catch { /* a direction that cannot be normalized stays in the taste ledger; the brief tool reports the previous one */ }
+  };
   const sessionOf = (ctx: any): { sid: string; state: SessionCreative } => {
     assertOwner(ctx);
+    if (!isChild()) unsubscribeTaste ??= sharedTasteLedger().onDirection(applyTasteDirection);
     const sid = JSON.stringify([path.resolve(ctx.cwd), ctx?.sessionManager?.getSessionId?.() ?? '']);
     let state = sessions.get(sid);
     if (!state) { state = { receipts: [], blockingRuns: new Map(), evidence: createCreativeEvidence(), followups: 0, browserOrigins: new Map(), verifiedHashes: new Map(), fileDigests: new Map() }; sessions.set(sid, state); }
@@ -271,7 +293,7 @@ export default function artDirection(pi: any) {
     if (ctx?.cwd) sessionOf(ctx).state.fileDigests = new Map();
   });
   pi.on?.('session_compact', () => { standing.clear(); });
-  pi.on?.('session_shutdown', () => { epoch++; calls.clear(); standing.clear(); observationTail = Promise.resolve(); sessions.clear(); disposeNotice?.(); active = undefined; activeKey = ''; });
+  pi.on?.('session_shutdown', () => { epoch++; calls.clear(); standing.clear(); observationTail = Promise.resolve(); sessions.clear(); disposeNotice?.(); unsubscribeTaste?.(); unsubscribeTaste = undefined; active = undefined; activeKey = ''; });
   pi.on?.('input', (event: any, ctx: any) => {
     if (event.source === 'extension' || !ctx?.cwd) return;
     const { state } = sessionOf(ctx);
@@ -291,7 +313,7 @@ export default function artDirection(pi: any) {
     if (uiPromptCue(String(event.prompt ?? '')).strength === 'strong') state.uiPromptActive = true;
     const carried = stickyHeadText(ctx, 'art-direction:ui-brief', undefined);
     if (!state.uiPromptActive) return carried === undefined ? undefined : { systemPrompt: `${event.systemPrompt ?? ''}\n${carried}` };
-    const brief = `UI work: inspect the existing product, real content, user tasks, tokens and component states before choosing a direction. Derive hierarchy, type, color, spacing and purposeful motion from the subject and requested ambition. Avoid template gradients, fake proof, decorative status and arbitrary SVGs. Use render_see for 320px/mobile/tablet/desktop captures and browser_session for keyboard/focus and the representative task; tool_search enables them. Repair observed defects before completion. On text-only routes use the render_see capture; report unavailable vision explicitly. Skills are optional references. Measurements and clean source cannot prove appearance.`;
+    const brief = `UI work: before the first design decision, run the taste agent (subagent agent:"taste", direction mode) and build from its direction. Inspect the existing product, real content, user tasks, tokens and component states. Use render_see for 320px/mobile/tablet/desktop captures and browser_session for keyboard/focus and the representative task; tool_search enables them. Repair observed defects. After the last visual change, run the taste agent in verdict mode: only its recorded PASS closes the look. On text-only routes use the render_see capture; report unavailable vision explicitly. Measurements and clean source cannot prove appearance.`;
     const head = stickyHeadText(ctx, 'art-direction:ui-brief', brief);
     if (head !== undefined) return { systemPrompt: `${event.systemPrompt ?? ''}\n${head}` };
     // A warm session keeps its cached head: the same brief rides one persisted message instead, once per branch
@@ -430,7 +452,7 @@ export default function artDirection(pi: any) {
 
   // ── creative_direct ──
   register("creative_direct",
-    "Own the task's structured creative direction: intent, ambition (restrained, balanced or immersive), the one signature element, focal hierarchy, visual bounds, avoid-list, motion and audio character, references. Every creative subsystem reads it; visual_review and ui_explore check conformance against it. set validates and stores (scope session default, project persists to .pi/creative-direction.json); get reads session then project; brief renders the compact context block; status summarizes; clear removes. Parent owns mutation; children stay read-only.",
+    "The task's structured creative direction: intent, ambition (restrained, balanced or immersive), the one signature element, focal hierarchy, visual bounds, avoid-list, motion and audio character, references. The taste agent (subagent agent:\"taste\", direction mode) decides it and it is applied here automatically; set by the main model is refused unless the taste agent is unavailable. get reads session then project; brief renders the compact context block; status summarizes; clear removes. Parent owns mutation; children stay read-only.",
     Type.Object({
       action: choices(["set", "get", "brief", "status", "clear"]),
       scope: Type.Optional(choices(["session", "project"])),
@@ -443,7 +465,11 @@ export default function artDirection(pi: any) {
       const scope = params.scope ?? "session";
       if (params.action === "set") {
         if (isChild()) throw new Error("creative_direct set is parent-only; children read the direction with get/brief.");
-        const direction = normalizeDirection(params.direction);
+        const withoutTaste = sharedTasteLedger().unavailable();
+        if (withoutTaste === undefined) throw new Error(TASTE_DIRECTION_REFUSAL);
+        // The taste agent cannot decide: the main model's direction stands and says so. Its own `taste` and `note` keys are not kept.
+        const { taste: _taste, note: _note, ...stated } = normalizeDirection(params.direction);
+        const direction: CreativeDirection = { ...stated, note: `set without the taste agent: ${withoutTaste}`.replace(/\s+/g, " ").trim().slice(0, 240) };
         state.evidence.direction(JSON.stringify(direction));
         if (scope === "project") {
           const file = await writeProjectDirection(cwd, direction);
@@ -457,7 +483,7 @@ export default function artDirection(pi: any) {
       }
       if (params.action === "get" || params.action === "brief") {
         const direction = scope === "project" ? await readProjectDirection(cwd) : state.direction ?? await readProjectDirection(cwd);
-        if (!direction) throw new Error("No creative direction is set. Record one with creative_direct set (scope session or project) before building or reviewing.");
+        if (!direction) throw new Error("No creative direction is set. Run subagent agent:\"taste\" in direction mode (its direction is applied here) before building or reviewing.");
         if (params.action === "brief") return { result: { scope: state.direction ? "session" : "project", brief: renderDirectionBrief(direction) } };
         return { result: { scope: state.direction ? "session" : "project", direction } };
       }
@@ -473,7 +499,7 @@ export default function artDirection(pi: any) {
 
   // ── visual_review ──
   register("visual_review",
-    "Review rendered output. run requires source (HTML/SVG path or URL) and returns runId, all rubric sections, defects and needsVision gaps; full measurements are saved in report. record requires runId and every rubric verdict; source is recovered from that session-owned run unless supplied. Visual judgments require delivered pixels or matching image_understand evidence. Repair measured FAILs or supply specific dismissals. UNKNOWN and stale evidence keep completion open. status shows gaps. Use ui_explore for responsive states and browser_session for interaction. detail:true returns full measurements inline.",
+    "Review rendered output. run needs source (HTML/SVG path or URL); returns runId, rubric sections, defects, needsVision gaps; measurements in report. record needs runId and a verdict for each measured section (accessibility, spacing, responsive, svg). The taste agent judges typography, composition, slop, hierarchy, distinctiveness, direction: omit them; they never approve or block here. Visual judgments need delivered pixels or image_understand evidence. Repair measured FAILs or give specific dismissals. UNKNOWN and stale evidence keep completion open. status shows gaps. detail:true inlines measurements.",
     Type.Object({
       action: choices(["run", "record", "status"]),
       source: Type.Optional(Type.String({ minLength: 1, maxLength: 4096 })),
@@ -519,7 +545,11 @@ export default function artDirection(pi: any) {
         };
         state.receipts = [...state.receipts, receipt].slice(-24);
         try { pi.appendEntry?.("creative-qa-v1", { action: "visual-record", source: receipt.source, revision: receipt.revision, blocking: receipt.blocking }); } catch { /* entries are optional */ }
-        return { result: { recorded: { source: receipt.source, revision: receipt.revision, blocking: receipt.blocking, improvements: receipt.improvements }, gate: receipt.blocking ? "blocking verdicts hold completion until a clean re-review lands" : "no blocking verdict on this revision" } };
+        return { result: {
+          recorded: { source: receipt.source, revision: receipt.revision, blocking: receipt.blocking, improvements: receipt.improvements },
+          gate: receipt.blocking ? "blocking verdicts hold completion until a clean re-review lands" : "no blocking verdict on this revision",
+          taste: `${[...TASTE_SECTIONS].join(", ")} are judged by the taste agent (subagent agent:"taste", verdict mode); they are not part of this record and never approve or block it.${verdict.taste.length ? ` Not kept from your verdict: ${verdict.taste.join(", ")}.` : ""}`,
+        } };
       }
       return { result: { receipts: state.receipts.slice(-12), revision: state.evidence.stamp(), gaps: state.evidence.gaps() } };
     }, 300_000);

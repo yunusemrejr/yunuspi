@@ -108,6 +108,10 @@ const PROMPT_RUNTIME_EXTENSION_PATH = path.join(
 	path.dirname(fileURLToPath(import.meta.url)),
 	"subagent-prompt-runtime.ts",
 );
+const CHILD_INSPECTION_EXTENSION_PATH = path.resolve(
+	path.dirname(fileURLToPath(import.meta.url)),
+	"../../../../check-gate.ts",
+);
 const FANOUT_CHILD_EXTENSION_PATH = path.join(
 	path.dirname(fileURLToPath(import.meta.url)),
 	"..",
@@ -609,6 +613,7 @@ export function resolvePiLaunchToolPlan(
 	const fastModeExtensions = resolveFastModeExtension({ fast: input.fast, model: input.model, modelCandidates: input.modelCandidates, agentName: input.agentName });
 	const runtimeExtensions = [
 		PROMPT_RUNTIME_EXTENSION_PATH,
+		CHILD_INSPECTION_EXTENSION_PATH,
 		...fastModeExtensions,
 		...(fanoutAuthorized ? [FANOUT_CHILD_EXTENSION_PATH] : []),
 		...(permSystemExt ? [permSystemExt] : []),

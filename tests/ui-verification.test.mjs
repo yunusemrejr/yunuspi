@@ -123,6 +123,7 @@ test('native tools enforce current visual provenance and actual keyboard/state c
   await assert.rejects(f.run('visual_review', { action: 'record', source: f.url + 'wrong', runId: review.runId, verdict }), /matching/);
   const recorded = await f.run('visual_review', { action: 'record', runId: review.runId, verdict });
   assert.equal(recorded.details.recorded.source, f.url, 'runId alone recovers the exact reviewed source');
+  assert.match(recorded.details.taste, /typography, composition, slop, hierarchy, distinctiveness, direction are judged by the taste agent .*never approve or block it\. Not kept from your verdict: .*typography/, 'the record says who judges taste and what it dropped');
   assert.deepEqual((await f.run('visual_review', { action: 'status' })).details.gaps, []);
   assert.deepEqual(collectVerificationReceipts(10, f.ctx.sessionManager), []);
   await f.change('style.css', 'body{color:#aaa}');
@@ -174,7 +175,7 @@ test('browser task evidence follows a redirect in its own tab and retains privat
   const f = await fixture(t, ['text', 'image']);
   await f.change('index.html', good.replace("document.querySelector('#result').textContent='Contact saved'", "location.href='/saved'"));
   const source = f.url + '?screen=contact#form';
-  await f.run('ui_explore', { source, entrypoint: 'index.html', viewports: ['narrow', 'desktop'] });
+  await f.run('ui_explore', { source, entrypoint: 'index.html', viewports: ['narrow', 'mobile', 'tablet', 'desktop'] });
   const review = (await f.run('visual_review', { action: 'run', source, entrypoint: 'index.html' })).details;
   const verdict = review.sections.map(section => ({ id: section.id, verdict: 'PASS', evidence: [`${section.id}: current capture, responsive sheet and contact-task result inspected in the fixture.`] }));
   await f.run('visual_review', { action: 'record', source, runId: review.runId, verdict });
@@ -209,9 +210,9 @@ test('a file written while its page is being captured sends the capture back for
   await fs.utimes(path.join(f.cwd, 'late.js'), ahead, ahead);
   await f.change('index.html', good + '<script src="late.js"></script>');
   const stale = async () => (await f.run('visual_review', { action: 'status' })).details.gaps.some(line => line.includes('run ui_explore'));
-  await f.run('ui_explore', { source: 'index.html', viewports: ['narrow', 'desktop'] });
+  await f.run('ui_explore', { source: 'index.html', viewports: ['narrow', 'mobile', 'tablet', 'desktop'] });
   assert.equal(await stale(), true, 'the capture may not have seen the bytes now on disk');
-  await f.run('ui_explore', { source: 'index.html', viewports: ['narrow', 'desktop'] });
+  await f.run('ui_explore', { source: 'index.html', viewports: ['narrow', 'mobile', 'tablet', 'desktop'] });
   assert.equal(await stale(), false, 'the next capture is of the file as it now is');
   await fs.writeFile(path.join(f.cwd, 'data.json'), '{"rows":2}');
   assert.equal(await stale(), true, 'data the page asks for counts, though a capture serves no data files');
@@ -221,7 +222,7 @@ test('a workspace page opens by its path, and batched key presses and checks on 
   const f = await fixture(t, ['text', 'image']);
   await fs.writeFile(path.join(f.cwd, 'app.js'), 'document.documentElement.dataset.app = "loaded";');
   await f.change('index.html', good + '<script src="app.js"></script>');
-  await f.run('ui_explore', { source: 'index.html', viewports: ['narrow', 'desktop'] });
+  await f.run('ui_explore', { source: 'index.html', viewports: ['narrow', 'mobile', 'tablet', 'desktop'] });
   const review = (await f.run('visual_review', { action: 'run', source: 'index.html' })).details;
   const verdict = review.sections.map(section => ({ id: section.id, verdict: 'PASS', evidence: [`${section.id}: current capture and responsive sheet of the contact form inspected in the fixture.`] }));
   await f.run('visual_review', { action: 'record', runId: review.runId, verdict });
@@ -255,7 +256,7 @@ test('a workspace page opens by its path, and batched key presses and checks on 
     assert.deepEqual(await gaps(), [], 'a change to files the reviewed page never asked for leaves its evidence standing');
     await fs.writeFile(path.join(f.cwd, 'app.js'), 'document.documentElement.dataset.app = "changed";');
     assert.ok((await gaps()).length > 0, 'a changed file the page loads makes the evidence stale');
-    const again = (await f.run('ui_explore', { source: opened.url, viewports: ['narrow', 'desktop'] })).details;
+    const again = (await f.run('ui_explore', { source: opened.url, viewports: ['narrow', 'mobile', 'tablet', 'desktop'] })).details;
     assert.equal(again.source, 'index.html', 'the review tools read the browser URL of a workspace page as the file');
     const outside = await f.tools.get('browser_session').execute('outside', { action: 'navigate', session, url: '/etc/hostname' }, undefined, undefined, f.ctx);
     assert.equal(outside.details.failure.kind, 'invalid-url', 'a file outside the workspace does not open');

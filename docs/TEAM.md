@@ -9,6 +9,7 @@ Delegated work does not have to run on the model you chat with. Every subagent h
 | main | the session's own model | oracle, and any agent you add |
 | helper | long stretches that need judgment | worker, reviewer |
 | legwork | finding, reading, checks, mechanical edits | scout, researcher, delegate |
+| taste | every decision and verdict on how something looks, moves, sounds or reads | taste |
 | sublegwork | legwork launched by a legwork child | none; it is the tier a legwork child's own children use |
 
 An agent's role comes from, in order: `role` on the call, `team.roles` in settings, a `role:` line in the agent's own definition, the table above, then main. On a `tasks` or `chain` call, the call's `role` is the default for every item and an item's own `role` wins.
@@ -22,6 +23,7 @@ Put the block in the agent settings file (`settings.json`). A project's settings
   "team": {
     "helper": "provider-a/model-b",
     "legwork": "provider-a/model-c",
+    "taste": "inherit",
     "sublegwork": "provider-a/model-f",
     "advisor": "provider-d/model-e",
     "consultant": "openai-codex/latest-astra",
@@ -36,7 +38,7 @@ Put the block in the agent settings file (`settings.json`). A project's settings
 }
 ```
 
-- `helper`, `legwork`: `"inherit"` (the session's model, the default) or a model, below.
+- `helper`, `legwork`, `taste`: `"inherit"` (the session's model, the default) or a model, below. Taste has no thinking ceiling: it is a top-tier judge, so give it a model that can see images.
 - `sublegwork`: `"inherit"` (the default: the same model as `legwork`) or a model. It applies to a child launched by a legwork child.
 - `advisor`, `consultant`: `"off"` (the default) or a model. The consultant is a second model for the same kind of question, below.
 - `subscriptionPoints`: how many points of the weekly ChatGPT quota one session may add before helpers on an `openai-codex` model run on the legwork model instead. `3` is the default; `0` never falls back.
@@ -53,6 +55,20 @@ A model is `"provider/model-id"`, or `"provider/latest-<tier>"` for the newest m
 ## Nesting
 
 A child may launch children up to depth 3: the session is depth 0, a helper 1, a legwork child 2, a sublegwork child 3. A child at depth 3 cannot launch. The worker and delegate agents are allowed to nest; other agents are not, unless their definition says so. A child launched by a legwork child runs on `team.sublegwork`.
+
+## Taste
+
+One agent decides taste: `taste`. Every call on how something looks, moves, sounds or reads (interfaces, graphics, type, colour, motion, images, video, 3D, sound, the voice of words people read, the creative direction) is its call. The session's model, workers, reviewers, the advisor and the consultant bring facts and concerns; none of them can call taste work good enough or done.
+
+- **Direction.** A new build, a redesign or an open creative brief starts with taste in direction mode. It reads the request and what exists, studies the best current work live in the browser, writes three directions that differ in kind and records one, with the examples it took from. Builders build to it.
+- **Verdict.** After the last change, taste looks at the real result and records PASS, REVISE (with a must-fix list), NOT_TASTE (the change has no look, sound or voice) or BLOCKED (it could not see the result). The verdict is recorded by its own tool, together with what the harness saw it look at; a PASS or REVISE without a look is refused, and the text of its answer counts for nothing. Run it in the foreground: a launch in the background is refused, because only a foreground run lets the harness record the verdict.
+- **The gate.** While files judged by taste (pages, styles, UI components, images, SVG, video, audio, slides, documents, 3D; not files under `node_modules`, `test`, `tests` or `fixtures`) have changed since its last PASS or NOT_TASTE, completion stays open. A change counts only when it can alter the result: in component and script files, lines that carry markup, text, strings, styles, colours, units or imports; in stylesheets and markup, anything but comments and whitespace; media files byte for byte. A fixed handler or a formatter run keeps the last verdict current: completing the last task, a deploy or a goal is refused, and the closing note lists the review as open. Repeating the call does not waive it. Your own message does, with "skip the taste review", "waive the taste review", "no taste review" or "ship it as is" (not after "don't" or "never"); the waiver holds until those files change again. After three REVISE rounds over the same files the harness stops sending follow-ups: the open items are reported as not done or put to you, and completion stays refused until you waive it. More than 256 changed files leave the coverage incomplete, which also keeps completion open.
+- **Authority.** On taste its verdict stands over every other agent's; your words stand over its. On correctness, security, accessibility minimums, scope, cost and time it is one voice, and the session decides with the advisor.
+- **The state of the art.** Taste keeps a dated notebook per field (web, product UI, dashboards, mobile, brand, illustration, motion, 3D, decks, type, colour, sound, copy voice, games) in `taste/notebook.json` in the agent directory: what is strong now, what has become tired or generic, and exemplars, each with the pages it opened. Taste reads the fields its work touches and researches a field again when it is missing or older than 30 days, so its picture of current work moves with the field at the cost of one refresh a month per field. A direction names the one to three fields it draws on, and the harness refuses it while any of them is older than 30 days.
+
+## Delegated work
+
+A child's report and changes are a draft until the session inspects them. With every child result the harness adds one line: the files it changed, the commands it ran with their exit codes, and the claims ("tests pass", "pushed") that nothing it ran supports. Those changes count as unchecked in the session until a check runs there, whatever the child ran itself. The files that deeper children changed are carried up the same way, so a grandchild's edits are unchecked at the top too; each level checks the claims of the report it receives against what its own child ran. A child transcript over 4 MB is read from its end, and the line says it is partial. None of this calls a model. See [Subagent contracts](SUBAGENT-CONTRACTS.md).
 
 ## Paid vendors
 

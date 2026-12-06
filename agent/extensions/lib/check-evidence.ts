@@ -1,9 +1,12 @@
 /**
  * Check evidence: which commands prove a code change, which files are code or
  * something people look at, and the ledger that says what has not been checked
- * or looked at yet. Pure and shared: the check gate (check-gate.ts) and the
- * goal's verification (task-state/ingest.ts) read the same tool list here.
+ * or looked at yet. Shared: the check gate (check-gate.ts) and the goal's
+ * verification (task-state/ingest.ts) read the same tool list here. The only
+ * I/O is a bounded read of a test file a command names, to see what it covers.
  */
+import { closeSync, openSync, readSync, statSync } from "node:fs";
+import { posix, resolve } from "node:path";
 
 /** Extensions that count as code. */
 const CODE_EXT = new Set(("ts tsx js jsx mjs cjs mts cts py pyw go rs java kt kts scala c h cc cpp cxx hpp hh cs fs rb php pl pm lua sh bash zsh fish ps1 swift m mm dart ex exs erl hs clj sql r jl zig nim vue svelte astro gd").split(" "));
@@ -46,8 +49,9 @@ export const isImageFile = (file: string): boolean => IMAGE_FILE.test(file);
  * Segments of a shell command split on `&&`, `||`, `;`, `|` and newline outside quotes.
  * `exitMasked` when anything but `&&` joins two of them: the exit status then belongs to
  * a later command (`npm test; echo done`, `npm test || true`, `pytest | tail`), not to the check.
+ * `joins[i]` is the operator after segment i.
  */
-export function commandSegments(command: string): { segments: string[]; exitMasked: boolean } {
+export function commandSegments(command: string): { segments: string[]; exitMasked: boolean; joins: string[] } {
 	const parts: { text: string; join: string }[] = [];
 	let current = "", quote = "";
 	const cut = (join: string) => { parts.push({ text: current.trim(), join }); current = ""; };
@@ -62,7 +66,7 @@ export function commandSegments(command: string): { segments: string[]; exitMask
 	}
 	cut("");
 	const kept = parts.filter(part => part.text);
-	return { segments: kept.map(part => part.text), exitMasked: kept.slice(0, -1).some(part => part.join !== "&&") };
+	return { segments: kept.map(part => part.text), exitMasked: kept.slice(0, -1).some(part => part.join !== "&&"), joins: kept.map(part => part.join) };
 }
 
 /** The command a segment runs, without the harmless wrappers in front of it. */
@@ -90,7 +94,7 @@ const CHECK_TOOLS: RegExp[] = [
 	/^(?:npm|pnpm|yarn|bun) run [\w:.-]*(?:test|build|check|lint|typecheck|tsc|verify|e2e|ci|smoke)[\w:.-]*/,
 	/^(?:npx|pnpm dlx|bunx|pnpm exec|yarn) (?:-\S+ )*(?:tsc|vitest|jest|mocha|playwright|eslint|biome|ava|tap|astro check|svelte-check|vue-tsc)\b/,
 	new RegExp(`^${EXEC}(?:tsc|vitest|jest|mocha|eslint|biome|vue-tsc|svelte-check)\\b`),
-	/^node (?:-{1,2}[\w-]+(?:=\S+)? )*(?:--test|--check|-c)\b/,
+	/^node (?:(?:--(?:import|require|loader|experimental-loader|env-file)|-r)[ =]\S+ |-{1,2}[\w-]+(?:=\S+)? )*(?:--test|--check|-c)\b/,
 	/^deno (?:test|check|lint)\b/,
 	/^bun test\b/,
 	// Python
@@ -165,6 +169,7 @@ export interface CheckResult {
 export type CheckOutcome = { kind: "pass" } | { kind: "background" } | { kind: "unknown" } | { kind: "fail"; snippet: string };
 type Settled = Exclude<CheckOutcome, { kind: "background" } | { kind: "unknown" }>;
 
+const MAX_FAILURES = 8;
 const clip = (text: string, max: number) => text.length > max ? `${text.slice(0, max - 1)}…` : text;
 
 /** What a check command's result means for the gate; undefined when the command is not a check. */
@@ -221,6 +226,119 @@ export function isPublishCommand(command: string): boolean {
 		return /^git\s+(?:-\S+\s+(?:\S+\s+)?)*?push\b/.test(text)
 			|| /^(?:npm|pnpm|yarn|bun)\s+publish\b/.test(text) || /^cargo\s+publish\b/.test(text) || /^twine\s+upload\b/.test(text) || /^gh\s+release\s+create\b/.test(text);
 	});
+}
+
+// ---------- what a check covers ----------
+
+/** Tools that build or test the whole project, whatever paths or flags follow. */
+const WHOLE_PROJECT = /^(?:\.\/)?(?:cargo|make|gradlew?|mvn|dotnet|cmake|ctest|ninja|docker|tox|nox)\b/;
+/** A type check by project file or build mode covers the project, not the files in the command. */
+const TSC_PROJECT = /\b(?:vue-)?tsc\b.*(?:^|\s)(?:-p|--project|-b|--build)(?:\s|=|$)/;
+/** Flags whose next word is a value (a config, an output folder, a name pattern), never a file to check. */
+const VALUE_FLAG = /^(?:-[pCrfkto]|--(?:project|config|tsconfig|outDir|out|outfile|output|rootDir|rootdir|cwd|root|reporter|test-reporter|manifest-path|import|require|loader|experimental-loader|env-file|ignore|exclude|ext|format|filter|grep|cov|junitxml|testNamePattern|test-name-pattern))$/;
+/** Words a command is made of that can also be a folder name: they never name what to check. */
+const COMMAND_WORD = /^(?:test|check|build|run|lint|vet|verify|ci|all|compile|exec|install|clippy|typecheck|e2e|smoke)$/;
+const TEST_FILE = /(?:^|[/._-])(?:tests?|specs?|__tests__)(?:[/._-]|$)/i;
+const TEST_COMMAND = /(?:^|\s)(?:--test|test|nextest)(?:\s|$)|\b(?:pytest|unittest|vitest|jest|mocha|ava|tap|playwright|phpunit|rspec)\b/;
+const IMPORT_LINE = /\b(?:import|require|from|include|use|load|source)\b/;
+/** Names too common to tie a source file to a test: the folder beside them is needed too. */
+const GENERIC_STEM = /^(?:index|main|mod|init|__init__|app|utils?|types?|config|lib|common|base|helpers?)$/;
+const TEST_READ_BYTES = 64 * 1024;
+
+const wordsOf = (text: string) => (text.match(/"[^"]*"|'[^']*'|\S+/g) ?? []).map(word => word.replace(/^["']|["']$/g, ""));
+const nameTokens = (text: string) => text.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+const hasRun = (hay: readonly string[], needle: readonly string[]) => needle.length > 0 && hay.some((_, at) => needle.every((token, offset) => hay[at + offset] === token));
+const under = (file: string, path: string) => file === path || file.startsWith(`${path}/`);
+
+/** A word of a command as a project path ("." is the project root): `./`, `a/../b`, a trailing slash, `::case` and Go's `/...` are folded away. */
+function namedPath(word: string, base: string, root?: string): string {
+	let path = word.replace(/::.*$/, "").replaceAll("\\", "/").replace(/\/?\.\.\.$/, "") || ".";
+	if (!path.startsWith("/")) path = base ? `${base}/${path}` : path;
+	else if (root && (path === root || path.startsWith(`${root}/`))) path = path.slice(root.length + 1) || ".";
+	return posix.normalize(path).replace(/^(?:\.\/)+/, "").replace(/(?<=.)\/+$/, "") || ".";
+}
+
+/** Paths a check step names: code files and folders. Flag values, config files and plain words are not; a bare word is a folder only when a changed file lives under it. */
+function namedPaths(step: string, base: string, root: string | undefined, changed: readonly string[]): string[] {
+	const found: string[] = [];
+	const parts = wordsOf(step);
+	for (let at = 1; at < parts.length; at++) {
+		const word = parts[at];
+		if (word.startsWith("-")) { if (VALUE_FLAG.test(word)) at++; continue; }
+		const path = namedPath(word, base, root);
+		const pathLike = !word.startsWith("@") && (CODE_EXT.has(extensionOf(word.replace(/::.*$/, ""))) || /^\.{1,3}$|[\\/]\.\.\.$/.test(word) || /[\\/]/.test(word) && !/\.\w+$/.test(word));
+		if (pathLike || !COMMAND_WORD.test(word) && changed.some(file => file.startsWith(`${path}/`))) found.push(path);
+	}
+	return found;
+}
+
+/** The first bytes of a regular file; a pipe, device or folder (opening a FIFO would block) reads as empty. */
+function readHead(file: string, root?: string): string {
+	let fd: number | undefined;
+	try {
+		const path = resolve(root ?? process.cwd(), file);
+		if (!statSync(path).isFile()) return "";
+		fd = openSync(path, "r");
+		const buffer = Buffer.alloc(TEST_READ_BYTES);
+		return buffer.toString("utf8", 0, readSync(fd, buffer, 0, TEST_READ_BYTES, 0));
+	} catch { return ""; } finally { if (fd !== undefined) closeSync(fd); }
+}
+
+/** A test file is about a source file when its name carries the source's name, or one of its import lines does. */
+function testsFile(test: string, file: string, root?: string): boolean {
+	const parts = file.split("/");
+	const stem = (parts.at(-1) ?? "").replace(/\.[^.]+$/, "");
+	const needle = nameTokens(GENERIC_STEM.test(stem) && parts.length > 1 ? `${parts.at(-2)}/${stem}` : stem);
+	if (hasRun(nameTokens(test.split("/").at(-1) ?? ""), needle)) return true;
+	return readHead(test, root).split("\n").some(line => IMPORT_LINE.test(line) && hasRun(nameTokens(line), needle));
+}
+
+/** What one chain of commands that all ran (joined by `&&`, `;` or a pipe) covers. `base` is the folder a `cd` moved to. */
+function chainCovered(segments: readonly string[], changed: readonly string[], root: string | undefined, folder: { base: string }): Set<string> | undefined {
+	const covered = new Set<string>();
+	const tests: string[] = [];
+	for (const segment of segments) {
+		const step = peelWrappers(segment);
+		const cd = /^cd\s+(\S+)$/.exec(step);
+		if (cd) { folder.base = namedPath(cd[1].replace(/^["']|["']$/g, ""), folder.base, root); if (folder.base === ".") folder.base = ""; continue; }
+		const tool = isCheckToolStep(step), run = !tool && isRunStep(step);
+		if (!tool && !run) continue;
+		const whole = WHOLE_PROJECT.test(step) || tool && TSC_PROJECT.test(step) || run && (/^(?:curl|wget|http|xh)\s/.test(step) || ONE_LINER.test(step) || CHECK_NAMED_PATH.test(step.split(/\s+/)[0]));
+		const paths = whole ? [] : namedPaths(step, folder.base, root, changed);
+		if (!paths.length || paths.includes(".")) {
+			// The whole project, or after a `cd` only the folder it moved to.
+			if (!folder.base) return undefined;
+			for (const file of changed) if (under(file, folder.base)) covered.add(file);
+			continue;
+		}
+		const testRun = run || TEST_COMMAND.test(step);
+		for (const path of paths) {
+			for (const file of changed) if (under(file, path)) { covered.add(file); if (testRun && TEST_FILE.test(file)) tests.push(file); }
+			if (testRun && TEST_FILE.test(path) && CODE_EXT.has(extensionOf(path))) tests.push(path);
+		}
+	}
+	for (const file of changed) if (!covered.has(file) && tests.some(test => testsFile(test, file, root))) covered.add(file);
+	return covered;
+}
+
+/**
+ * The changed files a passing check command proves, or undefined when it proves the whole project.
+ * A command that names files or folders covers those; a test run on a test file also covers the changed
+ * sources that test is about. Whole-project tools, bare runs and project scripts cover everything, or after a
+ * `cd` everything under that folder. Alternatives joined by `||` cover only what every alternative covers.
+ */
+export function filesCovered(command: string, changed: readonly string[], root?: string): Set<string> | undefined {
+	const { segments, joins } = commandSegments(command);
+	const chains: string[][] = [[]];
+	segments.forEach((segment, at) => { chains.at(-1)!.push(segment); if (joins[at] === "||") chains.push([]); });
+	const folder = { base: "" };
+	let covered: Set<string> | undefined;
+	chains.forEach((chain, at) => {
+		const next = chainCovered(chain, changed, root, folder);
+		if (at === 0 || covered === undefined) covered = next;
+		else if (next) covered = new Set([...covered].filter(file => next.has(file)));
+	});
+	return covered;
 }
 
 // ---------- texts ----------
@@ -316,15 +434,19 @@ export function createCheckLedger() {
 	const unlooked = new Set<string>();
 	/** Checks started in the background, by task id: what they run and how many changes existed when they started. */
 	const background = new Map<string, { command: string; revision: number; settledAt?: number }>();
-	let failed: { command: string; snippet: string } | undefined;
+	/** Checks that failed and have not been answered by a pass, oldest first (bounded); `files` are the changed files each covered, undefined when it covered the whole project. */
+	let failures: { command: string; snippet: string; files?: Set<string> }[] = [];
 	let revision = 0, visibleChangedAt = 0, settlement = 0;
+	/** The project folder the agent last changed files in: what a command's absolute and relative paths are read against. */
+	let root: string | undefined;
 	let codeThisPrompt = false, visibleThisPrompt = false, anyThisPrompt = false, asked = false, held = false;
 	/** What the user's message for this prompt forbade running. */
 	let bans: RunBans = { check: false, look: false };
 	/** Assistant messages seen, and the one after which the gate asked about unchecked code: the same settle, whichever owner runs first. */
 	let turn = 0, askedCheckTurn = -1;
-	const checkPending = () => unchecked.size > 0 || failed !== undefined;
-	const failure = () => failed && { command: clip(failed.command, 80), snippet: failed.snippet };
+	const checkPending = () => unchecked.size > 0 || failures.length > 0;
+	/** The most recent failure still outstanding. */
+	const failure = () => { const last = failures.at(-1); return last && { command: clip(last.command, 80), snippet: last.snippet }; };
 	const uncheckedFiles = () => [...unchecked.keys()];
 	/** The check part of the end-of-turn ask; a report that already says what failed did what the ask would ask for. */
 	const checkAsk = (report: string): string | undefined => {
@@ -332,17 +454,35 @@ export function createCheckLedger() {
 		if (unchecked.size) return checkTexts.stopUnchecked(uncheckedFiles());
 		return statesFailure(report) ? undefined : checkTexts.stopFailed(failure()!);
 	};
-	/** A finished check proves the changes made up to `upTo`, not those made while it ran. */
+	/** A finished check proves the changes made up to `upTo` that it covers, not those made while it ran or files it never named. */
 	const settle = (command: string, outcome: Settled, upTo: number) => {
 		settlement++;
-		for (const [file, changed] of unchecked) if (changed <= upTo) unchecked.delete(file);
-		failed = outcome.kind === "pass" ? undefined : { command, snippet: outcome.snippet };
+		const proven = new Set([...unchecked].filter(([, changed]) => changed <= upTo).map(([file]) => file));
+		// A file edited again after this check started is not proven by it, nor is its earlier failure answered.
+		const newer = new Set([...unchecked].filter(([, changed]) => changed > upTo).map(([file]) => file));
+		const universe = [...new Set([...proven, ...failures.flatMap(failure => [...failure.files ?? []])])].filter(file => !newer.has(file));
+		const covered = filesCovered(command, universe, root);
+		for (const file of covered ?? proven) if (proven.has(file)) unchecked.delete(file);
+		if (outcome.kind !== "pass") {
+			failures = failures.filter(failure => failure.command !== command);
+			failures.push({ command, snippet: outcome.snippet, files: covered && new Set(covered) });
+			if (failures.length > MAX_FAILURES) failures.shift();
+			return;
+		}
+		// A pass of the whole project, or of the same command, ends a failure; a narrower pass ends it only once every file it covered has passed.
+		failures = failures.filter(failure => {
+			if (!covered || command === failure.command) return false;
+			if (!failure.files?.size) return true;
+			for (const file of covered) failure.files.delete(file);
+			return failure.files.size > 0;
+		});
 	};
 	return {
 		/** A file the agent wrote or edited. */
 		change(file: string, cwd?: string) {
 			anyThisPrompt = true;
 			revision++;
+			if (cwd) root = cwd.replaceAll("\\", "/").replace(/\/+$/, "");
 			if (isCodeFile(file, cwd)) { unchecked.set(projectPath(file, cwd), revision); codeThisPrompt = true; }
 			if (isVisibleFile(file, cwd)) { unlooked.add(projectPath(file, cwd)); visibleThisPrompt = true; visibleChangedAt = Date.now(); }
 		},
@@ -381,7 +521,7 @@ export function createCheckLedger() {
 		newPrompt(message = "") { codeThisPrompt = false; visibleThisPrompt = false; anyThisPrompt = false; asked = false; held = false; askedCheckTurn = -1; bans = runsForbiddenBy(message); },
 		/** An assistant message ended. */
 		turnEnded() { turn++; },
-		reset() { this.newPrompt(); unchecked.clear(); unlooked.clear(); background.clear(); failed = undefined; visibleChangedAt = 0; },
+		reset() { this.newPrompt(); unchecked.clear(); unlooked.clear(); background.clear(); failures = []; visibleChangedAt = 0; },
 		/** The text for the end of a turn: once per prompt, only for what this prompt changed. `lookOwned` is true when another owner already asks for the look; `report` is the final assistant message. */
 		finish(switches: LedgerSwitches, lookOwned = false, report = ""): string | undefined {
 			if (asked) return undefined;

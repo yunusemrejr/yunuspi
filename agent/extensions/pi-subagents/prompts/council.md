@@ -32,6 +32,8 @@ of convening a council.
 - Use the normal single-oracle loop only when a requested roster or unavailable
   builtins leaves fewer than two advisors. Label the memo as degraded mode.
 
+When the question touches taste (how something looks, moves, sounds or reads, or the creative direction), `taste` is always on the roster, and on those points its position stands in the memo; elsewhere it is one advisor among the others.
+
 Profiles provide the tools, context, and advisor stance; every advisor runs on the session model. The council
 question and scope provide the decision frame. If the user wants a specific lens,
 they should put it in the question, scope, or profile definition. Keep the roster

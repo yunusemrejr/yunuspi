@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { normalizeVerdict } from './creative-qa.ts';
+import { normalizeVerdict, TASTE_SECTIONS } from './creative-qa.ts';
 
 type Capture = { runId: string; source: string; originalSource?: string; surface?: string; revision: string; consistent?: boolean; file: string; sections: any[]; dom?: any; errors?: any[]; responsiveHash?: string };
 type Run = { capture: Capture; stamp: string; imageHash: string; seen: boolean };
@@ -7,6 +7,9 @@ type Obligation = { id: string; revision: string; state: string; line: string };
 
 /** Evidence owned by art-direction, independent of skills and the executing
  * provider. Measurements, delivered pixels and judgments are distinct facts. */
+/** The advertised capture ranges (narrow, mobile, tablet, desktop): a matrix must hold a recorded capture inside each. */
+const VIEWPORT_RANGES: Array<[number, number]> = [[0, 360], [361, 599], [600, 1023], [1024, Infinity]];
+
 export function createCreativeEvidence() {
   const changes = new Map<string, { hash: string; kind: 'ui' | 'svg' }>();
   const runs = new Map<string, Run>();
@@ -37,15 +40,15 @@ export function createCreativeEvidence() {
     if (overflow) add('coverage', 'incomplete', 'UI change coverage exceeded 64 files; inspect the remaining scope and disclose incomplete verification.');
     for (const source of surfaces('ui')) {
       const matrix = matching(matrices, source);
-      if (!current(matrix) || !matrix!.widths.some(w => w <= 320) || !matrix!.widths.some(w => w >= 1024))
-        add(`responsive:${source}`, 'needs-capture', `${source}: run ui_explore at narrow (320px), mobile, tablet and desktop on the final revision.`);
+      if (!current(matrix) || !VIEWPORT_RANGES.every(([min, max]) => matrix!.widths.some(w => w >= min && w <= max)))
+        add(`responsive:${source}`, 'needs-capture', `${source}: run ui_explore at narrow (320px), mobile (390px), tablet (834px) and desktop (1024px or wider) on the final revision.`);
       // Incomplete only because DOM inspection hit its bounds (a 20k-row mail app always truncates) is a
       // disclosed limit the agent cannot repair: once the captured pixels are seen it holds nothing open.
       // A capped plan (too many states) stays open, since fewer states fix it.
       else if (matrix!.status === 'fail' || matrix!.status === 'incomplete' && !matrix!.limited) add(`responsive:${source}`, matrix!.status, `${source}: responsive measurements ${matrix!.status}; repair defects or disclose the precise unresolved coverage.`);
       else if (!matrix!.seen) add(`responsive:${source}`, 'needs-pixels', `${source}: inspect the responsive matrix pixels with read/vision or permitted image_understand; DOM measurements cannot judge mobile composition.`);
       const judgment = matching(judgments, source);
-      if (!current(judgment) || judgment!.blocking) add(`visual:${source}`, 'unresolved', `${source}: visual review is missing, stale or unresolved; run visual_review, inspect pixels and record all rubric sections with runId.`);
+      if (!current(judgment) || judgment!.blocking) add(`visual:${source}`, 'unresolved', `${source}: visual review is missing, stale or unresolved; run visual_review, inspect pixels and record the measured rubric sections with runId (the taste agent judges the rest).`);
       // Only the actual reviewed surface owns an interaction obligation; an
       // abandoned comparison capture cannot hold every future task open.
       const run = [...runs.values()].findLast(row => current(row) && uiSource(row.capture.source, row.capture.dom) && (source === 'application' || (row.capture.surface ?? row.capture.source) === source));
@@ -62,7 +65,7 @@ export function createCreativeEvidence() {
       const inspected = geometry.get(source);
       if (!current(inspected) || inspected!.failures) add(`geometry:${source}`, 'unresolved', `${source}: SVG geometry is missing, stale or has blocking defects; run svg_inspect action review and repair references, bounds and scaling.`);
       const judgment = judgments.get(source);
-      if (!current(judgment) || judgment!.blocking) add(`visual:${source}`, 'unresolved', `${source}: inspect intended-size SVG pixels and record visual_review; geometry scores cannot establish optical quality.`);
+      if (!current(judgment) || judgment!.blocking) add(`visual:${source}`, 'unresolved', `${source}: inspect intended-size SVG pixels and record the measured visual_review sections; geometry scores cannot establish legibility (the taste agent judges optical quality).`);
     }
     return rows.slice(0, 10);
   };
@@ -152,9 +155,11 @@ export function createCreativeEvidence() {
       const verdict = normalizeVerdict(input.verdict);
       for (const section of run.capture.sections) {
         const judged = verdict.sections.find(s => s.id === section.id);
-        if (!judged) throw Error(`Record every captured rubric section, including ${section.id}; omitted evidence cannot approve quality.`);
-        if (section.needsVision && judged.verdict !== 'UNKNOWN' && !run.seen) throw Error('Visual judgment needs delivered pixels or image_understand evidence for this capture; the current route has not received them.');
-        if (section.verdict === 'FAIL' && judged.verdict !== 'FAIL' && judged.verdict !== 'UNKNOWN' && !input.dismissals?.some(d => d.id === section.id && d.reason.trim().length >= 20))
+        // The taste agent judges a taste section: the record needs no entry for it. A measured failure there still
+        // needs repair or a dismissal, since a measurement is not a matter of taste.
+        if (!judged && !TASTE_SECTIONS.has(section.id)) throw Error(`Record every measured rubric section, including ${section.id}; omitted evidence cannot approve quality.`);
+        if (judged && section.needsVision && judged.verdict !== 'UNKNOWN' && !run.seen) throw Error('Visual judgment needs delivered pixels or image_understand evidence for this capture; the current route has not received them.');
+        if (section.verdict === 'FAIL' && (!judged || judged.verdict !== 'FAIL' && judged.verdict !== 'UNKNOWN') && !input.dismissals?.some(d => d.id === section.id && d.reason.trim().length >= 20))
           throw Error(`Measured ${section.id} failure needs repair or an explicit evidence-based dismissal.`);
       }
       const responsive = verdict.sections.find(section => section.id === 'responsive');

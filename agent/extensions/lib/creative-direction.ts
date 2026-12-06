@@ -54,6 +54,12 @@ export interface CreativeAudio {
   uiSfx?: string;
 }
 
+/** What the taste agent decided, kept word for word beside the structured fields. */
+export interface TasteDecisions {
+  decisions: Array<{ area: string; choice: string; why: string }>;
+  references: Array<{ url: string; took: string }>;
+}
+
 export interface CreativeDirection {
   format: typeof DIRECTION_FORMAT;
   name: string;
@@ -68,6 +74,10 @@ export interface CreativeDirection {
   motion: CreativeMotion;
   audio: CreativeAudio;
   references: string[];
+  /** The taste agent's decisions and the references it took from, verbatim. */
+  taste?: TasteDecisions;
+  /** Where the direction came from when the taste agent did not decide it. */
+  note?: string;
   updatedAt: number;
 }
 
@@ -117,6 +127,20 @@ const cleanRecord = <T extends object>(value: unknown, keys: (keyof T)[], bools:
   return out;
 };
 
+const MAX_TASTE_TEXT = 300;
+const MAX_NOTE = 240;
+const verbatim = (value: unknown): string => (typeof value === "string" ? value.trim().slice(0, MAX_TASTE_TEXT) : "");
+
+/** The taste agent's rows as stored: strings kept as written (only trimmed and bounded), incomplete rows dropped. */
+function cleanTaste(value: unknown): TasteDecisions | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const raw = value as Record<string, unknown>;
+  const rows = (list: unknown, max: number) => (Array.isArray(list) ? list.slice(0, max) : []).map((row) => (row && typeof row === "object" ? (row as Record<string, unknown>) : {}));
+  const decisions = rows(raw.decisions, MAX_ITEMS).map((row) => ({ area: verbatim(row.area), choice: verbatim(row.choice), why: verbatim(row.why) })).filter((row) => row.area && row.choice);
+  const references = rows(raw.references, MAX_REFS).map((row) => ({ url: verbatim(row.url), took: verbatim(row.took) })).filter((row) => row.url);
+  return decisions.length || references.length ? { decisions, references } : undefined;
+}
+
 /** Validate and normalize caller-supplied direction JSON. Unknown fields are
  * dropped so a stale brief never carries forward misspelled intent. Throws
  * on missing primary hierarchy: a direction without a focal decision is not
@@ -133,6 +157,8 @@ export function normalizeDirection(raw: unknown): CreativeDirection {
   if (!intent.length) throw new Error("direction.intent needs at least one term (e.g. serious, editorial, restrained)");
   const ambition = typeof input.ambition === "string" ? AMBITION_LEVELS.find((level) => level === (input.ambition as string).trim().toLowerCase()) : undefined;
   const signature = cleanText(input.signature);
+  const taste = cleanTaste(input.taste);
+  const note = typeof input.note === "string" ? input.note.replace(/\s+/g, " ").trim().slice(0, MAX_NOTE) : "";
   return {
     format: DIRECTION_FORMAT,
     name: cleanText(input.name) ?? "untitled",
@@ -145,12 +171,40 @@ export function normalizeDirection(raw: unknown): CreativeDirection {
     motion: cleanRecord<CreativeMotion>(input.motion, ["character", "intensity", "duration"], ["continuous"]),
     audio: cleanRecord<CreativeAudio>(input.audio, ["character", "music", "uiSfx"]),
     references: cleanList(input.references, MAX_REFS),
+    ...(taste ? { taste } : {}),
+    ...(note ? { note } : {}),
     updatedAt: Date.now(),
   };
 }
 
+export interface TasteDirectionInput extends TasteDecisions {
+  summary: string;
+}
+
+/** The taste agent's direction in the shape every creative tool reads. Its decisions and references stay verbatim in
+ * `taste`; the structured fields take the choice of the decision whose area names them, and nothing is invented for a
+ * field it did not decide. Pure. */
+export function directionFromTaste(taste: TasteDirectionInput): CreativeDirection {
+  const choices = (area: RegExp) => taste.decisions.filter((row) => area.test(row.area)).map((row) => row.choice);
+  const first = (area: RegExp) => choices(area)[0];
+  const signature = first(/signature/i);
+  return normalizeDirection({
+    name: taste.summary,
+    intent: taste.summary,
+    ambition: first(/ambition/i),
+    signature,
+    hierarchy: { primary: first(/hierarch|focal/i) ?? signature ?? taste.decisions[0]?.choice ?? taste.summary },
+    avoid: choices(/avoid/i).join("; "),
+    visual: { density: first(/density/i), geometry: first(/geometr|shape|layout/i), depth: first(/depth|shadow/i), texture: first(/textur|grain/i), illustration: first(/illustrat|imagery|icon/i) },
+    motion: { character: first(/motion|animat/i) },
+    audio: { character: first(/audio|sound|music/i) },
+    references: taste.references.map((row) => row.url),
+    taste: { decisions: taste.decisions, references: taste.references },
+  });
+}
+
 /** Compact context projection for prompts and QA tool calls. Bounded. */
-export function renderDirectionBrief(direction: CreativeDirection, maxChars = 1600): string {
+export function renderDirectionBrief(direction: CreativeDirection, maxChars = direction.taste ? 4000 : 1600): string {
   const lines = [`Creative direction "${direction.name}" (advisory; user words win):`];
   lines.push(`- intent: ${direction.intent.join(", ")}`);
   if (direction.ambition || direction.signature) lines.push(`- ${[direction.ambition ? `ambition ${direction.ambition}` : "", direction.signature ? `signature ${direction.signature}` : ""].filter(Boolean).join("; ")}`);
@@ -163,7 +217,10 @@ export function renderDirectionBrief(direction: CreativeDirection, maxChars = 16
   if (motion) lines.push(`- motion: ${motion}`);
   const audio = Object.entries(direction.audio).filter(([, v]) => v).map(([k, v]) => `${k} ${v}`).join("; ");
   if (audio) lines.push(`- audio: ${audio}`);
-  if (direction.references.length) lines.push(`- references: ${direction.references.join(", ")}`);
+  if (direction.taste?.decisions.length) lines.push(`- taste decisions: ${direction.taste.decisions.map((row) => `${row.area}: ${row.choice}${row.why ? ` (${row.why})` : ""}`).join("; ")}`);
+  if (direction.taste?.references.length) lines.push(`- references: ${direction.taste.references.map((row) => `${row.url}${row.took ? ` (${row.took})` : ""}`).join("; ")}`);
+  else if (direction.references.length) lines.push(`- references: ${direction.references.join(", ")}`);
+  if (direction.note) lines.push(`- note: ${direction.note}`);
   return lines.join("\n").slice(0, maxChars);
 }
 

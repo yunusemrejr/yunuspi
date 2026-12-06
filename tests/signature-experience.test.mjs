@@ -187,13 +187,13 @@ test("visual_review asks the reviewer to confirm the signature and judges immers
 	try {
 		const rich = await visualReviewRun({ source: page, width: 800, height: 500, outputDir: path.join(dir, "rich"), direction: normalizeDirection({ ...base, ambition: "immersive", signature: "generated isometric island of destinations" }) }, dir, undefined, capture);
 		const section = rich.sections.find((s) => s.id === "direction");
-		assert.equal(section.needsVision, true, "a pixel judgment is needed: measurement cannot tell whether the signature is there");
-		assert.match(section.evidence.join("\n"), /signature "generated isometric island of destinations" must be visible in this render/);
-		assert.match(section.evidence.join("\n"), /ambition immersive: judge coherence/);
+		assert.equal(section.owner, "taste", "whether the signature is there is the taste agent's judgment");
+		assert.equal(section.needsVision, undefined, "the main model has no pixel judgment to make on it");
+		assert.match(section.evidence.join("\n"), /direction "world: alive/);
 		const plain = await visualReviewRun({ source: page, width: 800, height: 500, outputDir: path.join(dir, "plain"), direction: normalizeDirection({ ...base, intent: ["calm"] }) }, dir, undefined, capture);
 		const quiet = plain.sections.find((s) => s.id === "direction");
-		assert.equal(quiet.needsVision, undefined, "a direction without a signature or immersive level adds no new demand");
-		assert.doesNotMatch(quiet.evidence.join("\n"), /signature|ambition immersive/);
+		assert.equal(quiet.owner, "taste");
+		assert.equal(quiet.needsVision, undefined);
 	} catch (error) {
 		if (process.env.PI_BROWSER_REQUIRE !== "1" && /browserType\.launch|browser startup failure|ffmpeg|ENOENT/i.test(String(error?.message))) return t.skip("Chromium or ffmpeg unavailable");
 		throw error;

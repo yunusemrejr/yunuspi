@@ -331,6 +331,7 @@ test('a session counts as using the subscription from its model or any team mode
 	assert.equal(usesCodex({ advisor: 'openai-codex/latest-astra' }, { provider: 'deepseek' }), true);
 	assert.equal(usesCodex({ consultant: 'openai-codex/gpt-x' }), true);
 	assert.equal(usesCodex({ sublegwork: 'openai-codex/gpt-x' }), true);
+	assert.equal(usesCodex({ taste: 'openai-codex/gpt-x' }), true);
 	assert.equal(usesCodex({ helper: 'inherit', legwork: 'deepseek/x', advisor: 'off', consultant: 'off' }, { provider: 'deepseek' }), false);
 	assert.equal(usesCodex({}), false);
 });

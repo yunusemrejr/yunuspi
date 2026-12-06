@@ -529,12 +529,12 @@ export async function pickExampleLine(
 	if (!ids.length) return undefined;
 	const paths = ids.map((id) => byId.get(id)!.path);
 	const galleries = byId.get("ui-design:galleries")?.path;
-	const guide = galleries ? `Read ${galleries.replace(/patterns\.md$/, "bold-redesign.md")} first: it says how this kind of request is worked and lists every gallery, example and library. ` : "";
+	const guide = galleries ? `It reads ${galleries.replace(/patterns\.md$/, "bold-redesign.md")} first: it says how this kind of request is worked and lists every gallery, example and library. ` : "";
 	const tail = effective === "keep-design"
-		? "Keep the existing design; use the examples only for the detail being fixed."
+		? "Keep the existing design; use the examples only for the detail being fixed. The taste agent gives the verdict after the last change."
 		: bold
-			? `${guide}The safe, familiar page is the failure here. Open at least three of them live in the browser, from different sources and past the first familiar one (read the index, then the pages). Commit to one strong idea that suits this brand (3D, scroll motion, a shader, kinetic type or a tactile part where it serves; a tool people work in daily keeps a stable layout), build, then iterate on the screenshot at least twice: a first pass that looks nice is usually the median, so name what is generic and replace it. Name what you took from each.`
-			: "Open several, take the parts that fit, adapt them to this project, iterate on screenshots.";
+			? `The safe, familiar page is the failure here. Start with the taste agent in direction mode and give it these examples as a starting point. ${guide}It opens at least three live in the browser, from different sources and past the first familiar one, checks them against the current state of the art, commits to one strong idea that suits this brand (3D, scroll motion, a shader, kinetic type or a tactile part where it serves; a tool people work in daily keeps a stable layout) and names what it took from each. Build to its direction, then run it for the verdict and iterate on the screenshot until it passes: a first pass that looks nice is usually the median.`
+			: "The taste agent decides what to take from them and gives the verdict after the last change; build to its direction and iterate on screenshots.";
 	let line = `Examples for this request: ${paths.join(", ")}. ${tail}`;
 	if (effective) line += ` Change scale the request implies: ${effective} (${EXAMPLE_SCALE_DESCRIPTIONS[effective]}); ${bold
 		? "the name, the logo and what the product says stay unless asked; nothing else is kept only because it is there."

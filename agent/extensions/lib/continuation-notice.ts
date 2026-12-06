@@ -10,9 +10,13 @@ import type { GateReceipt } from "./completion-gate.ts";
  * Sources own their id namespace; collisions across sources are impossible
  * because `source` is part of the key. The gate module owns the shape. */
 export type VerificationReceipt = GateReceipt;
-export type ContinuationSource = { name: string; session?: object; pending(): string[]; verification?(): string[]; verificationReceipts?(): VerificationReceipt[] };
+export type ContinuationSource = {
+  name: string; session?: object; pending(): string[]; verification?(): string[]; verificationReceipts?(): VerificationReceipt[];
+  /** The source's receipts need the user's waiver (not a repeated agent call): declared here so its error receipt keeps that policy even before any receipt was seen. */
+  requiresUserWaiver?: boolean;
+};
 export const CONTINUATION_SOURCES = Symbol.for("yunus-pi.continuation-sources.v1");
-const MAX_LINES = 3, MAX_LINE = 160, MAX_BRIEF = 110;
+const MAX_LINES = 3, MAX_LINE = 160, MAX_BRIEF = 110, MAX_ERROR = 160;
 
 export function registerContinuationSource(source: ContinuationSource): () => void {
   const list: ContinuationSource[] = ((globalThis as any)[CONTINUATION_SOURCES] ??= []);
@@ -59,10 +63,22 @@ const cleanId = (value: unknown, max: number): string | undefined => {
   return text ? text : undefined;
 };
 
+/** Sources whose receipts needed the user's waiver when they last reported: a later failure to report keeps that policy. One set per process, as the extension loader evaluates this module once per importer. */
+const PROTECTED = Symbol.for("yunus-pi.protected-continuation-sources.v1");
+const protectedSources = (): WeakSet<object> => ((globalThis as any)[PROTECTED] ??= new WeakSet<object>());
+
+/** A source that throws while reporting leaves a gap the reader must see, not a silent pass. */
+const sourceError = (source: ContinuationSource, error: unknown): VerificationReceipt => ({
+  source: source.name, id: "source-error", state: "unknown",
+  line: `${source.name} could not report its verification state: ${String((error as Error)?.message ?? error).replace(/\s+/g, " ").trim().slice(0, MAX_ERROR)}`,
+  ...(source.requiresUserWaiver === true || protectedSources().has(source) ? { requiresUserWaiver: true } : {}),
+});
+
 /** Structured receipts from every registered source. Sources without
  * verificationReceipts fall back to their legacy lines, keyed whole: an
  * unconverted producer resets on any reword (fail-closed) instead of
- * risking a collapsed identity. Malformed receipts are dropped. */
+ * risking a collapsed identity. Malformed receipts are dropped; a source that
+ * throws is reported as a "source-error" receipt. */
 export function collectVerificationReceipts(limit = MAX_LINES, session?: object): VerificationReceipt[] {
   const list: ContinuationSource[] = (globalThis as any)[CONTINUATION_SOURCES] ?? [];
   const out: VerificationReceipt[] = [];
@@ -70,8 +86,9 @@ export function collectVerificationReceipts(limit = MAX_LINES, session?: object)
     if (source.session && source.session !== session) continue;
     if (typeof source.verificationReceipts === "function") {
       let items: unknown = [];
-      try { items = source.verificationReceipts() ?? []; } catch { items = []; }
+      try { items = source.verificationReceipts() ?? []; } catch (error) { out.push(sourceError(source, error)); if (out.length >= limit) return out; continue; }
       if (!Array.isArray(items)) continue;
+      if (items.some(item => (item as Partial<VerificationReceipt>)?.requiresUserWaiver === true)) protectedSources().add(source);
       for (const item of items) {
         const receipt = item as Partial<VerificationReceipt>;
         const id = cleanId(receipt?.id, 160);
@@ -87,7 +104,7 @@ export function collectVerificationReceipts(limit = MAX_LINES, session?: object)
       continue;
     }
     let lines: unknown = [];
-    try { lines = source.verification?.() ?? []; } catch { lines = []; }
+    try { lines = source.verification?.() ?? []; } catch (error) { out.push(sourceError(source, error)); if (out.length >= limit) return out; continue; }
     if (!Array.isArray(lines)) continue;
     for (const item of lines) {
       const text = String(item ?? "").replace(/\s+/g, " ").trim().slice(0, MAX_LINE);

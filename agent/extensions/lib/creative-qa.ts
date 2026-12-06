@@ -36,7 +36,13 @@ export interface QASection {
   verdict: QAVerdict;
   evidence: string[];
   needsVision?: boolean;
+  /** Set on a section the taste agent judges; the main model's record neither needs nor counts it. */
+  owner?: "taste";
 }
+
+/** Rubric sections that judge taste: how the page sets type, composes, stands apart and follows its direction.
+ * The taste agent owns them. Accessibility, spacing, responsive and svg stay measurements the main model records. */
+export const TASTE_SECTIONS: ReadonlySet<string> = new Set(["typography", "composition", "slop", "hierarchy", "distinctiveness", "direction"]);
 
 export interface CaptureParams {
     source: string; width: number; height: number; fullPage: boolean;
@@ -507,8 +513,9 @@ export async function visualReviewRun(options: VisualRunOptions, cwd: string, si
   const dominant = quads.reduce((a, b) => (b.share > a.share ? b : a));
 
   const sectionsOut: QASection[] = [];
+  // A taste section carries its measurements as hints for the taste agent; the main model has no pixels to judge there.
   const push = (id: string, verdict: QAVerdict, evidence: string[], needsVision = false) =>
-    sectionsOut.push({ id, verdict, evidence: evidence.filter(Boolean).slice(0, 8), ...(needsVision ? { needsVision: true } : {}) });
+    sectionsOut.push({ id, verdict, evidence: evidence.filter(Boolean).slice(0, 8), ...(TASTE_SECTIONS.has(id) ? { owner: "taste" as const } : needsVision ? { needsVision: true } : {}) });
 
   // Pixel palette roles are estimates; a photo must not fail text contrast.
   const design = receipt?.pageState?.design;
@@ -531,7 +538,6 @@ export async function visualReviewRun(options: VisualRunOptions, cwd: string, si
   push("typography", "UNKNOWN", [
     measuredSizes.length ? `${measuredSizes.length} sampled text sizes: ${measuredSizes.map(size=>`${size}px`).join(', ')}; ${design.textElements ?? '?'} text-bearing elements` : `No computed text scale available; ${typeLevels.length} pixel-ink clusters are estimates and may include illustration or controls`,
     ...(design?.truncated ? ['Computed-style coverage is bounded or truncated; omitted styles remain unknown'] : []),
-    'Judge reading hierarchy, line length, line height, font roles and intended density against this product. Font-count thresholds and empty wrappers cannot establish typography quality.',
   ], true);
 
   push("composition", dominant.share >= 55 ? "WARN" : "PASS", [
@@ -545,10 +551,10 @@ export async function visualReviewRun(options: VisualRunOptions, cwd: string, si
     ...(noise.length ? ["pattern hits are advisory: legitimate semantic status and justified single treatments are exempt"] : []),
   ], true);
 
-  push("hierarchy", "UNKNOWN", ["focal competition needs rendered judgment: does one element own the first viewport, or do hero and secondary cards compete equally?"], true);
+  push("hierarchy", "UNKNOWN", ["no measurement decides which element owns the first viewport"], true);
   push("distinctiveness", "UNKNOWN", [
-    "resemblance to generic template patterns needs rendered judgment against the brief and named peers",
-    ...(noise.length ? [`${noise.length} advisory pattern hit(s) available above for the boilerplate check`] : []),
+    "no measurement decides resemblance to template patterns",
+    ...(noise.length ? [`${noise.length} advisory pattern hit(s) listed under slop`] : []),
   ], true);
   if (/^(text\/html|application\/xhtml\+xml)$/.test(dom.documentType ?? '') || /\.html?(?:[?#].*)?$/i.test(options.source)) push('responsive', options.responsive?.status === 'fail' ? 'FAIL' : 'UNKNOWN', [
     options.responsive ? `Current matrix: ${[...new Set(options.responsive.widths)].join(', ')} CSS px; ${options.responsive.status}; inspect ${options.responsive.file ?? 'the contact sheet'}` : 'No current responsive matrix; run ui_explore and inspect its contact sheet before recording this section',
@@ -562,17 +568,11 @@ export async function visualReviewRun(options: VisualRunOptions, cwd: string, si
 
   if (options.direction) {
     const hits = matchAvoidSignals(options.direction, [...slopSignals, ...lowContrast.map((c: any) => `low contrast ${c.ratio}:1 at ${c.selector}`)]);
-    // What measurement cannot decide: is the chosen signature actually there, and does an immersive page hold together.
-    const judged = [
-      ...(options.direction.signature ? [`signature "${options.direction.signature}" must be visible in this render; a still frame shows it, motion needs two captures apart`] : []),
-      ...(options.direction.ambition === "immersive" ? ["ambition immersive: judge coherence (one world model, every layer with a job, a fallback for reduced motion and no WebGL), not element count"] : []),
-    ];
     push("direction", hits.length ? "WARN" : "PASS", [
       `direction "${directionSummary(options.direction)}"`,
       ...hits.slice(0, 6).map((h) => `avoid "${h.avoid}" ↔ ${h.signal}`),
-      ...(hits.length ? ["avoid-list hits are possible boilerplate, not automatic failures: the reviewer decides whether each is justified"] : ["no avoid-list pattern hit in deterministic signals"]),
-      ...judged,
-    ], hits.length > 0 || judged.length > 0);
+      ...(hits.length ? ["avoid-list hits are possible boilerplate, not automatic failures"] : ["no avoid-list pattern hit in deterministic signals"]),
+    ], hits.length > 0);
   }
 
   const run = {
@@ -584,7 +584,7 @@ export async function visualReviewRun(options: VisualRunOptions, cwd: string, si
     ...(options.responsive ? { responsiveHash: options.responsive.imageHash } : {}),
     sections: sectionsOut,
     blocking: sectionsOut.filter((s) => s.verdict === "FAIL").length,
-    next: "Judge the needsVision sections from the attached pixels (or open the capture), then record the verdict with visual_review action record. Deterministic PASS/FAIL stands unless the pixels prove otherwise; UNKNOWN must never be recorded as PASS without rendered judgment. A page with controls also needs a key press and a matching verify in browser_session: open the same file there by its path.",
+    next: "Judge the measured needsVision sections (accessibility, spacing, responsive, svg) from the attached pixels (or open the capture), then record them with visual_review action record. Sections with owner taste (typography, composition, slop, hierarchy, distinctiveness, direction) are judged by the taste agent: leave them out of the record. Deterministic PASS/FAIL stands unless the pixels prove otherwise; UNKNOWN must never be recorded as PASS without rendered judgment. A page with controls also needs a key press and a matching verify in browser_session: open the same file there by its path.",
   };
   Object.assign(run, { consistent: before === run.revision && run.revision !== "missing" && !run.revision.startsWith("unhashed-") });
   await fs.writeFile(path.join(dir, "review.json"), JSON.stringify(run, null, 1) + "\n", { flag: "wx" });
@@ -606,11 +606,12 @@ export interface VisualReceipt {
 const VERDICTS = new Set(["PASS", "WARN", "FAIL", "UNKNOWN"]);
 
 /** Validate a recorded verdict. Pure. UNKNOWN sections stay open: recording
- * is evidence of review, not of quality. */
-export function normalizeVerdict(raw: unknown): { sections: QASection[]; blocking: number; improvements: number } {
-  if (!Array.isArray(raw) || !raw.length || raw.length > 16) throw new Error('record needs verdict: one entry for each rubric section that run returned, as [{ id: "spacing", verdict: "PASS" | "WARN" | "FAIL" | "UNKNOWN", evidence: ["what was seen"] }]');
+ * is evidence of review, not of quality. A taste section is valid input but the
+ * taste agent judges it: it is returned in `taste`, never counted, never kept. */
+export function normalizeVerdict(raw: unknown): { sections: QASection[]; blocking: number; improvements: number; taste: string[] } {
+  if (!Array.isArray(raw) || !raw.length || raw.length > 16) throw new Error('record needs verdict: one entry for each measured rubric section that run returned, as [{ id: "spacing", verdict: "PASS" | "WARN" | "FAIL" | "UNKNOWN", evidence: ["what was seen"] }]');
   const seen = new Set<string>();
-  const sections: QASection[] = raw.map((entry: any, index: number) => {
+  const all: QASection[] = raw.map((entry: any, index: number) => {
     const id = String(entry?.id ?? "").trim().slice(0, 64);
     if (!id || seen.has(id)) throw new Error(`verdict[${index}] needs a unique section id`);
     seen.add(id);
@@ -620,10 +621,12 @@ export function normalizeVerdict(raw: unknown): { sections: QASection[]; blockin
     if (!evidence.length) throw new Error(`verdict[${index}] needs at least one evidence line (screenshot coordinates, DOM/component refs, measurements)`);
     return { id, verdict: verdict as QAVerdict, evidence };
   });
+  const sections = all.filter((s) => !TASTE_SECTIONS.has(s.id));
   return {
     sections,
     blocking: sections.filter((s) => s.verdict === "FAIL" || s.verdict === "UNKNOWN").length,
     improvements: sections.filter((s) => s.verdict === "WARN").length,
+    taste: all.filter((s) => TASTE_SECTIONS.has(s.id)).map((s) => s.id),
   };
 }
 

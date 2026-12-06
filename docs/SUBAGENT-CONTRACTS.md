@@ -41,6 +41,19 @@ These independent checks run before native foreground or background completion i
 
 The checks are deliberately bounded. They do not establish full HTML validity, rendered PHP/JavaScript output, accessibility, visual quality or functional correctness. Container counts do not validate DOM nesting. Direct native writes can be attributed to their child tool receipts; shell writes and other concurrent processes cannot. Keep one writer per file and use separate worktrees when changes overlap. A changed protected file fails its contract, but that alone does not prove which process changed it. The checker never executes commands claimed by a worker; separately configured parent verification commands retain their existing policy.
 
+## Inspection of a child's result
+
+The harness inspects every `subagent` result before the session reads it. It reads the child's own session file and adds one line per child to the result text, at most 400 characters each, for example `[Harness inspection: worker] · 3 changed · a.ts · npm test (exit 0) · unsupported: "I pushed"`. The same facts are in `details.inspection`:
+
+- `changed`: full paths of the files the child wrote or edited, including files its own children changed.
+- `commands`: the shell commands the child ran, with their exit codes.
+- `unsupported`: claims in the child's final report that no command it ran supports (tests passed, build or lint run, pushed, committed, deployed). A claim after a command the harness cannot classify is not flagged.
+- `unresolved`: changed files whose full path could not be worked out.
+- `inferred`: files taken from a shell command instead of a write or edit call.
+- `children`: one entry with the same fields for each child of the call.
+
+Each changed file counts as unchecked in the session until a check runs there. A transcript over 4 MB is read from its end; the line then says `partial transcript` and no claim is flagged. A child whose transcript cannot be read gets `inspection could not run: <reason>`, and its result is delivered unchanged. Inspection runs in every child, so it works at each depth: a grandchild's changed files reach the top, and each level checks the claims of the report it receives. It does not call a model.
+
 ## Role, model and what a child knows about the others
 
 Each child has a role (main, helper or legwork) that decides its model; `role` on the call, or on a `tasks` or `chain` item, overrides the agent's own. A child that forks the session (`context:"fork"` on the call) runs on the session model. An agent whose own default is to fork, but whose role model differs from the session's, starts fresh on the role model instead. The capabilities list, the launch line and the activity rows name the role and model of a child only when the model differs from the session's. See [Team](TEAM.md).

@@ -136,7 +136,7 @@ evidence into child handoffs. The viewer is an optional inspection surface.
   These record observed writes, not a claim that tests or deployment succeeded.
 - Git, shell, memory and child completion events schedule a debounced refresh.
   A 30-second heartbeat catches external edits and changes from other sessions.
-- The built-in scout, worker, reviewer, researcher, delegate and oracle
+- The built-in scout, worker, reviewer, researcher, delegate, oracle and taste
   profiles do not list `project_intel`, because a child that lists a tool its
   session does not register is reported as failed. To let a delegated child
   query the model, copy the profile into your own agents directory and add

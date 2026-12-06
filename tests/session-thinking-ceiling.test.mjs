@@ -41,10 +41,10 @@ test("a child that does not fork runs on its role's model, capped by the role's 
   assert.throws(() => route("scout", { team: { ...team, legwork: "other/gone" } }), /team\.legwork is set to 'other\/gone', which is not among the available models/);
 });
 
-test("a call's role must be main, helper or legwork on the call and on any task or step", async () => {
+test("a call's role must be main, helper, legwork or taste on the call and on any task or step", async () => {
   const { validateCallRoles } = await import(pathToFileURL(path.join(agent, "extensions/pi-subagents/src/runs/shared/session-model.ts")).href);
-  assert.equal(validateCallRoles({ role: "legwork", tasks: [{ role: "helper" }, {}] }), undefined);
+  assert.equal(validateCallRoles({ role: "legwork", tasks: [{ role: "helper" }, { role: "taste" }] }), undefined);
   for (const bad of [{ role: "boss" }, { tasks: [{ role: 3 }] }, { chain: [{ parallel: [{ role: "x" }] }] }, { chain: [{ parallel: { role: "x" } }] }]) {
-    assert.equal(validateCallRoles(bad), "role must be main, helper, legwork.", JSON.stringify(bad));
+    assert.equal(validateCallRoles(bad), "role must be main, helper, legwork, taste.", JSON.stringify(bad));
   }
 });

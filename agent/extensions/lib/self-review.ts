@@ -10,7 +10,9 @@ export const WORK_CALLS = 8;
 
 export const SELF_REVIEW =
 	"[self-review] Before this counts as finished: go through the owner's demands one by one against the real result, quoting each. "
-	+ "Name the weakest part and fix it, or say why it stays. Confirm that the check that proves the work ran after the last edit, "
+	+ "Name the weakest part and fix it, or say why it stays. Hold it to the bar an expert in the field would ship: complete, correct on its failure paths, "
+	+ "no needless work in hot paths, no shortcut or dead code left behind. Confirm that the check that proves the work ran after the last edit, "
+	+ "that every child's changes and claims were inspected rather than taken on trust, that anything judged by look, sound or voice has the taste agent's current verdict, "
 	+ "and that every copy the change must reach was reached. A demand the owner withdrew is not owed. "
 	+ "Then close in the required shape: the checklist of demands, and one bold status as the last line.";
 

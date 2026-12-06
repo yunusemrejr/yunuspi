@@ -396,7 +396,7 @@ test("a legwork child runs on the legwork model under the legwork thinking ceili
   assert.equal(launchThinking(lastStart(f)), "high");
   const refused = await runCall(f, scoutCall({ role: "boss" }));
   assert.equal(refused.isError, true);
-  assert.match(refused.content[0].text, /role must be main, helper, legwork\./);
+  assert.match(refused.content[0].text, /role must be main, helper, legwork, taste\./);
 });
 
 test("a legwork model that is not available stops the launch with one line naming the setting", { timeout: 30_000 }, async t => {

@@ -6,7 +6,7 @@ and the main agent remains responsible for the session in every case.
 
 | Kind | Purpose | Owner | How to invoke deliberately |
 | --- | --- | --- | --- |
-| Quality review | Implementation quality and regressions in observed changes; for interfaces also identity (look-alike reuse of an incidentally mentioned site or category-default output is flagged) | Quality-review lifecycle with the native runner | `quality_review({action:"review"})`, then `assess` |
+| Quality review | Implementation quality and regressions in observed changes; for interfaces also identity (look-alike reuse of an incidentally mentioned site or category-default output is flagged); the interface aspect runs on the taste agent | Quality-review lifecycle with the native runner | `quality_review({action:"review"})`, then `assess` |
 | Project review | Architecture, goals, consistency, debt, direction | One bounded advisory helper via the native subagent executor | `subagent` worker with a project-review brief |
 | Error review | Likely faults, root causes, failed assumptions, debugging leads | One bounded advisory helper via the native subagent executor | `subagent` worker with an error-review brief |
 | Council | Multi-perspective reasoning for genuinely hard questions | Supervisor-mediated council prompt | `prompt-workflow` council, or `prompts/council.md` protocol |
@@ -14,6 +14,8 @@ and the main agent remains responsible for the session in every case.
 
 Findings come back concise: bounded reports with evidence and explicit gaps,
 never raw reasoning dumps. The parent verifies, decides and owns changes.
+
+Taste is decided by one agent, `taste` (see [Team](TEAM.md#taste)). Reviewers and the other children report measurable facts about a look, a sound or a voice and never pass or fail work on taste. When a council question touches taste, `taste` sits on the roster and its position stands in the memo on those points; on everything else it is one advisor among the others. The interface aspect of a quality review runs on the taste agent: it looks at the real result and records its verdict, and without a recorded verdict the aspect does not pass.
 
 Interface review reads current implementation before inspecting at most three representative captures. A test log does not qualify as an implementation read. Large native edits and current files changed through commands receive bounded source checks; rendered label dots, icon tiles and accent rails feed the same checkpoint. Unaddressed standing UI policy cues appear as `policyFindings` separately from independent reports and prevent acceptance until repaired/reviewed or explicitly dismissed with evidence. These obligations survive session resume and do not create additional review rounds. New rendered findings invalidate earlier acceptance; source edits invalidate stale rendered cues.
 

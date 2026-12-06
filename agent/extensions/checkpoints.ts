@@ -59,6 +59,7 @@ import { checkGateCovers, heldByCheckGate, noteHeld, userForbidsChecks } from ".
 import {
 	emptyRequirementLedger,
 	foldRequirements,
+	MAX_OPEN_REQUIREMENTS,
 	renderRequirementLedger,
 	settleRequirements,
 	type RequirementLedger,
@@ -1061,7 +1062,7 @@ function registerRequirementLedger(pi: ExtensionAPI): void {
 			const entry = [...ctx.sessionManager.getBranch()].reverse().find((e: any) => e.type === "custom" && e.customType === LEDGER_ENTRY) as any;
 			const data = entry?.data;
 			if (data && Array.isArray(data.items) && Number.isSafeInteger(data.next))
-				ledger = { items: data.items.slice(-20), subjective: Array.isArray(data.subjective) ? data.subjective : [], unbounded: data.unbounded === true, next: data.next };
+				ledger = { items: data.items.slice(-MAX_OPEN_REQUIREMENTS), subjective: Array.isArray(data.subjective) ? data.subjective : [], unbounded: data.unbounded === true, next: data.next };
 		} catch {
 			/* an unreadable branch starts an empty ledger */
 		}
@@ -1112,9 +1113,16 @@ function registerRequirementLedger(pi: ExtensionAPI): void {
 		}
 		const unreported = settled.open.filter((item) => !owned(item));
 		const key = unreported.map((item) => item.id).join(",");
-		if (!unreported.length || key === warnedKey) return undefined;
-		warnedKey = key;
-		const warning = `\n\n---\n⚠️ Requirements not reported in this answer (requirement ledger):\n${unreported.slice(0, 8).map((item) => `- ${item.id}: ${item.text.slice(0, 140)}`).join("\n")}\nThey stay open until an answer maps them to evidence or states they are not done.`;
+		// An open set is announced once; requirements the answer reports as not done leave the ledger, so each is shown once too.
+		const fresh = unreported.length > 0 && key !== warnedKey;
+		const disclosed = settled.notDone.filter((item) => !owned(item));
+		if (!fresh && !disclosed.length) return undefined;
+		if (fresh) warnedKey = key;
+		const parts = [
+			...(fresh ? [`⚠️ Requirements not reported in this answer (requirement ledger):\n${unreported.slice(0, 8).map((item) => `- ${item.id}: ${item.text.slice(0, 140)}`).join("\n")}${unreported.length > 8 ? `\n+${unreported.length - 8} more open` : ""}\nThey stay open until an answer maps them to evidence or states they are not done.`] : []),
+			...(disclosed.length ? [`⚠️ Requirement ledger:\n${disclosed.slice(0, 8).map((item) => `- disclosed, not met: ${item.id} — ${item.reason.slice(0, 140)}`).join("\n")}${disclosed.length > 8 ? `\n+${disclosed.length - 8} more disclosed` : ""}`] : []),
+		];
+		const warning = `\n\n---\n${parts.join("\n")}`;
 		const content = typeof message.content === "string" ? message.content + warning : [...message.content, { type: "text" as const, text: warning }];
 		return { message: { ...message, content } } as { message: typeof message };
 	});

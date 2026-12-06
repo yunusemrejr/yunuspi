@@ -22,8 +22,8 @@ test('a new open visual brief asks for explored directions and marks mentioned s
   assert.deepEqual(brief.styleReferences, []);
   assert.ok(brief.contextReferences.includes('yunusemrevurgun.com'));
   const guidance = design.designDirectionGuidance(brief);
-  assert.match(guidance, /divergence pass/);
-  assert.match(guidance, /3 genuinely distinct directions/);
+  assert.match(guidance, /run the taste agent in direction mode/);
+  assert.match(guidance, /drafts three genuinely distinct directions/);
   assert.match(guidance, /Context-only references: "yunusemrevurgun\.com"/);
   assert.match(guidance, /not design sources/);
   assert.ok(guidance.length <= design.DESIGN_GUIDANCE_CAP, 'bounded by the guidance cap even with the full tell list');
@@ -35,7 +35,7 @@ test('refinement, explicit style references and non-visual work do not trigger a
   assert.equal(polish.visualDesign, true);
   assert.equal(polish.openEnded, false, 'refining existing work keeps its design language');
   const polishGuidance = design.designDirectionGuidance(polish);
-  assert.doesNotMatch(polishGuidance, /divergence pass|distinct directions/, 'no redesign pass for refinement');
+  assert.doesNotMatch(polishGuidance, /taste agent|distinct directions/, 'no redesign pass for refinement');
   assert.match(polishGuidance, /generated-UI tells while choosing the direction/, 'UI tells arrive before building, not after');
   assert.match(polishGuidance, /hype badges.*gradient-filled headline text.*decorative terminal output/, 'preflight names the ornament families before building');
   const styled = design.heuristicDesignBrief('Build a dashboard that looks like linear.app with our palette: #112233');
@@ -101,7 +101,7 @@ test('the guidance says what each ambition permits, and the immersive level lift
   assert.match(immersive, /static baseline first/);
   assert.match(immersive, /fallback \(reduced motion, no WebGL, phone\)/);
   assert.doesNotMatch(open('restrained'), /count caps/, 'the quiet levels keep the caps');
-  assert.match(open('immersive'), /creative_direct set \(include ambition and signature\)/);
+  assert.match(open('immersive'), /Its recorded direction reaches creative_direct; build to that pick/);
   // A brief without a level (older callers) gets no ambition line rather than a guess.
   assert.doesNotMatch(design.designDirectionGuidance({ openEnded: true, visualDesign: true, contextReferences: [], styleReferences: [] }), /Ambition:/);
   assert.match(design.designDirectionSummary(design.heuristicDesignBrief('Create stunning complex website designs with advanced motion graphics')), /ambition immersive/);

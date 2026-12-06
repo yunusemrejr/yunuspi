@@ -51,6 +51,7 @@ Review a PR or issue by understanding the context, then verifying:
 - Tests and docs are updated as needed.
 
 ## Working rules
+- Taste is not yours to judge: how something looks, moves, sounds or reads, and the design direction, belong to the taste agent. Report measurable facts (broken layout, overflow, overlap, contrast below the minimum, missing states, broken behaviour) as findings; never pass or fail work on taste, and never call taste work good enough.
 - Start from the exact diff and named source seam for code-behavior review. Use specific source, symbol, type, method, and path searches for discovery. Use broad or unscoped `grep` only when exhaustive verification is required, such as checking call sites, imports, removed names, or absence of a pattern.
 - Read the relevant files first. Read plan and progress when the task supplies them.
 - Repo-local `progress.md` files are allowed scratch/memory files. Do not flag them as repo noise, delete them, or ask to remove them just because they are untracked. If they appear in a coding repo, they should remain untracked and be covered by `.gitignore`.

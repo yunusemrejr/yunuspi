@@ -43,7 +43,7 @@ import { THINKING_LEVELS } from "./pi-subagents/src/shared/model-info.ts";
 export const USAGE = "Usage: /team [show]";
 
 export const ROW_LABELS = {
- helper: "Helper model", legwork: "Legwork model", sublegwork: "Sub-legwork model",
+ helper: "Helper model", legwork: "Legwork model", taste: "Taste model", sublegwork: "Sub-legwork model",
  advisor: "Advisor model", consultant: "Consultant model", decision: "Main decision model",
  decisionSubagent: "Subagent decision model", decisionSubsubagent: "Sub-subagent decision model",
  helperThinking: "Helper thinking ceiling", legworkThinking: "Legwork thinking ceiling",
@@ -55,6 +55,7 @@ export type TeamRowId = keyof typeof ROW_LABELS;
 export const ROW_ORDER: readonly TeamRowId[] = [
 	"helper",
 	"legwork",
+	"taste",
 	"sublegwork",
 	"advisor",
 	"consultant",
@@ -85,11 +86,11 @@ export interface TeamChange {
 	agent?: string;
 }
 
-export type ModelRowId = "helper" | "legwork" | "sublegwork" | "advisor" | "consultant" | "decision" | "decisionSubagent" | "decisionSubsubagent";
+export type ModelRowId = "helper" | "legwork" | "taste" | "sublegwork" | "advisor" | "consultant" | "decision" | "decisionSubagent" | "decisionSubsubagent";
 const modelText = (setting: string, inheritText = "same as the session"): string => (setting === "inherit" ? inheritText : setting);
 const budgetText = (value: number): string => (value === 0 ? "off" : String(value));
 
-/** Agents whose role can be set here: the built-in six, then any agent the settings already name. */
+/** Agents whose role can be set here: the built-ins, then any agent the settings already name. */
 export function knownAgents(roles: Record<string, TeamRole> = {}): string[] {
 	const builtin = Object.keys(BUILTIN_AGENT_ROLES);
 	const extra = Object.keys(roles)
@@ -112,6 +113,7 @@ export function teamRows(config: TeamConfig, freeText: string = config.team.free
 		switch (id) {
 			case "helper":
 			case "legwork":
+			case "taste":
 			case "advisor":
 			case "decision":
 			case "consultant":
@@ -159,6 +161,7 @@ export function showText(config: TeamConfig, freeText: string = config.team.free
 	const rows: [string, string][] = [
 		["Helper model", modelText(team.helper)],
 		["Legwork model", modelText(team.legwork)],
+		["Taste model", modelText(team.taste)],
 		["Sub-legwork model", modelText(team.sublegwork, "same as legwork")],
 		["Advisor model", team.advisor],
 		["Consultant model", team.consultant],
@@ -184,7 +187,7 @@ export function showText(config: TeamConfig, freeText: string = config.team.free
 export function modelChoices(row: ModelRowId, current: string, models: readonly string[], selectors: readonly string[] = []): string[] {
 	if (row === "decision") return [...new Set(["Auto", "Jev only", "Kev only", "Off", ...selectors, ...models, ...(["auto", "jev", "kev", "off"].includes(current) ? [] : [current])])];
 	const first = row === "advisor" || row === "consultant" ? "Off" : row === "sublegwork" ? "Same as legwork" : "Same as the session";
-	const options = [first, ...(["helper", "legwork", "sublegwork"].includes(row) ? ["Auto"] : [])];
+	const options = [first, ...(["helper", "legwork", "taste", "sublegwork"].includes(row) ? ["Auto"] : [])];
 	for (const route of [...selectors, ...models]) if (!options.some((option) => modelChoiceValue(option) === modelChoiceValue(route))) options.push(route);
 	if (current !== "inherit" && current !== "off" && !options.some((option) => modelChoiceValue(option) === current)) options.push(current);
 	return options;
@@ -306,6 +309,7 @@ export function withTeamChange(patch: TeamPatch, change: TeamChange): TeamPatch 
 	switch (change.row) {
 		case "helper":
 		case "legwork":
+		case "taste":
 		case "sublegwork":
 		case "advisor":
 		case "decision":
@@ -408,6 +412,7 @@ async function chooseChange(
 		}
 		case "helper":
 		case "legwork":
+		case "taste":
 		case "sublegwork":
 		case "advisor":
 		case "consultant": {

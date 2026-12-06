@@ -35,7 +35,7 @@ test('no block resolves to today: every role inherits the session model', () => 
   const cwd = reset();
   const config = team.loadTeamConfig(cwd);
   assert.deepEqual(config.team, {
-    helper: 'inherit', legwork: 'inherit', sublegwork: 'inherit', advisor: 'off', consultant: 'off', decision: 'auto', decisionSubagent: 'inherit', decisionSubsubagent: 'inherit', subscriptionPoints: 3, roles: {},
+    helper: 'inherit', legwork: 'inherit', taste: 'inherit', sublegwork: 'inherit', advisor: 'off', consultant: 'off', decision: 'auto', decisionSubagent: 'inherit', decisionSubsubagent: 'inherit', subscriptionPoints: 3, roles: {},
     maxThinking: { helper: 'xhigh', legwork: 'high' }, sideCalls: 'legwork', free: 'on', paidVendors: 'block',
   });
   assert.deepEqual(config.run, { softMinutes: 60, softUsd: 1 });
@@ -45,12 +45,13 @@ test('no block resolves to today: every role inherits the session model', () => 
 
 test('the project file overrides the global file key by key and never wipes the keys it leaves out', () => {
   const cwd = reset(
-    { team: { helper: 'test/mid-model', legwork: 'test/small-model', roles: { scout: 'main', worker: 'legwork' }, maxThinking: { legwork: 'medium' } }, run: { softMinutes: 30, softUsd: 2 } },
-    { team: { legwork: 'inherit', roles: { worker: 'helper' } }, run: { softUsd: 0 } },
+    { team: { helper: 'test/mid-model', legwork: 'test/small-model', taste: 'test/mid-model', roles: { scout: 'main', worker: 'legwork' }, maxThinking: { legwork: 'medium' } }, run: { softMinutes: 30, softUsd: 2 } },
+    { team: { legwork: 'inherit', taste: 'test/small-model', roles: { worker: 'helper' } }, run: { softUsd: 0 } },
   );
   const config = team.loadTeamConfig(cwd);
   assert.equal(config.team.helper, 'test/mid-model', 'a global key the project does not set stays');
   assert.equal(config.team.legwork, 'inherit', 'a project key wins');
+  assert.equal(config.team.taste, 'test/small-model', 'a project taste model wins over the global one');
   assert.deepEqual(config.team.roles, { scout: 'main', worker: 'helper' });
   assert.deepEqual(config.team.maxThinking, { helper: 'xhigh', legwork: 'medium' });
   assert.deepEqual(config.run, { softMinutes: 30, softUsd: 0 }, '0 is a value, not a missing key');
@@ -64,12 +65,14 @@ test('invalid values fail loudly with the file and what is accepted', () => {
     [{ team: { roles: { scout: 'boss' } } }, /invalid 'team\.roles\.scout'; expected "main", "helper", "legwork"/],
     [{ team: { maxThinking: { helper: 'extreme' } } }, /invalid 'team\.maxThinking\.helper'; expected one of/],
     [{ team: { maxThinking: { main: 'high' } } }, /invalid 'team\.maxThinking\.main'; expected helper or legwork/],
-    [{ team: { colour: 'red' } }, /invalid 'team\.colour'; expected one of helper, legwork, advisor, roles, maxThinking, sideCalls, free, consultant, decision, sublegwork, subscriptionPoints, paidVendors/],
+    [{ team: { colour: 'red' } }, /invalid 'team\.colour'; expected one of helper, legwork, taste, advisor, roles, maxThinking, sideCalls, free, consultant, decision, sublegwork, subscriptionPoints, paidVendors/],
     [{ team: { paidVendors: 'yes' } }, /invalid 'team\.paidVendors'; expected "block" or "allow"/],
     [{ team: { consultant: 'inherit' } }, /invalid 'team\.consultant'; expected "off" or a model as "provider\/model-id", or "provider\/latest-<tier>"/],
     [{ team: { consultant: 'luna' } }, /invalid 'team\.consultant'/],
     [{ team: { sublegwork: 'off' } }, /invalid 'team\.sublegwork'; expected "inherit" or a model/],
     [{ team: { sublegwork: 3 } }, /invalid 'team\.sublegwork'/],
+    [{ team: { taste: 'mid-model' } }, /invalid 'team\.taste'; expected "inherit" or a model/],
+    [{ team: { maxThinking: { taste: 'high' } } }, /invalid 'team\.maxThinking\.taste'; expected helper or legwork/],
     [{ team: { subscriptionPoints: -1 } }, /invalid 'team\.subscriptionPoints'; expected a number of 0 or more \(0 never falls back\)/],
     [{ team: { subscriptionPoints: '3' } }, /invalid 'team\.subscriptionPoints'/],
     [{ team: [] }, /invalid 'team'; expected an object/],
@@ -92,7 +95,7 @@ test('role precedence: call, then settings, then the agent frontmatter, then the
   assert.equal(team.resolveAgentRole(agent('scout', 'legwork'), settings), 'main', 'settings beat the frontmatter');
   assert.equal(team.resolveAgentRole(agent('planner', 'helper'), { roles: {} }), 'helper', 'frontmatter beats the built-in table');
   assert.equal(team.resolveAgentRole(agent('scout', 'main'), { roles: {} }), 'main');
-  for (const [name, role] of [['scout', 'legwork'], ['researcher', 'legwork'], ['delegate', 'legwork'], ['worker', 'helper'], ['reviewer', 'helper'], ['oracle', 'main'], ['anything-else', 'main']]) {
+  for (const [name, role] of [['scout', 'legwork'], ['researcher', 'legwork'], ['delegate', 'legwork'], ['worker', 'helper'], ['reviewer', 'helper'], ['oracle', 'main'], ['taste', 'taste'], ['anything-else', 'main']]) {
     assert.equal(team.resolveAgentRole(agent(name), { roles: {} }), role, name);
   }
   assert.throws(() => team.resolveAgentRole(agent('planner', 'boss'), { roles: {} }), /Agent 'planner' has invalid role frontmatter 'boss'; expected main, helper, legwork/);
@@ -104,6 +107,8 @@ test('a role route is the session model unless the role names another that is av
   assert.equal(team.resolveRoleRoute('helper', settings, session, available), 'test/mid-model');
   assert.equal(team.resolveRoleRoute('legwork', settings, session, available), 'test/main-model');
   assert.equal(team.resolveRoleRoute('main', settings, session, available), 'test/main-model', 'main never leaves the session model');
+  assert.equal(team.resolveRoleRoute('taste', { helper: 'test/mid-model', legwork: 'inherit', taste: 'test/small-model' }, session, available), 'test/small-model', 'a configured taste model is used');
+  assert.equal(team.resolveRoleRoute('taste', settings, session, available), 'test/main-model', 'an inherit taste runs on the session model');
   assert.throws(
     () => team.resolveRoleRoute('helper', { helper: 'test/gone', legwork: 'inherit' }, session, available),
     { message: "team.helper is set to 'test/gone', which is not among the available models. Pick another with /team." },
@@ -117,6 +122,7 @@ test('the thinking ceiling of a role is its configured cap; main has none', () =
   assert.equal(team.roleThinkingCeiling('legwork', settings), 'low');
   assert.equal(team.roleThinkingCeiling('helper', settings), 'xhigh');
   assert.equal(team.roleThinkingCeiling('main', settings), undefined);
+  assert.equal(team.roleThinkingCeiling('taste', settings), undefined, 'taste has no ceiling: it judges with everything the session allows');
 });
 
 test('side calls use the legwork model when allowed, set and available, else the session model', () => {
@@ -188,6 +194,9 @@ test('a child with no agent, or one named only by its role, gets that role\'s de
   assert.deepEqual(team.agentForRole(undefined, 'legwork', none), { agent: 'delegate' });
   assert.deepEqual(team.agentForRole(undefined, 'helper', none), { agent: 'worker' });
   assert.deepEqual(team.agentForRole(undefined, 'main', none), { agent: 'delegate' });
+  assert.deepEqual(team.agentForRole(undefined, 'taste', none), { agent: 'taste' }, 'the taste role runs the taste agent itself, never a worker');
+  assert.deepEqual(team.agentForRole('taste', undefined, none), { agent: 'taste', role: 'taste' });
+  assert.equal(team.agentForRole('taste', undefined, (name) => name === 'taste'), undefined, 'a real taste agent runs as written');
   assert.deepEqual(team.agentForRole('legwork', undefined, none), { agent: 'delegate', role: 'legwork' });
   assert.deepEqual(team.agentForRole(' Helper ', undefined, none), { agent: 'worker', role: 'helper' });
   assert.deepEqual(team.agentForRole('main', undefined, none), { agent: 'delegate', role: 'main' });
