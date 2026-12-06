@@ -84,10 +84,7 @@ for (const stop of [true, false]) {
     assert.equal(event.aborted, undefined, 'the notifier has already received this ordinary end event');
     assert.equal(run.read('background-task-notification').length, 1);
     const stopped = stop ? run.session.abort() : undefined;
-    if (stop) {
-      await Promise.resolve(); // abort() starts its coalesced cancellation in a microtask.
-      assert.equal(signal.aborted, true);
-    }
+    if (stop) assert.equal(signal.aborted, true);
     run.releaseHook();
     await Promise.all([prompt, stopped]);
     await run.session.waitForIdle();

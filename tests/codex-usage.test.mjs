@@ -16,7 +16,7 @@ const payload = (used = 18, extra = {}) => ({
 	rate_limit: {
 		allowed: true,
 		limit_reached: false,
-		primary_window: { used_percent: used, limit_window_seconds: WEEK, reset_after_seconds: 494_207, reset_at: 1_796_281_813 },
+		primary_window: { used_percent: used, limit_window_seconds: WEEK, reset_after_seconds: 494_207, reset_at: 4_102_444_800 },
 		secondary_window: null,
 		...extra,
 	},
@@ -48,7 +48,7 @@ const credential = async () => ({ access: 'access-token', accountId: 'acct-1' })
 
 test('the weekly window is found whichever slot holds it, and the other is the short window', () => {
 	const real = parseCodexUsage(payload(18), 1_000);
-	assert.deepEqual(real, { weeklyPercent: 18, weeklyResetAt: 1_796_281_813_000, limitReached: false, at: 1_000 });
+	assert.deepEqual(real, { weeklyPercent: 18, weeklyResetAt: 4_102_444_800_000, limitReached: false, at: 1_000 });
 
 	const both = parseCodexUsage({ rate_limit: {
 		primary_window: { used_percent: 40, limit_window_seconds: 18_000, reset_after_seconds: 60 },

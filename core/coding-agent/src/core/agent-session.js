@@ -1722,7 +1722,11 @@ export class AgentSession {
      */
     abort(options) {
         if (this._abortPromise) return this._abortPromise;
-        this._abortPromise = Promise.resolve().then(async () => {
+        // The signals fire in the caller's own turn, so a Stop is in force when abort() returns; only the
+        // waiting is asynchronous. The shared promise is set first, so an abort handler that calls abort() joins this one.
+        const done = Promise.withResolvers();
+        this._abortPromise = done.promise.finally(() => { this._abortPromise = undefined; });
+        (async () => {
             this._abortPendingInputPreflights();
             this.abortRetry();
             this.abortCompaction();
@@ -1736,7 +1740,7 @@ export class AgentSession {
                 killTrackedDetachedChildren();
                 await this.waitForIdle();
             }
-        }).finally(() => { this._abortPromise = undefined; });
+        })().then(done.resolve, done.reject);
         return this._abortPromise;
     }
     _abortPendingInputPreflights() {

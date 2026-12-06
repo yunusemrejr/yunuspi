@@ -5,7 +5,8 @@
 - A redirect to `/dev/null` (`ls x 2>/dev/null`) is no longer taken as a file write by the caution reminder.
 - The health log keeps the error text of a failed `send_user_message` (secrets and paths redacted, 300 characters), so the next occurrence can be explained.
 - `ask_user`: a headless run says nobody was asked instead of claiming a timeout; two options that would show the same row are refused; a timer shorter than a millisecond still counts; a one-second question that is closed at once is a dismissal.
-- Test fixtures follow earlier intended changes (Auto decision model, interface prompts staging browser tools, Stop cancelling in a microtask) and the timing-dependent ones no longer fail on a busy machine.
+- Stop takes effect at once again: `session.abort()` fires its cancellation signals in the caller's own turn instead of one microtask later (a change from 0.66.0's cascade Stop that two Stop-timing tests had caught). Calling it again, or from an abort handler, still joins the running abort.
+- Test fixtures follow earlier intended changes (Auto decision model, interface prompts staging browser tools) and the timing-dependent ones no longer fail on a busy machine. The Codex usage test no longer depends on today's date, and the grep limit test no longer depends on which file ripgrep finishes first.
 
 ## 0.66.0 — A Refresh catalogs button for the model picker and the Team settings
 

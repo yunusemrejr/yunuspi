@@ -139,8 +139,8 @@ test('a file whose grouped form is not shorter stays flat', async () => {
 
 test('the match limit notice follows grouped rows', async () => {
   const dir = root();
-  put(dir, 'alpha.js', ['alpha one', 'alpha two']);
-  put(dir, 'beta.js', ['alpha three', 'alpha four']);
+  // One file holds every match: ripgrep searches files in parallel, so which of two files fills the limit first varies.
+  put(dir, 'alpha.js', ['alpha one', 'alpha two', 'alpha three', 'alpha four']);
   const result = await run(dir, { pattern: 'alpha', limit: 2 });
   assert.equal(result.content[0].text, [
     'alpha.js:',
