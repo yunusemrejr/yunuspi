@@ -178,6 +178,66 @@ dialog.dialog.settings {
   font-size: var(--t-s);
 }
 
+/* Refresh catalogs: the button and what the last pass found, in the model picker and in Team. */
+.catalog-refresh {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  flex-wrap: wrap;
+  padding: var(--s-3) 0;
+}
+
+.catalog-refresh-button {
+  min-height: 34px;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  font-size: var(--t-s);
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.catalog-refresh-button svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.catalog-refresh-button[aria-busy="true"] {
+  cursor: progress;
+}
+
+.catalog-refresh-status {
+  flex: 1 1 14rem;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--t-s);
+  line-height: 1.45;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.catalog-refresh-status[data-tone="ok"] {
+  color: var(--success);
+}
+
+.catalog-refresh-status[data-tone="warn"] {
+  color: var(--warning);
+}
+
+.team-section > .catalog-refresh {
+  margin-bottom: var(--s-3);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .catalog-refresh-button[aria-busy="true"] svg {
+    animation: catalogSpin 900ms linear infinite;
+  }
+
+  @keyframes catalogSpin {
+    to { transform: rotate(-360deg); }
+  }
+}
+
 /* Ruled choices */
 .dialog .dialog-search {
   min-height: 44px;

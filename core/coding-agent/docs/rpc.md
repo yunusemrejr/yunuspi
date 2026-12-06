@@ -301,6 +301,28 @@ Response contains an array of full [Model](#model) objects:
 }
 ```
 
+#### refresh_models
+
+Ask every provider for its model list again, past the freshness windows the automatic refresh keeps, so models released a minute ago are listed. `cachedOnly` re-reads the lists another process saved and contacts no provider. While `PI_OFFLINE` is set, only `cachedOnly` is accepted.
+
+```json
+{"type": "refresh_models"}
+```
+
+Response: how many configured models there are now and the providers whose refresh failed. `aborted` is true when the 90 second budget ended first; lists that arrived by then are kept.
+```json
+{
+  "type": "response",
+  "command": "refresh_models",
+  "success": true,
+  "data": {
+    "total": 412,
+    "errors": [{"provider": "friendli", "message": "Model catalog request failed for friendli: 503"}],
+    "aborted": false
+  }
+}
+```
+
 ### Thinking
 
 #### set_thinking_level

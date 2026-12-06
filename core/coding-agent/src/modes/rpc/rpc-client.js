@@ -217,6 +217,14 @@ export class RpcClient {
         return this.getData(response).models;
     }
     /**
+     * Ask every provider for its model list again, past the freshness windows.
+     * With cachedOnly, re-read the lists another process saved instead.
+     */
+    async refreshModels(options = {}) {
+        const response = await this.send({ type: "refresh_models", ...(options.cachedOnly ? { cachedOnly: true } : {}) });
+        return this.getData(response);
+    }
+    /**
      * Set thinking level.
      */
     async setThinkingLevel(level) {

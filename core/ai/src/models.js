@@ -146,8 +146,10 @@ class ModelsImpl {
         const allowNetwork = options.allowNetwork ?? true;
         const callerSignal = operationSignal(options.signal);
         const errors = new Map();
+        // Providers whose pass another refresh replaced while it ran: they have no result from this one.
+        const superseded = [];
         if (callerSignal.aborted)
-            return { aborted: true, errors };
+            return { aborted: true, errors, superseded };
         const selected = options.providers ? new Set(options.providers) : undefined;
         const refreshable = Array.from(this.providers.values()).filter((provider) => provider.refreshModels !== undefined && (!selected || selected.has(provider.id)));
         const refresh = Promise.all(refreshable.map(async (provider) => {
@@ -184,6 +186,9 @@ class ModelsImpl {
                         ? error
                         : new ModelsError("model_source", `Model refresh failed for ${provider.id}`, { cause: error }));
                 }
+                else if (!callerSignal.aborted) {
+                    superseded.push(provider.id);
+                }
             }
             finally {
                 if (this.refreshControllers.get(provider.id) === controller) {
@@ -198,7 +203,7 @@ class ModelsImpl {
             if (!callerSignal.aborted)
                 throw error;
         }
-        return { aborted: callerSignal.aborted, errors: new Map(errors) };
+        return { aborted: callerSignal.aborted, errors: new Map(errors), superseded };
     }
     async resolveRefreshCredential(provider, stored, signal) {
         if (stored?.type === "oauth") {

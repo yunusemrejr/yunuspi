@@ -62,6 +62,11 @@ export type RpcCommand = {
     type: "get_available_models";
 } | {
     id?: string;
+    type: "refresh_models";
+    /** Re-read the lists other processes saved instead of asking the providers. */
+    cachedOnly?: boolean;
+} | {
+    id?: string;
     type: "set_thinking_level";
     level: ThinkingLevel;
 } | {
@@ -260,6 +265,16 @@ export type RpcResponse = {
     success: true;
     data: {
         models: Model<any>[];
+    };
+} | {
+    id?: string;
+    type: "response";
+    command: "refresh_models";
+    success: true;
+    data: {
+        total: number;
+        errors: { provider: string; message: string }[];
+        aborted: boolean;
     };
 } | {
     id?: string;

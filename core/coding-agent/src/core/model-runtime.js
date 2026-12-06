@@ -606,7 +606,7 @@ export class ModelRuntime {
                 // Availability errors are recorded by the latest pass; refreshed models remain usable.
             }
         }
-        return { aborted: result.aborted || (options.signal?.aborted ?? false), errors };
+        return { aborted: result.aborted || (options.signal?.aborted ?? false), errors, superseded: result.superseded ?? [] };
     }
     registerNativeProvider(provider) {
         if (!provider.id.trim())

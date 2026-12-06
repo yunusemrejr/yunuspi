@@ -59,11 +59,10 @@ export function createModelChoices({ prefs, settings, listModels, cacheFile, mod
     entries.unshift({ provider: 'auto', id: 'auto', name: autoPlan.main ? `Auto → ${autoPlan.main.provider}/${autoPlan.main.id}` : 'Auto (cost-efficient)', providers: ['auto'] });
     return { models: entries, autoPlan, current: sessionId ? await currentModelOf(sessionId) : null, stale };
   }
+  function remember(models) { const slim = models.map(entryOf); cache = slim; writeDiskCache(slim); return slim; }
   async function refresh() {
     if (!refreshing) {
-      refreshing = listModels()
-        .then(models => { const slim = models.map(entryOf); cache = slim; writeDiskCache(slim); return slim; })
-        .finally(() => { refreshing = null; });
+      refreshing = listModels().then(remember).finally(() => { refreshing = null; });
     }
     return refreshing;
   }
@@ -78,6 +77,20 @@ export function createModelChoices({ prefs, settings, listModels, cacheFile, mod
         return build(cache, true, sessionId);
       }
       return build(await refresh(), false, sessionId);
+    },
+    // After the catalogs were fetched again: `listed` is the list of the runtime that fetched them,
+    // taken as it is (never read again from another runtime that may know less), and the picker
+    // gets it. `added` is what the last list the picker held did not have; null when there was no
+    // earlier list to compare with.
+    async reload(input, listed) {
+      const sessionId = typeof input?.id === 'string' ? input.id : null;
+      // A list already being read began before the new catalogs were saved: it is what the picker held.
+      await refreshing?.catch(() => {});
+      const before = cache ?? readDiskCache();
+      const models = remember(listed);
+      emit({ type: 'modelChoices', ...(await build(models, false, sessionId)) });
+      const known = before && new Set(before.map(m => `${m.provider}/${m.id}`));
+      return { total: models.length, added: known ? models.filter(m => !known.has(`${m.provider}/${m.id}`)).map(({ provider, id, name }) => ({ provider, id, ...(name ? { name } : {}) })) : null };
     },
     async setProvider(input) {
       const modelId = text(input?.modelId, 240), manager = await settings();

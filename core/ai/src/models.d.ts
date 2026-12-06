@@ -37,6 +37,8 @@ export interface ModelsRefreshOptions {
 export interface ModelsRefreshResult {
     aborted: boolean;
     errors: ReadonlyMap<string, Error>;
+    /** Providers whose pass was replaced by a newer refresh of the same provider while it ran. */
+    superseded: readonly string[];
 }
 export interface ModelsRequestTransforms {
     /** Transform fully assembled model/auth/request headers before provider dispatch. */

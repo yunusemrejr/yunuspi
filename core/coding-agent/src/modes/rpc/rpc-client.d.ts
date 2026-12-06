@@ -119,6 +119,11 @@ export declare class RpcClient {
      */
     getAvailableModels(): Promise<ModelInfo[]>;
     /**
+     * Ask every provider for its model list again, past the freshness windows.
+     * With cachedOnly, re-read the lists another process saved instead.
+     */
+    refreshModels(options?: { cachedOnly?: boolean }): Promise<{ total: number; errors: { provider: string; message: string }[]; aborted: boolean }>;
+    /**
      * Set thinking level.
      */
     setThinkingLevel(level: ThinkingLevel): Promise<void>;

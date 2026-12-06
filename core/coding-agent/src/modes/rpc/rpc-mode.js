@@ -449,6 +449,41 @@ export async function runRpcMode(runtimeHost) {
                 const models = session.modelRuntime.getAvailableSnapshot();
                 return success(id, "get_available_models", { models });
             }
+            case "refresh_models": {
+                // "Refresh catalogs": every provider is asked again, past the freshness windows the automatic
+                // refresh keeps. cachedOnly re-reads the lists another process just saved and goes nowhere.
+                const runtime = session.modelRuntime;
+                if (command.cachedOnly !== undefined && typeof command.cachedOnly !== "boolean") {
+                    return error(id, "refresh_models", "cachedOnly must be a boolean");
+                }
+                if (command.cachedOnly !== true && runtime.modelNetworkEnabled === false) {
+                    return error(id, "refresh_models", "Offline mode is on (PI_OFFLINE is set), so model catalogs are not fetched.");
+                }
+                // A provider restoring its saved list replaces any refresh already running for it, so a
+                // refresh sent just after start would be dropped for exactly those providers.
+                await raceWithAbortSignal(runtime.whenRegistrationsRestored(), AbortSignal.timeout(3_000)).catch(() => { });
+                const signal = AbortSignal.timeout(90_000);
+                const options = command.cachedOnly === true ? { allowNetwork: false, signal } : { allowNetwork: true, force: true, signal };
+                let result = await runtime.refresh(options);
+                // Something else in the session (the extensions republish saved lists as they start) can replace the
+                // pass still running for a provider, and the replaced pass leaves nothing. Those providers are asked
+                // again, a little later, so a click right after start does not come back with half the lists.
+                for (let again = 0; again < 2 && result.superseded?.length && !result.aborted; again++) {
+                    await new Promise((resolve) => setTimeout(resolve, 400));
+                    const retry = await runtime.refresh({ ...options, providers: result.superseded });
+                    result = { aborted: retry.aborted, errors: new Map([...result.errors, ...retry.errors]), superseded: retry.superseded };
+                }
+                // Still replaced after the retries: not refreshed by this request, so it is reported as not reached.
+                const errors = [...result.errors].map(([provider, failure]) => ({ provider, message: String(failure?.message ?? failure).slice(0, 300) }));
+                for (const provider of result.superseded ?? []) {
+                    errors.push({ provider, message: "Another refresh kept replacing this one; try again in a moment." });
+                }
+                return success(id, "refresh_models", {
+                    total: runtime.getAvailableSnapshot().length,
+                    errors,
+                    aborted: result.aborted,
+                });
+            }
             // =================================================================
             // Thinking
             // =================================================================

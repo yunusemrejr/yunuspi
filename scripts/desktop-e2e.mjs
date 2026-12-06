@@ -116,7 +116,7 @@ fs.writeFileSync(path.join(agentDir, 'settings.json'), JSON.stringify({ packages
 const fixtureModel = { id: 'desktop-fixture', name: 'Local fixture', contextWindow: 100_000, maxTokens: 2000, reasoning: true, thinkingLevelMap: { max: 'high', ultra: 'high' }, input: ['text', 'image'], cost: { input: 4, output: 30, cacheRead: 0, cacheWrite: 0 } };
 fs.writeFileSync(path.join(agentDir, 'models.json'), JSON.stringify({ providers: { 'desktop-example': { api: 'openai-completions', baseUrl, apiKey: 'synthetic-example-key', models: [fixtureModel] }, openrouter: { api: 'openai-completions', baseUrl: 'http://127.0.0.1:9/v1', apiKey: 'synthetic-key', models: [{ ...fixtureModel, id: 'qwen/qwen3.8-flash', name: 'Qwen fixture' }] } } }));
 fs.mkdirSync(dataDir, { recursive: true });
-fs.writeFileSync(path.join(dataDir, 'openrouter-upstreams.json'), JSON.stringify({ 'qwen/qwen3.8-flash': { at: Date.now(), upstreams: ['fixture-one', 'fixture-two'], upstreamDetails: { 'fixture-one': { name: 'Fixture One', promptPrice: 0.1, completionPrice: 0.2, context: 100000, quantization: 'FP8' }, 'fixture-two': { name: 'Fixture Two', promptPrice: 0.3, completionPrice: 0.4, context: 100000, quantization: 'FP16' } } } }));
+fs.writeFileSync(path.join(dataDir, 'openrouter-upstreams.json'), JSON.stringify({ 'qwen/qwen3.8-flash': { at: Date.now(), speedChecked: true, upstreams: ['fixture-one', 'fixture-two'], upstreamDetails: { 'fixture-one': { name: 'Fixture One', promptPrice: 0.1, completionPrice: 0.2, context: 100000, quantization: 'FP8' }, 'fixture-two': { name: 'Fixture Two', promptPrice: 0.3, completionPrice: 0.4, context: 100000, quantization: 'FP16' } } } }));
 fs.writeFileSync(path.join(agentDir, 'extensions/desktop-fixture.ts'), `import {spawn} from 'node:child_process';
 import fs from 'node:fs';
 export default function(pi) {
@@ -873,6 +873,23 @@ try {
   assert.equal(teamFile.defaultProvider, 'desktop-example', 'writing a team role keeps the rest of the settings file');
   assert.equal(teamFile.retry.enabled, false);
   check('Team choices save at once, fit a narrow window and come back selected after reopening Settings');
+  // Refresh catalogs, in Team and in the model menu. This run is offline (PI_OFFLINE), so the harness must say so beside the
+  // button, in the warning tone, and leave the button usable; the fetching itself is covered by tests/desktop-catalog-refresh.test.mjs.
+  for (const [opener, scope, shot] of [
+    [async () => { await page.locator('#settings').click(); await page.locator('#settings-tab-team').click(); await ready(); }, '#settings-pane-team', 'desktop-settings-team-refresh.png'],
+    [async () => { await page.locator('#model-button').click(); await page.waitForSelector('#dialog-content .catalog-refresh-button', { timeout: 60_000 }); }, '#dialog-content', 'desktop-model-picker-refresh.png'],
+  ]) {
+    await opener();
+    const refreshButton = page.locator(`${scope} .catalog-refresh-button`), refreshStatus = page.locator(`${scope} .catalog-refresh-status`);
+    await refreshButton.click();
+    await refreshStatus.filter({ hasText: /PI_OFFLINE/ }).waitFor({ timeout: 90_000 });
+    assert.equal(await refreshStatus.getAttribute('data-tone'), 'warn');
+    assert.equal(await refreshButton.isEnabled(), true, 'the button works again after a refused refresh');
+    assert.match(await refreshButton.innerText(), /^Refresh catalogs$/);
+    await page.screenshot({ path: path.join(output, shot) }); report.screenshots.push(shot);
+    await page.keyboard.press('Escape'); assert.equal(await page.locator('#dialog').evaluate(node => node.open), false);
+  }
+  check('Refresh catalogs in Team and in the model menu names offline mode instead of pretending to refresh');
   await electron.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 1 }); });
   await page.evaluate(id => window.yunuspi.sessionAction(id, 'delete'), second.id);
   assert.ok(!new SessionStore(dataDir).data.sessions.some(session => session.id === second.id));

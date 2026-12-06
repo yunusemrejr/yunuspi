@@ -14,6 +14,7 @@ import { getRecoveredInput, listRecoveredInput, validateDesktopImages } from './
 import { applyTeamValue, readTeam } from './renderer/team-settings.mjs';
 import { teamCatalog } from './team-catalog.mjs';
 import { createModelChoices } from './model-choices.mjs';
+import { refreshWorkerCatalogs } from './catalog-refresh.mjs';
 import { createUpstreamCatalog } from './openrouter-upstreams.mjs';
 import { createDiagnosticsLog } from './diagnostics-log.mjs';
 import { workerCommand, installedLauncher } from './launch.mjs';
@@ -117,7 +118,7 @@ function teamModelsSignature() {
   }
   return parts.join('|');
 }
-async function tempWorkerModels() {
+async function withTemporaryWorker(run) {
   const entry = path.join(root, 'core/coding-agent/dist/rpc-entry.js');
   if (!fs.existsSync(entry)) throw Error('Build the owned core with npm run build:core first.');
   await loginPath;
@@ -126,11 +127,9 @@ async function tempWorkerModels() {
   const env = { ...process.env, PI_CODING_AGENT_DIR: agentDir, PI_DESKTOP_SESSION: '1', PI_SUBAGENT_PI_BINARY: installedLauncher(agentDir) };
   delete env.ELECTRON_RUN_AS_NODE;
   const worker = new AgentWorker({ ...workerCommand({ agentDir, node, args }), cwd: agentDir, env });
-  try {
-    const { models } = await worker.request('get_available_models', {}, 90_000);
-    return models;
-  } finally { await worker.stop(); }
+  try { return await run(worker); } finally { await worker.stop(); }
 }
+const tempWorkerModels = () => withTemporaryWorker(async worker => (await worker.request('get_available_models', {}, 90_000)).models);
 async function liveModels() {
   const kept = [...workers.values()].filter(worker => !worker.dead);
   const resident = kept.find(worker => !worker.busy) ?? kept[0];
@@ -153,6 +152,18 @@ async function availableForTeam() {
       .finally(() => { teamModelsRequest = null; });
   }
   return teamModelsRequest;
+}
+// The Refresh catalogs button, in the model picker and in Settings. One pass at a time: a second
+// click joins the one running. Every list that shows models is dropped, then read again.
+let catalogRefresh = null;
+function refreshCatalogs(input) {
+  catalogRefresh ??= (async () => {
+    const pass = await refreshWorkerCatalogs({ workers: workers.values(), withTemporaryWorker });
+    teamModelsCache = null; teamModelsRequest = null;
+    const listed = await (await modelChoicesApi()).reload(input, pass.models);
+    return { ...listed, errors: pass.errors, aborted: pass.aborted };
+  })().finally(() => { catalogRefresh = null; });
+  return catalogRefresh;
 }
 // Providers signed in with OAuth: a subscription login, which the vendor policy allows.
 async function oauthProviders() {
@@ -666,6 +677,7 @@ async function dispatch(action, input = {}) {
       const { models, selectors, decisionModels } = await teamCatalog({ libDirs: [path.join(agentDir, 'extensions/lib'), path.join(root, 'agent/extensions/lib')], models: await availableForTeam(), paidVendors: team.paidVendors, oauthProviders: await oauthProviders() });
       return { team, models, selectors, decisionModels };
     }
+    case 'refreshCatalogs': return refreshCatalogs(input);
     case 'modelChoices': return (await modelChoicesApi()).choices(input);
     case 'setModelProvider': return (await modelChoicesApi()).setProvider(input);
     case 'setModelUpstream': return (await modelChoicesApi()).setUpstream(input);

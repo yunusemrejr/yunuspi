@@ -1,6 +1,7 @@
 import { createConversation, prependConversation, recentTools, stagePendingInput, settlePendingInput, applyAgentEvent, messageText, imageParts, toolIcon, toolLine, toolTrouble, duration, since, shortPath, kindIcon, workSummary, workBlocks, filesChanged } from './conversation.mjs';
 import { element, icon, markdown } from './markdown.mjs'; import { laneFor, laneInitials } from './lanes.mjs'; import { toolLanes } from './conversation.mjs';
 import { readCommand, goalFromStatus } from './command-lens.mjs';
+import { refreshSummary } from './catalog-refresh.mjs';
 import { PICKER_LIMIT, TEAM_ROLES, TEAM_VENDOR_PICKER, formatContext, formatPrices, modelRow, rankModels, readTeam, routeIsSaved, teamOptions } from './team-settings.mjs';
 import { initSlices } from './slices.mjs';
 import { motion } from './motion.mjs';
@@ -1107,7 +1108,7 @@ async function showModels() {
     };
     search.oninput = draw; search.onkeydown = event => step(event, null);
     list.onkeydown = event => { const pick = event.target.closest('.model-pick'); if (pick) { step(event, pick); turn(event, pick.closest('.model-row')); } };
-    content.append(search, list); draw(); search.focus();
+    content.append(search, list, catalogRefreshControl()); draw(); search.focus();
   });
 }
 async function showThinking() {
@@ -1243,6 +1244,26 @@ function acceptCommand() {
   setEditorDraft(activeId, value, true);
   prompt.selectionStart = prompt.selectionEnd = from + insert.length;
 }
+// Refresh catalogs: every provider (OpenRouter, Friendli, DeepInfra, …) is asked for its model list
+// again, past the freshness windows the app keeps on its own, so models released since show up in
+// every picker. The result is written beside the button; `onDone` redraws the list the caller shows.
+function catalogRefreshControl(onDone) {
+  const wrap = element('div', 'catalog-refresh'), button = element('button', 'quiet-button catalog-refresh-button'), label = element('span', '', 'Refresh catalogs'), status = element('p', 'catalog-refresh-status');
+  button.type = 'button'; button.append(icon('restore'), label);
+  button.title = 'Ask every provider for its current model list';
+  status.setAttribute('role', 'status');
+  button.onclick = async () => {
+    button.disabled = true; button.setAttribute('aria-busy', 'true'); label.textContent = 'Refreshing…'; status.textContent = ''; delete status.dataset.tone;
+    try {
+      const result = await api.refreshCatalogs(activeId ?? undefined), summary = refreshSummary(result);
+      await onDone?.(result);
+      status.textContent = summary.text; status.dataset.tone = summary.tone;
+    } catch (error) { status.textContent = safeError(error); status.dataset.tone = 'warn'; }
+    finally { button.disabled = false; button.removeAttribute('aria-busy'); label.textContent = 'Refresh catalogs'; }
+  };
+  wrap.append(button, status);
+  return wrap;
+}
 // Team: the model that takes each kind of delegated work. Each choice is saved the
 // moment it is made, through the harness's own settings writer; the dialog keeps no copy.
 function teamSection() {
@@ -1255,6 +1276,8 @@ function teamSection() {
     if (key === 'decision') header.append(element('span', 'team-group-badge', 'Auto uses configured providers'));
     group.append(header); section.append(group); groups[key] = group;
   }
+  let load = () => Promise.resolve();
+  section.prepend(catalogRefreshControl(() => load()));
   let open = null;
   const close = () => { if (!open) return; open.panel.hidden = true; open.toggle.setAttribute('aria-expanded', 'false'); open = null; };
   for (const role of [...TEAM_ROLES, TEAM_VENDOR_PICKER]) {
@@ -1329,8 +1352,10 @@ function teamSection() {
   };
   { const row = element('div', 'team-row'); row.append(pointsLabel, points, pointsHint); groups.policy.append(row); }
   // A saved value the list does not reach stays chosen, shown as its raw provider/id.
-  api.teamSettings().then(({ team, models, selectors, decisionModels }) => {
-    if (!$('dialog').open) return;
+  // Only the newest read is drawn: the first read and the one after Refresh catalogs can finish in either order.
+  let latestLoad = 0;
+  load = () => { const mine = ++latestLoad; return api.teamSettings().then(({ team, models, selectors, decisionModels }) => {
+    if (!$('dialog').open || mine !== latestLoad) return;
     for (const role of [...TEAM_ROLES, TEAM_VENDOR_PICKER]) {
       const picker = pickers.get(role.key);
       picker.saved = team[role.key];
@@ -1340,7 +1365,9 @@ function teamSection() {
       show(picker); picker.toggle.disabled = false;
     }
     points.dataset.saved = points.value = String(team.subscriptionPoints); points.disabled = false;
-  }).catch(error => { if ($('dialog').open) toast(safeError(error), 'error'); });
+  }); };
+  // A failed read after Refresh catalogs reaches the button, which says so beside it; the first read toasts.
+  load().catch(error => { if ($('dialog').open) toast(safeError(error), 'error'); });
   return section;
 }
 // A setting reads as its name and a line of what it does on the left, and its control on the right.
