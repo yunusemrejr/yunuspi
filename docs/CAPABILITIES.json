@@ -3187,7 +3187,7 @@
       {
         "name": "asset_register",
         "source": "agent/extensions/art-direction.ts",
-        "line": 617,
+        "line": 623,
         "kind": "factory"
       },
       {
@@ -3278,7 +3278,7 @@
       {
         "name": "checkpoint_read",
         "source": "agent/extensions/checkpoints.ts",
-        "line": 233,
+        "line": 234,
         "kind": "literal"
       },
       {
@@ -3302,7 +3302,7 @@
       {
         "name": "creative_direct",
         "source": "agent/extensions/art-direction.ts",
-        "line": 448,
+        "line": 454,
         "kind": "factory"
       },
       {
@@ -3358,7 +3358,7 @@
       {
         "name": "image_generate",
         "source": "agent/extensions/art-direction.ts",
-        "line": 663,
+        "line": 669,
         "kind": "factory"
       },
       {
@@ -3508,7 +3508,7 @@
       {
         "name": "session_stop",
         "source": "agent/extensions/checkpoints.ts",
-        "line": 388,
+        "line": 389,
         "kind": "literal"
       },
       {
@@ -3557,7 +3557,7 @@
       {
         "name": "svg_inspect",
         "source": "agent/extensions/art-direction.ts",
-        "line": 582,
+        "line": 588,
         "kind": "factory"
       },
       {
@@ -3599,7 +3599,7 @@
       {
         "name": "ui_explore",
         "source": "agent/extensions/art-direction.ts",
-        "line": 552,
+        "line": 558,
         "kind": "factory"
       },
       {
@@ -3635,7 +3635,7 @@
       {
         "name": "visual_review",
         "source": "agent/extensions/art-direction.ts",
-        "line": 495,
+        "line": 501,
         "kind": "factory"
       },
       {
@@ -3728,7 +3728,7 @@
       {
         "name": "checkpoint_read",
         "source": "agent/extensions/checkpoints.ts",
-        "line": 233,
+        "line": 234,
         "kind": "literal"
       },
       {
@@ -3890,7 +3890,7 @@
       {
         "name": "session_stop",
         "source": "agent/extensions/checkpoints.ts",
-        "line": 388,
+        "line": 389,
         "kind": "literal"
       },
       {
@@ -3982,7 +3982,7 @@
           "registration passes names through a local factory; literal factory call sites are enumerated"
         ],
         "lines": [
-          412
+          418
         ],
         "knownNames": [
           "asset_register",
@@ -4487,6 +4487,10 @@
       },
       {
         "path": "agent/extensions/lib/checkpoint-files.ts",
+        "exists": true
+      },
+      {
+        "path": "agent/extensions/lib/child-inspection.ts",
         "exists": true
       },
       {
@@ -5067,6 +5071,10 @@
       },
       {
         "path": "agent/extensions/lib/session-stop.ts",
+        "exists": true
+      },
+      {
+        "path": "agent/extensions/lib/session-tail.ts",
         "exists": true
       },
       {
