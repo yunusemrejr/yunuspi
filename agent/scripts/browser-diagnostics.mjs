@@ -126,15 +126,19 @@ export function renderNavigationFailure(error) {
   };
 }
 
-/** A fault in the request itself, worded by the browser runner: its text names the fix and is
- * returned as `reason`. Any other error (Playwright's, the page's) can carry text the page wrote,
- * so those are reported by kind and next step alone. */
+/** A fault in the request itself, worded by the browser runner. */
 export class RequestFault extends Error {}
+export class EvaluateScriptError extends Error {}
 
 export function browserFailure(error, stage, action, waitKind) {
   const text = String(error?.message ?? error);
-  const reason = error instanceof RequestFault ? text.slice(0, 300) : undefined;
-  const kind = /Browser session lease expired/i.test(text)
+  const scriptError = error instanceof EvaluateScriptError && (stage === "evaluate" || stage === "batch:evaluate");
+  // A script's message is untrusted page text. Return just its minimized first line, not its stack.
+  const reason = scriptError ? diagnosticText(text.split(/[\r\n\u2028\u2029]/, 1)[0].trim(), 300).toWellFormed()
+    : error instanceof RequestFault ? text.slice(0, 300) : undefined;
+  const kind = scriptError ? "script-error"
+    : error instanceof RequestFault && text.startsWith("Invalid timeoutMs:") ? "invalid-request"
+    : /Browser session lease expired/i.test(text)
     ? "expired"
     : /strict mode|resolved to \d+ elements/i.test(text)
     ? "ambiguous-target"
@@ -154,20 +158,21 @@ export function browserFailure(error, stage, action, waitKind) {
               ? "invalid-request"
               : "action-failed";
   const mutation = stage !== "validation" && (
+    stage === "batch:evaluate" ||
     ["click", "fill", "press", "select", "check", "hover", "scroll", "drag", "evaluate", "back", "forward", "reload", "navigate", "new_tab"].includes(action) ||
     (["wait", "verify"].includes(action) && waitKind === "function")
   );
   return {
     stage,
     kind,
-    ...(reason ? { reason } : {}),
+    ...(scriptError || reason ? { reason } : {}),
     outcome: mutation ? "unknown; effects may have occurred" : "not-completed",
     nextStep:
       kind === "expired"
         ? "The lease has expired and cannot be renewed. Open a new session, reacquire current state, and reconcile any pending mutation before continuing."
         : kind === "unreachable"
         ? "Check the server task and HTTP URL before navigating again."
-        : /action limit reached/i.test(text)
+        : !scriptError && /action limit reached/i.test(text)
           ? "Inspect current state and renew the lease; no action was dispatched."
         : kind === "closed"
           ? "Open a new session and reconcile any previous mutation."
@@ -175,7 +180,7 @@ export function browserFailure(error, stage, action, waitKind) {
             ? "Inspect current state and choose one exact target."
             : action === 'verify' && kind === 'invalid-request'
               ? "Use verify with one observed target and text for exact text comparison, state:visible|hidden|attached|detached for an element, or kind:function and script returning a boolean. Inspect current state before retrying a function because its effects may have occurred."
-            : /Stale browser reference/.test(text)
+            : !scriptError && /Stale browser reference/.test(text)
               ? "Capture snapshot or markers again; the old reference no longer identifies a live node in this tab."
             : mutation
                   ? "Inspect current state and logs before retrying; do not replay a mutation automatically."

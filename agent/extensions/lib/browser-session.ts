@@ -154,16 +154,24 @@ export function browserReplyText(details: any, action?: unknown, targetsMemo?: M
   });
 }
 
-export function browserRequestDeadlineMs(params: { action?: unknown; timeoutMs?: unknown; kind?: unknown; steps?: unknown }): number {
-  const timeout = Number.isInteger(params.timeoutMs) ? Number(params.timeoutMs) : 5000;
+export function browserRequestDeadlineMs(params: { action?: unknown; timeoutMs?: unknown; kind?: unknown; steps?: unknown; frame?: unknown }): number {
+  const validTimeout = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 100 && value <= 15_000;
+  const explicit = validTimeout(params.timeoutMs) ? params.timeoutMs : undefined;
+  const timeout = explicit ?? (params.action === "evaluate" ? 15_000 : 5000);
   if (params.action === "open") return 60_000;
   if (params.action === "navigate" || params.action === "new_tab") return 50_000;
   if (params.action === "batch") {
-    const stepCount = Array.isArray(params.steps) ? Math.min(10, Math.max(1, params.steps.length)) : 1;
-    return Math.min(120_000, Math.max(45_000, stepCount * timeout + 20_000));
+    let stepsMs = 0;
+    for (const step of Array.isArray(params.steps) ? params.steps.slice(0, 10) : []) {
+      // Match the runner's fixed navigation budget and per-step override order.
+      stepsMs += step?.action === "navigate" ? 15_000 : validTimeout(step?.timeoutMs) ? step.timeoutMs
+        : explicit ?? (step?.action === "evaluate" ? 15_000 : 5000);
+    }
+    return Math.max(45_000, stepsMs + 20_000 + (params.frame ? timeout : 0));
   }
   const hasFollowupObservation = ACTIONS_WITH_FOLLOWUP_OBSERVATION.has(String(params.action));
-  return Math.max(30_000, (hasFollowupObservation ? timeout * 2 : timeout) + 15_000);
+  const hasEvaluateFrameLookup = params.action === "evaluate" && params.frame;
+  return Math.max(30_000, (hasFollowupObservation || hasEvaluateFrameLookup ? timeout * 2 : timeout) + 15_000);
 }
 
 export function prepareBrowserRequest(params: Record<string, unknown>, id: string):
@@ -346,7 +354,7 @@ export function registerBrowserSession(pi: any) {
       state: Type.Optional(
         choices(["attached", "detached", "visible", "hidden", "domcontentloaded", "load", "networkidle"]),
       ),
-      timeoutMs: Type.Optional(Type.Integer({ minimum: 100, maximum: 15000 })),
+      timeoutMs: Type.Optional(Type.Integer({ minimum: 100, maximum: 15000, description: "Evaluate defaults to 15 s; other steps 5 s; max 15 s." })),
       width: Type.Optional(Type.Integer({ minimum: 240, maximum: 2560 })),
       height: Type.Optional(Type.Integer({ minimum: 240, maximum: 2560 })),
       script: Type.Optional(Type.String({ maxLength: 8000, description: "evaluate: async JS body returning JSON. wait/verify kind:function: body returning a boolean. verify returns matches:false for false; it never retries the predicate" })),

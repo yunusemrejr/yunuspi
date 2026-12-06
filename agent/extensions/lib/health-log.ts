@@ -3,6 +3,7 @@ import {gzip} from 'node:zlib';
 import {promisify} from 'node:util';
 import {randomUUID} from 'node:crypto';
 import path from 'node:path';
+import {redactSecrets} from './memory-redaction.ts';
 const zip=promisify(gzip);
 export const HEALTH_SINK=Symbol.for('yunus-pi.health.v1');
 const fields=new Set(['tool','hook','owner','decision','skill','route','purpose','role','failed','outcome','durationMs','similarity','overlap','count','evaluations','similarityEvaluations','dropped','isError','partial','inputTokens','outputTokens','helper','runtime','op','cached','coalesced','shadow','accepted','reason','shape','kompress','needle','jev','savedChars','questions','findings']);
@@ -13,6 +14,12 @@ export function safeHealthEvent(kind:string,data:Record<string,unknown>={}) {
   else if(typeof v==='string'&&/^[a-z0-9_.:/-]{1,120}$/i.test(v))event[k]=v;
  }
  if(kind==='ml.evidence.route'&&Array.isArray(data.reasons))event.reasons=data.reasons.filter((value):value is string=>typeof value==='string'&&/^[a-z0-9_.:-]{1,80}$/i.test(value)).slice(0,16);
+ // Runtime delivery errors are the only hook errors with text in this log.
+ if(kind==='hook.error'&&data.hook==='send_user_message'&&data.owner==='_runtime_'&&typeof data.error==='string') {
+  const pathStart = String.raw`(?:[a-z]:[\\/]|\\\\|[~.]{0,2}/)`;
+  const paths = new RegExp(`(["'])${pathStart}[^\\r\\n]*?\\1|${pathStart}[^\\s"'<>]+`, 'gi');
+  event.error=redactSecrets(data.error).replace(paths,'[path]').replace(/[\x00-\x1f\x7f]/g,' ').slice(0,300);
+ }
  return event;
 }
 /** Concatenated gzip members: each successful flush is independently decompressible.

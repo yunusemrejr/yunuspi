@@ -259,28 +259,31 @@ function mockJev(simple, deep) {
 }
 
 /** Ask one question with the decision model on; returns the reasoning level the advisor call used. */
-async function reasoningFor(t, { simple, deep, sessionLevel }) {
+async function reasoningFor({ simple, deep, sessionLevel }) {
 	const saved = { jev: process.env.PI_JEV, key: process.env.OPENROUTER_API_KEY };
 	process.env.PI_JEV = 'on';
 	process.env.OPENROUTER_API_KEY = 'sk-or-test';
-	t.after(() => {
+	try {
+		const calls = mockJev(simple, deep);
+		let seen;
+		const h = harness({ complete: async (_model, _context, options) => { seen = options; return { content: [{ type: 'text', text: 'ok' }], stopReason: 'stop', usage: {} }; } });
+		h.pi.getThinkingLevel = () => sessionLevel;
+		await h.run({ question: 'Which of these two names is clearer?' });
+		return { reasoning: seen.reasoning, asked: calls.length };
+	} finally {
+		// Restored before the next question and the next test: a test-end hook would run once per question and leave the last one's values behind.
 		for (const [name, value] of [['PI_JEV', saved.jev], ['OPENROUTER_API_KEY', saved.key]]) if (value === undefined) delete process.env[name]; else process.env[name] = value;
 		resetJevClient();
-	});
-	const calls = mockJev(simple, deep);
-	let seen;
-	const h = harness({ complete: async (_model, _context, options) => { seen = options; return { content: [{ type: 'text', text: 'ok' }], stopReason: 'stop', usage: {} }; } });
-	h.pi.getThinkingLevel = () => sessionLevel;
-	await h.run({ question: 'Which of these two names is clearer?' });
-	return { reasoning: seen.reasoning, asked: calls.length };
+	}
 }
 
-test('the decision model sets the advisor thinking level per question and never above the session level', (t) => withAgentDir(t, 'example/advisor-1', async () => {
-	assert.deepEqual(await reasoningFor(t, { simple: 0.94, deep: 0.04, sessionLevel: 'high' }), { reasoning: 'low', asked: 1 }, 'an easy question thinks less');
-	assert.deepEqual(await reasoningFor(t, { simple: 0.65, deep: 0.28, sessionLevel: 'high' }), { reasoning: 'medium', asked: 1 });
-	assert.deepEqual(await reasoningFor(t, { simple: 0.6, deep: 0.55, sessionLevel: 'high' }), { reasoning: 'medium', asked: 1 }, 'an unclear answer keeps the fixed level');
-	assert.deepEqual(await reasoningFor(t, { simple: 0.6, deep: 0.55, sessionLevel: 'low' }), { reasoning: 'low', asked: 1 }, 'a session set to low caps the advisor at low');
-	assert.equal((await reasoningFor(t, { simple: 0.6, deep: 0.55, sessionLevel: 'off' })).reasoning, undefined, 'a session with thinking off sends no reasoning level');
+// "Auto" picks a registered model; this test mocks the typed Jev route, so it selects Jev.
+test('the decision model sets the advisor thinking level per question and never above the session level', (t) => withTeam(t, { advisor: ROUTE, decision: 'jev' }, async () => {
+	assert.deepEqual(await reasoningFor({ simple: 0.94, deep: 0.04, sessionLevel: 'high' }), { reasoning: 'low', asked: 1 }, 'an easy question thinks less');
+	assert.deepEqual(await reasoningFor({ simple: 0.65, deep: 0.28, sessionLevel: 'high' }), { reasoning: 'medium', asked: 1 });
+	assert.deepEqual(await reasoningFor({ simple: 0.6, deep: 0.55, sessionLevel: 'high' }), { reasoning: 'medium', asked: 1 }, 'an unclear answer keeps the fixed level');
+	assert.deepEqual(await reasoningFor({ simple: 0.6, deep: 0.55, sessionLevel: 'low' }), { reasoning: 'low', asked: 1 }, 'a session set to low caps the advisor at low');
+	assert.equal((await reasoningFor({ simple: 0.6, deep: 0.55, sessionLevel: 'off' })).reasoning, undefined, 'a session with thinking off sends no reasoning level');
 }));
 
 test('with the decision model off the advisor keeps its fixed level and no judge call is made', (t) => withAgentDir(t, 'example/advisor-1', async () => {

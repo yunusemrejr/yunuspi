@@ -6,7 +6,35 @@ import { pathToFileURL } from 'node:url';
 const root = path.resolve(import.meta.dirname, '..');
 const agent = [path.join(root, 'agent'), path.resolve(root, '..')].find(p => fs.existsSync(path.join(p, 'extensions/session-hooks.ts')));
 const load = p => import(pathToFileURL(path.join(agent, 'extensions', p)));
-const { isDeployCommand, isLiveByteVerification } = await load('lib/session-hooks.ts');
+const { isDeployCommand, isLiveByteVerification, matchHook } = await load('lib/session-hooks.ts');
+
+test('deploy tools are detected only as shell segment commands', () => {
+  for (const command of [
+    "ls agent; env | grep -i -E 'cloudflare|wrangler|netlify|vercel'",
+    'rg vercel src', "ssh host 'ls /srv'", 'bash -c "echo vercel"',
+    'echo "run wrangler deploy"',
+    'echo "example; vercel --prod"',
+    "echo 'example | wrangler deploy'",
+    String.raw`echo \; vercel`,
+    'true # example; vercel --prod',
+    'echo >| vercel',
+    'vercel.config.js',
+    'echo "rsync -az dist/ deploy@example.com:/var/www"',
+  ]) {
+    assert.equal(isDeployCommand('bash', { command }), false, command);
+    assert.equal(matchHook('bash', { command }), null, command);
+  }
+  for (const command of [
+    'vercel', 'true && npx vercel --prod', 'false || pnpm dlx wrangler publish',
+    'true; CI=1 npm run vercel', 'true | bunx netlify deploy',
+    '(sudo -n wrangler deploy)', 'true\nTOKEN= yarn vercel',
+    'LABEL="a; b" vercel', 'npx --yes vercel --prod', 'env CI=1 vercel --prod', 'pnpm exec wrangler deploy',
+    "ssh host 'cd /srv/app && vercel --prod'", 'bash -c "wrangler deploy"', 'rsync -az dist/ deploy@example.com:/var/www',
+  ]) {
+    assert.equal(isDeployCommand('bash', { command }), true, command);
+    assert.equal(matchHook('bash', { command })?.key, 'deploy-verify-live', command);
+  }
+});
 const { collectVerificationLines } = await load('lib/continuation-notice.ts');
 const { default: registerHooks } = await load('session-hooks.ts');
 

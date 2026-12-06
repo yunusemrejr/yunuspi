@@ -32,13 +32,28 @@ export interface HookRule {
 
 /** Pushes to production-like remotes and hosted deploy commands. */
 const DEPLOY =
-	/\bgit\s+push\s+(?:-\S+\s+)*(?:prod\w*|live|deploy\w*|namecheap|heroku|dokku|server|origin\s+(?:prod\w*|live|deploy\w*))\b|\brsync\b[^\n]*\s[\w.-]+@?[\w.-]+:[^\s]|\bscp\b[^\n]*\s[\w.-]+@?[\w.-]+:|\b(?:vercel(?:\s+--prod)?|netlify\s+deploy|fly\s+deploy|wrangler\s+(?:deploy|publish)|firebase\s+deploy|gcloud\s+app\s+deploy|kubectl\s+apply|helm\s+upgrade|docker\s+push)\b/;
+	/^(?:(?:[a-zA-Z_]\w*=\S*|sudo(?:\s+(?:-[ughpCRTD]\s+\S+|-\S+))*|env(?:\s+-\S+)*|(?:npx|bunx|pnpm\s+(?:dlx|exec)|npm\s+exec)(?:\s+(?:-y|--yes|--no-install|--))*|npm\s+run|yarn(?:\s+run)?)\s+)*(?:git\s+push\s+(?:-\S+\s+)*(?:prod\w*|live|deploy\w*|namecheap|heroku|dokku|server|origin\s+(?:prod\w*|live|deploy\w*))\b|rsync\s+[^\n]*?\b[\w.-]+@?[\w.-]+:[^\s]|scp\s+[^\n]*?\b[\w.-]+@?[\w.-]+:|vercel(?=$|[\s<>])|(?:netlify\s+deploy|fly\s+deploy|wrangler\s+(?:deploy|publish)|firebase\s+deploy|gcloud\s+app\s+deploy|kubectl\s+apply|helm\s+upgrade|docker\s+push)\b)/;
 
 const bashCommand = (args: HookArgs): string =>
 	typeof args.command === "string" ? args.command : "";
 
-const contains = (pattern: RegExp) => (args: HookArgs) =>
-	pattern.test(bashCommand(args));
+function hasDeploySegment(args: HookArgs): boolean {
+	// Quoted words/comments cannot supply a shell boundary. Keep a placeholder
+	// for masked words so an argument cannot move into command position.
+	const command = bashCommand(args).replace(
+		/'[^']*(?:'|$)|"(?:\\[\s\S]|[^"\\])*(?:"|$)|`(?:\\[\s\S]|[^`\\])*(?:`|$)|\\[\s\S]|>\||(?<![^\s;|&()])#[^\n]*/g,
+		"_",
+	);
+	return command.split(/&&|\|\||[;|()\n]/).some((segment) => DEPLOY.test(segment.trimStart()));
+}
+
+/** A command handed to another shell (ssh host 'cmd', sh -c "cmd") is a command, not an argument: look inside it once. */
+const NESTED_SHELL = /^\s*(?:ssh\b[^'"\n]*?|(?:ba|z|da)?sh\s+-\w*c)\s+(['"])([\s\S]*)\1\s*$/;
+function hasDeployCommand(args: HookArgs): boolean {
+	if (hasDeploySegment(args)) return true;
+	const nested = NESTED_SHELL.exec(bashCommand(args))?.[2];
+	return nested !== undefined && hasDeploySegment({ ...args, command: nested });
+}
 const isBrowserMutation = (args: HookArgs) =>
 	["click", "fill", "press", "select", "check", "hover", "scroll", "drag", "evaluate"].includes(String(args.action)) ||
 	(args.action === "wait" && args.kind === "function");
@@ -60,7 +75,7 @@ export const HOOK_RULES: readonly HookRule[] = [
 		key: "deploy-verify-live",
 		tools: ["bash"],
 		line: "After this deploy, verify the LIVE bytes, not the push: fetch each changed asset from the production URL and compare its sha256 with the local file (curl -s URL | sha256sum). A replaced image/CSS/JS served with a long Cache-Control max-age needs a new URL (?v=hash) or a cache purge, or returning visitors keep the old bytes. Keep the previous revision reachable for rollback. For public pages re-run seo_toolkit audit on the production canonical origin for status/robots/canonical/sitemap/schema/links/discovery/cache parity.",
-		when: contains(DEPLOY),
+		when: hasDeployCommand,
 	},
 ];
 
@@ -110,7 +125,7 @@ export function matchHook(
  */
 /** A deploy command that ran successfully (same catalogue as deploy-verify-live). */
 export function isDeployCommand(toolName: string, args: HookArgs): boolean {
-	return toolName === "bash" && DEPLOY.test(bashCommand(args));
+	return toolName === "bash" && hasDeployCommand(args);
 }
 
 const LOCAL_URL = /^https?:\/\/(?:localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|\[::1\])(?:[:/]|$)/i;

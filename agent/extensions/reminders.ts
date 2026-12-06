@@ -161,11 +161,11 @@ const MANUAL_TEXT_MAX = 2 * (CUSTOM_MAX + 20);
 // Conservative destructive-bash heuristic for the caution reminder. False
 // negatives are fine (we merely skip a nudge); false positives would nag on
 // every benign command, so the list stays short: write/append redirects
-// (excluding => arrows and 2>&1-style merges), delete/move/block tools,
-// in-place sed, permission changes, and git history mutations.
+// (excluding => arrows, descriptor merges and /dev/null), delete/move/block
+// tools, in-place sed, permission changes, and git history mutations.
 const BASH_MUT_RE = new RegExp(
 	[
-		">>|(^|[^>|=])>[^|&>]",
+		/(?:^|[^>|=])&?>{1,2}(?!>)(?![ \t]*(?:[&|]|(?:\/dev\/null|'\/dev\/null'|"\/dev\/null")(?=$|[\s;&|()<>])))[ \t]*[^\s&|>]/.source,
 		"\\b(?:rm|mv|dd|shred|truncate|wipefs)\\b",
 		"\\bsed\\b[^\\n|;&]*\\s-i\\b",
 		"\\b(?:chmod|chown|chgrp)\\b",

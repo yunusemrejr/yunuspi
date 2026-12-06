@@ -5,14 +5,13 @@
  * PI_QUESTION_AUTO_S seconds (default 60, 0 = wait for ever) the recommended
  * option is taken and the model is told it is no approval for anything
  * irreversible or outward-facing. Without a UI (print, headless) the
- * recommended option is taken at once with the same sentence; a child agent,
+ * recommended option is taken at once and the model is told that nobody was asked; a child agent,
  * which never waits for a person, is told it took the recommended option and
  * that this is no approval, without any time limit.
  */
 import { Type } from "typebox";
 import {
 	askThroughDialog,
-	autoAcceptedMessage,
 	autoSeconds,
 	childAcceptedMessage,
 	DEFAULT_AUTO_SECONDS,
@@ -22,6 +21,7 @@ import {
 	MAX_QUESTION_CHARS,
 	MIN_OPTIONS,
 	parseQuestion,
+	unattendedMessage,
 } from "./lib/ask-user.ts";
 
 const DESCRIPTION =
@@ -56,10 +56,9 @@ export function registerAskUser(pi: any): void {
 			const asked = parseQuestion(params);
 			if ("error" in asked) return reply(asked.error, true);
 			const seconds = autoSeconds();
-			const shownSeconds = seconds > 0 ? seconds : DEFAULT_AUTO_SECONDS;
 			const recommended = asked.options[0].label;
 			if (process.env.PI_SUBAGENT_CHILD === "1") return reply(childAcceptedMessage(recommended));
-			if (ctx?.hasUI === false || typeof ctx?.ui?.select !== "function") return reply(autoAcceptedMessage(shownSeconds, recommended));
+			if (ctx?.hasUI === false || typeof ctx?.ui?.select !== "function") return reply(unattendedMessage(recommended));
 			return reply(await askThroughDialog(ctx.ui, asked, seconds, signal));
 		},
 	});

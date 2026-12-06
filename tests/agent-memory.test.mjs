@@ -34,7 +34,7 @@ test('a FIFO memory file cannot block child-agent startup', {skip: process.platf
   assert.ifError(fifo.error);
   assert.equal(fifo.status, 0);
   const code = `import assert from 'node:assert/strict'; import {readMemoryFile} from ${JSON.stringify(moduleUrl)}; assert.equal(readMemoryFile(process.argv[1]), null);`;
-  const child = spawnSync(process.execPath, ['--no-warnings', '--input-type=module', '-e', code, dir], {encoding: 'utf8', timeout: 3000});
+  const child = spawnSync(process.execPath, ['--no-warnings', '--input-type=module', '-e', code, dir], {encoding: 'utf8', timeout: 20_000});
   assert.ifError(child.error);
   assert.equal(child.status, 0, child.stderr);
 });

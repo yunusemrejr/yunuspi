@@ -15,6 +15,8 @@ const extensionUrl = pathToFileURL(path.join(root, 'agent/extensions/cost-govern
 
 const savedEnv = { ...process.env };
 process.env.PI_CODING_AGENT_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'jev-effort-test-'));
+// Auto selects a registered model; these tests mock the typed Jev route.
+fs.writeFileSync(path.join(process.env.PI_CODING_AGENT_DIR, 'settings.json'), JSON.stringify({ team: { decision: 'jev' } }));
 process.env.OPENROUTER_API_KEY = 'sk-or-test';
 process.env.PI_COST_BUDGET_USD = 'off';
 process.env.PI_JEV = 'off';
@@ -76,7 +78,7 @@ function fakeCtx(overrides = {}) {
     ui: { notify: (text, kind) => notifications.push({ text, kind }) },
     model: { provider: 'deepseek', id: 'deepseek-flash', reasoning: true, contextWindow: 1_000_000, cost: { input: 0.3, cacheRead: 0.006 } },
     sessionManager: { getSessionId: () => 'jev-effort-session', getBranch: () => [] },
-    cwd: root,
+    cwd: process.env.PI_CODING_AGENT_DIR,
     notifications,
     ...overrides,
   };
@@ -220,7 +222,7 @@ test('an ambiguous answer, a failed judge or a goal round never changes the leve
   try {
     await f.turn('what does the json flag mean');
     assert.equal(f.thinking(), 'high', 'a failed judge keeps the configured ceiling');
-    assert.equal(failed.length, 2, 'the failing Jev route and its Kev failover both failed');
+    assert.deepEqual(failed.map(call => call.model), [jev.JEV_LATEST_ALIAS], 'an explicit Jev route does not fall back to Kev');
   } finally { f.cleanup(); }
 
   const goal = mockJev();
@@ -445,7 +447,7 @@ test('a child keeps its launch level when the decision model abstains or fails',
     try {
       await f.turn(LONG_CODE_BRIEF);
       assert.equal(f.thinking(), 'high');
-      assert.equal(failed.length, 2);
+      assert.deepEqual(failed.map(call => call.model), [jev.JEV_LATEST_ALIAS], 'the child inherits the explicit Jev route');
     } finally { f.cleanup(); }
   });
 });

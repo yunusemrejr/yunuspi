@@ -455,6 +455,7 @@ export class ExtensionRunner {
                 hook: String(error.event ?? "unknown").replace(/[^a-z0-9_.:-]/gi, "_").slice(0, 120),
                 owner: basename(String(error.extensionPath ?? "unknown")).replace(/[^a-z0-9_.:-]/gi, "_").slice(0, 120),
                 isError: true,
+                ...(error.extensionPath === "<runtime>" && error.event === "send_user_message" ? { error: error.error } : {}),
             }));
         }
         catch { /* optional telemetry cannot break error delivery */ }

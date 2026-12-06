@@ -1886,7 +1886,8 @@ test("a large first scan hashes the rest later, and only from the bytes discover
  const [touched, raced] = Object.keys(facts.reviewSources).slice(-2);
  // Written before its hash lands: the new bytes must not become the reference.
  fs.writeFileSync(path.join(f.dir, raced), "export const v = 'raced';\n");
- await new Promise((done) => setTimeout(done, 500));
+ // Each background chunk hashes at least one file and queues the next with setImmediate, so one yield per file drains them all, however busy the machine is.
+ for (let i = 0; i < 400; i++) await new Promise((done) => setImmediate(done));
  const later = new Date(Date.now() + 3000);
  fs.utimesSync(path.join(f.dir, touched), later, later);
  f.api.observe(await projectTestFacts(f.dir), true);

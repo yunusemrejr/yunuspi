@@ -3272,7 +3272,7 @@
       {
         "name": "browser_session",
         "source": "agent/extensions/lib/browser-session.ts",
-        "line": 274,
+        "line": 282,
         "kind": "literal"
       },
       {
@@ -3710,7 +3710,7 @@
       {
         "name": "browser_session",
         "source": "agent/extensions/lib/browser-session.ts",
-        "line": 274,
+        "line": 282,
         "kind": "literal"
       },
       {

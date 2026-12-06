@@ -193,6 +193,30 @@ test('shutdown during health startup cannot leave a stale log for the next sessi
 }));
 const legacy = (agent, ts = 1) => ({ agent, task: 'fixture private task', ts, status: 'ok', duration: 1 });
 
+test('health records a bounded, redacted runtime message delivery error', async () => {
+  const { ExtensionRunner } = await import('../core/coding-agent/src/core/extensions/runner.js');
+  const dir = temp();
+  try {
+    const log = createHealthLog(dir, 'fixture');
+    const runner = { createContext: () => ({}), errorListeners: [] };
+    const prior = globalThis[HEALTH_SINK];
+    globalThis[HEALTH_SINK] = log.record;
+    try {
+      ExtensionRunner.prototype.emitError.call(runner, {
+        extensionPath: '<runtime>', event: 'send_user_message',
+        error: `Wake could not be delivered: /var/fixture/private/file API_KEY=synthetic-private-value ${'long detail '.repeat(40)}`,
+      });
+    } finally {
+      if (prior === undefined) delete globalThis[HEALTH_SINK]; else globalThis[HEALTH_SINK] = prior;
+    }
+    assert.equal(await log.close(), true);
+    const record = readHealth(log.file).find(event => event.kind === 'hook.error');
+    assert.match(record.error, /^Wake could not be delivered:/);
+    assert.equal(record.error.length, 300);
+    assert.doesNotMatch(record.error, /fixture\/private|synthetic-private-value/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('health extension honors the configured agent directory and reports final write failure', async () => withHistory(async dir => {
   const hooks = new Map(), notices = [];
   healthExtension({ on(name, fn) { hooks.set(name, [...(hooks.get(name) ?? []), fn]); }, registerCommand() {}, appendEntry() {}, sendMessage() {} });

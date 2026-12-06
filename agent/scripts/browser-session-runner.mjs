@@ -9,6 +9,7 @@ import { inspectNoiseState } from './render-noise-state.mjs';
 import { createBrowserLease } from "./browser-session-lease.mjs";
 import {
   RequestFault,
+  EvaluateScriptError,
   browserFailure,
   createBrowserEvents,
   diagnosticText,
@@ -306,13 +307,32 @@ export function expressionBody(script, Ctor) {
 
 async function evaluateScript(surface, script, timeout, maxChars) {
   const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
-  const evaluator = new AsyncFunction("element", "args", `const cap = ${capEvaluateResult.toString()}; return cap(await (async () => {${expressionBody(script, AsyncFunction)}\n})(), args.maxChars);`);
+  let evaluator;
+  try {
+    evaluator = new AsyncFunction("element", "args", `
+      const cap = ${capEvaluateResult.toString()};
+      let value;
+      try {
+        value = await (async () => {${expressionBody(script, AsyncFunction)}\n})();
+      } catch (error) {
+        let message = "Script threw without a readable message";
+        try { message = String(error?.message ?? error).split(/\\r\\n?|[\\n\\u2028\\u2029]/, 1)[0].trim().slice(0, 8000); } catch {}
+        return { scriptError: message };
+      }
+      return { evaluation: cap(value, args.maxChars) };
+    `);
+  } catch (error) {
+    if (error instanceof SyntaxError) throw new EvaluateScriptError(error.message);
+    throw error;
+  }
   let deadline;
   try {
-    return await Promise.race([
-      surface.locator(":root").evaluate(evaluator, { maxChars }),
+    const result = await Promise.race([
+      surface.locator(":root").evaluate(evaluator, { maxChars }, { timeout }),
       new Promise((_, reject) => { deadline = setTimeout(() => reject(Error("Evaluation timeout; script may still be running; inspect before retrying")), timeout); }),
     ]);
+    if (Object.hasOwn(result, "scriptError")) throw new EvaluateScriptError(result.scriptError);
+    return result.evaluation;
   } finally { clearTimeout(deadline); }
 }
 
@@ -526,7 +546,7 @@ export async function runBrowserSession(input, output) {
         // Find is a snapshot-class read; caller-supplied predicates count like evaluate.
         lease.consume(action === 'find' ? 'snapshot' : action === 'verify' && p.kind === 'function' ? 'evaluate' : action);
         armExpiry();
-        const timeout = p.timeoutMs ?? 5000;
+        const timeout = p.timeoutMs ?? (action === "evaluate" ? 15_000 : 5000);
         if (!Number.isInteger(timeout) || timeout < 100 || timeout > 15000)
           throw fault("Invalid timeoutMs: use 100–15000");
         if (action === "close") {
@@ -1150,7 +1170,9 @@ export async function runBrowserSession(input, output) {
               throw fault(`Unsupported batch step action: ${stepAction}. A batch takes navigate, reload, viewport, click, fill, press, select, upload, check, hover, scroll, drag, wait, verify, evaluate and dialog; send anything else as its own call`);
             if (s.files !== undefined && stepAction !== "upload") throw fault(`batch step ${i + 1}: files is only valid for upload`);
             lease.consume(stepAction === "verify" && s.kind === "function" ? "evaluate" : stepAction);
-            const stepTimeout = s.timeoutMs ?? timeout;
+            const stepTimeout = s.timeoutMs ?? p.timeoutMs ?? (stepAction === "evaluate" ? 15_000 : 5000);
+            if (!Number.isInteger(stepTimeout) || stepTimeout < 100 || stepTimeout > 15_000)
+              throw fault("Invalid timeoutMs: use 100–15000");
             stage = `batch:${stepAction}`;
             if (!changeStarted && CHANGE_ACTIONS.has(stepAction)) {
               changeStarted = true;
@@ -1249,6 +1271,7 @@ export async function runBrowserSession(input, output) {
             }
             stepResults.push({ step: i + 1, action: stepAction, ok: true, page: ranOn });
           }
+          stage = "observation";
           const state = await surface.locator(":root").evaluate(inspectPageState, { summary: true }, { timeout });
           result = {
             batch: { stepsCompleted: stepResults.length, stepResults },
@@ -1329,7 +1352,9 @@ export async function runBrowserSession(input, output) {
           ) || (["wait", "verify"].includes(action) && waitKind === "function"))
         )
           failure.outcome = "action completed; subsequent observation failed";
-        record("action-error", { failure });
+        // The direct reply carries the script message; do not retain page prose in action logs.
+        const { reason, ...failureWithoutReason } = failure;
+        record("action-error", { failure: failure.kind === "script-error" ? failureWithoutReason : failure });
         output.write(
           JSON.stringify({
             id,

@@ -14,7 +14,19 @@ const previousHome = os.homedir;
 os.homedir = () => home;
 syncBuiltinESMExports();
 delete process.env.PI_SUBAGENT_CHILD;
-const { default: reminders } = await import(pathToFileURL(path.join(root, "agent/extensions/reminders.ts")));
+const { default: reminders, isMutatingToolResult } = await import(pathToFileURL(path.join(root, "agent/extensions/reminders.ts")));
+
+test("discarding shell output or merging file descriptors does not count as a mutation", () => {
+	for (const command of [
+		"ls -R x 2>/dev/null", "printf '%s' x | wc -c *.html 2>/dev/null",
+		"ls >/dev/null", "ls &>/dev/null", "ls >>/dev/null", "ls 1> /dev/null",
+		"ls >'/dev/null'", "ls 2>&1",
+	]) assert.equal(isMutatingToolResult("bash", { command }), false, command);
+	for (const command of [
+		"ls >file", "ls 2>err.log", "ls &>combined.log", "ls >>file",
+		"ls >/dev/null 2>err.log", "ls >/dev/null.log", "rm file 2>/dev/null",
+	]) assert.equal(isMutatingToolResult("bash", { command }), true, command);
+});
 
 test.after(() => {
 	os.homedir = previousHome;

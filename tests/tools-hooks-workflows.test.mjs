@@ -61,8 +61,10 @@ test('web-answer, mailbox, marketing, API and browser-action intents stage their
   staged('Promote the new release on Reddit and Hacker News and write the posts.', 'web_search', 'browser_session');
   staged('Call the GitHub REST API to list the open issues of this repository.', 'http_request');
   staged('Log in to the admin panel and fill out the settings form.', 'browser_session');
+  // "login form" is a strong interface cue (ui-doctrine.ts), and 0.65.1 stages the visual tools with the first request of clearly-interface work.
+  staged('Fix the login form validation.', 'browser_session');
   const quiet = /^(?:web_search|fetch_content|agentmail|http_request|browser_session)$/;
-  for (const prompt of ['Fix the null pointer in the login handler.', 'Research the codebase structure and explain how auth works.', 'Fix the login form validation.', 'Refactor the email parser module.', 'Add a unit test for the newsletter formatter.', 'Do not search the web; use the files provided.'])
+  for (const prompt of ['Fix the null pointer in the login handler.', 'Research the codebase structure and explain how auth works.', 'Refactor the email parser module.', 'Add a unit test for the newsletter formatter.', 'Do not search the web; use the files provided.'])
     assert.deepEqual(intentBundleTools(prompt).filter(name => quiet.test(name)), [], prompt);
 });
 

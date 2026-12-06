@@ -1,3 +1,12 @@
+## 0.66.1 — Fewer false deploy alarms, browser scripts that finish, and test fixes
+
+- A command that only mentions a deploy tool (`env | grep vercel`, `rg wrangler src`, `echo "wrangler deploy"`) no longer counts as a deploy: before, it demanded live verification and blocked `goal complete`. A deploy is recognised when the tool is the command of a shell segment, also behind `sudo`, `env`, `npx --yes`, `pnpm exec`, `ssh host '…'` and `sh -c '…'`.
+- `browser_session` `evaluate` (alone or in a batch) waits 15 s by default instead of 5 s; other steps keep 5 s, and a batch gets a parent deadline that covers all its steps. A script that throws now returns `script-error` with the first line of its message, not `invalid-selector` without a reason. Locator problems still say `invalid-selector`.
+- A redirect to `/dev/null` (`ls x 2>/dev/null`) is no longer taken as a file write by the caution reminder.
+- The health log keeps the error text of a failed `send_user_message` (secrets and paths redacted, 300 characters), so the next occurrence can be explained.
+- `ask_user`: a headless run says nobody was asked instead of claiming a timeout; two options that would show the same row are refused; a timer shorter than a millisecond still counts; a one-second question that is closed at once is a dismissal.
+- Test fixtures follow earlier intended changes (Auto decision model, interface prompts staging browser tools, Stop cancelling in a microtask) and the timing-dependent ones no longer fail on a busy machine.
+
 ## 0.66.0 — A Refresh catalogs button for the model picker and the Team settings
 
 - New **Refresh catalogs** button at the bottom of the model picker and at the top of Settings → Team. It asks every provider that lists models (OpenRouter, Friendli, DeepInfra, Together, Cerebras, DeepSeek and the rest) for its list now, instead of waiting for the 15-minute window of routers or the 6-hour window of the others, and redraws the open list. A model released this morning can then be chosen as the main model and as the helper, legwork, sub-legwork, advisor, consultant or a decision model. The result is written beside the button: the new models by name, the providers that could not be reached, and a note when the pass stopped after 90 seconds. Offline mode (`PI_OFFLINE`) says so instead of pretending to refresh.

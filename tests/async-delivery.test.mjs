@@ -194,12 +194,16 @@ test('display-only persistence failure during streaming emits no ghost or accept
   const running = session.prompt('fixture request'); await tick(); await tick();
   session.subscribe(event => events.push(event));
   const original = fs.fsyncSync;
-  let accepted = 0;
+  let accepted = 0, injected = false;
   const message = { customType: 'harness-activity', content: 'fixture display receipt', display: true, excludeFromContext: true };
   try {
-    fs.fsyncSync = () => { throw new Error('fixture display sync failure'); }; syncBuiltinESMExports();
+    fs.fsyncSync = fd => {
+      if (!injected) { injected = true; throw new Error('fixture display sync failure'); }
+      return original(fd);
+    }; syncBuiltinESMExports();
     await assert.rejects(session.sendCustomMessage(message, { triggerTurn: false, onAccepted: () => accepted++ }), /fixture display sync failure/);
   } finally { fs.fsyncSync = original; syncBuiltinESMExports(); }
+  assert.equal(injected, true);
   assert.equal(accepted, 0);
   assert.equal(events.filter(event => event.message?.customType === 'harness-activity').length, 0);
   assert.equal(session.agent.state.messages.filter(message => message.customType === 'harness-activity').length, 0);
@@ -207,6 +211,26 @@ test('display-only persistence failure during streaming emits no ghost or accept
   assert.equal(accepted, 1);
   model.resolve(); await running;
   assert.equal(session.sessionManager.getBranch().filter(entry => entry.customType === 'harness-activity').length, 1);
+});
+
+test('failed durable rollback blocks subsequent display-only writes', async t => {
+  const model = deferred(), events = [];
+  const session = await sdkFixture(t, () => response(model.promise), true);
+  const running = session.prompt('fixture request'); await tick(); await tick();
+  session.subscribe(event => events.push(event));
+  const original = fs.fsyncSync;
+  let accepted = 0;
+  const message = { customType: 'harness-activity', content: 'fixture display receipt', display: true, excludeFromContext: true };
+  try {
+    fs.fsyncSync = () => { throw new Error('fixture persistent sync failure'); }; syncBuiltinESMExports();
+    await assert.rejects(session.sendCustomMessage(message, { triggerTurn: false, onAccepted: () => accepted++ }), /Session persistence rollback failed/);
+  } finally { fs.fsyncSync = original; syncBuiltinESMExports(); }
+  await assert.rejects(session.sendCustomMessage(message, { triggerTurn: false, onAccepted: () => accepted++ }), /Session persistence rollback failed/);
+  assert.equal(accepted, 0);
+  assert.equal(events.filter(event => event.message?.customType === 'harness-activity').length, 0);
+  assert.equal(session.agent.state.messages.filter(item => item.customType === 'harness-activity').length, 0);
+  model.resolve();
+  await running.catch(() => {});
 });
 
 test('real SDK follow-up receipt is unacknowledged until consumed and persisted', async t => {

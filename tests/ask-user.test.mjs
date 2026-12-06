@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import askUserExtension from '../agent/extensions/ask-user.ts';
-import { autoSeconds, autoAcceptedMessage, childAcceptedMessage, parseQuestion, DISMISSED_MESSAGE } from '../agent/extensions/lib/ask-user.ts';
+import { autoSeconds, autoAcceptedMessage, childAcceptedMessage, unattendedMessage, parseQuestion, askThroughDialog, DISMISSED_MESSAGE } from '../agent/extensions/lib/ask-user.ts';
 
 const options = [{ label: 'Keep the cache', description: 'Leave the prompt alone' }, { label: 'Rebuild it' }, { label: 'Skip' }];
 
@@ -80,11 +80,31 @@ test('with the timer off the dialog gets no timeout', async () => {
 	assert.equal('timeout' in h.calls[0][2], false);
 });
 
-test('without a UI the recommended option is taken at once with the timeout wording and nobody is asked', async () => {
+test('without a UI the recommended option is taken at once, the model is told nobody was asked, and no time is claimed', async () => {
 	const headless = harness({ hasUI: false, select: () => assert.fail('no dialog') });
-	assert.equal(text(await headless.run()), autoAcceptedMessage(60, 'Keep the cache'));
-	const bare = harness({ noSelect: true });
-	assert.equal(text(await bare.run()), autoAcceptedMessage(60, 'Keep the cache'));
+	assert.equal(text(await headless.run()), unattendedMessage('Keep the cache'));
+	const bare = harness({ noSelect: true, auto: 0 });
+	const message = text(await bare.run());
+	assert.equal(message, unattendedMessage('Keep the cache'));
+	assert.doesNotMatch(message, /\d+ s\b|within/);
+});
+
+test('two options that would show the same row are refused: "A" first reads "A (Recommended)"', () => {
+	assert.match(parseQuestion({ question: 'q', options: [{ label: 'A' }, { label: 'A (Recommended)' }] }).error, /exactly like another/);
+	assert.deepEqual(parseQuestion({ question: 'q', options: [{ label: 'A' }, { label: 'B (Recommended)' }] }).options.map(o => o.label), ['A', 'B (Recommended)']);
+});
+
+test('a setting of a fraction of a millisecond is still a timer, only 0 is never', () => {
+	assert.equal(autoSeconds({ PI_QUESTION_AUTO_S: '0.0001' }), 0.001);
+	assert.equal(autoSeconds({ PI_QUESTION_AUTO_S: '0' }), 0);
+});
+
+test('closing a one-second question straight away is a dismissal, not the timeout', async () => {
+	let clock = 1_000;
+	const ui = { select: async () => { clock += 10; return undefined; } };
+	assert.equal(await askThroughDialog(ui, { question: 'q', options: [{ label: 'a' }, { label: 'b' }] }, 1, undefined, () => clock), DISMISSED_MESSAGE);
+	const late = { select: async () => { clock += 1_000; return undefined; } };
+	assert.equal(await askThroughDialog(late, { question: 'q', options: [{ label: 'a' }, { label: 'b' }] }, 1, undefined, () => clock), autoAcceptedMessage(1, 'a'));
 });
 
 test('a child agent is told it took the recommended option, claims no wait, and nobody is asked', async () => {
