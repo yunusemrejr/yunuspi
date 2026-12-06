@@ -12,7 +12,9 @@
 import { Type } from "typebox";
 import {
 	askThroughDialog,
+	autoAcceptedMessage,
 	autoSeconds,
+	DISMISSED_MESSAGE,
 	childAcceptedMessage,
 	DEFAULT_AUTO_SECONDS,
 	MAX_DESCRIPTION_CHARS,
@@ -57,9 +59,11 @@ export function registerAskUser(pi: any): void {
 			if ("error" in asked) return reply(asked.error, true);
 			const seconds = autoSeconds();
 			const recommended = asked.options[0].label;
-			if (process.env.PI_SUBAGENT_CHILD === "1") return reply(childAcceptedMessage(recommended));
-			if (ctx?.hasUI === false || typeof ctx?.ui?.select !== "function") return reply(unattendedMessage(recommended));
-			return reply(await askThroughDialog(ctx.ui, asked, seconds, signal));
+			if (process.env.PI_SUBAGENT_CHILD === "1") return { ...reply(childAcceptedMessage(recommended)), details: { outcome: "child", question: asked.question } };
+			if (ctx?.hasUI === false || typeof ctx?.ui?.select !== "function") return { ...reply(unattendedMessage(recommended)), details: { outcome: "unattended", question: asked.question } };
+			const text = await askThroughDialog(ctx.ui, asked, seconds, signal);
+			const outcome = text === autoAcceptedMessage(seconds, recommended) ? "auto" : text === DISMISSED_MESSAGE ? "dismissed" : "chosen";
+			return { ...reply(text), details: { outcome, question: asked.question } };
 		},
 	});
 }

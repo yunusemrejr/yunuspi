@@ -94,12 +94,29 @@ test('a git answer that is missing is left out, not printed as none, detached or
   assert.match(detached, /\(remote none, branch detached, 0 uncommitted files\)\./);
 });
 
-test('the line at a repository root costs three git processes', (t) => {
+test('the line at a repository root costs three git processes, unpushed commits included', (t) => {
   const dir = temp(t, 'where-count-');
   const log = path.join(dir, 'calls');
-  const script = `echo "$*" >> "${log}"; case "$*" in *--show-toplevel*) echo "${dir}";; *"remote -v"*) printf 'origin\\tgit@host:o/r.git (fetch)\\n';; *status*) echo '# branch.head main'; echo '? new';; *) exit 1;; esac`;
-  assert.match(withGit(t, script, () => whereLine(dir)), /\(remote o\/r, branch main, 1 uncommitted files\)\./);
+  const script = (ab) => `echo "$*" >> "${log}"; case "$*" in *--show-toplevel*) echo "${dir}";; *"remote -v"*) printf 'origin\\tgit@host:o/r.git (fetch)\\n';; *status*) echo '# branch.head main'; echo '# branch.ab ${ab}'; echo '? new';; *) exit 1;; esac`;
+  assert.match(withGit(t, script('+0 -0'), () => whereLine(dir)), /\(remote o\/r, branch main, 1 uncommitted files\)\./);
   assert.equal(fs.readFileSync(log, 'utf8').trim().split('\n').length, 3);
+  // The ahead count comes from the status that was read anyway.
+  assert.match(withGit(t, script('+1 -0'), () => whereLine(dir)), /1 uncommitted files, 1 unpushed commit\)\./);
+  assert.match(withGit(t, script('+12 -3'), () => whereLine(dir)), /, 12 unpushed commits\)\./);
+});
+
+test('a cache in front of a live system is named, and never without one', (t) => {
+  const dir = repo(path.join(temp(t, 'where-cache-'), 'site'), [['origin', 'https://github.com/acme/site.git']]);
+  fs.writeFileSync(path.join(dir, '.htaccess'), '<IfModule LiteSpeed>\nCacheLookup on\n</IfModule>\n');
+  fs.writeFileSync(path.join(dir, 'sw.js'), '');
+  assert.doesNotMatch(whereLine(dir), /behind|Live system/);
+  fs.writeFileSync(path.join(dir, 'deploy.sh'), '#!/bin/sh\n# purge cloudflare after upload\n');
+  assert.match(whereLine(dir), / Live system in reach: deploy\.sh; a push or deploy from here changes it; behind Cloudflare, LiteSpeed cache and a service worker, so a deployed change can stay hidden until that cache is cleared\.$/);
+});
+
+test('the slow-command line follows the Where line', () => {
+  const text = sessionFactsText({ now: new Date('2026-11-25T10:00:00Z'), zone: 'UTC', where: 'Where: /p is a plain folder with no repository.', slow: 'Slow here last time: `npm test` 28 min.' });
+  assert.match(text, /no repository\.\nSlow here last time: `npm test` 28 min\.$/);
 });
 
 test('a production remote and a deploy script add the live-system sentence', (t) => {

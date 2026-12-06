@@ -130,9 +130,38 @@ test('a report that puts work off is found', () => {
     assert.equal(ev.deferredPhrase(report), undefined, report);
 });
 
+test('bearings use reach facts, publish timing, surviving backups and unanswered questions', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bearings-gate-'));
+  const facts = { root: dir, remote: 'origin', unpushed: 2, liveSigns: ['deploy.sh'], cacheLayers: ['Cloudflare'] };
+  try {
+    const h = harness(dir, facts); await h.ready(); await h.prompt();
+    await h.edit(join(dir, 'a.md'));
+    writeFileSync(join(dir, 'site-backup.zip'), 'x');
+    await h.run('cp site.zip site-backup.zip');
+    await h.run('cp x gone-backup.zip');
+    await h.fire('tool_result', { toolName: 'ask_user', details: { outcome: 'auto', question: 'Which option?' } });
+    await h.reply(); await h.settle();
+    const text = h.sent[0].message.content;
+    assert.match(text, /2 commits here are not on the branch's upstream yet/);
+    assert.match(text, /No push or deploy ran after the last change/);
+    assert.match(text, /live copy may sit behind Cloudflare/);
+    assert.match(text, /site-backup.zip/); assert.doesNotMatch(text, /gone-backup.zip/);
+    assert.match(text, /Which option\?/);
+    const deployed = harness(dir, { ...facts, remote: null, unpushed: null, cacheLayers: [] });
+    await deployed.ready(); await deployed.prompt(); await deployed.edit(join(dir, 'a.md'));
+    await deployed.run('npm publish'); await deployed.reply(); await deployed.settle();
+    assert.equal(deployed.sent.length, 0);
+    await deployed.edit(join(dir, 'b.md')); await deployed.reply(); await deployed.settle();
+    assert.match(deployed.sent[0].message.content, /No push or deploy ran/);
+    const noLive = harness(dir, { ...facts, remote: null, unpushed: null, liveSigns: [] });
+    await noLive.ready(); await noLive.prompt(); await noLive.edit(join(dir, 'a.md')); await noLive.reply(); await noLive.settle();
+    assert.equal(noLive.sent.length, 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 const BG_TERMINAL = 'pi-background-tasks:terminal:v1';
 
-function harness(cwd = '/p') {
+function harness(cwd = '/p', reach = { root: null, remote: null, unpushed: null, liveSigns: [], cacheLayers: [] }) {
   const handlers = {}, listeners = {}, sent = [];
   const pi = {
     on: (name, fn) => { (handlers[name] ??= []).push(fn); },
@@ -140,7 +169,7 @@ function harness(cwd = '/p') {
     sendMessage: async (message, options) => { sent.push({ message, options }); },
   };
   const ctx = { cwd, hasPendingMessages: () => false, signal: undefined, sessionManager: { getSessionId: () => 'check-gate-fixture', getBranch: () => [] } };
-  checkGate(pi);
+  checkGate(pi, () => reach);
   const fire = async (name, event) => { let out; for (const fn of handlers[name] ?? []) out = (await fn(event, ctx)) ?? out; return out; };
   const done = fire('session_start', {});
   return {
@@ -165,12 +194,21 @@ function harness(cwd = '/p') {
 }
 const start = async () => { const h = harness(); await h.ready(); await h.prompt(); return h; };
 
+test('a child never emits bearings', async () => {
+  const old = process.env.PI_SUBAGENT_CHILD; process.env.PI_SUBAGENT_CHILD = '1';
+  try {
+    const h = harness('/p', { root: '/p', remote: 'origin', unpushed: 2, liveSigns: ['deploy.sh'], cacheLayers: [] });
+    await h.ready(); await h.prompt(); await h.edit('/p/a.ts'); await h.reply(); await h.settle();
+    assert.equal(h.sent.length, 0);
+  } finally { if (old === undefined) delete process.env.PI_SUBAGENT_CHILD; else process.env.PI_SUBAGENT_CHILD = old; }
+});
+
 test('edit then settle sends one continuation, and a second settle does not repeat it', async () => {
   const h = await start();
   await h.edit('/p/src/a.ts'); await h.reply(); await h.settle();
   assert.equal(h.sent.length, 1);
   assert.match(h.sent[0].message.content, /Code changed after its last check: src\/a\.ts\./);
-  assert.match(h.sent[0].message.content, /list every copy the change must reach/);
+  assert.doesNotMatch(h.sent[0].message.content, /list every copy the change must reach|\[bearings\]/);
   assert.equal(h.sent[0].options.triggerTurn, true);
   await h.reply(); await h.settle();
   assert.equal(h.sent.length, 1, 'once per prompt');

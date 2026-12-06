@@ -43,6 +43,9 @@ import { goalRequestText } from "./lib/media-work.ts";
 import { uiPromptCue } from "./lib/ui-doctrine.ts";
 import { Pace, type PaceSubagent } from "./lib/pace.ts";
 import { AGENT_ROOT } from "./lib/self-mutation-guard.ts";
+import { liveSigns, remoteLabel, cacheLayers, repoRoot } from "./lib/bearings.ts";
+import { loadSlowStore, recordDuration, saveSlowStore, slowLine, slowResultNote, slowStoreFile, SLOW_MS } from "./lib/slow-commands.ts";
+import { getAgentDir } from "@yunuspi/coding-agent";
 
 const RUN_STATE = Symbol.for("yunus-pi.run.v1");
 /** The pace note goes to the model only, like the facts line. */
@@ -76,32 +79,6 @@ function gitText(cwd: string, args: string[], left: () => number): string | unde
 	}
 }
 
-/** `owner/repo` from the usual remote URLs; the last two path parts otherwise. */
-function remoteLabel(url: string | undefined): string | undefined {
-	if (!url) return undefined;
-	const clean = url.trim().replace(/\.git$/, "").replace(/\/$/, "");
-	const scp = /^[^/@]+@[^:]+:(.+)$/.exec(clean);
-	const path = scp ? scp[1] : clean.replace(/^[a-z]+:\/\/[^/]+\//i, "");
-	const parts = path.split("/").filter(Boolean);
-	return parts.length >= 2 ? parts.slice(-2).join("/") : parts[0];
-}
-
-/** What the repository's top level shows that a push or deploy would reach. */
-function liveSigns(root: string, remotes: readonly string[]): string[] {
-	const signs: string[] = remotes.filter((name) => name !== "origin");
-	for (const name of ["deploy.sh", "wrangler.toml", "vercel.json", "netlify.toml", "firebase.json", "fly.toml", "docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"]) {
-		if (existsSync(join(root, name))) signs.push(name);
-	}
-	try {
-		const scripts = JSON.parse(readFileSync(join(root, "package.json"), "utf8"))?.scripts ?? {};
-		for (const name of ["deploy", "publish"]) if (scripts[name]) signs.push(`script ${name}`);
-	} catch {
-		/* no package scripts */
-	}
-	if (existsSync(join(root, ".github", "workflows"))) signs.push(".github/workflows");
-	return [...new Set(signs)];
-}
-
 /** Repositories one or two levels below a folder, bounded and sorted; dot folders (tool caches, `.nvm`) are not projects. */
 function repositoriesBelow(cwd: string): string[] {
 	const found: string[] = [];
@@ -132,6 +109,7 @@ export function whereLine(cwd: string, home = homedir()): string {
 		: `~/${relativeFolder.split(sep).join("/")}`;
 	let kind: string;
 	let signs: string[] = [];
+	let layers: string[] = [];
 	// Three git processes in all: this runs before every prompt, and each one costs more than its answer.
 	const [top, prefix = ""] = gitText(folder, ["rev-parse", "--show-toplevel", "--show-prefix"], left)?.split("\n") ?? [];
 	if (top) {
@@ -154,8 +132,12 @@ export function whereLine(cwd: string, home = homedir()): string {
 		if (remote) facts.push(`remote ${remote}`);
 		if (current !== undefined) facts.push(`branch ${current || "detached"}`);
 		if (status) facts.push(`${status.filter((entry) => !entry.startsWith("#")).length} uncommitted files`);
+		// `# branch.ab +2 -0` of the status already read: commits the upstream does not have, at no extra git call.
+		const unpushed = Number(/^# branch\.ab \+(\d+) /.exec(status?.find((entry) => entry.startsWith("# branch.ab ")) ?? "")?.[1] ?? 0);
+		if (unpushed > 0) facts.push(`${unpushed} unpushed commit${unpushed === 1 ? "" : "s"}`);
 		kind = `${prefix ? "a subfolder of the git repository" : "the git repository"} ${basename(root)}${facts.length ? ` (${facts.join(", ")})` : ""}`;
 		signs = liveSigns(root, remotes);
+		if (signs.length) layers = cacheLayers(root);
 	} else {
 		if (folder === resolvedHome) {
 			kind = "the home folder, no project: a general or system task unless the message names a project";
@@ -164,8 +146,13 @@ export function whereLine(cwd: string, home = homedir()): string {
 			kind = repos.length ? `a folder holding ${repos.length} repositories (${repos.slice(0, 4).join(", ")})` : "a plain folder with no repository";
 		}
 	}
-	const live = signs.length ? ` Live system in reach: ${signs.slice(0, 3).join(", ")}; a push or deploy from here changes it.` : "";
-	const line = `Where: ${shortFolder} is ${kind}.${live}`;
+	const build = () => {
+		const names = layers.length < 2 ? layers[0] : `${layers.slice(0, -1).join(", ")} and ${layers.at(-1)}`;
+		const suffix = layers.length ? `; behind ${names}, so a deployed change can stay hidden until that cache is cleared.` : '.';
+		return `Where: ${shortFolder} is ${kind}.` + (signs.length ? ` Live system in reach: ${signs.slice(0, 3).join(", ")}; a push or deploy from here changes it${suffix}` : '');
+	};
+	while (layers.length && build().length > WHERE_MAX_CHARS) layers.pop();
+	const line = build();
 	return line.length <= WHERE_MAX_CHARS ? line : `${line.slice(0, WHERE_MAX_CHARS - 1)}…`;
 }
 
@@ -252,6 +239,7 @@ export interface SessionFactsInput {
 	lastRun?: { minutes: number; usd?: number };
 	/** The folder this session is in and what it is, computed from the machine. */
 	where?: string;
+	slow?: string;
 	/** Installed guides that match the request; the line is left out when there are none. */
 	guides?: readonly CatalogSkill[];
 	/** The picked example libraries for visual work, as one complete sentence. */
@@ -289,6 +277,7 @@ export function sessionFactsText(input: SessionFactsInput): string {
 	}
 	if (input.quota) line += ` ${input.quota}.`;
 	if (input.where) line += `\n${input.where}`;
+	if (input.slow) line += `\n${input.slow}`;
 	if (input.platformNote) line += `\n${input.platformNote}`;
 	const guides = input.guides?.length
 		? `\nGuides that match this request (read the ones that bear on it before choosing the approach): ${input.guides.map(guideText).join("; ")}`
@@ -574,7 +563,7 @@ export const limitText = (limits: RunBudget, joiner: string): string =>
 /** The one note per budget level; level 2 is twice the budget. */
 export function runBudgetNote(level: 1 | 2, minutes: number, usd: number | undefined, limits: RunBudget): string {
 	if (level === 2) return `[run budget] ${minutes} min and ${noteSpend(usd)} since the user's last message, twice the soft budget. Focus on the remaining requested work and the checks it needs. Reuse current evidence and report any genuine blocker.`;
-	return `[run budget] You do not have much time left: this run has worked for ${minutes} min and spent ${noteSpend(usd)} since the user's last message (budget: ${limitText(limits, " or ")}). Finish the item in hand, complete and verify every demand of the user that is still open, start nothing new that was not asked for, and report what is done, what is not and the next step.`;
+	return `[run budget] You do not have much time left: this run has worked for ${minutes} min and spent ${noteSpend(usd)} since the user's last message (budget: ${limitText(limits, " or ")}). Take the midway look: is this still what was asked, and is it clear where the result must land (the repository, another machine, the caches in front of it)? Finish the item in hand, complete and verify every demand of the user that is still open, start nothing new that was not asked for, and report what is done, what is not and the next step.`;
 }
 
 interface Run {
@@ -656,6 +645,16 @@ export default function sessionFacts(pi: ExtensionAPI): void {
 	};
 	/** The Where line as last sent. Read from the machine on every prompt (branch and uncommitted files move), sent only when its text changed. */
 	let whereSent: string | undefined;
+	let slowSent = false;
+	/** True once this project is known to have a slow command: only then is a quick command worth a look at the store. */
+	let slowKnown = false;
+	const roots = new Map<string, string>();
+	const projectKey = (cwd: string): string => {
+		let root = roots.get(cwd);
+		if (root === undefined) { root = repoRoot(cwd) ?? cwd; roots.set(cwd, root); }
+		return root;
+	};
+	const bashCalls = new Map<string, { at: number; command: string; cwd: string }>();
 	const whereFor = (cwd: string): string | undefined => {
 		const line = whereLine(cwd);
 		if (line === whereSent) return undefined;
@@ -724,6 +723,10 @@ export default function sessionFacts(pi: ExtensionAPI): void {
 		designScale.reset();
 		guidesNamed.clear();
 		whereSent = undefined;
+		slowSent = false;
+		slowKnown = false;
+		roots.clear();
+		bashCalls.clear();
 		subagentSpans.length = 0;
 		pace.end(PACE_SESSION);
 	};
@@ -756,7 +759,7 @@ export default function sessionFacts(pi: ExtensionAPI): void {
 	pi.on("session_start", baselineQuota);
 	pi.on("session_switch", baselineQuota);
 	// A compacted history may no longer hold the line that was sent.
-	pi.on("session_compact", () => { whereSent = undefined; guidesNamed.clear(); });
+	pi.on("session_compact", () => { whereSent = undefined; slowSent = false; guidesNamed.clear(); });
 	pi.on("session_shutdown", () => {
 		reset();
 		try {
@@ -876,6 +879,11 @@ export default function sessionFacts(pi: ExtensionAPI): void {
 			catalog = catalogSkills(event);
 			const guides = matchingGuidesFor(event);
 			for (const skill of guides) guidesNamed.add(skill.file);
+			let slow: string | undefined;
+			if (!slowSent) {
+				slowSent = true;
+				try { slow = slowLine(loadSlowStore(slowStoreFile(getAgentDir())), projectKey(ctx?.cwd ?? process.cwd()), new Date()) || undefined; slowKnown ||= Boolean(slow); } catch { /* advisory */ }
+			}
 			const content = sessionFactsText({
 				now: new Date(),
 				zone: resolveTimeZone().zone,
@@ -884,6 +892,7 @@ export default function sessionFacts(pi: ExtensionAPI): void {
 				cachePercent,
 				lastRun,
 				where: whereFor(ctx?.cwd ?? process.cwd()),
+				slow,
 				guides,
 				examples,
 				quota: refreshQuota(ctx, team) ? codexQuotaText(sessionIdOf(ctx)) : undefined,
@@ -918,6 +927,24 @@ export default function sessionFacts(pi: ExtensionAPI): void {
 		}
 	});
 
+	pi.on("tool_call", (event: any, ctx: any) => {
+		try { if (event.toolName === 'bash' && typeof event.toolCallId === 'string' && typeof event.input?.command === 'string') bashCalls.set(event.toolCallId, { at: Date.now(), command: event.input.command, cwd: ctx?.cwd ?? process.cwd() }); } catch { /* advisory */ }
+	});
+	pi.on("tool_result", (event: any) => {
+		const call = bashCalls.get(event.toolCallId);
+		bashCalls.delete(event.toolCallId);
+		if (!call) return;
+		try {
+			const ms = Date.now() - call.at;
+			if (ms < SLOW_MS && !slowKnown) return;
+			slowKnown = true;
+			const file = slowStoreFile(getAgentDir());
+			const store = loadSlowStore(file);
+			if (recordDuration(store, projectKey(call.cwd), call.command, ms, new Date())) saveSlowStore(file, store);
+			const note = slowResultNote(ms);
+			if (note) return { content: [...(event.content ?? []), { type: 'text' as const, text: note }] };
+		} catch { /* advisory */ }
+	});
 	pi.on("tool_result", (_event: any, ctx: any) => {
 		try {
 			pace.working(PACE_SESSION);

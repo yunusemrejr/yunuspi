@@ -10,7 +10,7 @@
  * When nothing of that is owed, finished work gets one self-review (lib/self-review.ts).
  * PI_CHECK_GATE=0 turns it all off; PI_LOOK_GATE=0 only the look part.
  */
-import { closeSync, openSync, readSync, statSync } from "node:fs";
+import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { ExtensionAPI } from "@yunuspi/coding-agent";
@@ -21,6 +21,7 @@ import { SELF_REVIEW, sharedSelfReview } from "./lib/self-review.ts";
 import { isSessionStopped } from "./lib/session-stop.ts";
 import { isDeployCommand } from "./lib/session-hooks.ts";
 import { inspectChildResult } from "./lib/child-inspection.ts";
+import { backupTargets, endBearings, type ReachFacts } from "./lib/bearings.ts";
 
 const WRITE_TOOLS = new Set(["edit", "write"]);
 /** Tools whose successful result shows pixels of the real output. */
@@ -73,7 +74,7 @@ function isLook(name: string, input: Record<string, unknown> | undefined, conten
 	return false;
 }
 
-export default function checkGate(pi: ExtensionAPI): void {
+export default function checkGate(pi: ExtensionAPI, getReach?: (cwd: string) => ReachFacts | Promise<ReachFacts>): void {
 	pi.on("tool_result", (event: any, ctx: any) => inspectChildResult(event, ctx?.cwd, process.env.PI_SUBAGENT_CHILD !== "1" ? sharedCheckLedger() : undefined));
 	// A child's caller checks its work.
 	if (process.env.PI_SUBAGENT_CHILD === "1" || !checkGateOn()) return;
@@ -81,9 +82,14 @@ export default function checkGate(pi: ExtensionAPI): void {
 	const selfReview = sharedSelfReview();
 	armCheckGate();
 	const switches = () => ({ check: checkGateOn(), look: lookGateOn() });
+	let publishRan = false, subagents = 0;
+	const backups = new Set<string>(), unanswered: string[] = [];
+	/** When the current prompt began: a spare copy older than this was not made by this run. */
+	let factsSince = Date.now();
+	const resetFacts = () => { publishRan = false; subagents = 0; backups.clear(); unanswered.length = 0; factsSince = Date.now(); };
 
-	for (const name of ["session_start", "session_switch", "session_tree"] as const) pi.on(name as any, () => { ledger.reset(); selfReview.newPrompt(); finalTurn.report = ""; finalTurn.stop = undefined; });
-	pi.on("input", (event: any) => { if (event?.source !== "extension") { ledger.newPrompt(typeof event.text === "string" ? event.text : ""); selfReview.newPrompt(); clearHeld(); finalTurn.report = ""; } });
+	for (const name of ["session_start", "session_switch", "session_tree"] as const) pi.on(name as any, () => { ledger.reset(); resetFacts(); selfReview.newPrompt(); finalTurn.report = ""; finalTurn.stop = undefined; });
+	pi.on("input", (event: any) => { if (event?.source !== "extension") { ledger.newPrompt(typeof event.text === "string" ? event.text : ""); resetFacts(); selfReview.newPrompt(); clearHeld(); finalTurn.report = ""; } });
 	pi.on("message_end", (event: any) => {
 		if (event?.message?.role !== "assistant") return;
 		ledger.turnEnded();
@@ -108,9 +114,10 @@ export default function checkGate(pi: ExtensionAPI): void {
 		const shellCommand = (name === "bash" || name === "bg_run") && typeof input?.command === "string" ? input.command : "";
 		try { selfReview.tool(event.isError !== true && (isEditTool(name) || shellCommand !== "" && shellWrittenFiles(shellCommand).length > 0)); } catch { /* never breaks a tool result */ }
 		try {
+			if (name === "ask_user" && !event.isError && ["auto", "dismissed"].includes(event.details?.outcome) && typeof event.details?.question === "string") unanswered.push(event.details.question);
 			if (WRITE_TOOLS.has(name)) {
 				const file = event.details?.fileMutation?.resolved ?? input?.path;
-				if (!event.isError && typeof file === "string") ledger.change(file, ctx?.cwd);
+				if (!event.isError && typeof file === "string") { ledger.change(file, ctx?.cwd); publishRan = false; }
 				return;
 			}
 			if (!event.isError && isLook(name, input, event.content, ctx?.cwd, ledger.visibleChangedAt())) ledger.look();
@@ -125,7 +132,11 @@ export default function checkGate(pi: ExtensionAPI): void {
 			}
 			const command = typeof input?.command === "string" ? input.command : "";
 			if (name !== "bash" && name !== "bg_run" || !command) return;
-			if (!event.isError) for (const file of shellWrittenFiles(command)) ledger.change(file, ctx?.cwd);
+			if (!event.isError) {
+				for (const file of shellWrittenFiles(command)) { ledger.change(file, ctx?.cwd); publishRan = false; }
+				for (const target of backupTargets(command)) backups.add(resolve(ctx?.cwd ?? process.cwd(), target));
+				if (isPublishCommand(command) || isDeployCommand("bash", { command })) publishRan = true;
+			}
 			const exit = event.details?.exitCode;
 			const output = textOf(event.content);
 			const task = name === "bg_run" ? event.details?.task : undefined;
@@ -143,6 +154,7 @@ export default function checkGate(pi: ExtensionAPI): void {
 	});
 
 	pi.on("tool_call", (event: any) => {
+		if (event.toolName === "subagent") subagents++;
 		// A push started with bg_run is still a push.
 		if (event.toolName !== "bash" && event.toolName !== "bg_run") return;
 		const command = typeof event.input?.command === "string" ? event.input.command : "";
@@ -160,7 +172,14 @@ export default function checkGate(pi: ExtensionAPI): void {
 			// The UI/SVG verification owner asks for the look itself, with its own bounded rounds.
 			const lookOwned = collectVerificationReceipts(8, ctx.sessionManager).some(receipt => receipt.source === "creative" || receipt.source === "taste");
 			// One continuation per settle: the review waits until the gate itself has nothing to say.
-			const text = ledger.finish(switches(), lookOwned, finalTurn.report) || (selfReview.take("settle") ? SELF_REVIEW : "");
+			let reach: ReachFacts = { root: null, remote: null, unpushed: null, liveSigns: [], cacheLayers: [] };
+			try { reach = getReach ? await getReach(ctx.cwd) : (await import("./lib/bearings.ts")).reachFacts(ctx.cwd); } catch { /* keep the existing check and review gates available */ }
+			const runState = (globalThis as any)[Symbol.for("yunus-pi.run.v1")];
+			const minutes = typeof runState === "function" ? runState(ctx)?.minutes ?? 0 : 0;
+			const home = homedir();
+			const remaining = [...backups].filter(file => { try { return statSync(file).ctimeMs >= factsSince - 2_000; } catch { return false; } }).map(file => file === home ? "~" : file.startsWith(home + "/") ? "~" + file.slice(home.length) : file);
+			const bearings = endBearings({ changed: ledger.snapshot().anyThisPrompt, remote: reach.remote, unpushed: reach.unpushed, liveSigns: reach.liveSigns, cacheLayers: reach.cacheLayers, publishRan, backups: remaining, unanswered, subagents, minutes });
+			const text = ledger.finish(switches(), lookOwned, finalTurn.report, bearings) || (selfReview.take("settle") ? SELF_REVIEW : "");
 			if (!text) return;
 			await pi.sendMessage({ customType: "check-gate", content: text, display: false }, { deliverAs: "followUp", triggerTurn: true });
 		} catch { /* a gate failure must never wedge the session */ }

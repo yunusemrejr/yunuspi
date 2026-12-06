@@ -21,6 +21,7 @@ import { getAgentDir } from "@yunuspi/coding-agent";
 import { Type } from "typebox";
 import { choices } from "./lib/tool-schema.ts";
 import { createTasteNotebook, TasteNotebookError, TASTE_FIELDS, type TasteNotebook } from "./lib/taste-notebook.ts";
+import { recentTasteDirections, rememberTasteDirection } from "./lib/taste-directions.ts";
 import { sharedTasteLedger, resetSharedTasteLedger, recordTasteMutation, markTasteUnavailable, tasteReceipts } from "./lib/taste-ledger.ts";
 import { shellWrittenFiles, finalTurn } from "./lib/check-evidence.ts";
 import { registerContinuationSource, resumesElsewhere } from "./lib/continuation-notice.ts";
@@ -429,6 +430,7 @@ export function registerTasteChild(
 	const now = deps.now ?? (() => new Date());
 	const file = deps.notebookFile ?? path.join(deps.agentDir ?? getAgentDir(), "taste", "notebook.json");
 	const notebook = deps.notebook ?? createTasteNotebook({ file, now });
+	const directionsFile = path.join(path.dirname(file), "directions.json");
 	const searchResult = deps.searchResult ?? (() => undefined);
 
 	pi.on?.("tool_result", (event: any, ctx: any) => {
@@ -469,6 +471,7 @@ export function registerTasteChild(
 				const entry = checked.entry;
 				if (typeof pi.appendEntry !== "function") return failure("The taste verdict could not be recorded: the session has no entry log.");
 				pi.appendEntry(TASTE_VERDICT_ENTRY, entry);
+				if (entry.mode === "direction") rememberTasteDirection(directionsFile, { project: path.basename(process.cwd()), summary: entry.direction.summary }, now());
 				const head = checked.entry.mode === "direction" ? "direction" : checked.entry.verdict;
 				return success(`Recorded taste ${head}: ${checked.entry.looked.length} looked, ${checked.entry.sources.length} source(s), vision ${checked.entry.vision ? "yes" : "no"}.`);
 			} catch (error) {
@@ -481,7 +484,7 @@ export function registerTasteChild(
 		name: "taste_notes",
 		label: "Taste notes",
 		description:
-			"The taste notebook: what is strong and what is tired in each design field, with the date it was last checked. read reports the fields you name and flags stale ones (older than 30 days or missing). record stores one field's judgment; every exemplar and source must be a page opened in this session, and a source must be a URL the harness saw fetched.",
+			"The taste notebook: what is strong and what is tired in each design field, with the date it was last checked. read reports the fields you name, flags stale ones (older than 30 days or missing) and lists your recent directions, which a new one must not repeat. record stores one field's judgment; every exemplar and source must be a page opened in this session, and a source must be a URL the harness saw fetched.",
 		parameters: notesParameters,
 		async execute(_id: string, params: any) {
 			const action = params?.action;
@@ -489,7 +492,8 @@ export function registerTasteChild(
 				if (action === "read") {
 					const reading = notebook.read(params?.fields);
 					if (Array.isArray(reading?.fields) && reading.fields.some((field: any) => field && field.stale !== true)) observations.notebookFresh = true;
-					return success(JSON.stringify(reading));
+					const recentDirections = recentTasteDirections(directionsFile);
+					return success(JSON.stringify(recentDirections.length ? { ...reading, recentDirections } : reading));
 				}
 				if (action === "record") {
 					const opened = new Set(observations.sources);

@@ -361,7 +361,6 @@ export const checkTexts = {
 	stopFailed: (failed: { command: string; snippet: string }) => `The last check failed: \`${failed.command}\`${failed.snippet ? ` — ${failed.snippet}` : ""}. Fix the cause and run it again, or put the failure in the report next to what works.`,
 	shipUnchecked: (files: readonly string[]) => `Hold the push: code changed after its last check (${fileList(files)}). Run the check that proves it first, then push.`,
 	shipFailed: (failed: { command: string }) => `Hold the push: the last check failed (\`${failed.command}\`). Fix it or say in the report why it ships anyway, then push.`,
-	copies: "Before you report, list every copy the change must reach (the deploy, a mirror or replica, a packaged zip or fix script, a cache purge, the GitHub push, other sites that carry it) and bring each up to date, or say which one is left and why.",
 	deferred: (phrase: string) => `Your report puts off «${phrase}». Do it now, or list it as not done with the reason.`,
 	look: (files: readonly string[]) => `Changed and not looked at: ${fileList(files)}. Open the real output (a page at phone width 360 px and at desktop width; a document or slide rendered) and look at the images before you report or push. A text check (curl, grep, a passing test) shows that words are there, not that they can be read.`,
 };
@@ -523,7 +522,7 @@ export function createCheckLedger() {
 		turnEnded() { turn++; },
 		reset() { this.newPrompt(); unchecked.clear(); unlooked.clear(); background.clear(); failures = []; visibleChangedAt = 0; },
 		/** The text for the end of a turn: once per prompt, only for what this prompt changed. `lookOwned` is true when another owner already asks for the look; `report` is the final assistant message. */
-		finish(switches: LedgerSwitches, lookOwned = false, report = ""): string | undefined {
+		finish(switches: LedgerSwitches, lookOwned = false, report = "", bearings = ""): string | undefined {
 			if (asked) return undefined;
 			const parts: string[] = [];
 			const phrase = switches.check && anyThisPrompt ? deferredPhrase(report) : undefined;
@@ -531,9 +530,10 @@ export function createCheckLedger() {
 			if (check) { parts.push(check); askedCheckTurn = turn; }
 			if (switches.look && !bans.look && !lookOwned && visibleThisPrompt && unlooked.size) parts.push(checkTexts.look([...unlooked]));
 			if (phrase) parts.push(checkTexts.deferred(phrase));
+			if (bearings) parts.push(bearings);
 			if (!parts.length) return undefined;
 			asked = true;
-			return [...parts, checkTexts.copies].join("\n\n");
+			return parts.join("\n\n");
 		},
 		/** The text that holds a publishing command: once per prompt. */
 		beforePublish(switches: LedgerSwitches): string | undefined {
@@ -551,7 +551,7 @@ export function createCheckLedger() {
 			if (askedCheckTurn >= 0) return askedCheckTurn === turn;
 			return last.stop === "stop" && checkAsk(last.report) !== undefined;
 		},
-		snapshot: () => ({ unchecked: uncheckedFiles(), unlooked: [...unlooked], failed: failure(), codeThisPrompt, visibleThisPrompt }),
+		snapshot: () => ({ unchecked: uncheckedFiles(), unlooked: [...unlooked], failed: failure(), codeThisPrompt, visibleThisPrompt, anyThisPrompt }),
 	};
 }
 

@@ -53,6 +53,9 @@
     "yuncontext.ts"
   ],
   "lib": [
+    "bearings.ts",
+    "slow-commands.ts",
+    "taste-directions.ts",
     "activity-indicators.ts",
     "ask-user.ts",
     "check-evidence.ts",

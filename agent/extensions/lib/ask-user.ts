@@ -36,7 +36,7 @@ export function autoSeconds(env: Record<string, string | undefined> = process.en
 }
 
 const NOT_APPROVAL_SENTENCE =
-	"It is not the user's approval for anything irreversible or outward-facing (deleting, sending, publishing, paying, changing access): leave such steps undone and name them in the report.";
+	"It is not the user's approval for anything irreversible or outward-facing (deleting, sending, publishing, paying, changing access): leave such steps undone and name them in the report. Everything else is still owed in full: finish the whole task on this choice to the standard an expert would ship, and say in the report what you chose.";
 
 export function autoAcceptedMessage(seconds: number, label: string): string {
 	return `No answer within ${seconds} s: the recommended option "${label}" was accepted automatically. ${NOT_APPROVAL_SENTENCE}`;
@@ -53,7 +53,7 @@ export function childAcceptedMessage(label: string): string {
 }
 
 export const DISMISSED_MESSAGE =
-	"The user closed the question without choosing. Take no option as chosen: go on with whatever needs no decision, and say in the report what is waiting for one.";
+	"The user closed the question without choosing. Take no option as chosen: if the evidence settles it, decide it yourself as the expert would and finish the whole task properly; leave open only what truly is the user's to decide, and name it in the report.";
 
 /** The validated question, or the reason the model's call cannot be shown. */
 export function parseQuestion(params: any): { question: string; options: AskOption[] } | { error: string } {

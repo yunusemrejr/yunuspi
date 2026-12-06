@@ -298,7 +298,7 @@ test('a limit of 0 is off and is not mentioned', async (t) => {
 	await usdOnly.humanMessage('Ship it.');
 	usdOnly.entries.push(assistantEntry({ total: 0.5 }));
 	clock.at += 60_000;
-	assert.equal(await usdOnly.toolResult('c1'), '[run budget] You do not have much time left: this run has worked for 1 min and spent $0.50 since the user\'s last message (budget: $0.40). Finish the item in hand, complete and verify every demand of the user that is still open, start nothing new that was not asked for, and report what is done, what is not and the next step.');
+	assert.equal(await usdOnly.toolResult('c1'), '[run budget] You do not have much time left: this run has worked for 1 min and spent $0.50 since the user\'s last message (budget: $0.40). Take the midway look: is this still what was asked, and is it clear where the result must land (the repository, another machine, the caches in front of it)? Finish the item in hand, complete and verify every demand of the user that is still open, start nothing new that was not asked for, and report what is done, what is not and the next step.');
 
 	const off = fixture(t, { settings: { run: { softMinutes: 0, softUsd: 0 } }, entries: [assistantEntry({ total: 0.01 })] });
 	registerSessionFacts(off.pi);

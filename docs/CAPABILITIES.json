@@ -3181,7 +3181,7 @@
       {
         "name": "ask_user",
         "source": "agent/extensions/ask-user.ts",
-        "line": 33,
+        "line": 35,
         "kind": "literal"
       },
       {
@@ -3575,13 +3575,13 @@
       {
         "name": "taste_notes",
         "source": "agent/extensions/taste.ts",
-        "line": 480,
+        "line": 483,
         "kind": "literal"
       },
       {
         "name": "taste_verdict",
         "source": "agent/extensions/taste.ts",
-        "line": 455,
+        "line": 457,
         "kind": "literal"
       },
       {
@@ -3692,7 +3692,7 @@
       {
         "name": "ask_user",
         "source": "agent/extensions/ask-user.ts",
-        "line": 33,
+        "line": 35,
         "kind": "literal"
       },
       {
@@ -3920,13 +3920,13 @@
       {
         "name": "taste_notes",
         "source": "agent/extensions/taste.ts",
-        "line": 480,
+        "line": 483,
         "kind": "literal"
       },
       {
         "name": "taste_verdict",
         "source": "agent/extensions/taste.ts",
-        "line": 455,
+        "line": 457,
         "kind": "literal"
       },
       {
@@ -4157,7 +4157,7 @@
           "registerTool() receives a computed or indirect definition; the runtime name is not inferred"
         ],
         "lines": [
-          420
+          421
         ],
         "knownNames": [
           "taste_notes",
@@ -4196,7 +4196,7 @@
       }
     ],
     "coverage": {
-      "sourceFiles": 699,
+      "sourceFiles": 702,
       "registrationSites": 68,
       "indirectRegistrationSites": 21,
       "stableRegistrationRows": 84,
@@ -4447,6 +4447,10 @@
       },
       {
         "path": "agent/extensions/lib/bash-routing.ts",
+        "exists": true
+      },
+      {
+        "path": "agent/extensions/lib/bearings.ts",
         "exists": true
       },
       {
@@ -5114,6 +5118,10 @@
         "exists": true
       },
       {
+        "path": "agent/extensions/lib/slow-commands.ts",
+        "exists": true
+      },
+      {
         "path": "agent/extensions/lib/small-tools.ts",
         "exists": true
       },
@@ -5147,6 +5155,10 @@
       },
       {
         "path": "agent/extensions/lib/task-pipelines.ts",
+        "exists": true
+      },
+      {
+        "path": "agent/extensions/lib/taste-directions.ts",
         "exists": true
       },
       {

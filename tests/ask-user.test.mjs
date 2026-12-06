@@ -26,6 +26,19 @@ function harness({ select, hasUI = true, child = false, auto, noSelect = false }
 	};
 }
 const text = result => result.content[0].text;
+
+test('tool result carries the question and all five outcomes', async () => {
+  for (const [outcome, settings] of [
+    ['chosen', { select: dialog(lines => lines[0]) }],
+    ['auto', { select: dialog(), auto: 0.01 }],
+    ['dismissed', { select: async () => undefined }],
+    ['unattended', { hasUI: false }],
+    ['child', { child: true }],
+  ]) {
+    const result = await harness(settings).run();
+    assert.deepEqual(result.details, { outcome, question: 'Which?' });
+  }
+});
 /** A dialog that honours its timeout like both real ones: it resolves undefined when time is up. */
 const dialog = answer => (title, lines, opts) => new Promise(resolve => {
 	if (answer) return void setTimeout(() => resolve(answer(lines)), 5);
@@ -65,7 +78,7 @@ test('no answer in time: the recommended option is accepted with the exact sente
 	const h = harness({ select: dialog(), auto: 0.05 });
 	const result = await h.run();
 	assert.equal(text(result), autoAcceptedMessage(0.05, 'Keep the cache'));
-	assert.equal(text(result), 'No answer within 0.05 s: the recommended option "Keep the cache" was accepted automatically. It is not the user\'s approval for anything irreversible or outward-facing (deleting, sending, publishing, paying, changing access): leave such steps undone and name them in the report.');
+	assert.equal(text(result), 'No answer within 0.05 s: the recommended option "Keep the cache" was accepted automatically. It is not the user\'s approval for anything irreversible or outward-facing (deleting, sending, publishing, paying, changing access): leave such steps undone and name them in the report. Everything else is still owed in full: finish the whole task on this choice to the standard an expert would ship, and say in the report what you chose.');
 	assert.equal(result.isError, undefined);
 });
 
@@ -111,7 +124,7 @@ test('a child agent is told it took the recommended option, claims no wait, and 
 	const child = harness({ child: true, select: () => assert.fail('no dialog') });
 	const message = text(await child.run());
 	assert.equal(message, childAcceptedMessage('Keep the cache'));
-	assert.equal(message, 'Child agents do not ask the user: the recommended option "Keep the cache" was taken. It is not the user\'s approval for anything irreversible or outward-facing (deleting, sending, publishing, paying, changing access): leave such steps undone and name them in the report.');
+	assert.equal(message, 'Child agents do not ask the user: the recommended option "Keep the cache" was taken. It is not the user\'s approval for anything irreversible or outward-facing (deleting, sending, publishing, paying, changing access): leave such steps undone and name them in the report. Everything else is still owed in full: finish the whole task on this choice to the standard an expert would ship, and say in the report what you chose.');
 	assert.doesNotMatch(message, /\d+ s\b|within/);
 	assert.equal(child.calls.length, 0);
 });

@@ -5,6 +5,9 @@ import { createMountedReadyParser } from "../../../lib/guard-readiness.ts";
 import { fileSizeLimitPrefix, getDiskLimits, watchDisk } from "../../../lib/disk-guard.ts";
 import { ownProcessGroup } from "../../../lib/process-owner.ts";
 import { excludeFromGitStatus } from "../../../lib/project-identity.ts";
+import { repoRoot } from "../../../lib/bearings.ts";
+import { loadSlowStore, recordDuration, saveSlowStore, slowResultNote, slowStoreFile } from "../../../lib/slow-commands.ts";
+import { getAgentDir } from "@yunuspi/coding-agent";
 import { spawn as nodeSpawn, type SpawnOptions } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
@@ -2225,6 +2228,14 @@ export class BackgroundTaskRegistry {
       ? "Requested cancellation is complete. This is a terminal receipt; no acknowledgement or follow-up turn is needed."
       : "Terminal state is final and the output tail is included. Do not call bg_status or bg_logs to reconfirm; use bg_logs only for output beyond this tail.";
     const tail = requestedCleanup ? "" : this.notificationTail(task);
+    let slowNote = '';
+    try {
+      const ms = (task.endTime ?? this.now()) - task.startTime;
+      const file = slowStoreFile(getAgentDir());
+      const store = loadSlowStore(file);
+      if (recordDuration(store, repoRoot(task.cwd) ?? task.cwd, task.command, ms, new Date(task.endTime ?? this.now()))) saveSlowStore(file, store);
+      slowNote = slowResultNote(ms);
+    } catch { /* advisory */ }
     const content = [
       "<background-task-notification>",
       `  <task-id>${task.id}</task-id>`,
@@ -2237,6 +2248,7 @@ export class BackgroundTaskRegistry {
       `  <summary>${escapeXml(`Background task ${JSON.stringify(taskName)} ${task.status}`)}</summary>`,
       `  <guidance>${escapeXml(guidance)}</guidance>`,
       "</background-task-notification>",
+      slowNote,
     ]
       .filter(Boolean)
       .join("\n");
