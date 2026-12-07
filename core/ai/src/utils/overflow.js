@@ -34,7 +34,8 @@
  */
 const OVERFLOW_PATTERNS = [
     /prompt is too long/i, // Anthropic token overflow
-    /request_too_large/i, // Anthropic request byte-size overflow (HTTP 413)
+    /(?<![a-z0-9_])request_too_large(?![a-z0-9_])/i, // Anthropic request byte-size overflow (HTTP 413)
+    /decoded body exceeds \d+ bytes/i, // gateway body limit: only compaction can help
     /input is too long for requested model/i, // Amazon Bedrock
     /exceeds the context window/i, // OpenAI (Completions & Responses API)
     /exceeds (?:the )?(?:model'?s )?maximum context length(?: of [\d,]+ tokens?|\s*\([\d,]+\))/i, // OpenAI-compatible proxies (LiteLLM)

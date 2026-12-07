@@ -128,7 +128,7 @@ export function createGrepToolDefinition(cwd, options) {
                             }
                             return lines;
                         };
-                        const args = ["--json", "--line-number", "--color=never", "--hidden"];
+                        const args = ["--no-config", "--json", "--line-number", "--color=never", "--hidden"];
                         if (process.platform === "win32")
                             args.push("--crlf");
                         if (ignoreCase)
