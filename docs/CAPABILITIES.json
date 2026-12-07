@@ -2879,7 +2879,7 @@
       {
         "name": "curator",
         "source": "agent/extensions/pi-web-access/index.ts",
-        "line": 3309
+        "line": 108
       },
       {
         "name": "effort",
@@ -2904,7 +2904,7 @@
       {
         "name": "google-account",
         "source": "agent/extensions/pi-web-access/index.ts",
-        "line": 3351
+        "line": 109
       },
       {
         "name": "graph",
@@ -3044,7 +3044,7 @@
       {
         "name": "search",
         "source": "agent/extensions/pi-web-access/index.ts",
-        "line": 3399
+        "line": 110
       },
       {
         "name": "self",
@@ -3129,7 +3129,7 @@
       {
         "name": "websearch",
         "source": "agent/extensions/pi-web-access/index.ts",
-        "line": 3050
+        "line": 107
       }
     ],
     "commandDynamicOwners": [
@@ -3313,14 +3313,14 @@
       {
         "name": "fetch_content",
         "source": "agent/extensions/pi-web-access/index.ts",
-        "line": 199,
+        "line": 29,
         "kind": "configured-default",
         "configurable": true
       },
       {
         "name": "get_search_content",
         "source": "agent/extensions/pi-web-access/index.ts",
-        "line": 200,
+        "line": 30,
         "kind": "configured-default",
         "configurable": true
       },
@@ -3519,7 +3519,7 @@
       {
         "name": "source_check",
         "source": "agent/extensions/pi-web-access/index.ts",
-        "line": 198,
+        "line": 28,
         "kind": "configured-default",
         "configurable": true
       },
@@ -3658,7 +3658,7 @@
       {
         "name": "web_search",
         "source": "agent/extensions/pi-web-access/index.ts",
-        "line": 197,
+        "line": 27,
         "kind": "configured-default",
         "configurable": true
       },
@@ -4126,10 +4126,10 @@
           "registration uses configurable toolNames; checked-in defaults are enumerated"
         ],
         "lines": [
-          1578,
-          2169,
-          2325,
-          2716
+          92,
+          93,
+          94,
+          104
         ],
         "knownNames": [
           "fetch_content",
@@ -4195,7 +4195,7 @@
       }
     ],
     "coverage": {
-      "sourceFiles": 726,
+      "sourceFiles": 745,
       "registrationSites": 68,
       "indirectRegistrationSites": 21,
       "stableRegistrationRows": 84,
@@ -6826,12 +6826,6 @@
         "source": "agent/extensions/pi-subagents/src/workflows/workflow-receipt.ts",
         "signals": [
           "MCP"
-        ]
-      },
-      {
-        "source": "agent/extensions/pi-web-access/index.ts",
-        "signals": [
-          "wrapper/adapter"
         ]
       },
       {
