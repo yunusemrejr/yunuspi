@@ -90,27 +90,30 @@ function run(args, env = {}, commands = []) {
  * Runs a print-mode prompt against the fake model server while the host follows `hostScript`
  * (see tests/fixtures/hello-host.mjs). The server answers with `answers(request, index)`.
  */
-async function prompt(hostScript, answers) {
+async function prompt(hostScript, answers, { env = {}, setup = () => {} } = {}) {
 	const box = sandbox();
+	setup(box);
 	requests.length = 0;
 	headersSeen.length = 0;
 	reply = answers;
 	const scriptFile = join(box.dir, "host-script.json");
 	writeFileSync(scriptFile, JSON.stringify(hostScript));
-	const child = spawn(rustCli, ["--mode", "json", "--no-session", "ORIGINAL-PROMPT"], { cwd: box.cwd, env: environment(box, { HELLO_HOST_SCRIPT: scriptFile }) });
+	const child = spawn(rustCli, ["--mode", "json", "--no-session", "ORIGINAL-PROMPT"], { cwd: box.cwd, env: environment(box, { HELLO_HOST_SCRIPT: scriptFile, ...env }) });
 	let stderr = "";
 	child.stderr.on("data", (data) => (stderr += data));
-	child.stdout.resume();
+	let stdout = "";
+	child.stdout.on("data", (data) => (stdout += data));
 	const status = await new Promise((done) => child.on("close", done));
 	const events = hostLog(box);
-	return { status, stderr, events, cwd: box.cwd, emitted: events.filter((event) => event.m === "emit").map((event) => event.p.event) };
+	const output = stdout.split("\n").filter((line) => line.startsWith("{")).map((line) => JSON.parse(line));
+	return { status, stderr, events, output, cwd: box.cwd, emitted: events.filter((event) => event.m === "emit").map((event) => event.p.event) };
 }
 
 test("starts the host, says hello, then shutdown on exit", () => {
 	const result = run([]);
 	assert.equal(result.status, 0, result.stderr);
-	assert.deepEqual(result.frames.map((frame) => frame.m), ["hello", "emit", "shutdown"]);
-	assert.deepEqual(result.frames[1].p, { event: { type: "session_start", reason: "startup" } });
+	assert.deepEqual(result.frames.map((frame) => frame.m), ["hello", "system_prompt", "emit", "shutdown"]);
+	assert.deepEqual(result.frames[2].p, { event: { type: "session_start", reason: "startup" } });
 	const hello = result.frames[0].p;
 	assert.equal(hello.protocol, 1);
 	assert.equal(hello.mode, "rpc");
@@ -121,7 +124,7 @@ test("starts the host, says hello, then shutdown on exit", () => {
 	assert.match(hello.sessionFile, /\.jsonl$/);
 	assert.match(hello.version, /^\d+\.\d+\.\d+/);
 	assert.deepEqual(hello.flags, {});
-	assert.deepEqual(result.frames[2].p, { reason: "quit" });
+	assert.deepEqual(result.frames[3].p, { reason: "quit" });
 	assert.equal(result.stderr, "");
 });
 
@@ -168,7 +171,7 @@ test("a host that refuses hello stops the start with its words", () => {
 test("print mode starts and stops the host too", () => {
 	const result = run(["--mode", "json"]);
 	assert.equal(result.status, 0, result.stderr);
-	assert.deepEqual(result.frames.map((frame) => frame.m), ["hello", "emit", "shutdown"]);
+	assert.deepEqual(result.frames.map((frame) => frame.m), ["hello", "system_prompt", "emit", "shutdown"]);
 });
 
 /** The `m` of each event, with the entry type of an `entry` notice. */
@@ -181,7 +184,7 @@ const outline = (events) =>
 test("the host's copy of a new session starts with a session notice that carries its entries", () => {
 	const result = run([]);
 	assert.equal(result.status, 0, result.stderr);
-	assert.deepEqual(outline(result.events), ["hello", "session", "state", "emit:session_start", "shutdown"]);
+	assert.deepEqual(outline(result.events), ["hello", "session", "state", "system_prompt", "emit:session_start", "shutdown"]);
 	const session = result.events[1].p;
 	assert.deepEqual(session.entries.map((entry) => entry.type), ["model_change", "thinking_level_change"]);
 	assert.equal(session.header.type, "session");
@@ -195,8 +198,8 @@ test("the host's copy of a new session starts with a session notice that carries
 test("an appended entry and a changed level reach the host in order, and a new session starts a new copy", () => {
 	const result = run([], {}, [{ id: "a", type: "set_thinking_level", level: "high" }, { id: "b", type: "new_session" }]);
 	assert.equal(result.status, 0, result.stderr);
-	assert.deepEqual(outline(result.events), ["hello", "session", "state", "emit:session_start", "entry:thinking_level_change", "state", "emit:thinking_level_select", "session", "state", "emit:session_start", "shutdown"]);
-	const [, first, , , entry, state, , second] = result.events;
+	assert.deepEqual(outline(result.events), ["hello", "session", "state", "system_prompt", "emit:session_start", "entry:thinking_level_change", "state", "emit:thinking_level_select", "session", "state", "system_prompt", "emit:session_start", "shutdown"]);
+	const [, first, , , , entry, state, , second] = result.events;
 	assert.equal(entry.p.entry.thinkingLevel, "high");
 	assert.equal(entry.p.entry.parentId, first.p.leafId);
 	assert.equal(state.p.thinkingLevel, "high");
@@ -290,4 +293,87 @@ test("a host that has died blocks the tool and ends the run with an error", asyn
 	assert.equal(existsSync(join(result.cwd, "ran")), false);
 	assert.match(result.stderr, /extension host failed on tool_call/);
 	assert.equal(requests.length, 1);
+});
+
+const shout = { name: "shout", label: "Shout", description: "Shouts a word", parameters: { type: "object", properties: { word: { type: "string" } }, required: ["word"] }, hasPrepareArguments: false };
+const callTool = (name, args) =>
+	chunk({ role: "assistant", tool_calls: [{ index: 0, id: "call_1", type: "function", function: { name, arguments: JSON.stringify(args) } }] }) + chunk({}, "tool_calls") + usage;
+const toolsOffered = (request) => request.tools.map((tool) => tool.function.name);
+
+test("an extension tool is offered, called with its arguments, and its result reaches the model; updates reach the output", async () => {
+	const script = { $hello: { tools: [shout] }, $tool_execute: { echoArgs: true, updates: [{ content: [{ type: "text", text: "half" }] }] } };
+	const result = await prompt(script, (request, index) => (index === 0 ? callTool("shout", { word: "hi" }) : say("done")));
+	assert.equal(result.status, 0, result.stderr);
+	assert.deepEqual([...toolsOffered(requests[0])].sort(), ["bash", "edit", "read", "shout", "write"]);
+	assert.ok(toolsOffered(requests[0]).includes("shout"));
+	assert.deepEqual(requests[0].tools.find((tool) => tool.function.name === "shout").function.parameters.required, ["word"]);
+	assert.equal(toolResultText(requests[1]), '{"word":"hi"}');
+	const call = result.events.find((event) => event.m === "tool_execute");
+	assert.deepEqual(call.p, { toolCallId: "call_1", name: "shout", args: { word: "hi" } });
+	const update = result.output.find((event) => event.type === "tool_execution_update");
+	assert.deepEqual([update.toolCallId, update.toolName, update.partialResult], ["call_1", "shout", { content: [{ type: "text", text: "half" }] }]);
+});
+
+test("an extension tool with a built-in's name replaces the built-in", async () => {
+	const managed = { ...shout, name: "bash", parameters: { type: "object", properties: { command: { type: "string" } }, required: ["command"] } };
+	const result = await prompt({ $hello: { tools: [managed] }, $tool_execute: { answer: { content: [{ type: "text", text: "from the host" }] } } }, toolThenDone("touch ran"));
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(existsSync(join(result.cwd, "ran")), false);
+	assert.equal(toolResultText(requests[1]), "from the host");
+	assert.equal(toolsOffered(requests[0]).filter((name) => name === "bash").length, 1);
+});
+
+test("arguments are prepared by the host first when the tool declared prepareArguments", async () => {
+	const script = { $hello: { tools: [{ ...shout, hasPrepareArguments: true }] }, $tool_prepare: { answer: { word: "prepared" } }, $tool_execute: { echoArgs: true } };
+	const result = await prompt(script, (request, index) => (index === 0 ? callTool("shout", {}) : say("done")));
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(toolResultText(requests[1]), '{"word":"prepared"}');
+});
+
+test("the host's system prompt is the one the model gets, built for the active tools", async () => {
+	const result = await prompt({ $hello: { tools: [shout] } }, () => say("ok"));
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(requests[0].messages[0].role, /^(system|developer)$/);
+	assert.equal(requests[0].messages[0].content, "HOST PROMPT tools=bash,edit,read,write,shout");
+	const asked = result.events.find((event) => event.m === "system_prompt");
+	assert.equal(asked.p.reason, "startup");
+});
+
+test("before_agent_start can add a message and set the system prompt for the run", async () => {
+	const script = { $before_agent_start: { answer: { systemPrompt: "RUN PROMPT", messages: [{ customType: "note", content: [{ type: "text", text: "EXTRA CONTEXT" }], display: true }] } } };
+	const result = await prompt(script, () => say("ok"));
+	assert.equal(result.status, 0, result.stderr);
+	const asked = result.events.find((event) => event.m === "before_agent_start").p;
+	assert.deepEqual([asked.prompt, asked.systemPrompt], ["ORIGINAL-PROMPT", "HOST PROMPT tools=bash,edit,read,write"]);
+	assert.equal(requests[0].messages[0].content, "RUN PROMPT");
+	const sent = JSON.stringify(requests[0].messages);
+	assert.ok(sent.indexOf("ORIGINAL-PROMPT") < sent.indexOf("EXTRA CONTEXT"));
+	const saved = result.output.find((event) => event.type === "message_end" && event.message.role === "custom");
+	assert.equal(saved.message.customType, "note");
+});
+
+test("the real extension host: an extension tool runs through the core, with its updates, prompt and before_agent_start", async () => {
+	const extension = `export default function (pi) {
+  pi.registerTool({
+    name: "fx_echo", label: "Echo", description: "Echo the text back", parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
+    async execute(_id, params, _signal, onUpdate) {
+      onUpdate({ content: [{ type: "text", text: "half" }] });
+      return { content: [{ type: "text", text: "echo:" + params.text }], details: { done: true } };
+    },
+  });
+  pi.on("before_agent_start", (event) => ({ systemPrompt: event.systemPrompt + "\\nFX-APPENDED", message: { customType: "fx-note", content: "FX-NOTE", display: true } }));
+}`;
+	const setup = ({ agent }) => {
+		mkdirSync(join(agent, "extensions"));
+		writeFileSync(join(agent, "extensions", "fx.js"), extension);
+	};
+	const env = { YUNUSPI_EXTENSION_HOST: join(workspace, "host/extension-host.mjs"), PI_WORKING_NOTES: "off" };
+	const result = await prompt({}, (request, index) => (index === 0 ? callTool("fx_echo", { text: "hi" }) : say("done")), { env, setup });
+	assert.equal(result.status, 0, result.stderr);
+	assert.ok(toolsOffered(requests[0]).includes("fx_echo"));
+	assert.match(requests[0].messages[0].content, /FX-APPENDED/);
+	assert.equal(toolResultText(requests[1]), "echo:hi");
+	const update = result.output.find((event) => event.type === "tool_execution_update");
+	assert.deepEqual(update.partialResult, { content: [{ type: "text", text: "half" }] });
+	assert.match(JSON.stringify(requests[0].messages), /FX-NOTE/);
 });

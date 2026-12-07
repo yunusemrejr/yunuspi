@@ -5,6 +5,9 @@
 // HELLO_HOST_SCRIPT: a JSON file `{ "<event type>": { "when"?: {field: value}, "answer": {...}, "exit"?: true } }`;
 // an event of that type (whose fields equal `when`) is answered with `answer`, or the host exits
 // without answering. Any other event is answered with `{}`.
+// `$hello` merges into the hello answer (extension tools). `$system_prompt`, `$before_agent_start`,
+// `$tool_prepare` and `$tool_execute` script those requests: `answer`, `updates` (partial results sent as
+// `tool_update` notices before the answer), `echoArgs` (a tool answers with the arguments it got), `exit`.
 import { appendFileSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
@@ -20,7 +23,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 	if (frame.m === "hello") {
 		if (process.env.HELLO_HOST_MODE === "silent") return;
 		if (process.env.HELLO_HOST_MODE === "refuse") return send({ t: "res", id: frame.id, ok: false, e: "no extension may load" });
-		return send({ t: "res", id: frame.id, ok: true, v: { tools: [], commands: [], providers: [], flags: [], errors: [] } });
+		return send({ t: "res", id: frame.id, ok: true, v: { tools: [], commands: [], providers: [], flags: [], errors: [], ...script.$hello } });
 	}
 	if (frame.m === "emit") {
 		const event = frame.p.event;
@@ -28,6 +31,18 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 		if (!rule || !Object.entries(rule.when ?? {}).every(([key, value]) => event[key] === value)) return send({ t: "res", id: frame.id, ok: true, v: {} });
 		if (rule.exit) process.exit(0);
 		return send({ t: "res", id: frame.id, ok: true, v: rule.answer ?? {} });
+	}
+	if (["system_prompt", "before_agent_start", "tool_prepare", "tool_execute"].includes(frame.m)) {
+		const rule = script[`$${frame.m}`] ?? {};
+		if (rule.exit) process.exit(0);
+		for (const partial of rule.updates ?? []) send({ t: "note", m: "tool_update", p: { toolCallId: frame.p.toolCallId, partial } });
+		const defaults = {
+			system_prompt: { systemPrompt: `HOST PROMPT tools=${frame.p.tools?.join(",")}` },
+			before_agent_start: {},
+			tool_prepare: frame.p.args,
+			tool_execute: rule.echoArgs ? { content: [{ type: "text", text: JSON.stringify(frame.p.args) }] } : { content: [{ type: "text", text: "executed" }] },
+		};
+		return send({ t: "res", id: frame.id, ok: true, v: rule.answer ?? defaults[frame.m] });
 	}
 	if (frame.m === "shutdown") {
 		send({ t: "res", id: frame.id, ok: true, v: {} });

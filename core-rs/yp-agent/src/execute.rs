@@ -344,6 +344,7 @@ impl Runner<'_, '_> {
         };
         let validated = tool
             .prepare_arguments(call.value["arguments"].clone())
+            .await
             .and_then(|args| {
                 validate_arguments(tool.definition(), &args, &call.value["arguments"])
             });

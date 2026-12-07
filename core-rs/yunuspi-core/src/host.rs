@@ -15,7 +15,7 @@ use yp_host::{Handler, Host, Launch, LocalFuture};
 
 use crate::args::{Args, Mode};
 use crate::port::HostPort;
-use crate::session::Session;
+use crate::session::{Session, ToolRoutes};
 
 /// How long extensions may take to load before the start fails.
 const HELLO_WAIT: Duration = Duration::from_secs(60);
@@ -42,6 +42,8 @@ struct HostHandler {
     host: RefCell<Weak<Host>>,
     incoming: mpsc::UnboundedSender<Incoming>,
     shared: Rc<Shared>,
+    /// Where `tool_update` notices go: straight to the call that is running.
+    routes: ToolRoutes,
 }
 
 impl Handler for HostHandler {
@@ -51,6 +53,9 @@ impl Handler for HostHandler {
     }
 
     fn notice(&self, method: String, params: Value) {
+        if method == "tool_update" {
+            return self.routes.deliver(&params);
+        }
         // The receiver lives as long as the link, which outlives the host's pipe.
         let _ = self.incoming.send(Incoming::Notice { method, params });
     }
@@ -68,7 +73,6 @@ pub struct Link {
     host: Rc<Host>,
     shared: Rc<Shared>,
     /// `{tools, commands, providers, flags, errors}`, as the host sent it.
-    #[expect(dead_code, reason = "the tool, command and provider pieces read this")]
     hello: Value,
     #[expect(dead_code, reason = "the pieces that act on host calls read this")]
     incoming: RefCell<mpsc::UnboundedReceiver<Incoming>>,
@@ -78,6 +82,11 @@ impl Link {
     /// The host itself, for the task behind the [`HostPort`].
     pub fn handle(&self) -> Rc<Host> {
         self.host.clone()
+    }
+
+    /// The tools the extensions registered, as the host described them.
+    pub fn tools(&self) -> &[Value] {
+        self.hello["tools"].as_array().map_or(&[], Vec::as_slice)
     }
 
     /// Why the host died, if it did before our `shutdown`.
@@ -176,6 +185,7 @@ pub async fn start(args: &Args, session: &Session) -> Result<Rc<Link>, String> {
         host: RefCell::new(Weak::new()),
         incoming: send,
         shared: shared.clone(),
+        routes: session.tool_routes(),
     });
     let host = Rc::new(Host::spawn(&launch, handler.clone()).map_err(|error| error.to_string())?);
     *handler.host.borrow_mut() = Rc::downgrade(&host);

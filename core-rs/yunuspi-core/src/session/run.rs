@@ -2,13 +2,13 @@
 
 use std::time::Duration;
 
-use serde_json::json;
-use yp_agent::{Message, Signal};
+use serde_json::{Value, json};
+use yp_agent::{Message, Signal, message};
 use yp_policy::overflow::{is_context_overflow, is_recoverable_length};
 use yp_policy::retry::{RetryEvent, RetryHost, retry_assistant_call};
 
 use super::record::{Recorder, protocol};
-use super::{Session, lock};
+use super::{Session, lock, now_ms};
 
 /// The retry rules' view of the clock, the stop button and the event stream.
 pub struct Host<'a> {
@@ -83,7 +83,7 @@ enum Halt {
 
 impl Session {
     pub async fn prompt(&self, prompt: Message, stop: &Signal) -> Result<(), String> {
-        let mut input = Some(prompt);
+        let mut input = Some(self.start_run(prompt, stop).await?);
         let mut recovered = false;
         loop {
             let overflowed = self.answer(input.take(), stop).await?;
@@ -123,9 +123,58 @@ impl Session {
         self.emit_event(json!({ "type": "agent_settled" })).await
     }
 
+    /// The `before_agent_start` hook. The messages the extensions add follow the prompt, as in
+    /// the JavaScript core, and the system prompt they set serves this run only.
+    async fn start_run(&self, prompt: Message, stop: &Signal) -> Result<Vec<Message>, String> {
+        let port = &self.runtime.port;
+        if !port.is_attached() {
+            return Ok(vec![prompt]);
+        }
+        let blocks = prompt["content"].as_array().map_or(&[][..], Vec::as_slice);
+        let text: Vec<&str> = blocks
+            .iter()
+            .filter(|block| block["type"] == "text")
+            .filter_map(|block| block["text"].as_str())
+            .collect();
+        let images: Vec<&Value> = blocks
+            .iter()
+            .filter(|block| block["type"] == "image")
+            .collect();
+        let base = lock(&self.state.base_prompt).clone();
+        let mut params = json!({ "prompt": text.join("\n"), "systemPrompt": base });
+        if !images.is_empty() {
+            params["images"] = json!(images);
+        }
+        let reply = port.request("before_agent_start", params);
+        let answer = tokio::select! {
+            answer = reply => answer.map_err(|error| self.state.host_failed("before_agent_start", &error))?,
+            // The run that follows sees the stop and ends at once.
+            () = stop.aborted() => return Ok(vec![prompt]),
+        };
+        self.agent
+            .set_system_prompt(answer["systemPrompt"].as_str().map_or(base, str::to_owned));
+        let mut messages = vec![prompt];
+        let added = answer["messages"].as_array().map_or(&[][..], Vec::as_slice);
+        messages.extend(added.iter().map(|added| {
+            let mut custom = json!({
+                "role": "custom",
+                "customType": added["customType"],
+                "content": added["content"],
+                "display": added["display"],
+                "details": added["details"],
+                "timestamp": now_ms(),
+            });
+            if added["excludeFromContext"] == true {
+                custom["excludeFromContext"] = true.into();
+            }
+            message(custom)
+        }));
+        Ok(messages)
+    }
+
     /// One run of the loop, repeated while the retry rules ask for it. Without a prompt it
     /// continues the transcript. `true` means the request did not fit the context.
-    async fn answer(&self, mut input: Option<Message>, stop: &Signal) -> Result<bool, String> {
+    async fn answer(&self, mut input: Option<Vec<Message>>, stop: &Signal) -> Result<bool, String> {
         let mut host = Host {
             stop,
             recorder: Some(&self.recorder),
@@ -143,7 +192,7 @@ impl Session {
                 let previous = self.recorder.response();
                 self.recorder.clear_response();
                 let run = match input.take() {
-                    Some(prompt) => self.agent.prompt(vec![prompt]).await,
+                    Some(prompt) => self.agent.prompt(prompt).await,
                     None => {
                         let request = if first {
                             None

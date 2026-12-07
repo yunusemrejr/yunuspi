@@ -3,6 +3,7 @@
 
 mod compaction;
 mod hooks;
+mod host_tools;
 mod lifecycle;
 mod queries;
 mod record;
@@ -26,6 +27,8 @@ use crate::config::Config;
 use crate::host;
 use crate::port::HostPort;
 use crate::prompt::system_prompt;
+pub use host_tools::ToolRoutes;
+use host_tools::{Toolbox, host_tools};
 use record::Recorder;
 pub use record::Report;
 
@@ -42,6 +45,10 @@ pub struct State {
     port: HostPort,
     /// The first time the extension host failed to answer a hook: the run ends with it.
     host_error: Mutex<Option<String>>,
+    /// The tools the model is offered, by name.
+    active_tools: Mutex<Vec<String>>,
+    /// The system prompt before any extension changed it for one run.
+    base_prompt: Mutex<String>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -87,7 +94,11 @@ impl State {
         let (model, thinking) = (lock(&self.model).clone(), lock(&self.thinking).clone());
         self.port.notify(
             "state",
-            json!({ "model": model, "thinkingLevel": thinking }),
+            json!({
+                "model": model,
+                "thinkingLevel": thinking,
+                "activeTools": *lock(&self.active_tools),
+            }),
         );
     }
 
@@ -113,6 +124,8 @@ struct Runtime {
     args: Args,
     /// Shared by every session of the run, so a renewed one keeps the host.
     port: HostPort,
+    /// Where the host's `tool_update` notices go.
+    routes: ToolRoutes,
 }
 
 pub struct Session {
@@ -125,6 +138,8 @@ pub struct Session {
     queue_modes: (QueueMode, QueueMode),
     /// The extension host, unless `--no-extensions`.
     host: Option<Rc<host::Link>>,
+    /// Every tool that can run; the active ones are in `State`.
+    toolbox: Mutex<Toolbox>,
 }
 
 /// Where new session files of `cwd` go.
@@ -219,6 +234,7 @@ impl Session {
             cwd,
             args: args.clone(),
             port: HostPort::default(),
+            routes: ToolRoutes::default(),
         });
         Self::open(runtime, store)
     }
@@ -266,6 +282,8 @@ impl Session {
             save_error: Mutex::new(None),
             port: runtime.port.clone(),
             host_error: Mutex::new(None),
+            active_tools: Mutex::new(TOOLS.map(str::to_owned).to_vec()),
+            base_prompt: Mutex::new(String::new()),
         });
         if new {
             state.write(NewEntry::ModelChange {
@@ -324,8 +342,10 @@ impl Session {
         );
         options.system_prompt =
             system_prompt(&config.agent_dir, &runtime.cwd, args.trusted, &active)?;
+        lock(&state.base_prompt).clone_from(&options.system_prompt);
         options.thinking_level = thinking;
-        options.tools = builtin_tools(&TOOLS, hooks::tool_context(&runtime, &state))?;
+        let built_in = builtin_tools(&TOOLS, hooks::tool_context(&runtime, &state))?;
+        options.tools.clone_from(&built_in);
         options.messages = state.context()?;
         (options.steering_mode, options.follow_up_mode) = queue_modes;
         let agent = Agent::new(options);
@@ -341,6 +361,7 @@ impl Session {
             agent,
             recorder,
             host: None,
+            toolbox: Mutex::new(Toolbox::new(built_in)),
         })
     }
 
@@ -362,13 +383,80 @@ impl Session {
         self.runtime.port.clone()
     }
 
+    /// Where the host's `tool_update` notices go, for the handler that receives them.
+    pub fn tool_routes(&self) -> ToolRoutes {
+        self.runtime.routes.clone()
+    }
+
     /// Connects the host and gives it the session as it is. Needs a `LocalSet`.
     pub async fn attach_host(&mut self, link: Rc<host::Link>) -> Result<(), String> {
         self.runtime.port.attach(link.handle());
         self.host = Some(link);
+        self.install_host_tools();
         self.announce();
+        self.refresh_prompt("startup").await?;
         self.emit_event(json!({ "type": "session_start", "reason": "startup" }))
             .await
+    }
+
+    /// Adds the extensions' tools to the built-in ones, replacing a built-in of the same name,
+    /// and makes all of them active as the JavaScript core does at start.
+    fn install_host_tools(&self) {
+        let Some(link) = &self.host else {
+            return;
+        };
+        let tools = host_tools(link.tools(), &self.runtime.port, &self.runtime.routes);
+        let mut active = lock(&self.state.active_tools);
+        for tool in &tools {
+            let name = &tool.definition().name;
+            if !active.contains(name) {
+                active.push(name.clone());
+            }
+        }
+        let mut toolbox = lock(&self.toolbox);
+        toolbox.add(tools);
+        self.agent.set_tools(toolbox.active(&active));
+    }
+
+    /// Makes `names` the tools the model is offered, in that order; a name no tool has is
+    /// skipped. With a host, the system prompt follows the tool set.
+    #[expect(dead_code, reason = "the host's set_active_tools request calls this")]
+    pub async fn set_active_tools(&self, names: &[String]) -> Result<(), String> {
+        let mut active: Vec<String> = Vec::new();
+        {
+            let toolbox = lock(&self.toolbox);
+            for name in names {
+                if toolbox.contains(name) && !active.contains(name) {
+                    active.push(name.clone());
+                }
+            }
+            self.agent.set_tools(toolbox.active(&active));
+        }
+        *lock(&self.state.active_tools) = active;
+        self.state.announce_state();
+        self.refresh_prompt("tools").await
+    }
+
+    /// Asks the host for the system prompt that fits the active tools; without a host the
+    /// built-in prompt stays.
+    async fn refresh_prompt(&self, reason: &str) -> Result<(), String> {
+        let port = &self.runtime.port;
+        if !port.is_attached() {
+            return Ok(());
+        }
+        let tools = lock(&self.state.active_tools).clone();
+        let answer = port
+            .request("system_prompt", json!({ "tools": tools, "reason": reason }))
+            .await
+            .map_err(|error| {
+                format!("The extension host failed to build the system prompt: {error}")
+            })?;
+        let prompt = answer["systemPrompt"]
+            .as_str()
+            .ok_or("The extension host answered system_prompt without a systemPrompt")?;
+        *lock(&self.state.base_prompt) = prompt.to_owned();
+        self.agent.set_system_prompt(prompt.to_owned());
+        Ok(())
     }
 
     /// Hands an event to the extension handlers and waits for them; nothing without a host.
@@ -508,8 +596,10 @@ impl Session {
             SessionStore::create(cwd, &folder, options).map_err(|error| error.to_string())?;
         let mut next = Self::open(self.runtime.clone(), store)?;
         next.host.clone_from(&self.host);
+        next.install_host_tools();
         next.report_events(self.recorder.reporting());
         next.announce();
+        next.refresh_prompt("new").await?;
         next.emit_event(json!({ "type": "session_start", "reason": "new" }))
             .await?;
         Ok(next)
@@ -575,8 +665,11 @@ pub fn user_message(prompt: &str, images: Option<&Value>) -> Message {
             .flatten()
             .cloned(),
     );
-    let now = std::time::UNIX_EPOCH
+    message(json!({ "role": "user", "content": content, "timestamp": now_ms() }))
+}
+
+fn now_ms() -> u64 {
+    std::time::UNIX_EPOCH
         .elapsed()
-        .map_or(0, |since| since.as_millis() as u64);
-    message(json!({ "role": "user", "content": content, "timestamp": now }))
+        .map_or(0, |since| since.as_millis() as u64)
 }

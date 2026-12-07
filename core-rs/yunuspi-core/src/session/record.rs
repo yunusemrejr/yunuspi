@@ -243,6 +243,19 @@ impl Recorder {
                 if matches!(role, "user" | "assistant" | "toolResult") && !saved {
                     self.state.append(NewEntry::Message(protocol(message)))?;
                 }
+                if role == "custom" {
+                    self.state.append(NewEntry::CustomMessage {
+                        custom_type: message["customType"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_owned(),
+                        content: message["content"].clone(),
+                        display: message["display"].as_bool().unwrap_or(false),
+                        details: Some(message["details"].clone())
+                            .filter(|details| !details.is_null()),
+                        exclude_from_context: message["excludeFromContext"] == true,
+                    })?;
+                }
                 if role == "assistant" {
                     lock(&self.notes).response = Some((message.clone(), provider_request.clone()));
                 }
