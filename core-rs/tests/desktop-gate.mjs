@@ -15,7 +15,7 @@ import { electronSandboxArgs } from "../../desktop/launch.mjs";
 const repo = fileURLToPath(new URL("../..", import.meta.url));
 const electron = join(repo, "node_modules/electron/dist/electron");
 const binary = join(process.env.CARGO_TARGET_DIR ?? join(repo, "core-rs/target"), "debug/yunuspi-core");
-const screenshot = process.argv[2] ?? "/tmp/yp-mine/gate.png";
+const screenshot = process.argv[2] ?? join(tmpdir(), "yunuspi-desktop-gate.png");
 const PROMPT = "Read note.txt and tell me what it says.";
 const NOTE = "The heron lands at noon.";
 const REPLY = `The note says: ${NOTE}`;
