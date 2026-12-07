@@ -911,6 +911,16 @@ test("four consecutive mixed failures across tools trigger one burst reminder; a
 	assert.equal(emitted.length, 1, "the success reset the streak");
 });
 
+test("one reply's parallel calls hitting the same error count as one failure", async (t) => {
+	const { supervisor, emitted, stats } = harness("burst-batch");
+	t.after(() => supervisor.dispose());
+	await supervisor.observeAgentEvent({ type: "message_start", message: userMessage(supervisor, "request", "Read the sources.") });
+	for (let index = 0; index < 6; index++) await toolStart(supervisor, { toolCallId: `par-${index}`, toolName: "read", args: { path: `src/${index}.ts` } });
+	for (let index = 0; index < 6; index++) await toolEnd(supervisor, { toolCallId: `par-${index}`, toolName: "read", text: "Sandbox refused this path" });
+	assert.equal(stats().burstCandidates, 0);
+	assert.equal(emitted.length, 0);
+});
+
 test("same-operation retry streaks stay with the repeated-failure detector and never burst", async (t) => {
 	const { supervisor, emitted, stats } = harness("burst-identical");
 	t.after(() => supervisor.dispose());

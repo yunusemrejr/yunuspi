@@ -18,7 +18,8 @@ export const CINETIC = path.join(AGENT_ROOT, "skills/cinetic");
 const agentDir = () => process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), ".pi", "agent");
 /** Python for cinetic's render gates, blur and QA scripts; Remotion and three.js install per film. */
 const filmVenv = () => path.join(agentDir(), "local-tools", "film", "venv");
-export const filmPython = (platform = process.platform) => path.join(filmVenv(), ...(platform === "win32" ? ["Scripts", "python.exe"] : ["bin", "python"]));
+export const venvPython = (venv: string, platform = process.platform) => path.join(venv, ...(platform === "win32" ? ["Scripts", "python.exe"] : ["bin", "python"]));
+export const filmPython = (platform = process.platform) => venvPython(filmVenv(), platform);
 export const FILM_PYTHON_PACKAGES = ["numpy==2.5.4", "scipy==1.18.1", "soundfile==0.14.0", "opencv-python-headless==4.14.0.94", "pyloudnorm==0.2.0", "fonttools==4.67.0", "brotli==1.2.1", "pillow==13.0.0"];
 /** three.js in Remotion (@remotion/three) and the renderer used for fast stills, pinned to the starter's Remotion. */
 export const FILM_EXTRA_PACKAGES: Record<string, string> = {

@@ -1,5 +1,6 @@
 /** Narration (ElevenLabs or local Piper), standalone procedural audio and the
  * video QA loop shared by every film, whatever engine rendered it. */
+import { venvPython } from "./film.ts";
 import { createWriteStream, existsSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { namedOutput, FFMPEG_FLAGS, inputArgs, inputFile, probe, produced, run, number } from "./media-process.ts";
@@ -368,7 +369,7 @@ export function applyLexicon(text: string, lexicon: Array<[string, string]>): { 
   return { text: out, edits };
 }
 
-const piperPython = () => path.join(piperHome(), "venv", "bin", "python");
+const piperPython = () => venvPython(path.join(piperHome(), "venv"));
 function voiceFiles(voice: string) {
   const entry = PIPER_VOICES[voice];
   if (!entry) throw new Error(`Unknown voice ${voice}; choose ${Object.keys(PIPER_VOICES).join(", ")}`);

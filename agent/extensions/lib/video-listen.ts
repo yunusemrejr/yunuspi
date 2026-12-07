@@ -5,6 +5,7 @@
  * ear: it does not judge voice timbre or music taste. The first listen creates
  * the pinned ASR venv (binary wheels only, like narration_tts install) unless
  * PI_ASR_AUTO_INSTALL=0; speech models are never downloaded here. */
+import { venvPython } from "./film.ts";
 import fs from "node:fs/promises";
 import { existsSync } from "node:fs";
 import os from "node:os";
@@ -43,7 +44,10 @@ const PROGRESS_PREFIX = "LISTEN_PROGRESS ";
 const RESULT_PREFIX = "LISTEN_RESULT ";
 const ERROR_PREFIX = "LISTEN_ERROR ";
 const ASR_PACKAGES = ["faster-whisper==1.2.1"];
-const INSTALL_HINT = "Speech recognition is not installed. Create it once with: python3 -m venv ~/.pi/agent/local-models/asr/venv && ~/.pi/agent/local-models/asr/venv/bin/pip install faster-whisper==1.2.1 (or set PI_ASR_PYTHON to a Python that has faster_whisper).";
+const installHint = () => {
+  const windows = process.platform === "win32";
+  return `Speech recognition is not installed. Create it once with: ${windows ? "py -3" : "python3"} -m venv "${asrVenvDir()}", then ${windows ? "& " : ""}"${venvPython(asrVenvDir())}" -m pip install ${ASR_PACKAGES.join(" ")} (or set PI_ASR_PYTHON to a Python that has faster_whisper).`;
+};
 
 export type ListenFinding = { severity: "error" | "warning"; message: string };
 export type ListenMeasurements = {
@@ -270,7 +274,8 @@ const probeCache = new Map<string, Promise<boolean>>();
 /** Forget cached import probes (tests, or after installing faster-whisper in a running session). */
 export function resetListenProbeCache() { probeCache.clear(); }
 const agentDir = () => process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), ".pi", "agent");
-const asrVenvPython = () => path.join(agentDir(), "local-models", "asr", "venv", "bin", "python");
+const asrVenvDir = () => path.join(agentDir(), "local-models", "asr", "venv");
+const asrVenvPython = () => venvPython(asrVenvDir());
 
 function canImportFasterWhisper(python: string, cwd: string): Promise<boolean> {
   if (!existsSync(python)) return Promise.resolve(false);
@@ -287,7 +292,7 @@ export async function listenPython(cwd: string, signal?: AbortSignal, progress?:
   for (const candidate of candidates) {
     if (await canImportFasterWhisper(candidate, cwd)) return candidate;
   }
-  if (process.env.PI_ASR_AUTO_INSTALL === "0") throw new Error(`${INSTALL_HINT} Automatic setup is off (PI_ASR_AUTO_INSTALL=0).`);
+  if (process.env.PI_ASR_AUTO_INSTALL === "0") throw new Error(`${installHint()} Automatic setup is off (PI_ASR_AUTO_INSTALL=0).`);
   // Models handed the install command searched the disk instead and skipped
   // the listen check, so the harness provisions it once, as Piper's install does.
   const python = asrVenvPython(), venv = path.dirname(path.dirname(python)), home = path.dirname(venv);
@@ -302,11 +307,11 @@ export async function listenPython(cwd: string, signal?: AbortSignal, progress?:
     await runGuarded(python, ["-m", "pip", "install", "--quiet", "--only-binary=:all:", ...ASR_PACKAGES], { cwd: home, signal, timeoutMs: 600_000, guard: false });
   } catch (error) {
     signal?.throwIfAborted();
-    throw new Error(`${INSTALL_HINT} Automatic setup failed: ${String((error as Error)?.message ?? error).slice(0, 400)}`);
+    throw new Error(`${installHint()} Automatic setup failed: ${String((error as Error)?.message ?? error).slice(0, 400)}`);
   }
   probeCache.delete(python);
   if (await canImportFasterWhisper(python, cwd)) return python;
-  throw new Error(`${INSTALL_HINT} Automatic setup finished, but faster_whisper still does not import in ${python}.`);
+  throw new Error(`${installHint()} Automatic setup finished, but faster_whisper still does not import in ${python}.`);
 }
 
 const transcriptText = (raw: any) => String(raw?.text ?? "");

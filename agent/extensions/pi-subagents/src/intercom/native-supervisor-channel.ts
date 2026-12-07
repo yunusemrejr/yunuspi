@@ -693,6 +693,13 @@ export function createNativeSupervisorChannel(pi: ExtensionAPI, state: SubagentS
 			else {
 				removeRequestFile(request.requestFile);
 			}
+			// A foreground run's parent is waiting on its result, so a progress note would only
+			// reach the model after that result. Show it to the person and keep it out of context.
+			const remembered = rememberedForegroundChild(request, state);
+			if (request.reason === "progress_update" && (state.foregroundControls.has(request.runId) || (remembered && remembered.child.status !== "detached"))) {
+				if (ctx.hasUI !== false) ctx.ui.notify(requestVisibleText(request, state), "info");
+				continue;
+			}
 			const internalNotice = request.reason === "guardian_intervention" || request.reason === "intelligence_used";
 			let guardianNoticeAcknowledged = false;
 			if (internalNotice && ctx.hasUI !== false) {

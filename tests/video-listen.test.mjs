@@ -277,7 +277,7 @@ test("videoListen fails fast with the install instruction when no interpreter ha
   fs.mkdirSync(home);
   await withEnv({ PI_ASR_PYTHON: undefined, PI_ASR_AUTO_INSTALL: "0", PI_CODING_AGENT_DIR: undefined, HOME: home }, async () => {
     await assert.rejects(listen.videoListen({ path: master }, dir), (error) => {
-      assert.match(error.message, /Speech recognition is not installed\. Create it once with: python3 -m venv ~\/\.pi\/agent\/local-models\/asr\/venv && ~\/\.pi\/agent\/local-models\/asr\/venv\/bin\/pip install faster-whisper==1\.2\.1/);
+      assert.match(error.message, /Speech recognition is not installed\. Create it once with: python3 -m venv ".*local-models\/asr\/venv", then ".*local-models\/asr\/venv\/bin\/python" -m pip install faster-whisper==1\.2\.1/);
       assert.match(error.message, /Automatic setup is off \(PI_ASR_AUTO_INSTALL=0\)/);
       return true;
     });

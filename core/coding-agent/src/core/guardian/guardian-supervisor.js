@@ -353,7 +353,7 @@ export class GuardianSupervisor {
 		if (!task) {
 			const parentTaskId = this._latestAcceptedTaskId ?? this._activeTaskId;
 			const rawPrompt = originalText.length <= MAX_RAW_PROMPT ? originalText : undefined;
-			task = { requestId, turnId, parentTaskId, lineageIds: [requestId], source, openedAt: this._clock(), rawPromptHash: rawPrompt === undefined ? undefined : sha256(rawPrompt), rawPrompt, taskLabel: "", relation: undefined, analysisConfidence: 0, constraints: [], effectiveConstraints: [], attempts: [], episodeKey: undefined, responseEpoch: 0, evidenceVersion: 0, constraintEvidence: new Map(), emittedConstraintIds: new Set(), emittedFailureKeys: new Set(), toolCount: 0, fileTypes: new Map(), skills: new Set(), editFailures: new Map(), reads: new Map(), consecutiveFailures: 0, burstErrors: [], burstPrints: [], mutationVersion: 0, verifiedVersion: 0, verificationEpoch: 0, pendingChecks: new Map(), completionChecked: false };
+			task = { requestId, turnId, parentTaskId, lineageIds: [requestId], source, openedAt: this._clock(), rawPromptHash: rawPrompt === undefined ? undefined : sha256(rawPrompt), rawPrompt, taskLabel: "", relation: undefined, analysisConfidence: 0, constraints: [], effectiveConstraints: [], attempts: [], episodeKey: undefined, responseEpoch: 0, evidenceVersion: 0, constraintEvidence: new Map(), emittedConstraintIds: new Set(), emittedFailureKeys: new Set(), toolCount: 0, fileTypes: new Map(), skills: new Set(), editFailures: new Map(), reads: new Map(), consecutiveFailures: 0, burstErrors: [], burstPrints: [], burstBatches: new Set(), mutationVersion: 0, verifiedVersion: 0, verificationEpoch: 0, pendingChecks: new Map(), completionChecked: false };
 			task.retryDirective = hasExplicitRetryDirective(originalText);
 			task.proseReadback = { eligible: directProseRequest(originalText), bytes: 0, mutations: 0 };
 			this._tasks.set(requestId, task);
@@ -667,13 +667,17 @@ export class GuardianSupervisor {
 		// Only fingerprintable failures extend the streak: an unfingerprintable
 		// failure breaks evidence continuity the way it resets attempt episodes.
 		const countable = event.isError && typeof errorHash === "string" && typeof call.fingerprint === "string";
-		if (countable) {
+		// Calls one reply issued together that hit the same error are one failed attempt.
+		const batch = countable ? `${call.responseEpoch}:${errorHash}` : undefined;
+		const counted = countable && !task.burstBatches.has(batch);
+		if (counted) {
+			task.burstBatches.add(batch);
 			task.consecutiveFailures = (task.consecutiveFailures ?? 0) + 1;
 			task.burstErrors.push(errorHash);
 			task.burstPrints.push(call.fingerprint);
 			while (task.burstErrors.length > CONSECUTIVE_FAILURE_THRESHOLD) task.burstErrors.shift();
 			while (task.burstPrints.length > CONSECUTIVE_FAILURE_THRESHOLD) task.burstPrints.shift();
-		} else {
+		} else if (!countable) {
 			task.consecutiveFailures = 0;
 			task.burstErrors = [];
 			task.burstPrints = [];
@@ -745,7 +749,7 @@ export class GuardianSupervisor {
 		// of those detectors can see.
 		const streak = task.consecutiveFailures ?? 0;
 		const varied = new Set(task.burstPrints).size >= 2;
-		if (countable && streak >= CONSECUTIVE_FAILURE_THRESHOLD && varied) {
+		if (counted && streak >= CONSECUTIVE_FAILURE_THRESHOLD && varied) {
 			this._stats.burstCandidates++;
 			const bucket = Math.floor(streak / CONSECUTIVE_FAILURE_THRESHOLD);
 			const burstHash = sha256(task.burstErrors.join("|") || `${task.requestId}:${streak}`).slice(0, 16);
@@ -859,7 +863,7 @@ export class GuardianSupervisor {
 		if (command === "on") { this._enabled = true; this._stateGeneration++; }
 		else if (command === "off") {
 			this._enabled = false; this._stateGeneration++; this._inFlight.clear(); this._arbiter.releaseAll();
-			for (const task of this._tasks.values()) { task.attempts = []; task.episodeKey = undefined; task.consecutiveFailures = 0; task.burstErrors = []; task.burstPrints = []; task.evidenceVersion++; task.constraintEvidence.clear(); task.editFailures.clear(); task.reads.clear(); task.pendingChecks.clear(); task.verifiedVersion = task.mutationVersion; task.completionChecked = false; }
+			for (const task of this._tasks.values()) { task.attempts = []; task.episodeKey = undefined; task.consecutiveFailures = 0; task.burstErrors = []; task.burstPrints = []; task.burstBatches.clear(); task.evidenceVersion++; task.constraintEvidence.clear(); task.editFailures.clear(); task.reads.clear(); task.pendingChecks.clear(); task.verifiedVersion = task.mutationVersion; task.completionChecked = false; }
 		}
 		else if (command === "debug") this._debug = !this._debug;
 		return { command, enabled: this._enabled, debug: this._debug, stats: { ...this._stats }, activeTaskId: this._debug ? this._activeTaskId : undefined, taskCount: this._tasks.size, guardianInstanceId: this.ownerId, debugInfo: this._debug ? { relation: this._tasks.get(this._activeTaskId)?.relation, analysisConfidence: this._tasks.get(this._activeTaskId)?.analysisConfidence, verifiedConstraints: this._tasks.get(this._activeTaskId)?.effectiveConstraints.length ?? 0, observedSignals: this._observedSignals(), recentDecisions: this._arbiter.journal().slice(-8) } : undefined, kernel: this._quarantined ? `quarantined:${this._quarantineReason}` : this._kernelError ? `quarantined:${this._kernelError}` : this._kernelRuntime ? Object.entries(this._kernelRuntime.status()).map(([name, status]) => `${name}:${status.state}${status.error ? `:${status.error}` : ""}`).join(",") : this._kernelPromise ? "initializing" : "lazy" };

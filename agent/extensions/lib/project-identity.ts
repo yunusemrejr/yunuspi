@@ -368,7 +368,12 @@ function isTempRoot(dir: string): boolean {
  * project the same identity and memory DB); they use a registry alias. */
 function isSharedRoot(dir: string): boolean {
   if (dir === path.parse(dir).root || isTempRoot(dir)) return true;
-  try { return dir === path.resolve(homedir()); } catch { return false; }
+  try {
+    const home = path.resolve(homedir());
+    // Windows and macOS file systems ignore case.
+    const fold = (value: string) => (process.platform === "linux" ? value : value.toLowerCase());
+    return [home, ...["Desktop", "Documents", "Downloads"].map((name) => path.join(home, name))].some((shared) => fold(shared) === fold(dir));
+  } catch { return false; }
 }
 
 /** One directory's winning anchor (explicit beats git at the same level). */
@@ -381,6 +386,7 @@ export interface ProjectAnchor {
 /**
  * Walk up collecting one anchor per anchoring directory, nearest first.
  * Remote-less `.git` dirs are not anchors (the walk continues above them).
+ * A shared folder's id marker applies only to a session opened in it, never to the projects below.
  */
 export function findProjectAnchors(cwd: string, env: Env = process.env, maxAnchors = MAX_CHAIN_LINKS): ProjectAnchor[] {
   const anchors: ProjectAnchor[] = [];
@@ -405,6 +411,7 @@ export function findProjectAnchors(cwd: string, env: Env = process.env, maxAncho
     } catch {
       /* no repo here */
     }
+    if (explicitId && dir !== path.resolve(cwd) && isSharedRoot(dir)) explicitId = undefined;
     if (explicitId || remote) anchors.push({ dir, explicitId, remote });
     const parent = path.dirname(dir);
     if (parent === dir) break;

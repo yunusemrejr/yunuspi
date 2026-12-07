@@ -17,6 +17,7 @@ import { clearCloneCache } from "./github-extract.ts";
 import { ALL_SEARCH_PROVIDERS, getConfiguredSearchRouting, normalizeSearchProviderSelection, RESOLVED_SEARCH_PROVIDERS, SEARCH_PROVIDERS, search, type AttributedSearchResponse, type ProviderAvailability, type SearchProvider, type SearchProviderSelection, type ResolvedSearchProvider } from "./gemini-search.ts";
 export type { ProviderAvailability } from "./gemini-search.ts";
 import type { SearchResult } from "./perplexity.ts";
+import { searchEach } from "./search-each.ts";
 import { formatSeconds, getWebSearchConfigDir, getWebSearchConfigPath, installGlobalProxyFetch, resolveCuratorNetworkConfig, runWithProxy } from "./utils.ts";
 import {
 	clearResults,
@@ -1583,7 +1584,7 @@ export default function (pi: ExtensionAPI) {
 			"Use for web research questions. Prefer {queries:[...]} with 2-4 varied angles over a single query for broader coverage. Omit provider unless explicitly overriding the configured default.",
 		parameters: Type.Object({
 			query: Type.Optional(Type.String({ description: "Single search query. For research tasks, prefer 'queries' with multiple varied angles instead." })),
-			queries: Type.Optional(Type.Array(Type.String(), { description: "Multiple queries searched in sequence, each returning its own synthesized answer. Prefer this for research — vary phrasing, scope, and angle across 2-4 queries to maximize coverage. Good: ['React vs Vue performance benchmarks 2026', 'React vs Vue developer experience comparison', 'React ecosystem size vs Vue ecosystem']. Bad: ['React vs Vue', 'React vs Vue comparison', 'React vs Vue review'] (too similar, redundant results)." })),
+			queries: Type.Optional(Type.Array(Type.String(), { description: "Multiple queries searched a few at a time, each returning its own synthesized answer. Prefer this for research — vary phrasing, scope, and angle across 2-4 queries to maximize coverage. Good: ['React vs Vue performance benchmarks 2026', 'React vs Vue developer experience comparison', 'React ecosystem size vs Vue ecosystem']. Bad: ['React vs Vue', 'React vs Vue comparison', 'React vs Vue review'] (too similar, redundant results)." })),
 			numResults: Type.Optional(Type.Integer({ minimum: 1, maximum: 20, description: "Results per query (default: 5, max: 20)" })),
 			includeContent: Type.Optional(Type.Boolean({ description: "Fetch full page content (async)" })),
 			recencyFilter: Type.Optional(
@@ -1639,6 +1640,7 @@ export default function (pi: ExtensionAPI) {
 				const resultSlots = new Map<number, number>();
 				const allInlineContent: ExtractedContent[] = [];
 				let nextResultIndex = queryList.length;
+				const inlineQuery = new Map<ExtractedContent, number>();
 				const searchAbort = new AbortController();
 				const searchSignal = signal
 					? AbortSignal.any([signal, searchAbort.signal])
@@ -1719,15 +1721,15 @@ export default function (pi: ExtensionAPI) {
 				signal?.addEventListener("abort", onAbort, { once: true });
 				pc.browserPromise = openCuratorBrowser(callId, pc, ctx, false);
 
-				for (let qi = 0; qi < queryList.length; qi++) {
-					if (signal?.aborted || cancelled || searchAbort.signal.aborted) break;
+				await searchEach(queryList, async (query, qi) => {
+					if (signal?.aborted || cancelled || searchAbort.signal.aborted) return;
 					onUpdate?.({
 						content: [{ type: "text", text: `Searching ${qi + 1}/${queryList.length}: "${queryList[qi]}"...` }],
 						details: { phase: "searching", progress: qi / queryList.length, currentQuery: queryList[qi] },
 					});
 					const requestedProvider = pc.searchProvider;
 					try {
-						const response = await search(queryList[qi], {
+						const response = await search(query, {
 							provider: requestedProvider,
 							numResults: params.numResults,
 							recencyFilter,
@@ -1737,8 +1739,11 @@ export default function (pi: ExtensionAPI) {
 							extensionContext: ctx,
 							onUsage,
 						});
-						if (signal?.aborted || cancelled || searchAbort.signal.aborted) break;
-						if (response.inlineContent) allInlineContent.push(...response.inlineContent);
+						if (signal?.aborted || cancelled || searchAbort.signal.aborted) return;
+						for (const content of response.inlineContent ?? []) {
+							inlineQuery.set(content, qi);
+							allInlineContent.push(content);
+						}
 						const entries = toCuratorSearchEntries(response);
 						const curator = activeCurators.get(callId);
 						for (let entryIndex = 0; entryIndex < entries.length; entryIndex++) {
@@ -1760,7 +1765,7 @@ export default function (pi: ExtensionAPI) {
 							}
 						}
 					} catch (err) {
-						if (signal?.aborted || cancelled || searchAbort.signal.aborted) break;
+						if (signal?.aborted || cancelled || searchAbort.signal.aborted) return;
 						const message = err instanceof Error ? err.message : String(err);
 						const failedProvider = toCuratorProvider(requestedProvider);
 						searchResults.set(qi, { query: queryList[qi], answer: "", results: [], error: message, provider: failedProvider });
@@ -1770,7 +1775,12 @@ export default function (pi: ExtensionAPI) {
 							curator.pushError(qi, message, failedProvider, { query: queryList[qi], slotIndex: qi });
 						}
 					}
-				}
+				});
+				// Searches finish out of order; the report lists them as they were asked.
+				const asked = [...searchResults].sort(([a], [b]) => (resultSlots.get(a)! - resultSlots.get(b)!) || a - b);
+				searchResults.clear();
+				for (const [index, entry] of asked) searchResults.set(index, entry);
+				allInlineContent.sort((a, b) => (inlineQuery.get(a) ?? queryList.length) - (inlineQuery.get(b) ?? queryList.length));
 
 				if (signal?.aborted || cancelled || searchAbort.signal.aborted) {
 					cancel();
@@ -1822,9 +1832,8 @@ export default function (pi: ExtensionAPI) {
 			const allInlineContent: ExtractedContent[] = [];
 			const resolvedProvider = resolveRequestedProvider(params.provider);
 
-			for (let i = 0; i < queryList.length; i++) {
-				const query = queryList[i];
-
+			const outcomes: Array<{ result: QueryResultData; inlineContent?: ExtractedContent[] }> = [];
+			await searchEach(queryList, async (query, i) => {
 				onUpdate?.({
 					content: [{ type: "text", text: `Searching ${i + 1}/${queryList.length}: "${query}"...` }],
 					details: { phase: "search", progress: i / queryList.length, currentQuery: query },
@@ -1841,20 +1850,17 @@ export default function (pi: ExtensionAPI) {
 						extensionContext: ctx,
 						onUsage,
 					});
-
-					searchResults.push({ query, answer, results, error: null, provider, ...(providerErrors ? { providerErrors } : {}) });
-					for (const r of results) {
-						if (!allUrls.includes(r.url)) {
-							allUrls.push(r.url);
-						}
-					}
-					if (inlineContent) allInlineContent.push(...inlineContent);
+					outcomes[i] = { result: { query, answer, results, error: null, provider, ...(providerErrors ? { providerErrors } : {}) }, inlineContent };
 				} catch (err) {
 					if (signal?.aborted || isAbortError(err)) throw err;
 					const message = err instanceof Error ? err.message : String(err);
-					const requestedProvider = toCuratorProvider(resolvedProvider);
-					searchResults.push({ query, answer: "", results: [], error: message, provider: requestedProvider });
+					outcomes[i] = { result: { query, answer: "", results: [], error: message, provider: toCuratorProvider(resolvedProvider) } };
 				}
+			});
+			for (const { result, inlineContent } of outcomes) {
+				searchResults.push(result);
+				for (const r of result.results) if (!allUrls.includes(r.url)) allUrls.push(r.url);
+				if (inlineContent) allInlineContent.push(...inlineContent);
 			}
 
 			let approvedSummary: string | undefined;

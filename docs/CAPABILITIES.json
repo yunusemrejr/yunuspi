@@ -2880,7 +2880,7 @@
       {
         "name": "curator",
         "source": "agent/extensions/pi-web-access/index.ts",
-        "line": 3302
+        "line": 3309
       },
       {
         "name": "effort",
@@ -2905,7 +2905,7 @@
       {
         "name": "google-account",
         "source": "agent/extensions/pi-web-access/index.ts",
-        "line": 3344
+        "line": 3351
       },
       {
         "name": "graph",
@@ -3045,7 +3045,7 @@
       {
         "name": "search",
         "source": "agent/extensions/pi-web-access/index.ts",
-        "line": 3392
+        "line": 3399
       },
       {
         "name": "self",
@@ -3130,7 +3130,7 @@
       {
         "name": "websearch",
         "source": "agent/extensions/pi-web-access/index.ts",
-        "line": 3043
+        "line": 3050
       }
     ],
     "commandDynamicOwners": [
@@ -3272,7 +3272,7 @@
       {
         "name": "browser_session",
         "source": "agent/extensions/lib/browser-session.ts",
-        "line": 282,
+        "line": 293,
         "kind": "literal"
       },
       {
@@ -3314,14 +3314,14 @@
       {
         "name": "fetch_content",
         "source": "agent/extensions/pi-web-access/index.ts",
-        "line": 198,
+        "line": 199,
         "kind": "configured-default",
         "configurable": true
       },
       {
         "name": "get_search_content",
         "source": "agent/extensions/pi-web-access/index.ts",
-        "line": 199,
+        "line": 200,
         "kind": "configured-default",
         "configurable": true
       },
@@ -3520,7 +3520,7 @@
       {
         "name": "source_check",
         "source": "agent/extensions/pi-web-access/index.ts",
-        "line": 197,
+        "line": 198,
         "kind": "configured-default",
         "configurable": true
       },
@@ -3575,13 +3575,13 @@
       {
         "name": "taste_notes",
         "source": "agent/extensions/taste.ts",
-        "line": 483,
+        "line": 467,
         "kind": "literal"
       },
       {
         "name": "taste_verdict",
         "source": "agent/extensions/taste.ts",
-        "line": 457,
+        "line": 441,
         "kind": "literal"
       },
       {
@@ -3659,7 +3659,7 @@
       {
         "name": "web_search",
         "source": "agent/extensions/pi-web-access/index.ts",
-        "line": 196,
+        "line": 197,
         "kind": "configured-default",
         "configurable": true
       },
@@ -3722,7 +3722,7 @@
       {
         "name": "browser_session",
         "source": "agent/extensions/lib/browser-session.ts",
-        "line": 282,
+        "line": 293,
         "kind": "literal"
       },
       {
@@ -3920,13 +3920,13 @@
       {
         "name": "taste_notes",
         "source": "agent/extensions/taste.ts",
-        "line": 483,
+        "line": 467,
         "kind": "literal"
       },
       {
         "name": "taste_verdict",
         "source": "agent/extensions/taste.ts",
-        "line": 457,
+        "line": 441,
         "kind": "literal"
       },
       {
@@ -4127,10 +4127,10 @@
           "registration uses configurable toolNames; checked-in defaults are enumerated"
         ],
         "lines": [
-          1577,
-          2163,
-          2319,
-          2709
+          1578,
+          2169,
+          2325,
+          2716
         ],
         "knownNames": [
           "fetch_content",
@@ -4157,7 +4157,7 @@
           "registerTool() receives a computed or indirect definition; the runtime name is not inferred"
         ],
         "lines": [
-          421
+          407
         ],
         "knownNames": [
           "taste_notes",
@@ -4196,7 +4196,7 @@
       }
     ],
     "coverage": {
-      "sourceFiles": 703,
+      "sourceFiles": 704,
       "registrationSites": 68,
       "indirectRegistrationSites": 21,
       "stableRegistrationRows": 84,
