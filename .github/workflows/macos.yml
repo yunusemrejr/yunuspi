@@ -23,6 +23,14 @@ on:
       - 'agent/extensions/managed-bash.ts'
       - 'desktop/**'
       - 'tests/macos-support.test.mjs'
+      - 'tests/windows-runtime.test.mjs'
+      - 'tests/windows-launcher.test.mjs'
+      - 'tests/session-lease.test.mjs'
+      - 'tests/session-close-durability.test.mjs'
+      - 'tests/core-session-event-integrity.test.mjs'
+      - 'tests/install-windows.test.mjs'
+      - 'tests/doctor.test.mjs'
+      - 'scripts/install-smoke.mjs'
       - 'tests/platform-persistence.test.mjs'
       - 'package.json'
       - 'package-lock.json'
@@ -46,6 +54,14 @@ on:
       - 'agent/extensions/managed-bash.ts'
       - 'desktop/**'
       - 'tests/macos-support.test.mjs'
+      - 'tests/windows-runtime.test.mjs'
+      - 'tests/windows-launcher.test.mjs'
+      - 'tests/session-lease.test.mjs'
+      - 'tests/session-close-durability.test.mjs'
+      - 'tests/core-session-event-integrity.test.mjs'
+      - 'tests/install-windows.test.mjs'
+      - 'tests/doctor.test.mjs'
+      - 'scripts/install-smoke.mjs'
       - 'tests/platform-persistence.test.mjs'
       - 'package.json'
       - 'package-lock.json'
@@ -107,6 +123,23 @@ jobs:
       - name: Annotate platform test failure
         if: ${{ failure() && steps.platform-tests.outcome == 'failure' }}
         run: node scripts/ci-failure-tail.mjs 'Platform tests (guard, launcher, locks, sessions)' "$RUNNER_TEMP/platform-tests.log"
+      - name: Set up the desktop runtime
+        env:
+          electron_config_cache: ${{ runner.temp }}/electron-cache
+        run: npm run setup:desktop
+      - name: Check Electron is the native build
+        run: |
+          binary=node_modules/electron/dist/Electron.app/Contents/MacOS/Electron
+          file "$binary"
+          test "$(lipo -archs "$binary")" = "${{ matrix.machine }}"
+      - name: Probe the macOS desktop boot
+        id: desktop-boot
+        run: |
+          set -o pipefail
+          node scripts/desktop-boot-probe.mjs 2>&1 | tee "$RUNNER_TEMP/desktop-boot.log"
+      - name: Annotate macOS desktop boot failure
+        if: ${{ failure() && steps.desktop-boot.outcome == 'failure' }}
+        run: node scripts/ci-failure-tail.mjs 'Probe the macOS desktop boot' "$RUNNER_TEMP/desktop-boot.log"
       - name: Install the pinned Rust toolchain
         working-directory: core-rs
         shell: bash
@@ -141,54 +174,3 @@ jobs:
           file "$binary"
           test "$(lipo -archs "$binary")" = "${{ matrix.machine }}"
           rm -rf "$scratch"
-
-  macos-desktop:
-    name: macOS ${{ matrix.arch }} desktop boot
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { os: macos-15-intel, arch: x64, machine: x86_64 }
-          - { os: macos-15, arch: arm64, machine: arm64 }
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: '24'
-          cache: npm
-      - name: Check the runner architecture
-        run: |
-          uname -m
-          node -p process.arch
-          test "$(uname -m)" = "${{ matrix.machine }}"
-          test "$(node -p process.arch)" = "${{ matrix.arch }}"
-      - name: Find the pinned Electron version
-        id: electron
-        run: echo "version=$(node scripts/ci-electron.mjs version)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ${{ runner.temp }}/electron-cache
-          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ steps.electron.outputs.version }}
-      - run: npm ci --ignore-scripts --no-audit --no-fund
-      - run: npm run build:core
-      - name: Set up the desktop runtime
-        env:
-          electron_config_cache: ${{ runner.temp }}/electron-cache
-        run: npm run setup:desktop
-      - name: Check Electron is the native build
-        run: |
-          binary=node_modules/electron/dist/Electron.app/Contents/MacOS/Electron
-          file "$binary"
-          test "$(lipo -archs "$binary")" = "${{ matrix.machine }}"
-      - name: Probe the macOS desktop boot
-        id: desktop-boot
-        run: |
-          set -o pipefail
-          node scripts/desktop-boot-probe.mjs 2>&1 | tee "$RUNNER_TEMP/desktop-boot.log"
-      - name: Annotate macOS desktop boot failure
-        if: ${{ failure() && steps.desktop-boot.outcome == 'failure' }}
-        run: node scripts/ci-failure-tail.mjs 'Probe the macOS desktop boot' "$RUNNER_TEMP/desktop-boot.log"
