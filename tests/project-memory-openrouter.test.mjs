@@ -13,6 +13,10 @@ import piVectorMemory from '../agent/extensions/pi-vector-memory.ts';
 import { createAdaptiveExecutionController, registerAdaptiveExecution } from '../agent/extensions/lib/adaptive-execution.ts';
 import { sessionObservability } from '../agent/extensions/lib/session-observability.ts';
 
+// Node 22 ends a test file once only unreferenced timers remain, and these deadline tests run on those.
+const keepAlive = setInterval(() => {}, 1_000);
+test.after(() => clearInterval(keepAlive));
+
 const response = (vectors, model = 'Qwen/Qwen3-Embedding-8B', usage = { prompt_tokens: 12, cost: 0.000001 }) => new Response(JSON.stringify({ model, data: vectors.map((embedding, index) => ({ index, embedding })).reverse(), usage }));
 const remote = (fetchImpl, extra = {}) => openRouterMemoryEmbedder({ env: {}, key: () => 'synthetic-key', fetch: fetchImpl, ...extra });
 const local = (id = 'needle3', fn = async texts => texts.map(() => [1, 0])) => ({ id, backend: 'needle', model: id, embed: fn });

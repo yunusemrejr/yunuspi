@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createServer } from 'node:http';
+import { spawnSync } from 'node:child_process';
 import registerArt from '../agent/extensions/art-direction.ts';
 import registerRender from '../agent/extensions/render-and-wait.ts';
 import registerDesign from '../agent/extensions/design-studio.ts';
@@ -41,7 +42,10 @@ async function fixture(t, input = ['text']) {
   return { cwd, ctx, fire, run, change, messages, entries, tools, emit: pi.events.emit, url: `http://127.0.0.1:${server.address().port}/` };
 }
 
-test('real responsive captures expose broken native controls, assets, contrast and runtime evidence', { timeout: 150000 }, async t => {
+// Captures are measured with ffprobe; the quick CI job has none, the full shards do.
+const skip = spawnSync('ffprobe', ['-version']).error ? 'ffprobe is not installed' : false;
+
+test('real responsive captures expose broken native controls, assets, contrast and runtime evidence', { skip, timeout: 150000 }, async t => {
   const f = await fixture(t);
   const result = (await f.run('ui_explore', { source: f.url + 'broken' })).details;
   assert.equal(result.status, 'fail'); assert.deepEqual(result.coverage.widths, [320, 390, 834, 1440]);
@@ -55,7 +59,7 @@ test('real responsive captures expose broken native controls, assets, contrast a
   assert.ok((await fs.stat(path.resolve(f.cwd, result.preview))).size > 0);
 });
 
-test('native tools enforce current visual provenance and actual keyboard/state checks without skills', { timeout: 180000 }, async t => {
+test('native tools enforce current visual provenance and actual keyboard/state checks without skills', { skip, timeout: 180000 }, async t => {
   const f = await fixture(t);
   await f.change('index.html', good);
   assert.ok(f.entries.some(entry => entry.type === 'adaptive-pipeline-selection' && entry.data.names.includes('ui_explore')));
@@ -171,7 +175,7 @@ test('native shell observations settle before completion even when the event bus
   assert.ok(gaps.some(line => line.startsWith('shell-page.html')));
 });
 
-test('browser task evidence follows a redirect in its own tab and retains private query-state identity', { timeout: 120000 }, async t => {
+test('browser task evidence follows a redirect in its own tab and retains private query-state identity', { skip, timeout: 120000 }, async t => {
   const f = await fixture(t, ['text', 'image']);
   await f.change('index.html', good.replace("document.querySelector('#result').textContent='Contact saved'", "location.href='/saved'"));
   const source = f.url + '?screen=contact#form';
@@ -201,7 +205,7 @@ test('browser task evidence follows a redirect in its own tab and retains privat
   } finally { await f.run('browser_session', { action: 'close', session }); }
 });
 
-test('a file written while its page is being captured sends the capture back for another run', { timeout: 150000 }, async t => {
+test('a file written while its page is being captured sends the capture back for another run', { skip, timeout: 150000 }, async t => {
   const f = await fixture(t, ['text', 'image']);
   await fs.writeFile(path.join(f.cwd, 'late.js'), 'document.documentElement.dataset.late = "1"; fetch("data.json").catch(() => {});');
   await fs.writeFile(path.join(f.cwd, 'data.json'), '{"rows":1}');
@@ -218,7 +222,7 @@ test('a file written while its page is being captured sends the capture back for
   assert.equal(await stale(), true, 'data the page asks for counts, though a capture serves no data files');
 });
 
-test('a workspace page opens by its path, and batched key presses and checks on it are interaction proof without a server', { timeout: 150000 }, async t => {
+test('a workspace page opens by its path, and batched key presses and checks on it are interaction proof without a server', { skip, timeout: 150000 }, async t => {
   const f = await fixture(t, ['text', 'image']);
   await fs.writeFile(path.join(f.cwd, 'app.js'), 'document.documentElement.dataset.app = "loaded";');
   await f.change('index.html', good + '<script src="app.js"></script>');
