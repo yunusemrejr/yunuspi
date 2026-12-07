@@ -1315,6 +1315,8 @@ This section reports source owners with explicit MCP or wrapper/adapter/client e
 - [`agent/extensions/pi-subagents/src/runs/background/async-resume.ts`](../agent/extensions/pi-subagents/src/runs/background/async-resume.ts) — `MCP`
 - [`agent/extensions/pi-subagents/src/runs/background/run-status.ts`](../agent/extensions/pi-subagents/src/runs/background/run-status.ts) — `MCP`
 - [`agent/extensions/pi-subagents/src/runs/background/subagent-runner.ts`](../agent/extensions/pi-subagents/src/runs/background/subagent-runner.ts) — `MCP`, `wrapper/adapter`
+- [`agent/extensions/pi-subagents/src/runs/foreground/attempt-launch.ts`](../agent/extensions/pi-subagents/src/runs/foreground/attempt-launch.ts) — `MCP`
+- [`agent/extensions/pi-subagents/src/runs/foreground/attempt-outcome.ts`](../agent/extensions/pi-subagents/src/runs/foreground/attempt-outcome.ts) — `MCP`
 - [`agent/extensions/pi-subagents/src/runs/foreground/execution.ts`](../agent/extensions/pi-subagents/src/runs/foreground/execution.ts) — `MCP`
 - [`agent/extensions/pi-subagents/src/runs/shared/acceptance.ts`](../agent/extensions/pi-subagents/src/runs/shared/acceptance.ts) — `wrapper/adapter`
 - [`agent/extensions/pi-subagents/src/runs/shared/claude-code-adapter.ts`](../agent/extensions/pi-subagents/src/runs/shared/claude-code-adapter.ts) — `MCP`, `wrapper/adapter`

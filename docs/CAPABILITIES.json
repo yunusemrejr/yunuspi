@@ -4195,7 +4195,7 @@
       }
     ],
     "coverage": {
-      "sourceFiles": 702,
+      "sourceFiles": 710,
       "registrationSites": 68,
       "indirectRegistrationSites": 21,
       "stableRegistrationRows": 84,
@@ -6651,6 +6651,18 @@
         "signals": [
           "MCP",
           "wrapper/adapter"
+        ]
+      },
+      {
+        "source": "agent/extensions/pi-subagents/src/runs/foreground/attempt-launch.ts",
+        "signals": [
+          "MCP"
+        ]
+      },
+      {
+        "source": "agent/extensions/pi-subagents/src/runs/foreground/attempt-outcome.ts",
+        "signals": [
+          "MCP"
         ]
       },
       {

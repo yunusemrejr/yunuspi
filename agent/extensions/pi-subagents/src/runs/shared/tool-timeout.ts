@@ -46,6 +46,44 @@ export function toolTimeoutCallKey(event: { toolCallId?: unknown; toolName?: unk
 		: `anon:${String(event.toolName ?? "tool")}:${fallbackId}`;
 }
 
+/** Open tool calls, matched by call id, or by tool name in start order when an event carries no id. */
+export function createOpenToolCalls<T>() {
+	let sequence = 0;
+	const calls = new Map<string, { toolName: string; value: T }>();
+	const keysByName = new Map<string, string[]>();
+	const take = (key: string): T | undefined => {
+		const call = calls.get(key);
+		if (!call) return undefined;
+		calls.delete(key);
+		const keys = keysByName.get(call.toolName)?.filter((candidate) => candidate !== key) ?? [];
+		if (keys.length > 0) keysByName.set(call.toolName, keys);
+		else keysByName.delete(call.toolName);
+		return call.value;
+	};
+	return {
+		take,
+		add(event: { toolCallId?: unknown; toolName: string }, value: T): string {
+			const key = toolTimeoutCallKey(event, ++sequence);
+			calls.set(key, { toolName: event.toolName, value });
+			keysByName.set(event.toolName, [...(keysByName.get(event.toolName) ?? []), key]);
+			return key;
+		},
+		takeFor(event: { toolCallId?: unknown; toolName?: unknown }): T | undefined {
+			const key = typeof event.toolCallId === "string" && event.toolCallId.length > 0
+				? `id:${event.toolCallId}`
+				: typeof event.toolName === "string"
+					? keysByName.get(event.toolName)?.[0]
+					: calls.size === 1 ? [...calls.keys()][0] : undefined;
+			return key ? take(key) : undefined;
+		},
+		values: (): T[] => [...calls.values()].map((call) => call.value),
+		clear: (): void => {
+			calls.clear();
+			keysByName.clear();
+		},
+	};
+}
+
 export interface ToolTimeoutResolutionInput {
 	/** Per-call value from the subagent tool params (highest precedence). */
 	callValue?: unknown;
