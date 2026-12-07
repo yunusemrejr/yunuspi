@@ -17,7 +17,8 @@ const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "yp-tools-
 const agentDir = path.join(scratch, "agent");
 fs.mkdirSync(agentDir);
 process.env.PI_CODING_AGENT_DIR = agentDir;
-after(() => fs.rmSync(scratch, { recursive: true, force: true }));
+// Windows cannot remove the folder of a process Git Bash left behind until it ends.
+after(() => fs.promises.rm(scratch, { recursive: true, force: true, maxRetries: 25, retryDelay: 100 }));
 
 execFileSync("cargo", ["build", "--quiet", "--locked", "-p", "yp-tools", "--example", "tool-run"], {
   cwd: workspace,
@@ -125,8 +126,15 @@ function difference(js, rs) {
 async function same(files, calls, options = {}) {
   const roots = [fixture(files), fixture(files)];
   for (const root of roots) options.setup?.(root);
-  const js = normalize(await javascript(roots[0], calls, options), roots[0]);
-  const rs = normalize(await rust(roots[1], calls, options), roots[1]);
+  const timed = async (side, run, root) => {
+    const started = Date.now();
+    const results = await run(root, calls, options);
+    const took = Date.now() - started;
+    assert.ok(took < (options.within ?? Infinity), `${side} took ${took} ms: it waited for a stopped or left-behind process`);
+    return normalize(results, root);
+  };
+  const js = await timed("javascript", javascript, roots[0]);
+  const rs = await timed("rust", rust, roots[1]);
   const tidy = options.tidy ?? ((value) => value);
   const parted = [];
   for (const [i, call] of calls.entries()) {
@@ -334,15 +342,18 @@ test("bash: output, status, limits and validation", async () => {
 });
 
 test("bash: timeout, abort, signals and left-behind processes", async () => {
-  const started = Date.now();
   const first = fixtures + 1;
-  await same({}, [bash("echo started; (sleep 3; echo late > late.txt) & sleep 30", { timeout: 1 })]);
-  await same({}, [bash("echo started; sleep 30")], { abortAfterMs: 1000 });
-  await same({}, [bash("sleep 3 & echo done")]);
-  if (!windows) await same({}, [bash("kill -9 $$")]);
-  assert.ok(Date.now() - started < 20000, "a stopped command kept running");
+  const within = 8000;
+  await same({}, [bash("echo started; (sleep 3; echo late > late.txt) & sleep 30", { timeout: 1 })], { within });
+  await same({}, [bash("echo started; sleep 30")], { abortAfterMs: 1000, within });
+  await same({}, [bash("sleep 12 & echo done")], { within });
+  if (!windows) await same({}, [bash("kill -9 $$")], { within });
   await new Promise((resolve) => setTimeout(resolve, 3000));
-  for (let i = first; i <= fixtures; i++) assert.ok(!fs.existsSync(path.join(scratch, `f${i}`, "late.txt")), "the process tree survived");
+  // Each comparison made a fixture for JavaScript and then one for Rust.
+  for (let i = first; i <= fixtures; i++) {
+    const side = (i - first) % 2 ? "rust" : "javascript";
+    assert.ok(!fs.existsSync(path.join(scratch, `f${i}`, "late.txt")), `the ${side} process tree survived`);
+  }
 });
 
 test("powershell", async () => {

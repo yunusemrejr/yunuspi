@@ -50,11 +50,34 @@ fn kill_tree(pid: u32) {
     }
 }
 
-/// No console window on Windows.
+/// On Windows: no console window, and no copy of this process's own input and output.
 pub fn hidden(command: &mut Command) -> &mut Command {
     #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(command, 0x0800_0000);
+    {
+        keep_stdio_private();
+        std::os::windows::process::CommandExt::creation_flags(command, 0x0800_0000);
+    }
     command
+}
+
+/// As Node does at startup. A process that outlives its call would otherwise hold this
+/// process's output open, and its reader would wait for that process to end.
+#[cfg(windows)]
+fn keep_stdio_private() {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let handles = [
+            io::stdin().as_raw_handle(),
+            io::stdout().as_raw_handle(),
+            io::stderr().as_raw_handle(),
+        ];
+        for handle in handles {
+            // SAFETY: only a flag changes; a missing handle makes the call fail.
+            unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) };
+        }
+    });
 }
 
 /// A session of its own, so one signal reaches every descendant.
