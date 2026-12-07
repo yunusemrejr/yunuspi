@@ -8,6 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import zlib from "node:zlib";
 import { AgentToolError } from "../../core/agent/src/harness/types.js";
 
@@ -111,6 +112,15 @@ function fixture(files) {
   return root;
 }
 
+/** One line around the first place two results part, so a CI log shows every mismatch. */
+function difference(js, rs) {
+  const [a, b] = [js, rs].map((value) => JSON.stringify(value));
+  let at = 0;
+  while (at < a.length && a[at] === b[at]) at++;
+  const around = (text) => text.slice(Math.max(0, at - 80), at + 220);
+  return `js=${around(a)} rs=${around(b)}`;
+}
+
 /** Runs the calls on two copies of the fixture and compares results and files. */
 async function same(files, calls, options = {}) {
   const roots = [fixture(files), fixture(files)];
@@ -118,9 +128,13 @@ async function same(files, calls, options = {}) {
   const js = normalize(await javascript(roots[0], calls, options), roots[0]);
   const rs = normalize(await rust(roots[1], calls, options), roots[1]);
   const tidy = options.tidy ?? ((value) => value);
+  const parted = [];
   for (const [i, call] of calls.entries()) {
-    assert.deepEqual(tidy(rs[i]), tidy(js[i]), `${call.tool} ${JSON.stringify(call.args).slice(0, 300)}`);
+    if (isDeepStrictEqual(tidy(rs[i]), tidy(js[i]))) continue;
+    parted.push(`${call.tool} ${JSON.stringify(call.args).slice(0, 120)}`);
+    console.log(`PARITY ${parted.at(-1)} ${difference(tidy(js[i]), tidy(rs[i]))}`);
   }
+  assert.ok(!parted.length, `results differ: ${parted.join("; ").slice(0, 600)}`);
   assert.deepEqual(tree(roots[1]), tree(roots[0]));
   return js;
 }
@@ -167,6 +181,8 @@ test("read: text, ranges, limits, spills and errors", async () => {
     read("long.txt", { offset: 10, limit: 2500 }), read("wide.txt"), read("huge-line.txt"), read("huge-line.txt", { offset: 2 }),
     read("big.txt", { offset: 30000, limit: 4 }), read("notes.md"), read("notes.md", { limit: 1 }),
     read("dir"), read("missing.txt"), read("src/component/button.tsx"), read("a.txt/inside"), read("lib/Button.tsx"),
+    // Rooted but without a drive on Windows, and absolute with one.
+    read("/no-such-yp/a.txt"), read(path.join(scratch, "no-such-yp", "a.txt")),
   ]);
   if (!windows) {
     await same({ "real.txt": "linked\n" }, [read("link.txt"), read("gone")], {

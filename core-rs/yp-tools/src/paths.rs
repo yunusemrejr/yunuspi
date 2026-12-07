@@ -112,7 +112,13 @@ pub fn resolve(input: &str, cwd: &Path) -> PathBuf {
         })
         .collect();
     let path = expand(spaced.strip_prefix('@').unwrap_or(&spaced));
-    let base = expand(&cwd.to_string_lossy());
+    let mut base = expand(&cwd.to_string_lossy());
+    // Node resolves a rooted path on its own, so on Windows `\dir` takes the process's drive.
+    if path.has_root()
+        && let Ok(current) = std::env::current_dir()
+    {
+        base = current;
+    }
     lexical(&base.join(path))
 }
 
@@ -375,6 +381,10 @@ pub fn missing_hint(requested: &str, resolved: &Path, cwd: &Path) -> String {
         .filter(|part| !matches!(*part, "" | "." | "~"))
         .collect();
     for skip in 0..segments.len() {
+        // Windows would restart the path at a drive; Node's `join` keeps it as a bad name.
+        if cfg!(windows) && segments[skip..].iter().any(|part| part.contains(':')) {
+            continue;
+        }
         let mut path = cwd.to_owned();
         path.extend(&segments[skip..]);
         add(&mut suggestions, lexical(&path));

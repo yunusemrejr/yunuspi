@@ -73,4 +73,11 @@ jobs:
           node --test --test-concurrency=1 --test-reporter=spec core-rs/tests/interop.test.mjs core-rs/tests/stream-parity.test.mjs core-rs/tests/tool-parity.test.mjs 2>&1 | tee "$RUNNER_TEMP/parity.log"
       - name: Annotate parity failure
         if: failure()
-        run: node scripts/ci-failure-tail.mjs 'Test against the JavaScript core' "$RUNNER_TEMP/parity.log"
+        # bash: PowerShell, the Windows default, does not expand $RUNNER_TEMP.
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/parity.log"
+          if grep -a '^PARITY ' "$log" > "$log.diff"; then
+            node scripts/ci-failure-tail.mjs 'JavaScript and Rust results differ' "$log.diff"
+          fi
+          node scripts/ci-failure-tail.mjs 'Test against the JavaScript core' "$log"
