@@ -9,8 +9,9 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::task::JoinHandle;
 use yp_agent::{Aborter, abort_pair};
 
+use crate::current::Current;
 use crate::output;
-use crate::session::{Report, Session, user_message};
+use crate::session::{Report, Routed, Session, user_message};
 
 const SUPPORTED: &str = "prompt, steer, follow_up, abort, clear_queue, get_state, get_messages, \
     get_session_stats, get_commands, get_available_models, refresh_models, set_model, \
@@ -23,6 +24,7 @@ struct Work {
 }
 
 struct Server {
+    current: Rc<Current>,
     session: Rc<Session>,
     work: Option<Work>,
     compacting: Rc<Cell<bool>>,
@@ -53,6 +55,17 @@ impl Server {
         self.work
             .as_ref()
             .is_some_and(|work| !work.task.is_finished())
+            || self.session.is_running()
+    }
+
+    /// Lets the run in progress end, as a quit does.
+    async fn finish(&mut self) {
+        if let Some(work) = self.work.take()
+            && let Err(error) = work.task.await
+        {
+            eprintln!("The run ended abnormally: {error}");
+        }
+        self.session.idle().await;
     }
 
     async fn stop(&mut self) {
@@ -81,6 +94,9 @@ impl Server {
             let uuid = uuid.ok_or("Invalid desktop input ID.")?;
             self.session.expect_input(&prompt, uuid);
         }
+        if self.session.has_host() {
+            return self.prompt_through_host(id, command, input_id.is_some());
+        }
         if self.busy() {
             if self.compacting.get() {
                 return Err("Cannot take a prompt while compacting".to_owned());
@@ -108,6 +124,100 @@ impl Server {
         self.work = Some(Work {
             stop: aborter,
             task,
+        });
+        Ok(())
+    }
+
+    /// A prompt with extensions: the text goes through the `input` pipeline first, beside the
+    /// command reader, so an extension command that waits does not hold up `abort`.
+    fn prompt_through_host(
+        &mut self,
+        id: Value,
+        command: &Value,
+        numbered: bool,
+    ) -> Result<(), String> {
+        if self.busy() && self.compacting.get() {
+            return Err("Cannot take a prompt while compacting".to_owned());
+        }
+        let text = field(command, "message")?.to_owned();
+        let images = command
+            .get("images")
+            .filter(|images| !images.is_null())
+            .cloned();
+        let behavior = command["streamingBehavior"].as_str().map(str::to_owned);
+        let request_id = command["desktopInputId"].as_str().map(str::to_owned);
+        let disposition = move |what: &str| numbered.then(|| json!({ "disposition": what }));
+        let idle = !self.busy();
+        let (aborter, stop) = abort_pair();
+        let session = self.session.clone();
+        let task = tokio::task::spawn_local(async move {
+            let routed = session
+                .route_input(
+                    &text,
+                    images.as_ref(),
+                    "rpc",
+                    behavior.as_deref(),
+                    request_id.as_deref(),
+                )
+                .await;
+            let (text, images) = match routed {
+                Err(error) => return respond(&id, "prompt", Err(error)),
+                Ok(Routed::Handled) => {
+                    return respond(&id, "prompt", Ok(disposition("handled")));
+                }
+                Ok(Routed::Continue { text, images }) => (text, images),
+            };
+            let prompt = user_message(&text, images.as_ref());
+            if session.is_running() {
+                let follow_up = match behavior.as_deref() {
+                    Some("steer") => false,
+                    Some("followUp") => true,
+                    _ => {
+                        let error = "Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message.";
+                        return respond(&id, "prompt", Err(error.to_owned()));
+                    }
+                };
+                session.queue(follow_up, prompt);
+                return respond(&id, "prompt", Ok(disposition("queued")));
+            }
+            if let Err(error) = session.check_credentials() {
+                return respond(&id, "prompt", Err(error));
+            }
+            respond(&id, "prompt", Ok(disposition("started")));
+            if let Err(error) = session.prompt(prompt, &stop).await {
+                respond(&id, "prompt", Err(error));
+            }
+        });
+        // A prompt that only queues is not the run, so `abort` leaves it to the one in progress.
+        if idle {
+            self.work = Some(Work {
+                stop: aborter,
+                task,
+            });
+        }
+        Ok(())
+    }
+
+    /// `steer` and `follow_up` with extensions: the text goes through `input` first.
+    fn queue_through_host(&self, id: Value, name: String, command: &Value) -> Result<(), String> {
+        let text = field(command, "message")?.to_owned();
+        let images = command
+            .get("images")
+            .filter(|images| !images.is_null())
+            .cloned();
+        let session = self.session.clone();
+        tokio::task::spawn_local(async move {
+            let routed = session
+                .route_input(&text, images.as_ref(), "rpc", None, None)
+                .await;
+            match routed {
+                Err(error) => respond(&id, &name, Err(error)),
+                Ok(Routed::Handled) => respond(&id, &name, Ok(None)),
+                Ok(Routed::Continue { text, images }) => {
+                    session.queue(name == "follow_up", user_message(&text, images.as_ref()));
+                    respond(&id, &name, Ok(None));
+                }
+            }
         });
         Ok(())
     }
@@ -178,6 +288,12 @@ impl Server {
                 Ok(()) => return,
                 Err(error) => Err(error),
             },
+            "steer" | "follow_up" if self.session.has_host() => {
+                match self.queue_through_host(id.clone(), name.clone(), &command) {
+                    Ok(()) => return,
+                    Err(error) => Err(error),
+                }
+            }
             "steer" | "follow_up" => field(&command, "message").map(|text| {
                 let prompt = user_message(text, command.get("images"));
                 self.session.queue(name == "follow_up", prompt);
@@ -185,6 +301,7 @@ impl Server {
             }),
             "abort" => {
                 self.stop().await;
+                self.session.abort();
                 Ok(None)
             }
             "get_state" => {
@@ -228,6 +345,7 @@ impl Server {
                 let parent = command["parentSession"].as_str().map(str::to_owned);
                 self.session.renew(parent).await.map(|next| {
                     self.session = Rc::new(next);
+                    self.current.set(self.session.clone());
                     Some(json!({ "cancelled": false }))
                 })
             }
@@ -241,16 +359,27 @@ impl Server {
 }
 
 /// Needs a `LocalSet`: prompts run as local tasks.
-pub async fn serve(session: Session) -> Result<ExitCode, String> {
+pub async fn serve(current: Rc<Current>) -> Result<ExitCode, String> {
+    let session = current.get();
     session.report_events(Report::Rpc);
     let mut server = Server {
-        session: Rc::new(session),
+        current: current.clone(),
+        session,
         work: None,
         compacting: Rc::default(),
     };
     // Records end at LF only; other line separators are part of the JSON.
     let mut lines = BufReader::new(tokio::io::stdin()).split(b'\n');
-    while let Some(line) = lines.next_segment().await.map_err(|e| e.to_string())? {
+    loop {
+        let line = tokio::select! {
+            line = lines.next_segment() => line.map_err(|e| e.to_string())?,
+            // An extension asked to end the session: the run in progress finishes first.
+            () = current.close_requested() => {
+                server.finish().await;
+                return Ok(ExitCode::SUCCESS);
+            }
+        };
+        let Some(line) = line else { break };
         let line = line.strip_suffix(b"\r").unwrap_or(&line);
         if !line.is_empty() {
             server.handle(line).await;

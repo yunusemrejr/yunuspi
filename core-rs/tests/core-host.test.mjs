@@ -2,7 +2,7 @@
 // what it is sent (tests/fixtures/hello-host.mjs).
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -90,7 +90,7 @@ function run(args, env = {}, commands = []) {
  * Runs a print-mode prompt against the fake model server while the host follows `hostScript`
  * (see tests/fixtures/hello-host.mjs). The server answers with `answers(request, index)`.
  */
-async function prompt(hostScript, answers, { env = {}, setup = () => {} } = {}) {
+async function prompt(hostScript, answers, { env = {}, setup = () => {}, keepSession = false, message = "ORIGINAL-PROMPT" } = {}) {
 	const box = sandbox();
 	setup(box);
 	requests.length = 0;
@@ -98,7 +98,9 @@ async function prompt(hostScript, answers, { env = {}, setup = () => {} } = {}) 
 	reply = answers;
 	const scriptFile = join(box.dir, "host-script.json");
 	writeFileSync(scriptFile, JSON.stringify(hostScript));
-	const child = spawn(rustCli, ["--mode", "json", "--no-session", "ORIGINAL-PROMPT"], { cwd: box.cwd, env: environment(box, { HELLO_HOST_SCRIPT: scriptFile, ...env }) });
+	const sessions = join(box.dir, "sessions");
+	const where = keepSession ? ["--session-dir", sessions] : ["--no-session"];
+	const child = spawn(rustCli, ["--mode", "json", ...where, message], { cwd: box.cwd, env: environment(box, { HELLO_HOST_SCRIPT: scriptFile, ...env }) });
 	let stderr = "";
 	child.stderr.on("data", (data) => (stderr += data));
 	let stdout = "";
@@ -106,7 +108,9 @@ async function prompt(hostScript, answers, { env = {}, setup = () => {} } = {}) 
 	const status = await new Promise((done) => child.on("close", done));
 	const events = hostLog(box);
 	const output = stdout.split("\n").filter((line) => line.startsWith("{")).map((line) => JSON.parse(line));
-	return { status, stderr, events, output, cwd: box.cwd, emitted: events.filter((event) => event.m === "emit").map((event) => event.p.event) };
+	const files = keepSession && existsSync(sessions) ? readdirSync(sessions) : [];
+	const entries = files.length ? readFileSync(join(sessions, files[0]), "utf8").trim().split("\n").map((line) => JSON.parse(line)) : [];
+	return { status, stderr, events, output, entries, cwd: box.cwd, emitted: events.filter((event) => event.m === "emit").map((event) => event.p.event) };
 }
 
 test("starts the host, says hello, then shutdown on exit", () => {
@@ -376,4 +380,122 @@ test("the real extension host: an extension tool runs through the core, with its
 	const update = result.output.find((event) => event.type === "tool_execution_update");
 	assert.deepEqual(update.partialResult, { content: [{ type: "text", text: "half" }] });
 	assert.match(JSON.stringify(requests[0].messages), /FX-NOTE/);
+});
+
+function scriptFile(script) {
+	const file = join(root, `script-${Math.random().toString(36).slice(2)}.json`);
+	writeFileSync(file, JSON.stringify(script));
+	return file;
+}
+
+const answered = (result, method) => result.events.filter((event) => event.t === "res" && event.m === method);
+
+test("an input the host handles starts no run; one it rewrites reaches the model as rewritten", async () => {
+	const handled = await prompt({ $input: { answer: { action: "handled" } } }, () => say("never"));
+	assert.equal(handled.status, 0, handled.stderr);
+	assert.equal(requests.length, 0);
+	const input = handled.events.find((event) => event.m === "input").p;
+	assert.deepEqual([input.text, input.source], ["ORIGINAL-PROMPT", "print"]);
+	const rewritten = await prompt({ $input: { answer: { action: "continue", text: "REWRITTEN-PROMPT" } } }, () => say("ok"));
+	assert.equal(rewritten.status, 0, rewritten.stderr);
+	const sent = JSON.stringify(requests[0].messages);
+	assert.match(sent, /REWRITTEN-PROMPT/);
+	assert.doesNotMatch(sent, /ORIGINAL-PROMPT/);
+});
+
+test("an input request that fails is an error and starts no run", async () => {
+	const result = await prompt({ $input: { exit: true } }, () => say("never"));
+	assert.notEqual(result.status, 0);
+	assert.equal(requests.length, 0);
+});
+
+test("rpc prompt, steer and follow_up go through input; handled answers the command and runs nothing", () => {
+	const result = run([], { HELLO_HOST_SCRIPT: scriptFile({ $input: { answer: { action: "handled" } } }) }, [
+		{ id: "1", type: "prompt", message: "/hello" },
+		{ id: "2", type: "steer", message: "STEER" },
+		{ id: "3", type: "follow_up", message: "FOLLOW" },
+	]);
+	assert.equal(result.status, 0, result.stderr);
+	const inputs = result.frames.filter((frame) => frame.m === "input").map((frame) => [frame.p.text, frame.p.source]);
+	assert.deepEqual(inputs, [["/hello", "rpc"], ["STEER", "rpc"], ["FOLLOW", "rpc"]]);
+	const responses = result.stdout.split("\n").filter((line) => line.startsWith("{")).map((line) => JSON.parse(line)).filter((line) => line.type === "response");
+	assert.deepEqual(responses.map((r) => [r.id, r.command, r.success]), [["1", "prompt", true], ["2", "steer", true], ["3", "follow_up", true]]);
+});
+
+test("append_entry from the host lands in the session file under the leaf, and the host gets the entry back", async () => {
+	const send = { session_start: [{ m: "append_entry", p: { entry: { type: "custom", customType: "fx-state", data: { n: 1 } } } }] };
+	const result = await prompt({ $send: send }, () => say("ok"), { keepSession: true });
+	assert.equal(result.status, 0, result.stderr);
+	assert.deepEqual(answered(result, "append_entry").map((r) => [r.ok, r.v]), [[true, {}]]);
+	const index = result.entries.findIndex((entry) => entry.customType === "fx-state");
+	assert.ok(index > 0);
+	assert.equal(result.entries[index].parentId, result.entries[index - 1].id);
+	assert.deepEqual(result.entries[index].data, { n: 1 });
+	const notice = result.events.find((event) => event.t === "note" && event.m === "entry" && event.p.entry.customType === "fx-state");
+	assert.equal(notice.p.entry.id, result.entries[index].id);
+});
+
+test("send_message with triggerTurn starts a run when the core is idle", async () => {
+	const send = { input: [{ m: "send_message", p: { message: { customType: "ping", content: "PINGED", display: true }, triggerTurn: true } }] };
+	const result = await prompt({ $input: { answer: { action: "handled" } }, $send: send }, () => say("ok"));
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(requests.length, 1);
+	assert.match(JSON.stringify(requests[0].messages), /PINGED/);
+	assert.deepEqual(answered(result, "send_message").map((r) => r.ok), [true]);
+});
+
+test("set_active_tools changes the tools the model is offered and asks for a new system prompt", async () => {
+	const send = { input: [{ m: "set_active_tools", p: { names: ["read"] } }] };
+	const result = await prompt({ $send: send }, () => say("ok"));
+	assert.equal(result.status, 0, result.stderr);
+	assert.deepEqual(toolsOffered(requests[0]), ["read"]);
+	const asked = result.events.filter((event) => event.m === "system_prompt").map((event) => [event.p.reason, event.p.tools]);
+	assert.deepEqual(asked.at(-1), ["tools", ["read"]]);
+	assert.equal(requests[0].messages[0].content, "HOST PROMPT tools=read");
+});
+
+test("set_model from the host switches the model the next request uses", async () => {
+	const setup = ({ agent }) => {
+		const models = [{ id: "m1", reasoning: true }, { id: "m2", reasoning: true }];
+		writeFileSync(join(agent, "models.json"), JSON.stringify({ providers: { fake: { baseUrl, api: "openai-completions", apiKey: "sk-test", models } } }), { mode: 0o600 });
+	};
+	const send = { input: [{ m: "set_model", p: { provider: "fake", modelId: "m2" } }] };
+	const result = await prompt({ $send: send }, () => say("ok"), { setup });
+	assert.equal(result.status, 0, result.stderr);
+	assert.deepEqual(answered(result, "set_model").map((r) => r.v), [{ ok: true }]);
+	assert.equal(requests[0].model, "m2");
+});
+
+test("a held message is delivered when delivery_check says so and skipped when it does not", async () => {
+	const send = { input: [{ m: "send_message", p: { message: { customType: "held", content: "HELD-NOTE", display: true }, deliverAs: "nextTurn", deliveryId: 7 } }] };
+	for (const [deliver, shown] of [[false, false], [true, true]]) {
+		const script = { $send: send, delivery_check: { when: { deliveryId: 7 }, answer: { deliver } } };
+		const result = await prompt(script, () => say("ok"), { keepSession: true });
+		assert.equal(result.status, 0, result.stderr);
+		assert.equal(JSON.stringify(requests[0].messages).includes("HELD-NOTE"), shown, `deliver ${deliver}`);
+		const noticed = result.events.some((event) => event.t === "note" && event.m === "entry" && event.p.deliveryId === 7);
+		assert.equal(noticed, shown);
+	}
+});
+
+test("the real extension host: a command runs through input and sends a message and an entry", async () => {
+	const extension = `export default function (pi) {
+  pi.registerCommand("hello", { description: "Say hello", handler: async () => {
+    pi.appendEntry("hello-state", { greeted: true });
+    pi.sendMessage({ customType: "hello-note", content: "HELLO-NOTE", display: true }, { triggerTurn: true });
+  } });
+}`;
+	const setup = ({ agent }) => {
+		mkdirSync(join(agent, "extensions"));
+		writeFileSync(join(agent, "extensions", "hello.js"), extension);
+	};
+	const env = { YUNUSPI_EXTENSION_HOST: join(workspace, "host/extension-host.mjs"), PI_WORKING_NOTES: "off" };
+	const result = await prompt({}, () => say("hi there"), { env, setup, keepSession: true, message: "/hello" });
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(requests.length, 1);
+	const sent = JSON.stringify(requests[0].messages);
+	assert.match(sent, /HELLO-NOTE/);
+	assert.doesNotMatch(sent, /\/hello/);
+	assert.ok(result.entries.some((entry) => entry.type === "custom" && entry.customType === "hello-state" && entry.data.greeted === true));
+	assert.ok(result.entries.some((entry) => entry.type === "custom_message" && entry.customType === "hello-note"));
 });

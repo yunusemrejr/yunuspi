@@ -83,6 +83,12 @@ enum Halt {
 
 impl Session {
     pub async fn prompt(&self, prompt: Message, stop: &Signal) -> Result<(), String> {
+        let _run = self.busy.begin();
+        self.run_prompt(prompt, stop).await
+    }
+
+    /// `prompt` for a caller that already counts its run as in progress.
+    pub(super) async fn run_prompt(&self, prompt: Message, stop: &Signal) -> Result<(), String> {
         let mut input = Some(self.start_run(prompt, stop).await?);
         let mut recovered = false;
         loop {
@@ -154,6 +160,12 @@ impl Session {
         self.agent
             .set_system_prompt(answer["systemPrompt"].as_str().map_or(base, str::to_owned));
         let mut messages = vec![prompt];
+        let held = std::mem::take(&mut *lock(&self.next_turn));
+        for message in held {
+            if self.delivery_wanted(&message["deliveryId"]).await {
+                messages.push(message);
+            }
+        }
         let added = answer["messages"].as_array().map_or(&[][..], Vec::as_slice);
         messages.extend(added.iter().map(|added| {
             let mut custom = json!({
@@ -166,6 +178,9 @@ impl Session {
             });
             if added["excludeFromContext"] == true {
                 custom["excludeFromContext"] = true.into();
+            }
+            if !added["deliveryId"].is_null() {
+                custom["deliveryId"] = added["deliveryId"].clone();
             }
             message(custom)
         }));

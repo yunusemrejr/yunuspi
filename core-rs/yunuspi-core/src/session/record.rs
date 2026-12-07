@@ -211,6 +211,22 @@ impl Recorder {
                 || lock(&self.notes).retry_attempt < policy.max_retries)
     }
 
+    /// Writes a custom message as an entry; the host learns which held message it was.
+    pub fn save_custom(&self, message: &Value) -> Result<(), String> {
+        let entry = NewEntry::CustomMessage {
+            custom_type: message["customType"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+            content: message["content"].clone(),
+            display: message["display"].as_bool().unwrap_or(false),
+            details: Some(message["details"].clone()).filter(|details| !details.is_null()),
+            exclude_from_context: message["excludeFromContext"] == true,
+        };
+        self.state
+            .append_delivered(entry, message.get("deliveryId").filter(|id| !id.is_null()))
+    }
+
     fn record(&self, event: &AgentEvent) -> Result<(), String> {
         match event {
             // Saved before the tool runs, so a crash leaves a trace of the call.
@@ -244,17 +260,7 @@ impl Recorder {
                     self.state.append(NewEntry::Message(protocol(message)))?;
                 }
                 if role == "custom" {
-                    self.state.append(NewEntry::CustomMessage {
-                        custom_type: message["customType"]
-                            .as_str()
-                            .unwrap_or_default()
-                            .to_owned(),
-                        content: message["content"].clone(),
-                        display: message["display"].as_bool().unwrap_or(false),
-                        details: Some(message["details"].clone())
-                            .filter(|details| !details.is_null()),
-                        exclude_from_context: message["excludeFromContext"] == true,
-                    })?;
+                    self.save_custom(message)?;
                 }
                 if role == "assistant" {
                     lock(&self.notes).response = Some((message.clone(), provider_request.clone()));

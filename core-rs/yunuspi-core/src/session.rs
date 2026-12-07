@@ -1,6 +1,7 @@
 //! One conversation: the agent, its session file, and the work around a run that is not
 //! part of the loop (saving, retries and compaction).
 
+mod actions;
 mod compaction;
 mod hooks;
 mod host_tools;
@@ -27,6 +28,8 @@ use crate::config::Config;
 use crate::host;
 use crate::port::HostPort;
 use crate::prompt::system_prompt;
+use actions::Busy;
+pub use actions::Routed;
 pub use host_tools::ToolRoutes;
 use host_tools::{Toolbox, host_tools};
 use record::Recorder;
@@ -60,9 +63,19 @@ impl State {
     /// The single place an entry is written; the host's copy hears of it before anything that
     /// follows is queued.
     fn append(&self, entry: NewEntry) -> Result<(), String> {
+        self.append_delivered(entry, None)
+    }
+
+    /// Like `append`; `delivery` names the held message the entry is, so the extension that
+    /// held it is told it was accepted.
+    fn append_delivered(&self, entry: NewEntry, delivery: Option<&Value>) -> Result<(), String> {
         let written = self.write(entry)?;
         if let Some(entry) = written {
-            self.port.notify("entry", json!({ "entry": entry }));
+            let mut notice = json!({ "entry": entry });
+            if let Some(delivery) = delivery {
+                notice["deliveryId"] = delivery.clone();
+            }
+            self.port.notify("entry", notice);
         }
         Ok(())
     }
@@ -140,6 +153,12 @@ pub struct Session {
     host: Option<Rc<host::Link>>,
     /// Every tool that can run; the active ones are in `State`.
     toolbox: Mutex<Toolbox>,
+    /// The runs in progress, whoever started them.
+    busy: Arc<Busy>,
+    /// Messages extensions held for the next prompt (`deliverAs: "nextTurn"`).
+    next_turn: Mutex<Vec<Message>>,
+    /// Stops the run an extension started.
+    background: Mutex<Option<yp_agent::Aborter>>,
 }
 
 /// Where new session files of `cwd` go.
@@ -362,6 +381,9 @@ impl Session {
             recorder,
             host: None,
             toolbox: Mutex::new(Toolbox::new(built_in)),
+            busy: Arc::default(),
+            next_turn: Mutex::default(),
+            background: Mutex::default(),
         })
     }
 
@@ -388,12 +410,18 @@ impl Session {
         self.runtime.routes.clone()
     }
 
-    /// Connects the host and gives it the session as it is. Needs a `LocalSet`.
-    pub async fn attach_host(&mut self, link: Rc<host::Link>) -> Result<(), String> {
+    /// Connects the host and gives it the session as it is. The host's requests are served once
+    /// a task has the session, so [`Session::begin_host`] follows.
+    pub fn attach_host(&mut self, link: Rc<host::Link>) {
         self.runtime.port.attach(link.handle());
+        let tools = link.tools().to_vec();
         self.host = Some(link);
-        self.install_host_tools();
+        self.add_host_tools(&tools);
         self.announce();
+    }
+
+    /// The start-up conversation with the extensions: the prompt they shape, then `session_start`.
+    pub async fn begin_host(&self) -> Result<(), String> {
         self.refresh_prompt("startup").await?;
         self.emit_event(json!({ "type": "session_start", "reason": "startup" }))
             .await
@@ -401,11 +429,8 @@ impl Session {
 
     /// Adds the extensions' tools to the built-in ones, replacing a built-in of the same name,
     /// and makes all of them active as the JavaScript core does at start.
-    fn install_host_tools(&self) {
-        let Some(link) = &self.host else {
-            return;
-        };
-        let tools = host_tools(link.tools(), &self.runtime.port, &self.runtime.routes);
+    fn add_host_tools(&self, descriptors: &[Value]) {
+        let tools = host_tools(descriptors, &self.runtime.port, &self.runtime.routes);
         let mut active = lock(&self.state.active_tools);
         for tool in &tools {
             let name = &tool.definition().name;
@@ -420,7 +445,6 @@ impl Session {
 
     /// Makes `names` the tools the model is offered, in that order; a name no tool has is
     /// skipped. With a host, the system prompt follows the tool set.
-    #[expect(dead_code, reason = "the host's set_active_tools request calls this")]
     pub async fn set_active_tools(&self, names: &[String]) -> Result<(), String> {
         let mut active: Vec<String> = Vec::new();
         {
@@ -499,9 +523,9 @@ impl Session {
         self.state.announce_state();
     }
 
-    #[expect(dead_code, reason = "the pieces that call the host read this")]
-    pub fn host(&self) -> Option<&Rc<host::Link>> {
-        self.host.as_ref()
+    /// Whether extensions are attached.
+    pub fn has_host(&self) -> bool {
+        self.host.is_some()
     }
 
     /// Which events go to standard output.
@@ -596,7 +620,9 @@ impl Session {
             SessionStore::create(cwd, &folder, options).map_err(|error| error.to_string())?;
         let mut next = Self::open(self.runtime.clone(), store)?;
         next.host.clone_from(&self.host);
-        next.install_host_tools();
+        if let Some(link) = &self.host {
+            next.add_host_tools(link.tools());
+        }
         next.report_events(self.recorder.reporting());
         next.announce();
         next.refresh_prompt("new").await?;
@@ -619,6 +645,9 @@ impl Session {
     }
 
     pub fn abort(&self) {
+        if let Some(background) = lock(&self.background).take() {
+            background.abort();
+        }
         self.agent.abort();
     }
 

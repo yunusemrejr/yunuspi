@@ -1,0 +1,330 @@
+//! What the extension host asks of the session (`docs/EXTENSION-HOST.md`, "Requests from the
+//! host"), and the `input` request that every user text passes through first.
+
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use serde_json::{Value, json};
+use tokio::sync::Notify;
+use yp_agent::{Message, abort_pair, message};
+use yp_host::LocalFuture;
+use yp_protocol::NewEntry;
+
+use super::{Session, lock, now_ms, text, user_message};
+
+/// How many runs are in progress, and who waits for none.
+#[derive(Default)]
+pub struct Busy {
+    runs: AtomicUsize,
+    idle: Notify,
+}
+
+pub struct Run(Arc<Busy>);
+
+impl Drop for Run {
+    fn drop(&mut self) {
+        if self.0.runs.fetch_sub(1, Ordering::SeqCst) == 1 {
+            self.0.idle.notify_waiters();
+        }
+    }
+}
+
+impl Busy {
+    pub fn begin(self: &Arc<Self>) -> Run {
+        self.runs.fetch_add(1, Ordering::SeqCst);
+        Run(self.clone())
+    }
+}
+
+/// What the input pipeline made of a user text.
+pub enum Routed {
+    Handled,
+    Continue { text: String, images: Option<Value> },
+}
+
+type Reply = LocalFuture<Result<Value, String>>;
+
+fn done(value: Value) -> Reply {
+    Box::pin(async move { Ok(value) })
+}
+
+impl Session {
+    pub fn is_running(&self) -> bool {
+        self.busy.runs.load(Ordering::SeqCst) > 0
+    }
+
+    /// Resolves once no run is in progress, including runs an extension started.
+    pub async fn idle(&self) {
+        loop {
+            let waiting = self.busy.idle.notified();
+            tokio::pin!(waiting);
+            waiting.as_mut().enable();
+            if !self.is_running() {
+                return;
+            }
+            waiting.await;
+        }
+    }
+
+    /// Passes `text` through the extensions' `input` pipeline: commands, handlers, templates.
+    /// Without a host the text goes on unchanged.
+    pub async fn route_input(
+        &self,
+        text: &str,
+        images: Option<&Value>,
+        source: &str,
+        streaming_behavior: Option<&str>,
+        request_id: Option<&str>,
+    ) -> Result<Routed, String> {
+        let port = &self.runtime.port;
+        if !port.is_attached() {
+            return Ok(Routed::Continue {
+                text: text.to_owned(),
+                images: images.cloned(),
+            });
+        }
+        let mut params = json!({ "text": text, "source": source });
+        for (key, value) in [
+            ("streamingBehavior", streaming_behavior),
+            ("requestId", request_id),
+        ] {
+            if let Some(value) = value {
+                params[key] = value.into();
+            }
+        }
+        if let Some(images) = images {
+            params["images"] = images.clone();
+        }
+        let answer = port
+            .request("input", params)
+            .await
+            .map_err(|error| format!("The extension host failed on the input: {error}"))?;
+        match answer["action"].as_str() {
+            Some("handled") => Ok(Routed::Handled),
+            Some("continue") => Ok(Routed::Continue {
+                text: answer["text"].as_str().unwrap_or(text).to_owned(),
+                images: answer
+                    .get("images")
+                    .filter(|i| !i.is_null())
+                    .cloned()
+                    .or_else(|| images.cloned()),
+            }),
+            _ => Err(format!("The extension host answered input with {answer}")),
+        }
+    }
+
+    /// Does the first step of a host request now and returns the rest.
+    pub fn act(self: &Rc<Self>, method: &str, params: Value) -> Reply {
+        let this = self.clone();
+        match method {
+            "append_entry" => match self.append_entry(&params["entry"]) {
+                Ok(()) => done(json!({})),
+                Err(error) => Box::pin(async move { Err(error) }),
+            },
+            "send_message" => this.send_message(&params),
+            "send_user_message" => this.send_user_message(&params),
+            "set_model" => Box::pin(async move {
+                let provider = text(&params, "provider");
+                let id = text(&params, "modelId");
+                Ok(json!({ "ok": this.set_model(&provider, &id).await.is_ok() }))
+            }),
+            "set_thinking_level" => Box::pin(async move {
+                this.set_thinking_level(&text(&params, "level")).await?;
+                Ok(json!({}))
+            }),
+            "set_active_tools" => Box::pin(async move {
+                let names = strings(&params["names"]);
+                this.set_active_tools(&names).await?;
+                Ok(json!({}))
+            }),
+            "tools_changed" => Box::pin(async move {
+                this.add_host_tools(params["tools"].as_array().map_or(&[][..], Vec::as_slice));
+                this.refresh_prompt("tools").await?;
+                Ok(json!({}))
+            }),
+            "abort" => {
+                self.abort();
+                done(json!({}))
+            }
+            "compact" => Box::pin(async move {
+                if this.is_running() {
+                    return Err("Cannot compact while the agent is running".to_owned());
+                }
+                let (_aborter, stop) = abort_pair();
+                let instructions = params["customInstructions"].as_str();
+                this.compact("manual", instructions, &stop).await
+            }),
+            // The front end owns the session slot; the Rust core cannot swap it from here yet.
+            "new_session" | "fork" | "switch_session" | "navigate_tree" => {
+                let method = method.to_owned();
+                Box::pin(
+                    async move { Err(format!("{method} is not supported by the Rust core yet")) },
+                )
+            }
+            other => {
+                let other = other.to_owned();
+                Box::pin(async move { Err(format!("{other} is not supported by yunuspi-core")) })
+            }
+        }
+    }
+
+    fn append_entry(&self, entry: &Value) -> Result<(), String> {
+        let new = match entry["type"].as_str() {
+            Some("custom") => NewEntry::Custom {
+                custom_type: text(entry, "customType"),
+                data: Some(entry["data"].clone()).filter(|data| !data.is_null()),
+            },
+            Some("label") => NewEntry::Label {
+                target_id: text(entry, "targetId"),
+                label: entry["label"].as_str().map(str::to_owned),
+            },
+            Some("session_info") => NewEntry::SessionInfo {
+                name: text(entry, "name"),
+            },
+            other => {
+                return Err(format!(
+                    "append_entry cannot write an entry of type {other:?}"
+                ));
+            }
+        };
+        self.state.append(new)
+    }
+
+    /// The custom message `pi.sendMessage` describes, as the agent loop carries it.
+    fn custom_message(params: &Value) -> Message {
+        let sent = &params["message"];
+        let mut custom = json!({
+            "role": "custom",
+            "customType": sent["customType"],
+            "content": sent.get("content").cloned().unwrap_or_else(|| json!([])),
+            "display": sent["display"].as_bool().unwrap_or(false),
+            "details": sent["details"],
+            "timestamp": now_ms(),
+        });
+        if sent["excludeFromContext"] == true {
+            custom["excludeFromContext"] = true.into();
+        }
+        if let Some(id) = params.get("deliveryId").filter(|id| !id.is_null()) {
+            custom["deliveryId"] = id.clone();
+        }
+        message(custom)
+    }
+
+    /// Asks the extension that held the message whether it still wants it delivered.
+    pub(super) async fn delivery_wanted(&self, delivery: &Value) -> bool {
+        if delivery.is_null() || !self.runtime.port.is_attached() {
+            return true;
+        }
+        let event = json!({ "type": "delivery_check", "deliveryId": delivery });
+        match self.runtime.port.emit(event).await {
+            Ok(answer) => answer["deliver"] != false,
+            // The check cannot be made, so the safe answer is not to deliver.
+            Err(error) => {
+                self.state.host_failed("delivery_check", &error);
+                false
+            }
+        }
+    }
+
+    fn send_message(self: Rc<Self>, params: &Value) -> Reply {
+        let prompt = Self::custom_message(params);
+        let params = params.clone();
+        let delivery = params["deliveryId"].clone();
+        if params["deliverAs"] == "nextTurn" {
+            lock(&self.next_turn).push(prompt);
+            return done(json!({}));
+        }
+        Box::pin(async move {
+            if !self.delivery_wanted(&delivery).await {
+                return Ok(json!({}));
+            }
+            if self.is_running() {
+                if params["deliverAs"] == "followUp" {
+                    self.agent.follow_up(prompt, None);
+                } else {
+                    self.agent.steer(prompt, None, None);
+                }
+            } else if params["triggerTurn"] == true {
+                self.start_background(prompt);
+            } else {
+                self.record_idle_message(prompt)?;
+            }
+            Ok(json!({}))
+        })
+    }
+
+    /// A message with no run to join and none to start: it joins the transcript.
+    fn record_idle_message(&self, prompt: Message) -> Result<(), String> {
+        self.recorder
+            .emit(&json!({ "type": "message_start", "message": *prompt }));
+        let mut messages = self.agent.messages();
+        messages.push(prompt.clone());
+        self.agent.set_messages(messages);
+        self.recorder
+            .emit(&json!({ "type": "message_end", "message": *prompt }));
+        self.recorder.save_custom(&prompt)
+    }
+
+    fn send_user_message(self: Rc<Self>, params: &Value) -> Reply {
+        let content = &params["content"];
+        let (words, images) = match content {
+            Value::String(words) => (words.clone(), None),
+            Value::Array(blocks) => {
+                let words: Vec<&str> = blocks
+                    .iter()
+                    .filter_map(|block| block["text"].as_str())
+                    .collect();
+                let images: Vec<Value> = blocks
+                    .iter()
+                    .filter(|b| b["type"] == "image")
+                    .cloned()
+                    .collect();
+                (
+                    words.join("\n"),
+                    (!images.is_empty()).then(|| json!(images)),
+                )
+            }
+            _ => return Box::pin(async { Err("send_user_message needs content".to_owned()) }),
+        };
+        let behavior = params["deliverAs"].as_str().map(str::to_owned);
+        Box::pin(async move {
+            let prompt = user_message(&words, images.as_ref());
+            if self.is_running() {
+                self.recorder
+                    .queued(behavior.as_deref() == Some("followUp"), &prompt);
+                if behavior.as_deref() == Some("followUp") {
+                    self.agent.follow_up(prompt, None);
+                } else {
+                    self.agent.steer(prompt, None, None);
+                }
+            } else {
+                self.start_background(prompt);
+            }
+            Ok(json!({}))
+        })
+    }
+
+    /// Starts a run nobody asked the front end for: an extension did.
+    fn start_background(self: &Rc<Self>, prompt: Message) {
+        let (aborter, stop) = abort_pair();
+        *lock(&self.background) = Some(aborter);
+        let run = self.busy.begin();
+        let this = self.clone();
+        tokio::task::spawn_local(async move {
+            if let Err(error) = this.run_prompt(prompt, &stop).await {
+                eprintln!("{error}");
+            }
+            drop(run);
+        });
+    }
+}
+
+fn strings(value: &Value) -> Vec<String> {
+    value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|name| name.as_str().map(str::to_owned))
+        .collect()
+}

@@ -9,7 +9,7 @@ use std::rc::{Rc, Weak};
 use std::time::Duration;
 
 use serde_json::{Map, Value, json};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use tokio::time::timeout;
 use yp_host::{Handler, Host, Launch, LocalFuture};
 
@@ -24,10 +24,15 @@ const SHUTDOWN_WAIT: Duration = Duration::from_secs(5);
 /// The version of the pipe protocol this core speaks.
 const PROTOCOL: u32 = 1;
 
-/// A call from the host that the session acts on.
-#[expect(dead_code, reason = "the pieces that act on host calls read these")]
+/// A call from the host that the session acts on, in the order it arrived.
 pub enum Incoming {
-    Notice { method: String, params: Value },
+    /// A notice the session may act on; only its name matters so far.
+    Notice(String),
+    Request {
+        method: String,
+        params: Value,
+        reply: oneshot::Sender<Result<Value, String>>,
+    },
 }
 
 /// What the handler learns that the session reads.
@@ -47,9 +52,20 @@ struct HostHandler {
 }
 
 impl Handler for HostHandler {
-    fn request(&self, method: String, _params: Value) -> LocalFuture<Result<Value, String>> {
-        eprintln!("The extension host sent \"{method}\", which yunuspi-core does not support yet");
-        Box::pin(async move { Err(format!("{method} is not supported by yunuspi-core yet")) })
+    fn request(&self, method: String, params: Value) -> LocalFuture<Result<Value, String>> {
+        // Queued now, so the session handles requests and notices in the order they arrived.
+        let (reply, answer) = oneshot::channel();
+        let queued = self.incoming.send(Incoming::Request {
+            method,
+            params,
+            reply,
+        });
+        Box::pin(async move {
+            queued.map_err(|_| "The session has ended".to_owned())?;
+            answer
+                .await
+                .unwrap_or_else(|_| Err("The session has ended".to_owned()))
+        })
     }
 
     fn notice(&self, method: String, params: Value) {
@@ -57,7 +73,7 @@ impl Handler for HostHandler {
             return self.routes.deliver(&params);
         }
         // The receiver lives as long as the link, which outlives the host's pipe.
-        let _ = self.incoming.send(Incoming::Notice { method, params });
+        let _ = self.incoming.send(Incoming::Notice(method));
     }
 
     fn gone(&self, reason: &str) {
@@ -74,14 +90,18 @@ pub struct Link {
     shared: Rc<Shared>,
     /// `{tools, commands, providers, flags, errors}`, as the host sent it.
     hello: Value,
-    #[expect(dead_code, reason = "the pieces that act on host calls read this")]
-    incoming: RefCell<mpsc::UnboundedReceiver<Incoming>>,
+    incoming: RefCell<Option<mpsc::UnboundedReceiver<Incoming>>>,
 }
 
 impl Link {
     /// The host itself, for the task behind the [`HostPort`].
     pub fn handle(&self) -> Rc<Host> {
         self.host.clone()
+    }
+
+    /// What the host sends, for the one task that acts on it.
+    pub fn take_incoming(&self) -> Option<mpsc::UnboundedReceiver<Incoming>> {
+        self.incoming.borrow_mut().take()
     }
 
     /// The tools the extensions registered, as the host described them.
@@ -209,6 +229,6 @@ pub async fn start(args: &Args, session: &Session) -> Result<Rc<Link>, String> {
         host,
         shared,
         hello: answer,
-        incoming: RefCell::new(receive),
+        incoming: RefCell::new(Some(receive)),
     }))
 }

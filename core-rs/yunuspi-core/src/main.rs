@@ -5,6 +5,7 @@
 
 mod args;
 mod config;
+mod current;
 mod desktop;
 mod host;
 mod output;
@@ -47,12 +48,17 @@ async fn serve(args: args::Args) -> Result<ExitCode, String> {
         None
     } else {
         let link = host::start(&args, &session).await?;
-        session.attach_host(Rc::clone(&link)).await?;
+        session.attach_host(Rc::clone(&link));
         Some(link)
     };
+    let current = current::Current::new(session);
+    if let Some(link) = &link {
+        current::serve_host(&current, link);
+        current.get().begin_host().await?;
+    }
     let code = match args.mode {
-        Mode::Rpc => rpc::serve(session).await,
-        Mode::Text | Mode::Json => print::run(session, args.mode, args.messages).await,
+        Mode::Rpc => rpc::serve(current).await,
+        Mode::Text | Mode::Json => print::run(&current, args.mode, args.messages).await,
     };
     if let Some(link) = link {
         link.shutdown(&port).await;

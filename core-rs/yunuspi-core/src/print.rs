@@ -9,10 +9,12 @@ use serde_json::json;
 use yp_agent::abort_pair;
 
 use crate::args::Mode;
+use crate::current::Current;
 use crate::output;
-use crate::session::{Report, Session, user_message};
+use crate::session::{Report, Routed, user_message};
 
-pub async fn run(session: Session, mode: Mode, prompts: Vec<String>) -> Result<ExitCode, String> {
+pub async fn run(current: &Current, mode: Mode, prompts: Vec<String>) -> Result<ExitCode, String> {
+    let session = current.get();
     if mode == Mode::Json {
         session.report_events(Report::Print);
         if let Some(header) = session.header() {
@@ -28,8 +30,21 @@ pub async fn run(session: Session, mode: Mode, prompts: Vec<String>) -> Result<E
     }
     let (_aborter, stop) = abort_pair();
     for prompt in prompts {
-        session.prompt(user_message(&prompt, None), &stop).await?;
+        if current.is_closing() {
+            break;
+        }
+        let Routed::Continue { text, images } = session
+            .route_input(&prompt, None, "print", None, None)
+            .await?
+        else {
+            continue;
+        };
+        session
+            .prompt(user_message(&text, images.as_ref()), &stop)
+            .await?;
     }
+    // A run an extension started (a command that sent a message) is part of this one.
+    session.idle().await;
     let mut failed = false;
     if let Some(last) = session
         .messages()
