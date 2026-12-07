@@ -113,7 +113,7 @@ test('workspace links left pointing into the staging folder are pointed at the i
 });
 
 test('chooses the core from YUNUSPI_CORE, the installed default and the binary', () => {
-  const agent = path.join(os.tmpdir(), 'agent'), binary = path.join(agent, 'runtime', 'rust', 'yunuspi-core');
+  const agent = path.join(os.tmpdir(), 'agent'), binary = rustCoreBinary(agent, 'linux');
   const cli = path.join(agent, 'runtime/core/coding-agent/dist/cli.js'), rpc = path.join(agent, 'runtime/core/coding-agent/dist/rpc-entry.js');
   const choose = (env, entry, args, { present = true, installed = '' } = {}) => chooseCore({
     env, agentDir: agent, entry, args, platform: 'linux', exists: file => present && file === binary, readDefault: () => installed,

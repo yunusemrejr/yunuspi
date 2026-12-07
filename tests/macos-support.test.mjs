@@ -42,7 +42,7 @@ test('the macOS shim starts the Node launcher with the installed core, through a
   const agent = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'yunuspi shim ')));
   t.after(() => fs.rmSync(agent, { recursive: true, force: true }));
   fs.mkdirSync(path.join(agent, 'scripts/lib'), { recursive: true });
-  for (const name of ['pi-launch.mjs', 'lib/session-lease.mjs']) fs.copyFileSync(path.join(root, 'agent/scripts', name), path.join(agent, 'scripts', name));
+  for (const name of ['pi-launch.mjs', 'lib/session-lease.mjs', 'lib/rust-core.mjs']) fs.copyFileSync(path.join(root, 'agent/scripts', name), path.join(agent, 'scripts', name));
   const core = path.join(agent, 'runtime/core/coding-agent/dist');
   fs.mkdirSync(core, { recursive: true });
   fs.writeFileSync(path.join(core, 'cli.js'), `console.log(JSON.stringify({ args: process.argv.slice(2), agent: process.env.PI_CODING_AGENT_DIR, core: process.env.YUNUSPI_CORE_ROOT, binary: process.env.PI_SUBAGENT_PI_BINARY, path: process.env.PATH.split(':')[0] }));`);
