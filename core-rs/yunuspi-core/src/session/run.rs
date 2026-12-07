@@ -84,12 +84,26 @@ enum Halt {
 impl Session {
     pub async fn prompt(&self, prompt: Message, stop: &Signal) -> Result<(), String> {
         let _run = self.busy.begin();
-        self.run_prompt(prompt, stop).await
+        self.run_prompt(prompt, stop, true).await
     }
 
-    /// `prompt` for a caller that already counts its run as in progress.
-    pub(super) async fn run_prompt(&self, prompt: Message, stop: &Signal) -> Result<(), String> {
-        let mut input = Some(self.start_run(prompt, stop).await?);
+    /// `prompt` for a caller that already counts its run as in progress. `extensions_start`
+    /// says whether `before_agent_start` runs first: a prompt (`Session::prompt`, a user message
+    /// an extension sends) does it, while a custom message with `triggerTurn` goes straight to
+    /// the loop, as `sendCustomMessage` does in the JavaScript core
+    /// (`_runAgentPrompt`, agent-session.js:1520-1522) and sends the carried prompt.
+    pub(super) async fn run_prompt(
+        &self,
+        prompt: Message,
+        stop: &Signal,
+        extensions_start: bool,
+    ) -> Result<(), String> {
+        let mut input = Some(if extensions_start {
+            self.start_run(prompt, stop).await?
+        } else {
+            self.agent.set_system_prompt(self.state.effective_prompt());
+            vec![prompt]
+        });
         let mut recovered = false;
         loop {
             let overflowed = self.answer(input.take(), stop).await?;
@@ -130,7 +144,9 @@ impl Session {
     }
 
     /// The `before_agent_start` hook. The messages the extensions add follow the prompt, as in
-    /// the JavaScript core, and the system prompt they set serves this run only.
+    /// the JavaScript core (agent-session.js:1224-1272). The system prompt they set is carried:
+    /// it serves this run and the runs the harness starts itself after it, while the base it was
+    /// built from stays the base.
     async fn start_run(&self, prompt: Message, stop: &Signal) -> Result<Vec<Message>, String> {
         let port = &self.runtime.port;
         if !port.is_attached() {
@@ -146,19 +162,44 @@ impl Session {
             .iter()
             .filter(|block| block["type"] == "image")
             .collect();
+        // Extensions build on the base, never on the last run's result.
+        let carried_before = lock(&self.state.carried_prompt).take();
         let base = lock(&self.state.base_prompt).clone();
+        self.agent.set_system_prompt(base.clone());
         let mut params = json!({ "prompt": text.join("\n"), "systemPrompt": base });
         if !images.is_empty() {
             params["images"] = json!(images);
         }
         let reply = port.request("before_agent_start", params);
         let answer = tokio::select! {
-            answer = reply => answer.map_err(|error| self.state.host_failed("before_agent_start", &error))?,
+            answer = reply => answer,
             // The run that follows sees the stop and ends at once.
-            () = stop.aborted() => return Ok(vec![prompt]),
+            () = stop.aborted() => {
+                self.restore_carried(carried_before);
+                return Ok(vec![prompt]);
+            }
         };
-        self.agent
-            .set_system_prompt(answer["systemPrompt"].as_str().map_or(base, str::to_owned));
+        let answer = match answer {
+            Ok(answer) => answer,
+            Err(error) => {
+                self.restore_carried(carried_before);
+                return Err(self.state.host_failed("before_agent_start", &error));
+            }
+        };
+        // The base may have changed during the hook (`setActiveTools`); the prompt belongs to
+        // the base in force when it was set.
+        let base = lock(&self.state.base_prompt).clone();
+        let prompt_now = match answer["systemPrompt"].as_str() {
+            Some(set) => {
+                *lock(&self.state.carried_prompt) = Some(super::CarriedPrompt {
+                    base,
+                    prompt: set.to_owned(),
+                });
+                set.to_owned()
+            }
+            None => base,
+        };
+        self.agent.set_system_prompt(prompt_now);
         let mut messages = vec![prompt];
         let held = std::mem::take(&mut *lock(&self.next_turn));
         for message in held {
@@ -185,6 +226,14 @@ impl Session {
             message(custom)
         }));
         Ok(messages)
+    }
+
+    /// A prompt that never reached the model leaves the previous run's prompt in force.
+    fn restore_carried(&self, carried: Option<super::CarriedPrompt>) {
+        if carried.is_some() && lock(&self.state.carried_prompt).is_none() {
+            *lock(&self.state.carried_prompt) = carried;
+        }
+        self.agent.set_system_prompt(self.state.effective_prompt());
     }
 
     /// One run of the loop, repeated while the retry rules ask for it. Without a prompt it

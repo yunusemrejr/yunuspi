@@ -310,11 +310,11 @@ impl Server {
             }
             "get_state" => {
                 let compacting = self.compacting.get();
-                let streaming = self.busy() && !compacting;
+                let streaming = self.session.is_streaming();
                 Ok(Some(self.session.rpc_state(streaming, compacting)))
             }
             "get_messages" if command["projection"] == "desktop" => {
-                let streaming = self.busy() && !self.compacting.get();
+                let streaming = self.session.is_streaming();
                 self.session.desktop_history(&command, streaming).map(Some)
             }
             "get_messages" => Ok(Some(json!({ "messages": self.session.messages() }))),
@@ -356,11 +356,17 @@ impl Server {
             "new_session" => {
                 self.stop().await;
                 let parent = command["parentSession"].as_str().map(str::to_owned);
-                self.session.renew(parent).await.map(|next| {
-                    self.session = Rc::new(next);
-                    self.current.set(self.session.clone());
-                    Some(json!({ "cancelled": false }))
-                })
+                match self.session.renew(parent) {
+                    Ok(next) => {
+                        self.session = Rc::new(next);
+                        self.current.set(self.session.clone());
+                        self.session
+                            .begin_renewed()
+                            .await
+                            .map(|()| Some(json!({ "cancelled": false })))
+                    }
+                    Err(error) => Err(error),
+                }
             }
             "compact" => return self.compact(id, &command).await,
             _ => Err(format!(

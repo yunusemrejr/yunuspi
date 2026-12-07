@@ -499,3 +499,112 @@ test("the real extension host: a command runs through input and sends a message 
 	assert.ok(result.entries.some((entry) => entry.type === "custom" && entry.customType === "hello-state" && entry.data.greeted === true));
 	assert.ok(result.entries.some((entry) => entry.type === "custom_message" && entry.customType === "hello-note"));
 });
+
+/** An RPC core the test drives command by command; `until` waits for an output line. */
+function rpcCore(hostScript, answers, args = []) {
+	const box = sandbox();
+	requests.length = 0;
+	reply = answers;
+	const scriptPath = join(box.dir, "host-script.json");
+	writeFileSync(scriptPath, JSON.stringify(hostScript));
+	const sessions = join(box.dir, "sessions");
+	const child = spawn(rustCli, ["--mode", "rpc", "--session-dir", sessions, ...args], { cwd: box.cwd, env: environment(box, { HELLO_HOST_SCRIPT: scriptPath }) });
+	const lines = [];
+	let stderr = "";
+	let buffered = "";
+	let waiters = [];
+	child.stderr.on("data", (data) => (stderr += data));
+	child.stdout.setEncoding("utf8");
+	child.stdout.on("data", (data) => {
+		buffered += data;
+		for (let at = buffered.indexOf("\n"); at >= 0; at = buffered.indexOf("\n")) {
+			const line = buffered.slice(0, at);
+			buffered = buffered.slice(at + 1);
+			if (line.startsWith("{")) lines.push(JSON.parse(line));
+		}
+		waiters = waiters.filter((waiter) => !waiter());
+	});
+	const closed = new Promise((done) => child.on("close", done));
+	return {
+		box,
+		sessions,
+		send: (command) => child.stdin.write(`${JSON.stringify(command)}\n`),
+		/** Resolves when `count` output lines satisfy `match`. */
+		until: (match, what, count = 1) =>
+			new Promise((resolve, reject) => {
+				const timer = setTimeout(() => child.kill() || reject(new Error(`no ${what}; got ${JSON.stringify(lines)}; stderr ${stderr}`)), 20_000);
+				const check = () => {
+					const found = lines.filter(match).length >= count;
+					if (found) clearTimeout(timer), resolve();
+					return found;
+				};
+				if (!check()) waiters.push(check);
+			}),
+		async finish() {
+			child.stdin.end();
+			await closed;
+			return hostLog(box);
+		},
+	};
+}
+
+const systemOf = (request) => request.messages[0].content;
+const settled = (line) => line.type === "agent_settled";
+
+/**
+ * One prompt that runs before_agent_start, then a `set_thinking_level` whose event makes the host
+ * send `after` and trigger a turn of its own. Returns the host's log.
+ */
+async function hostTriggeredTurn(carried, after) {
+	const send = { thinking_level_select: [...after, { m: "send_message", p: { message: { customType: "wake", content: "WOKEN", display: true }, triggerTurn: true } }] };
+	const core = rpcCore({ $before_agent_start: { answer: { systemPrompt: carried } }, $send: send }, () => say("ok"));
+	core.send({ id: "a", type: "prompt", message: "FIRST" });
+	await core.until(settled, "first run settled");
+	// A round trip after the settle: the run has let go of the session.
+	core.send({ id: "b", type: "get_state" });
+	await core.until((line) => line.id === "b", "get_state");
+	core.send({ id: "c", type: "set_thinking_level", level: "high" });
+	await core.until(settled, "the host-triggered run settled", 2);
+	return core.finish();
+}
+
+test("a before_agent_start prompt is sent again, byte for byte, by a turn the host triggers, without asking the hook again", async () => {
+	const carried = "RUN PROMPT\nwith  odd   spacing";
+	const log = await hostTriggeredTurn(carried, []);
+	assert.equal(requests.length, 2);
+	assert.equal(systemOf(requests[0]), carried);
+	assert.equal(systemOf(requests[1]), carried);
+	assert.match(JSON.stringify(requests[1].messages), /WOKEN/);
+	assert.equal(log.filter((event) => event.t === "req" && event.m === "before_agent_start").length, 1);
+});
+
+test("after set_active_tools changes the base prompt, a carried prompt that was not an append is not sent", async () => {
+	const log = await hostTriggeredTurn("RUN PROMPT", [{ m: "set_active_tools", p: { names: ["read"] } }]);
+	assert.equal(requests.length, 2);
+	assert.equal(systemOf(requests[0]), "RUN PROMPT");
+	assert.equal(systemOf(requests[1]), "HOST PROMPT tools=read");
+	assert.equal(log.filter((event) => event.t === "req" && event.m === "before_agent_start").length, 1);
+});
+
+test("after set_active_tools, additions that were pure appends follow the new base", async () => {
+	await hostTriggeredTurn("HOST PROMPT tools=bash,edit,read,write\nAPPENDED BY AN EXTENSION", [{ m: "set_active_tools", p: { names: ["read"] } }]);
+	assert.equal(requests.length, 2);
+	assert.equal(systemOf(requests[1]), "HOST PROMPT tools=read\nAPPENDED BY AN EXTENSION");
+});
+
+test("a host request sent during session_start after new_session lands in the new session", async () => {
+	const send = { session_start: [{ m: "append_entry", p: { entry: { type: "custom", customType: "fx-state", data: { n: 1 } } } }] };
+	const core = rpcCore({ $send: send }, () => say("ok"));
+	// A session file exists once the session has an answer in it.
+	core.send({ id: "a", type: "prompt", message: "ONE" });
+	await core.until(settled, "first session settled");
+	core.send({ id: "b", type: "new_session" });
+	await core.until((line) => line.id === "b" && line.type === "response", "new_session response");
+	core.send({ id: "c", type: "prompt", message: "TWO" });
+	await core.until(settled, "new session settled", 2);
+	await core.finish();
+	const files = readdirSync(core.sessions).sort();
+	assert.equal(files.length, 2);
+	const marks = files.map((file) => readFileSync(join(core.sessions, file), "utf8").trim().split("\n").map((line) => JSON.parse(line)).filter((entry) => entry.customType === "fx-state").length);
+	assert.deepEqual(marks, [1, 1]);
+});

@@ -69,6 +69,10 @@ const FIXTURES = {
   });
   pi.on("before_agent_start", () => ({ systemPrompt: "changed prompt", message: { customType: "fx-note", content: "hi", display: false } }));
 }`,
+  // Reads the theme in a handler, as the real extensions do through ctx.ui.theme.
+  "d-theme.js": `export default function (pi) {
+  pi.on("turn_end", (_event, ctx) => { ctx.ui.notify("themed:" + ctx.ui.theme.fg("accent", "x"), "info"); });
+}`,
   "c-second.js": `export default function (pi) {
   pi.on("context", (event) => ({ messages: [...event.messages, { role: "user", content: "ctx-c:" + event.messages.length, timestamp: 0 }] }));
 }`,
@@ -235,6 +239,15 @@ describe("extension host with fixture extensions", () => {
     const failure = await core.note("extension_error", (p) => p.event === "tool_call");
     assert.match(failure.error, /handler failed on purpose/);
     assert.match(failure.extensionPath, /a-throws\.js$/);
+  });
+
+  test("ctx.ui.theme works in a handler when the core has a UI", async () => {
+    core.hostRequests.length = 0;
+    await core.ask("emit", { event: { type: "turn_end", turnIndex: 0, message: { role: "assistant", content: [], timestamp: 1 }, toolResults: [] } });
+    const shown = core.hostRequests.find((request) => request.m === "ui" && request.p.method === "notify");
+    assert.ok(shown, `the handler read the theme; stderr ${core.stderr}`);
+    assert.match(shown.p.message, /^themed:.*x/s);
+    assert.equal(core.notes.some((note) => note.m === "extension_error" && note.p.event === "turn_end"), false);
   });
 
   test("tool_call returns the input as the handlers changed it", async () => {

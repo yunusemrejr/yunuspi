@@ -62,7 +62,7 @@ export class ExtensionHost {
   // Start-up
 
   async #loadCore() {
-    const [services, hostSession, promptTemplates, slashCommands, toolImages, runner, settings, trust, builtIns, paths, config] = await Promise.all([
+    const [services, hostSession, promptTemplates, slashCommands, toolImages, runner, settings, trust, builtIns, paths, config, theme, themeJson] = await Promise.all([
       import("../../core/coding-agent/src/core/agent-session-services.js"),
       import("./host-session.mjs"),
       import("../../core/coding-agent/src/core/prompt-templates.js"),
@@ -74,6 +74,8 @@ export class ExtensionHost {
       import("../../core/coding-agent/src/extensions/index.js"),
       import("../../core/coding-agent/src/utils/paths.js"),
       import("../../core/coding-agent/src/config.js"),
+      import("../../core/coding-agent/src/modes/interactive/theme/theme.js"),
+      import("../../core/coding-agent/src/modes/interactive/theme/theme-json.js"),
     ]);
     return {
       createAgentSessionServices: services.createAgentSessionServices,
@@ -90,6 +92,9 @@ export class ExtensionHost {
       isLocalPath: paths.isLocalPath,
       resolvePath: paths.resolvePath,
       getAgentDir: config.getAgentDir,
+      initTheme: theme.initTheme,
+      setThemeJsonValidator: theme.setThemeJsonValidator,
+      validateThemeJson: themeJson.validateThemeJson,
     };
   }
 
@@ -114,6 +119,9 @@ export class ExtensionHost {
     // Saved project trust, as the command line applies it before it loads project resources; the dialog that asks is the core's.
     const projectTrusted = !core.hasTrustRequiringProjectResources(p.cwd) || new core.ProjectTrustStore(agentDir).get(p.cwd) === true;
     const settingsManager = core.SettingsManager.create(p.cwd, agentDir, { projectTrusted });
+    // As the JavaScript core does at start-up in every mode: extensions read ctx.ui.theme in their handlers, and the host never shows a screen, so there is no theme watcher.
+    core.setThemeJsonValidator(core.validateThemeJson);
+    core.initTheme(settingsManager.getTheme(), false);
     const flagValues = new Map(Object.entries(p.flags ?? {}).filter(([, value]) => value !== false));
     this.services = await core.createAgentSessionServices({
       cwd: p.cwd,

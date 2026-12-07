@@ -246,7 +246,7 @@ impl Session {
                     self.agent.steer(prompt, None, None);
                 }
             } else if params["triggerTurn"] == true {
-                self.start_background(prompt);
+                self.start_background(prompt, false);
             } else {
                 self.record_idle_message(prompt)?;
             }
@@ -299,20 +299,21 @@ impl Session {
                     self.agent.steer(prompt, None, None);
                 }
             } else {
-                self.start_background(prompt);
+                self.start_background(prompt, true);
             }
             Ok(json!({}))
         })
     }
 
-    /// Starts a run nobody asked the front end for: an extension did.
-    fn start_background(self: &Rc<Self>, prompt: Message) {
+    /// Starts a run nobody asked the front end for: an extension did. `extensions_start` is
+    /// whether `before_agent_start` runs first (see `run_prompt`).
+    fn start_background(self: &Rc<Self>, prompt: Message, extensions_start: bool) {
         let (aborter, stop) = abort_pair();
         *lock(&self.background) = Some(aborter);
         let run = self.busy.begin();
         let this = self.clone();
         tokio::task::spawn_local(async move {
-            if let Err(error) = this.run_prompt(prompt, &stop).await {
+            if let Err(error) = this.run_prompt(prompt, &stop, extensions_start).await {
                 eprintln!("{error}");
             }
             drop(run);

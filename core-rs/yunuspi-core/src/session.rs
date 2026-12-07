@@ -53,6 +53,31 @@ pub struct State {
     active_tools: Mutex<Vec<String>>,
     /// The system prompt before any extension changed it for one run.
     base_prompt: Mutex<String>,
+    /// The last prompt extensions built in `before_agent_start` and the base it was built from.
+    /// A run the harness starts itself skips that hook and sends this one again, so the system
+    /// prompt stays byte-identical and the provider's prefix cache still hits.
+    carried_prompt: Mutex<Option<CarriedPrompt>>,
+}
+
+struct CarriedPrompt {
+    base: String,
+    prompt: String,
+}
+
+impl State {
+    /// The system prompt for the next request: the carried extension prompt while the base it
+    /// was built from is still the base; when the tool set changed the base since, the carried
+    /// additions follow it if they were pure appends; otherwise the base itself.
+    fn effective_prompt(&self) -> String {
+        let base = lock(&self.base_prompt).clone();
+        match &*lock(&self.carried_prompt) {
+            Some(carried) if carried.base == base => carried.prompt.clone(),
+            Some(carried) if carried.prompt.starts_with(&carried.base) => {
+                format!("{base}{}", &carried.prompt[carried.base.len()..])
+            }
+            _ => base,
+        }
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -307,6 +332,7 @@ impl Session {
             host_error: Mutex::new(None),
             active_tools: Mutex::new(TOOLS.map(str::to_owned).to_vec()),
             base_prompt: Mutex::new(String::new()),
+            carried_prompt: Mutex::new(None),
         });
         if new && !host_models::is_pending(&model) {
             state.write(NewEntry::ModelChange {
@@ -486,7 +512,7 @@ impl Session {
             .as_str()
             .ok_or("The extension host answered system_prompt without a systemPrompt")?;
         *lock(&self.state.base_prompt) = prompt.to_owned();
-        self.agent.set_system_prompt(prompt.to_owned());
+        self.agent.set_system_prompt(self.state.effective_prompt());
         Ok(())
     }
 
@@ -619,8 +645,9 @@ impl Session {
         Ok(model)
     }
 
-    /// A fresh session as the command line and the settings describe it.
-    pub async fn renew(&self, parent_session: Option<String>) -> Result<Self, String> {
+    /// A fresh session as the command line and the settings describe it. The host hears of it
+    /// in [`Session::begin_renewed`], once the front end has made it the live one.
+    pub fn renew(&self, parent_session: Option<String>) -> Result<Self, String> {
         let options = CreateOptions {
             parent_session,
             ..CreateOptions::default()
@@ -635,11 +662,17 @@ impl Session {
             next.add_host_tools(link.tools());
         }
         next.report_events(self.recorder.reporting());
-        next.announce();
-        next.refresh_prompt("new").await?;
-        next.emit_event(json!({ "type": "session_start", "reason": "new" }))
-            .await?;
         Ok(next)
+    }
+
+    /// The conversation with the extensions for a session made by [`Session::renew`], in the
+    /// order of start-up: the session notice, the prompt they shape, then `session_start`. Host
+    /// requests sent meanwhile belong to this session, so it must already be the live one.
+    pub async fn begin_renewed(&self) -> Result<(), String> {
+        self.announce();
+        self.refresh_prompt("new").await?;
+        self.emit_event(json!({ "type": "session_start", "reason": "new" }))
+            .await
     }
 
     /// Fails when the current model has no usable key, before anything is sent.

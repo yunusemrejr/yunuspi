@@ -58,6 +58,12 @@ impl Session {
         self.agent.has_queued_messages()
     }
 
+    /// Whether the agent is inside a run, which ends once `agent_end` has gone out. This is what
+    /// `get_state` reports; whether a prompt must queue is `Session::is_running`.
+    pub fn is_streaming(&self) -> bool {
+        self.agent.is_streaming()
+    }
+
     /// One page of the conversation for the desktop app.
     pub fn desktop_history(&self, command: &Value, streaming: bool) -> Result<Value, String> {
         let limit = command["limit"].as_u64().unwrap_or(80);

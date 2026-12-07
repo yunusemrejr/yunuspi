@@ -14,7 +14,7 @@ use yp_ai::ApiKey;
 use yp_protocol::NewEntry;
 
 use super::{Runtime, Session, lock, text, thinking_for};
-use crate::config::{Config, SUPPORTED_APIS};
+use crate::config::{Config, SUPPORTED_APIS, matching};
 use crate::port::HostPort;
 
 /// The models the host listed, and the ones among them with credentials.
@@ -50,14 +50,9 @@ impl Catalog {
 
     /// The named model; with a part left out, the first match with credentials, else the first.
     fn find(&self, provider: Option<&str>, id: Option<&str>) -> Option<&Value> {
-        let mut matches = self.models.iter().filter(|model| {
-            provider.is_none_or(|wanted| model["provider"] == wanted)
-                && id.is_none_or(|wanted| model["id"] == wanted)
-        });
-        let first = matches.next()?;
-        let usable = std::iter::once(first)
-            .chain(matches)
-            .find(|model| self.is_available(model));
+        let matches = matching(&self.models, provider, id);
+        let first = *matches.first()?;
+        let usable = matches.into_iter().find(|model| self.is_available(model));
         Some(usable.unwrap_or(first))
     }
 }

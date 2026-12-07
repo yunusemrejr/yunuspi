@@ -16,6 +16,68 @@ pub struct Config {
     providers: Map<String, Value>,
 }
 
+/// The models that `--provider` and `--model` (or one `provider/id` id) name, best match first.
+/// Mirrors `resolveCliModel` in core/coding-agent/src/core/model-resolver.js (matchCliModel,
+/// lines 413-570): names compare without regard to case; with no provider, a first segment that
+/// is a provider means that provider (`zai/glm-5` is provider `zai`), with the whole text as an id
+/// the second choice; ids with slashes of their own (`qwen/q1` of `openrouter`) match as they are;
+/// with a provider, an id that repeats it (`fake/m1`) loses the prefix.
+pub fn matching<'a>(
+    models: &'a [Value],
+    provider: Option<&str>,
+    id: Option<&str>,
+) -> Vec<&'a Value> {
+    let is = |value: &Value, wanted: &str| {
+        value
+            .as_str()
+            .is_some_and(|held| held.eq_ignore_ascii_case(wanted))
+    };
+    let known = |name: &str| models.iter().any(|model| is(&model["provider"], name));
+    let in_provider = |name: &str, wanted: Option<&str>| {
+        models
+            .iter()
+            .filter(|model| is(&model["provider"], name))
+            .filter(|model| wanted.is_none_or(|wanted| is(&model["id"], wanted)))
+            .collect::<Vec<_>>()
+    };
+    // The whole text as an id of any provider, or as `provider/id`.
+    let raw = |whole: &str| {
+        models
+            .iter()
+            .filter(|model| {
+                is(&model["id"], whole)
+                    || whole.split_once('/').is_some_and(|(name, rest)| {
+                        is(&model["provider"], name) && is(&model["id"], rest)
+                    })
+            })
+            .collect::<Vec<_>>()
+    };
+    match (provider, id) {
+        (None, None) => models.iter().collect(),
+        (Some(name), None) => in_provider(name, None),
+        (Some(name), Some(id)) => {
+            let exact = in_provider(name, Some(id));
+            let stripped = id
+                .split_once('/')
+                .filter(|(prefix, _)| prefix.eq_ignore_ascii_case(name))
+                .map(|(_, rest)| in_provider(name, Some(rest)));
+            if exact.is_empty() {
+                stripped.unwrap_or_default()
+            } else {
+                exact
+            }
+        }
+        (None, Some(id)) => match id.split_once('/') {
+            Some((name, rest)) if known(name) => {
+                let mut found = in_provider(name, Some(rest));
+                found.extend(raw(id));
+                found
+            }
+            _ => raw(id),
+        },
+    }
+}
+
 /// A JSON file of the agent directory; absent means empty.
 fn read(path: &Path) -> Result<Value, String> {
     match std::fs::read_to_string(path) {
@@ -143,12 +205,10 @@ impl Config {
 
     /// The named model, else the first of the provider, else the first of all.
     pub fn model(&self, provider: Option<&str>, id: Option<&str>) -> Result<Value, String> {
-        let model = self
-            .models()
-            .find(|model| {
-                provider.is_none_or(|wanted| model["provider"] == wanted)
-                    && id.is_none_or(|wanted| model["id"] == wanted)
-            })
+        let models: Vec<Value> = self.models().collect();
+        let model = matching(&models, provider, id)
+            .first()
+            .map(|model| (*model).clone())
             .ok_or_else(|| {
                 format!(
                     "Model not found: {}/{}",
@@ -234,6 +294,47 @@ mod tests {
         let error = expand("sk-live$YP_NOT_SET_SECRETPART").unwrap_err();
         assert!(!error.contains("SECRETPART"), "{error}");
         assert!(expand("!security find-key").is_err());
+    }
+
+    #[test]
+    fn model_names_resolve_as_the_command_line_of_the_javascript_core_does() {
+        let models = vec![
+            json!({ "provider": "fake", "id": "m1" }),
+            json!({ "provider": "openrouter", "id": "qwen/q1" }),
+            json!({ "provider": "gateway", "id": "fake/m2" }),
+        ];
+        let found = |provider, id| {
+            matching(&models, provider, id)
+                .first()
+                .map(|model| format!("{}:{}", model["provider"], model["id"]))
+        };
+        let want = |text: &str| Some(text.to_owned());
+        assert_eq!(found(Some("fake"), Some("m1")), want("\"fake\":\"m1\""));
+        assert_eq!(
+            found(Some("fake"), Some("fake/m1")),
+            want("\"fake\":\"m1\"")
+        );
+        assert_eq!(found(None, Some("fake/m1")), want("\"fake\":\"m1\""));
+        assert_eq!(
+            found(Some("OpenRouter"), Some("qwen/q1")),
+            want("\"openrouter\":\"qwen/q1\"")
+        );
+        assert_eq!(
+            found(None, Some("openrouter/qwen/q1")),
+            want("\"openrouter\":\"qwen/q1\"")
+        );
+        assert_eq!(
+            found(None, Some("qwen/q1")),
+            want("\"openrouter\":\"qwen/q1\"")
+        );
+        // A first segment that is a provider wins; the whole text as an id is the second choice.
+        assert_eq!(
+            found(None, Some("fake/m2")),
+            want("\"gateway\":\"fake/m2\"")
+        );
+        assert_eq!(found(Some("fake"), None), want("\"fake\":\"m1\""));
+        assert_eq!(found(Some("nobody"), Some("m1")), None);
+        assert_eq!(found(None, Some("nope")), None);
     }
 
     #[test]
