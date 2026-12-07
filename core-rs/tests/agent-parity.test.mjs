@@ -176,7 +176,8 @@ const scenarios = {
 	"abort during the stream": { replies: [{ ...reply([text("a"), call("a", "fast")]), hang: true }], actions: [{ on: "message_update", nth: 2, do: "abort" }] },
 	"abort before the request": { replies: [done], actions: [{ on: "agent_start", do: "abort" }] },
 	"abort during parallel tools": {
-		tools: [tool("wait", { waitForAbort: true }), tool("fast", { delayMs: 5 })],
+		// Windows timers step in ~15 ms: the finishing order needs a wider gap than that.
+		tools: [tool("wait", { waitForAbort: true, delayMs: 100 }), tool("fast", { delayMs: 5 })],
 		replies: [uses(call("a", "wait"), call("b", "fast"))],
 		actions: [{ on: "tool_run_begin", nth: 2, do: "abort" }],
 	},
