@@ -275,10 +275,10 @@ test("lifecycle events reach the host in the order the loop runs them", async ()
 	const kinds = result.emitted.map((event) => event.type);
 	assert.deepEqual(kinds.filter((kind) => !kind.startsWith("before_provider")), [
 		"session_start", "agent_start",
-		"turn_start", "message_start", "context", "message_start",
-		"tool_execution_start", "tool_call", "tool_result", "tool_execution_end", "message_start",
+		"turn_start", "message_start", "message_end", "context", "message_start", "message_end",
+		"tool_execution_start", "tool_call", "tool_result", "tool_execution_end", "message_start", "message_end",
 		"turn_end",
-		"turn_start", "context", "message_start", "turn_end",
+		"turn_start", "context", "message_start", "message_end", "turn_end",
 		"agent_end", "agent_settled",
 	]);
 	const turns = result.emitted.filter((event) => event.type === "turn_start" || event.type === "turn_end");

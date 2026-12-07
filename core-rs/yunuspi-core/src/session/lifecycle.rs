@@ -55,14 +55,25 @@ impl Listener for Lifecycle {
             AgentEvent::TurnEnd { .. } => {
                 value["turnIndex"] = self.turns.load(Ordering::Relaxed).saturating_sub(1).into();
             }
+            AgentEvent::MessageEnd {
+                provider_request: Some(request),
+                ..
+            } => {
+                // As agent-session.js tells handlers which model the response was asked of.
+                value["requestedModel"] = json!({
+                    "provider": request.model["provider"],
+                    "id": request.model["id"],
+                    "baseUrl": request.model["baseUrl"],
+                });
+            }
             AgentEvent::AgentEnd { .. }
+            | AgentEvent::MessageEnd { .. }
             | AgentEvent::MessageStart { .. }
             | AgentEvent::ToolExecutionStart { .. }
             | AgentEvent::ToolExecutionEnd { .. } => {}
-            // `message_end` can be replaced by a handler and is sent where that is applied.
-            AgentEvent::MessageEnd { .. }
-            | AgentEvent::ToolRunBegin { .. }
-            | AgentEvent::ToolResultReady { .. } => return Box::pin(ready(Ok(()))),
+            AgentEvent::ToolRunBegin { .. } | AgentEvent::ToolResultReady { .. } => {
+                return Box::pin(ready(Ok(())));
+            }
         }
         let kind = event.kind();
         let pending = self.port.emit(value);

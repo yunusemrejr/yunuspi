@@ -78,7 +78,7 @@ Notices from the core: `abort {id}` cancels a request in progress (its signal ab
 | `context` | `{messages}` replace the request's messages |
 | `before_provider_request` | `{payload}` replaces the request body |
 | `before_provider_headers` | `{headers}` replace the headers (`null` removes one) |
-| `message_end` | `{message?}` replaces the finished message |
+| `message_end` | `{message?}`: the core forwards every finished message, with `requestedModel` for a response; a replacement message is not applied yet |
 | `session_before_switch`, `_fork`, `_compact`, `_tree` | `{cancel?, ...}` as in JavaScript |
 | `pi_provider_recovery` | `{decision?, modelChanged}` |
 | every other event | ignored; the core still waits for the answer, so handlers finish in order, as they do in JavaScript |

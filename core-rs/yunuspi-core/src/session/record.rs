@@ -266,6 +266,7 @@ impl Recorder {
                     lock(&self.notes).response = Some((message.clone(), provider_request.clone()));
                 }
             }
+            AgentEvent::AgentEnd { .. } => self.state.flush_bash()?,
             _ => {}
         }
         let report = self.reporting();

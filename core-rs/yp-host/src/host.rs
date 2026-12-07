@@ -142,7 +142,9 @@ impl Host {
     /// Starts the host. Needs a `LocalSet`.
     pub fn spawn(launch: &Launch, handler: Rc<dyn Handler>) -> Result<Host, HostError> {
         let mut command = Command::new(&launch.node);
+        // Extensions under a folder whose package.json has no "type" would print a reparse warning per file.
         command
+            .arg("--disable-warning=MODULE_TYPELESS_PACKAGE_JSON")
             .arg(&launch.script)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

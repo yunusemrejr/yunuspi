@@ -269,6 +269,10 @@ async fn an_exit_does_not_wait_for_a_grandchild_holding_the_pipe() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+#[cfg_attr(
+    windows,
+    ignore = "on Windows a Node process cannot release its own stdout pipe: the pipe ends only when it exits"
+)]
 async fn a_host_that_closes_its_output_is_gone_even_if_it_runs() {
     with_host(|host, _| async move {
         let error = host.request("close_output", json!({})).await.unwrap_err();

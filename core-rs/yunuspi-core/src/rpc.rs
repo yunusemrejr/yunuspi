@@ -15,7 +15,7 @@ use crate::session::{Report, Routed, Session, user_message};
 
 const SUPPORTED: &str = "prompt, steer, follow_up, abort, clear_queue, get_state, get_messages, \
     get_session_stats, get_commands, get_available_models, refresh_models, set_model, \
-    get_available_thinking_levels, set_thinking_level, new_session, compact";
+    get_available_thinking_levels, set_thinking_level, new_session, compact, bash, abort_bash";
 
 /// The prompt or compaction in progress.
 struct Work {
@@ -222,6 +222,20 @@ impl Server {
         Ok(())
     }
 
+    /// Runs beside the command reader, so `abort_bash` can stop it.
+    fn bash(&self, id: Value, command: &Value) {
+        let text = field(command, "command").map(str::to_owned);
+        let exclude = command["excludeFromContext"] == true;
+        let session = self.session.clone();
+        tokio::task::spawn_local(async move {
+            let outcome = match text {
+                Ok(text) => session.user_bash(&id, &text, exclude).await.map(Some),
+                Err(error) => Err(error),
+            };
+            respond(&id, "bash", outcome);
+        });
+    }
+
     /// Runs beside the command reader, so `abort` can stop it.
     async fn compact(&mut self, id: Value, command: &Value) {
         self.stop().await;
@@ -369,6 +383,11 @@ impl Server {
                 }
             }
             "compact" => return self.compact(id, &command).await,
+            "bash" => return self.bash(id, &command),
+            "abort_bash" => {
+                self.session.abort_bash();
+                Ok(None)
+            }
             _ => Err(format!(
                 "Unknown command: {name} (yunuspi-core supports {SUPPORTED})"
             )),

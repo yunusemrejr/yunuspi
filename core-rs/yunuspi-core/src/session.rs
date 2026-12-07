@@ -10,6 +10,7 @@ mod lifecycle;
 mod queries;
 mod record;
 mod run;
+mod user_bash;
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -57,6 +58,10 @@ pub struct State {
     /// A run the harness starts itself skips that hook and sends this one again, so the system
     /// prompt stays byte-identical and the provider's prefix cache still hits.
     carried_prompt: Mutex<Option<CarriedPrompt>>,
+    /// `bashExecution` messages of commands the user ran during a run, saved when it ends.
+    pending_bash: Mutex<Vec<Value>>,
+    /// The user commands in progress, so `abort_bash` can stop them.
+    bash_aborts: Mutex<Vec<(u64, yp_tools::Abort)>>,
 }
 
 struct CarriedPrompt {
@@ -333,6 +338,8 @@ impl Session {
             active_tools: Mutex::new(TOOLS.map(str::to_owned).to_vec()),
             base_prompt: Mutex::new(String::new()),
             carried_prompt: Mutex::new(None),
+            pending_bash: Mutex::default(),
+            bash_aborts: Mutex::default(),
         });
         if new && !host_models::is_pending(&model) {
             state.write(NewEntry::ModelChange {

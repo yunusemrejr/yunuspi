@@ -45,6 +45,8 @@ export class ExtensionHost {
     /** signalId -> AbortController of the run the core announced in `state`; `abort {id}` ends it. */
     this.signals = new Map();
     this.currentSignalId = undefined;
+    /** Provenance of the prompts `input` accepted, in order: the Guardian finds a request by the tag on its user message, which JSON cannot carry. */
+    this.acceptedRequests = [];
     /** Set by the entry point: leave the process once the `shutdown` answer is written. */
     this.onExit = undefined;
   }
@@ -62,7 +64,7 @@ export class ExtensionHost {
   // Start-up
 
   async #loadCore() {
-    const [services, hostSession, promptTemplates, slashCommands, toolImages, runner, settings, trust, builtIns, paths, config, theme, themeJson] = await Promise.all([
+    const [services, hostSession, promptTemplates, slashCommands, toolImages, runner, settings, trust, builtIns, paths, config, theme, themeJson, guardian] = await Promise.all([
       import("../../core/coding-agent/src/core/agent-session-services.js"),
       import("./host-session.mjs"),
       import("../../core/coding-agent/src/core/prompt-templates.js"),
@@ -76,6 +78,7 @@ export class ExtensionHost {
       import("../../core/coding-agent/src/config.js"),
       import("../../core/coding-agent/src/modes/interactive/theme/theme.js"),
       import("../../core/coding-agent/src/modes/interactive/theme/theme-json.js"),
+      import("../../core/coding-agent/src/core/guardian/guardian-supervisor.js"),
     ]);
     return {
       createAgentSessionServices: services.createAgentSessionServices,
@@ -92,6 +95,7 @@ export class ExtensionHost {
       isLocalPath: paths.isLocalPath,
       resolvePath: paths.resolvePath,
       getAgentDir: config.getAgentDir,
+      tagGuardianRequestMessage: guardian.tagGuardianRequestMessage,
       initTheme: theme.initTheme,
       setThemeJsonValidator: theme.setThemeJsonValidator,
       validateThemeJson: themeJson.validateThemeJson,
@@ -251,7 +255,10 @@ export class ExtensionHost {
     if (!this.manager) throw new Error("session notice before hello");
     const sameSession = header.id === this.manager.getSessionId();
     this.manager.load({ header, entries, leafId, file });
-    if (!sameSession) this.#buildSession();
+    if (!sameSession) {
+      this.acceptedRequests = [];
+      this.#buildSession();
+    }
   }
 
   #applyEntry({ entry, deliveryId }) {
@@ -362,6 +369,9 @@ export class ExtensionHost {
     const session = this.session;
     const runner = session.extensionRunner;
     if (!event || typeof event.type !== "string") throw new Error("emit needs an event with a type");
+    if (event.type === "message_start" && event.message?.role === "user" && this.acceptedRequests.length) {
+      this.core.tagGuardianRequestMessage(event.message, this.acceptedRequests.shift());
+    }
     if (GUARDIAN_EVENTS.has(event.type)) {
       try {
         await session._guardian?.observeAgentEvent(event);
@@ -440,6 +450,8 @@ export class ExtensionHost {
       requestId: id, turnId: id, sessionId: this.manager.getSessionId(), processId: String(process.pid),
       originalText: text, signal, guardianOwnerId: session._guardian?.ownerId,
     };
+    // What agent-session.js tags its user message with.
+    const requestMessageMeta = { requestId: id, turnId: id, sessionId: meta.sessionId, processId: meta.processId, guardianOwnerId: meta.guardianOwnerId };
     try {
       if (expandPromptTemplates && text.startsWith("/") && await session._tryExecuteExtensionCommand(text)) {
         return { action: "handled" };
@@ -473,6 +485,7 @@ export class ExtensionHost {
       }
       signal.throwIfAborted();
       session._guardian?.acceptRequest(id);
+      this.acceptedRequests.push(requestMessageMeta);
       return { action: "continue", text: expanded, ...(currentImages ? { images: currentImages } : {}), ...(template ? { template } : {}), ...(skill ? { skill } : {}) };
     } catch (error) {
       session._guardian?.cancelRequest(id);
