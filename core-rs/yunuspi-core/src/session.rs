@@ -3,16 +3,17 @@
 
 mod compaction;
 mod hooks;
+mod queries;
 mod record;
 mod run;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde_json::{Value, json};
 use yp_agent::adapter::{AiStream, builtin_tools};
 use yp_agent::{Agent, AgentOptions, Message, QueueMode, message};
-use yp_ai::{Client, Options};
+use yp_ai::{Client, Model, Options};
 use yp_policy::compaction::{CompactionSettings, context_messages};
 use yp_policy::retry::RetryPolicy;
 use yp_protocol::NewEntry;
@@ -82,7 +83,16 @@ pub struct Session {
     queue_modes: (QueueMode, QueueMode),
 }
 
-fn directory(config: &Config, cwd: &std::path::Path) -> PathBuf {
+/// Where new session files of `cwd` go.
+fn directory(config: &Config, cwd: &Path, args: &Args) -> PathBuf {
+    if args.no_session {
+        // Inside the agent directory, which only its owner can write.
+        let name = format!(".no-session-{}", std::process::id());
+        return config.agent_dir.join(name);
+    }
+    if let Some(directory) = &args.session_dir {
+        return directory.clone();
+    }
     let name = cwd.display().to_string();
     let name = name
         .trim_start_matches(['/', '\\'])
@@ -91,6 +101,27 @@ fn directory(config: &Config, cwd: &std::path::Path) -> PathBuf {
         .agent_dir
         .join("sessions")
         .join(format!("--{name}--"))
+}
+
+/// The session `--session-id` names when its file exists, else a new one.
+fn start_store(config: &Config, cwd: &Path, args: &Args) -> Result<SessionStore, String> {
+    let directory = directory(config, cwd, args);
+    if let Some(id) = &args.session_id {
+        let suffix = format!("_{id}.jsonl");
+        let found = std::fs::read_dir(&directory)
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .find(|file| file.file_name().to_string_lossy().ends_with(&suffix));
+        if let Some(file) = found {
+            return SessionStore::open(&file.path(), cwd).map_err(|error| error.to_string());
+        }
+    }
+    let options = CreateOptions {
+        id: args.session_id.clone(),
+        ..CreateOptions::default()
+    };
+    SessionStore::create(cwd, &directory, options).map_err(|error| error.to_string())
 }
 
 fn retry_policy(settings: &Value) -> Option<RetryPolicy> {
@@ -117,13 +148,10 @@ fn compaction_settings(settings: &Value) -> CompactionSettings {
     }
 }
 
-/// The level a model runs at: `off` without reasoning, else the wanted one.
+/// The level a model runs at: the wanted one, or the nearest it offers.
 fn thinking_for(model: &Value, wanted: Option<String>) -> String {
-    if model["reasoning"] == true {
-        wanted.unwrap_or_else(|| "medium".to_owned())
-    } else {
-        "off".to_owned()
-    }
+    let wanted = wanted.unwrap_or_else(|| "medium".to_owned());
+    Model(model.clone()).clamp_level(&wanted).to_owned()
 }
 
 fn mode_name(mode: QueueMode) -> &'static str {
@@ -138,10 +166,9 @@ impl Session {
         let config = Config::load()?;
         let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
         let store = match &args.session {
-            Some(path) => SessionStore::open(path, &cwd),
-            None => SessionStore::create(&cwd, &directory(&config, &cwd), CreateOptions::default()),
-        }
-        .map_err(|error| error.to_string())?;
+            Some(path) => SessionStore::open(path, &cwd).map_err(|error| error.to_string())?,
+            None => start_store(&config, &cwd, args)?,
+        };
         let runtime = Arc::new(Runtime {
             client: Client::new().map_err(|error| error.to_string())?,
             config,
@@ -233,7 +260,8 @@ impl Session {
             mode("followUpMode", QueueMode::OneAtATime),
         );
         let retry = retry_policy(settings);
-        let recorder = Arc::new(Recorder::new(state.clone(), retry));
+        let desktop = std::env::var("PI_DESKTOP_SESSION").is_ok_and(|value| value == "1");
+        let recorder = Arc::new(Recorder::new(state.clone(), retry, desktop));
         let mut options = AgentOptions::new(
             Arc::new(hooks::Billed {
                 stream,
@@ -242,7 +270,8 @@ impl Session {
             Arc::new(hooks::SessionHooks),
             model,
         );
-        options.system_prompt = system_prompt(&config.agent_dir, &runtime.cwd, &active)?;
+        options.system_prompt =
+            system_prompt(&config.agent_dir, &runtime.cwd, args.trusted, &active)?;
         options.thinking_level = thinking;
         options.tools = builtin_tools(&TOOLS, hooks::tool_context(&runtime, &state))?;
         options.messages = state.context()?;
@@ -333,8 +362,9 @@ impl Session {
             ..CreateOptions::default()
         };
         let cwd = &self.runtime.cwd;
-        let store = SessionStore::create(cwd, &directory(&self.runtime.config, cwd), options)
-            .map_err(|error| error.to_string())?;
+        let folder = directory(&self.runtime.config, cwd, &self.runtime.args);
+        let store =
+            SessionStore::create(cwd, &folder, options).map_err(|error| error.to_string())?;
         let next = Self::open(self.runtime.clone(), store)?;
         next.report_events(self.recorder.reporting());
         Ok(next)
@@ -355,6 +385,24 @@ impl Session {
 
     pub fn abort(&self) {
         self.agent.abort();
+    }
+
+    /// The folder of a `--no-session` run, which is removed when it ends.
+    pub fn discarded_folder(&self) -> Option<PathBuf> {
+        let runtime = &self.runtime;
+        let args = &runtime.args;
+        args.no_session
+            .then(|| directory(&runtime.config, &runtime.cwd, args))
+    }
+
+    /// Whether the desktop app is the client.
+    pub fn for_desktop(&self) -> bool {
+        self.recorder.desktop()
+    }
+
+    /// Ties the id the app gave a message to its `message_start`.
+    pub fn expect_input(&self, prompt: &Value, id: &str) {
+        self.recorder.expect_input(prompt, id);
     }
 
     /// Queues a message for the run in progress.

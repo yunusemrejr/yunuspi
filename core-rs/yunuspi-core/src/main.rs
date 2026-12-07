@@ -5,6 +5,7 @@
 
 mod args;
 mod config;
+mod desktop;
 mod output;
 mod print;
 mod prompt;
@@ -30,11 +31,17 @@ async fn run() -> Result<ExitCode, String> {
     let args = args::parse(std::env::args().skip(1))?;
     stop_commands_on_signal()?;
     let session = session::Session::start(&args)?;
+    let discard = session.discarded_folder();
     let code = match args.mode {
         Mode::Rpc => rpc::serve(session).await,
         Mode::Text | Mode::Json => print::run(session, args.mode, args.messages).await,
     };
     yp_tools::kill_running_commands();
+    if let Some(folder) = discard
+        && let Err(error) = std::fs::remove_dir_all(&folder)
+    {
+        eprintln!("Could not remove {}: {error}", folder.display());
+    }
     code
 }
 

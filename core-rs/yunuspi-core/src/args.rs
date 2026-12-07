@@ -16,6 +16,11 @@ pub struct Args {
     pub model: Option<String>,
     pub thinking: Option<String>,
     pub session: Option<PathBuf>,
+    pub session_id: Option<String>,
+    pub session_dir: Option<PathBuf>,
+    pub no_session: bool,
+    /// `--approve` and `--no-approve`: whether project files may shape the session.
+    pub trusted: bool,
     pub messages: Vec<String>,
 }
 
@@ -30,6 +35,10 @@ pub fn parse(arguments: impl Iterator<Item = String>) -> Result<Args, String> {
         model: None,
         thinking: None,
         session: None,
+        session_id: None,
+        session_dir: None,
+        no_session: false,
+        trusted: false,
         messages: Vec::new(),
     };
     let mut no_extensions = false;
@@ -56,12 +65,20 @@ pub fn parse(arguments: impl Iterator<Item = String>) -> Result<Args, String> {
             "--model" => args.model = Some(value()?),
             "--thinking" => args.thinking = Some(value()?),
             "--session" => args.session = Some(value()?.into()),
+            "--session-id" => args.session_id = Some(value()?),
+            "--session-dir" => args.session_dir = Some(value()?.into()),
+            "--no-session" => args.no_session = true,
+            "--approve" | "-a" => args.trusted = true,
+            "--no-approve" | "-na" => args.trusted = false,
             flag if flag.starts_with('-') => return Err(format!("Unknown option: {flag}")),
             _ => args.messages.push(argument),
         }
     }
     if !no_extensions {
         return Err(REFUSAL.to_owned());
+    }
+    if args.provider.is_none() && args.model.as_deref() == Some("auto") {
+        return Err("yunuspi-core cannot choose a model automatically yet; pick one".to_owned());
     }
     if args.mode == Mode::Text && !print {
         return Err("yunuspi-core has print (-p) and --mode json or rpc only".to_owned());

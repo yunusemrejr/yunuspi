@@ -127,6 +127,19 @@ impl Config {
         })
     }
 
+    /// The models that can be used: a supported API and a key.
+    pub fn available_models(&self) -> Vec<Value> {
+        let keys = self.provider_keys();
+        self.models()
+            .filter(|model| {
+                let provider = model["provider"].as_str().unwrap_or_default();
+                let fallback = keys.get(provider).map(String::as_str);
+                SUPPORTED_APIS.contains(&model["api"].as_str().unwrap_or_default())
+                    && Self::api_key(&self.agent_dir, provider, fallback).is_ok()
+            })
+            .collect()
+    }
+
     /// The named model, else the first of the provider, else the first of all.
     pub fn model(&self, provider: Option<&str>, id: Option<&str>) -> Result<Value, String> {
         let model = self

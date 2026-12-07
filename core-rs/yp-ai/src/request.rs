@@ -96,8 +96,19 @@ impl Model {
         }
     }
 
+    /// The thinking levels this model offers.
+    pub fn thinking_levels(&self) -> Vec<&'static str> {
+        if !self.reasoning() {
+            return vec!["off"];
+        }
+        LEVELS
+            .into_iter()
+            .filter(|level| self.supports_level(level))
+            .collect()
+    }
+
     /// The nearest supported thinking level, preferring a stronger one.
-    pub(crate) fn clamp_level(&self, level: &str) -> &'static str {
+    pub fn clamp_level(&self, level: &str) -> &'static str {
         if !self.reasoning() {
             return "off";
         }

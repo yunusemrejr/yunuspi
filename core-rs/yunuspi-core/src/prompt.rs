@@ -130,8 +130,51 @@ fn context_files(agent_dir: &Path, cwd: &Path) -> String {
     sections
 }
 
+/// `SYSTEM.md` or `APPEND_SYSTEM.md`: the project's when it is trusted, else the user's.
+fn prompt_file(agent_dir: &Path, cwd: &Path, trusted: bool, name: &str) -> Option<String> {
+    let project = trusted.then(|| cwd.join(".pi").join(name));
+    let path = [project, Some(agent_dir.join(name))]
+        .into_iter()
+        .flatten()
+        .find(|path| path.exists())?;
+    match std::fs::read_to_string(&path) {
+        Ok(text) => Some(text.trim_start_matches('\u{feff}').to_owned()),
+        Err(error) => {
+            eprintln!("Warning: could not read {}: {error}", path.display());
+            None
+        }
+    }
+    .filter(|text| !text.is_empty())
+}
+
+fn project_context(agent_dir: &Path, cwd: &Path) -> String {
+    let context = context_files(agent_dir, cwd);
+    if context.is_empty() {
+        return context;
+    }
+    format!(
+        "\n\n<project_context>\n\nProject-specific instructions and guidelines:\n\n{context}</project_context>\n"
+    )
+}
+
 /// `specs` are the active built-in tools, in order.
-pub fn system_prompt(agent_dir: &Path, cwd: &Path, specs: &[&Value]) -> Result<String, String> {
+pub fn system_prompt(
+    agent_dir: &Path,
+    cwd: &Path,
+    trusted: bool,
+    specs: &[&Value],
+) -> Result<String, String> {
+    let file = |name| prompt_file(agent_dir, cwd, trusted, name);
+    let append = file("APPEND_SYSTEM.md").map_or_else(String::new, |text| format!("\n\n{text}"));
+    let shown_cwd = cwd.display().to_string().replace('\\', "/");
+    // A replacement prompt keeps the owner's rule and the project notes.
+    if let Some(custom) = file("SYSTEM.md") {
+        let rule = owner_rule().ok_or("owner-rule.js has a shape this build cannot read")?;
+        return Ok(format!(
+            "{custom}{append}\n\n{rule}{}\nCurrent working directory: {shown_cwd}\n",
+            project_context(agent_dir, cwd)
+        ));
+    }
     let has = |name: &str| specs.iter().any(|spec| spec["name"] == name);
     let mut guidelines: Vec<&str> = Vec::new();
     if has("bash") && !has("grep") && !has("find") && !has("ls") {
@@ -156,14 +199,8 @@ pub fn system_prompt(agent_dir: &Path, cwd: &Path, specs: &[&Value]) -> Result<S
         guidelines.join("\n"),
         working_notes(agent_dir)?
     );
-    let context = context_files(agent_dir, cwd);
-    if !context.is_empty() {
-        prompt
-            .push_str("\n\n<project_context>\n\nProject-specific instructions and guidelines:\n\n");
-        prompt.push_str(&context);
-        prompt.push_str("</project_context>\n");
-    }
-    let cwd = cwd.display().to_string().replace('\\', "/");
-    prompt.push_str(&format!("\nCurrent working directory: {cwd}"));
+    prompt.push_str(&append);
+    prompt.push_str(&project_context(agent_dir, cwd));
+    prompt.push_str(&format!("\nCurrent working directory: {shown_cwd}"));
     Ok(prompt)
 }

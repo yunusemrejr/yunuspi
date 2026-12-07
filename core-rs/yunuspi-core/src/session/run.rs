@@ -77,6 +77,8 @@ enum Halt {
     Failed(String),
     /// The request did not fit; compaction answers that, a retry cannot.
     Overflow,
+    /// A failure that follows a good response starts a new retry series.
+    Restart(yp_protocol::Message<'static>),
 }
 
 impl Session {
@@ -84,11 +86,7 @@ impl Session {
         let mut input = Some(prompt);
         let mut recovered = false;
         loop {
-            let overflowed = match self.answer(input.take(), stop).await {
-                Ok(()) => false,
-                Err(Halt::Overflow) => true,
-                Err(Halt::Failed(error)) => return Err(error),
-            };
+            let overflowed = self.answer(input.take(), stop).await?;
             if stop.is_aborted() {
                 break;
             }
@@ -126,52 +124,69 @@ impl Session {
     }
 
     /// One run of the loop, repeated while the retry rules ask for it. Without a prompt it
-    /// continues the transcript.
-    async fn answer(&self, mut input: Option<Message>, stop: &Signal) -> Result<(), Halt> {
+    /// continues the transcript. `true` means the request did not fit the context.
+    async fn answer(&self, mut input: Option<Message>, stop: &Signal) -> Result<bool, String> {
         let mut host = Host {
             stop,
             recorder: Some(&self.recorder),
         };
         let mut first = true;
-        let produce = async || {
-            let previous = self.recorder.response();
-            self.recorder.clear_response();
-            let run = match input.take() {
-                Some(prompt) => self.agent.prompt(vec![prompt]).await,
-                None => {
-                    let request = if first {
-                        None
-                    } else {
-                        self.drop_failed_response();
-                        previous.and_then(|(_, request)| request)
-                    };
-                    self.agent.continue_run(request).await
+        // A failure still to be judged by a new series.
+        let mut carried = None;
+        loop {
+            let mut runs = 0;
+            let produce = async || {
+                if let Some(failure) = carried.take() {
+                    runs += 1;
+                    return Ok(failure);
                 }
+                let previous = self.recorder.response();
+                self.recorder.clear_response();
+                let run = match input.take() {
+                    Some(prompt) => self.agent.prompt(vec![prompt]).await,
+                    None => {
+                        let request = if first {
+                            None
+                        } else {
+                            self.drop_failed_response();
+                            previous.and_then(|(_, request)| request)
+                        };
+                        self.agent.continue_run(request).await
+                    }
+                };
+                first = false;
+                runs += 1;
+                run.map_err(|error| Halt::Failed(error.to_string()))?;
+                if let Some(error) = lock(&self.state.save_error).clone() {
+                    return Err(Halt::Failed(format!(
+                        "The session could not be saved: {error}"
+                    )));
+                }
+                let response = self.recorder.response();
+                let response =
+                    response.map_or_else(|| protocol(&json!({})), |(held, _)| protocol(&held));
+                let (window, max_output) = {
+                    let model = lock(&self.state.model);
+                    (model["contextWindow"].as_f64(), model["maxTokens"].as_f64())
+                };
+                let error = response.stop_reason() == Some("error");
+                if (error && is_context_overflow(&response, window))
+                    || is_recoverable_length(&response, max_output.unwrap_or_default())
+                {
+                    return Err(Halt::Overflow);
+                }
+                if error && runs > 1 && self.recorder.answered() {
+                    return Err(Halt::Restart(response));
+                }
+                Ok(response)
             };
-            first = false;
-            run.map_err(|error| Halt::Failed(error.to_string()))?;
-            if let Some(error) = lock(&self.state.save_error).clone() {
-                return Err(Halt::Failed(format!(
-                    "The session could not be saved: {error}"
-                )));
+            match retry_assistant_call(produce, self.retry.as_ref(), &mut host).await {
+                Err(Halt::Restart(failure)) => carried = Some(failure),
+                Err(Halt::Overflow) => return Ok(true),
+                Err(Halt::Failed(error)) => return Err(error),
+                Ok(_) => return Ok(false),
             }
-            let response = self.recorder.response();
-            let response =
-                response.map_or_else(|| protocol(&json!({})), |(held, _)| protocol(&held));
-            let (window, max_output) = {
-                let model = lock(&self.state.model);
-                (model["contextWindow"].as_f64(), model["maxTokens"].as_f64())
-            };
-            let failed =
-                response.stop_reason() == Some("error") && is_context_overflow(&response, window);
-            if failed || is_recoverable_length(&response, max_output.unwrap_or_default()) {
-                return Err(Halt::Overflow);
-            }
-            Ok(response)
-        };
-        retry_assistant_call(produce, self.retry.as_ref(), &mut host)
-            .await
-            .map(drop)
+        }
     }
 
     /// The failed response stays in the file and leaves the context.

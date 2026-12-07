@@ -83,11 +83,11 @@ afterEach(() => {
 	children.clear();
 });
 
-function start(kind, box, args) {
+function start(kind, box, args, extra = {}) {
 	const [program, first] = kind === "js" ? [process.execPath, [jsCli]] : [rustCli, []];
 	const child = spawn(program, [...first, "--no-extensions", ...args], {
 		cwd: box.cwd,
-		env: { PATH: process.env.PATH, HOME: box.dir, PI_CODING_AGENT_DIR: box.agent, PI_OFFLINE: "1" },
+		env: { PATH: process.env.PATH, HOME: box.dir, PI_CODING_AGENT_DIR: box.agent, PI_OFFLINE: "1", ...extra },
 	});
 	children.add(child);
 	const run = { child, records: [], stdout: "", stderr: "" };
@@ -358,3 +358,123 @@ test("an unsupported model API fails with a clear message", async () => {
 	assert.notEqual(rust.code, 0);
 	assert.match(rust.stderr, /anthropic-messages.*does not support/s);
 });
+
+test("the desktop app's start-up flags, events and questions match the JavaScript core", async () => {
+	const inputId = "11111111-2222-4333-8444-555555555555";
+	const seen = {};
+	for (const kind of ["js", "rust"]) {
+		script = readThenAnswer;
+		const box = sandbox();
+		const models = JSON.parse(readFileSync(join(box.agent, "models.json"), "utf8"));
+		models.providers.fake.models.push({ id: "thinker", reasoning: true });
+		writeFileSync(join(box.agent, "models.json"), JSON.stringify(models));
+		const sessions = join(box.dir, "transcripts");
+		const flags = ["--mode", "rpc", "--session-id", "desk-1", "--session-dir", sessions, "--no-approve", "--provider", "fake", "--model", "m1", "--thinking", "high"];
+		let run = start(kind, box, flags, { PI_DESKTOP_SESSION: "1" });
+		const answers = {};
+		const ask = async (id, command) => (answers[id] = await run.ask({ id, ...command }));
+		await ask("prompt", { type: "prompt", message: "read it", images: [], streamingBehavior: "steer", desktopInputId: inputId });
+		await run.until((r) => r.type === "agent_settled");
+		const events = run.records.filter((r) => !["response", "message_update"].includes(r.type));
+		// The JavaScript core shares one usage object, so what its `message_start` shows
+		// depends on when it is written; the final numbers are in `message_end`.
+		for (const event of events) if (event.type === "message_start" && event.message.role === "assistant") delete event.message.usage;
+		await ask("history", { type: "get_messages", projection: "desktop", limit: 80 });
+		await ask("page", { type: "get_messages", projection: "desktop", limit: 2 });
+		await ask("older", { type: "get_messages", projection: "desktop", limit: 2, before: answers.page.data.before, anchor: answers.page.data.anchor });
+		await ask("stats", { type: "get_session_stats" });
+		await ask("commands", { type: "get_commands" });
+		await ask("models", { type: "get_available_models" });
+		await ask("refresh", { type: "refresh_models", cachedOnly: true });
+		await ask("online", { type: "refresh_models" });
+		await ask("levels1", { type: "get_available_thinking_levels" });
+		await ask("switch", { type: "set_model", provider: "fake", modelId: "thinker" });
+		await ask("levels2", { type: "get_available_thinking_levels" });
+		await ask("think", { type: "set_thinking_level", level: "xhigh" });
+		await ask("state", { type: "get_state" });
+		await ask("queue", { type: "steer", message: "waiting" });
+		await ask("cleared", { type: "clear_queue" });
+		await ask("closing", { type: "clear_queue", abortPendingInput: true, recoveryId: inputId });
+		const changed = run.records.filter((r) => r.type === "thinking_level_changed");
+		await run.close();
+		const files = readdirSync(sessions).filter((name) => name.endsWith("_desk-1.jsonl"));
+		// The same flags open the same file again.
+		run = start(kind, box, flags, { PI_DESKTOP_SESSION: "1" });
+		await ask("reopened", { type: "get_messages", projection: "desktop", limit: 80 });
+		await run.close();
+		const temporary = start(kind, box, ["--mode", "rpc", "--no-session", "--no-approve"], { PI_DESKTOP_SESSION: "1" });
+		const listed = (await temporary.ask({ id: "t", type: "get_available_models" })).data.models.map((m) => m.id);
+		await temporary.close();
+
+		const data = (id) => structuredClone(answers[id].data);
+		// JavaScript compiles in one terminal-only command of its own (llama.cpp).
+		answers.commands.data.commands = answers.commands.data.commands.filter((c) => c.sourceInfo?.source !== "inline");
+		for (const id of ["history", "page", "older", "reopened"]) delete answers[id].data.anchor;
+		const stats = data("stats");
+		delete stats.sessionFile;
+		// The JavaScript accounting adds a label and a breakdown the Rust core does not make yet.
+		for (const key of ["costLabel", "costParts", "costRoutes"]) delete stats[key];
+		seen[kind] = normal(
+			{
+				events,
+				replies: ["prompt", "history", "page", "older", "commands", "refresh", "online", "levels1", "levels2", "cleared", "closing", "reopened"].map((id) => [id, answers[id].success, answers[id].data ?? answers[id].error]),
+				models: data("models").models,
+				stats,
+				level: answers.state.data.thinkingLevel,
+				changed,
+				files: files.length,
+				listed,
+			},
+			box,
+		);
+	}
+	for (const key of Object.keys(seen.js)) {
+		if (Array.isArray(seen.js[key]))
+			seen.js[key].forEach((item, at) => assert.deepEqual(seen.rust[key][at], item, `${key} ${at}: ${JSON.stringify(item).slice(0, 700)}\nRUST ${JSON.stringify(seen.rust[key][at]).slice(0, 700)}`));
+		assert.deepEqual(seen.rust[key], seen.js[key], key);
+	}
+});
+
+test("a good reply restarts the retry budget", async () => {
+	const settings = { retry: { baseDelayMs: 5, maxRetries: 1 } };
+	const failure = { status: 500, message: "internal server error" };
+	const seen = {};
+	for (const kind of ["js", "rust"]) {
+		const from = requests.length;
+		script = () => [failure, call("read", { path: "note.txt" }), failure, say("recovered")][requests.length - 1 - from];
+		const run = start(kind, sandbox({ settings }), ["--mode", "rpc"]);
+		await run.ask({ id: "p", type: "prompt", message: "go" });
+		await run.until((r) => r.type === "agent_settled");
+		await run.close();
+		seen[kind] = {
+			events: types(run).filter((type) => type !== "message_update"),
+			retries: run.records.filter((r) => r.type.startsWith("auto_retry")).map((r) => [r.type, r.attempt, r.success]),
+			requests: requests.length - from,
+		};
+	}
+	assert.deepEqual(seen.rust, seen.js);
+	assert.equal(seen.rust.requests, 4);
+});
+
+test("SYSTEM.md, APPEND_SYSTEM.md and piped input reach the model as in the JavaScript core", async () => {
+	const cases = [
+		{ files: { "agent/APPEND_SYSTEM.md": "appended line" }, flags: [] },
+		{ files: { "agent/SYSTEM.md": "my own prompt", "work/.pi/APPEND_SYSTEM.md": "project line" }, flags: ["--approve"] },
+		{ files: { "work/.pi/SYSTEM.md": "untrusted project prompt" }, flags: ["--no-approve"] },
+	];
+	for (const { files, flags } of cases) {
+		const sent = {};
+		for (const kind of ["js", "rust"]) {
+			script = () => say("ok");
+			const box = sandbox();
+			mkdirSync(join(box.cwd, ".pi"));
+			for (const [name, text] of Object.entries(files)) writeFileSync(join(box.dir, name), text);
+			const run = start(kind, box, [...flags, "-p", " and this"]);
+			run.child.stdin.end("piped text\n");
+			assert.equal(await run.exit, 0, run.stderr);
+			sent[kind] = normal(requests.at(-1).messages, box);
+		}
+		assert.deepEqual(sent.rust, sent.js, JSON.stringify(files));
+	}
+});
+

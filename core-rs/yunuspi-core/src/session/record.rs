@@ -10,6 +10,7 @@ use yp_policy::retry::{RetryPolicy, is_retryable_assistant_error, uses_provider_
 use yp_protocol::NewEntry;
 
 use super::{State, lock};
+use crate::desktop;
 use crate::output;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -31,11 +32,16 @@ struct Notes {
     saved_results: HashSet<String>,
     response: Option<(Message, Option<ProviderRequest>)>,
     retry_attempt: u32,
+    /// Whether this run had a good response, which restarts the retry budget.
+    answered: bool,
+    /// Messages the desktop app sent, by text, until they start.
+    inputs: Vec<(String, String)>,
 }
 
 pub struct Recorder {
     state: Arc<State>,
     retry: Option<RetryPolicy>,
+    desktop: bool,
     notes: Mutex<Notes>,
 }
 
@@ -49,10 +55,11 @@ pub fn protocol(message: &Value) -> yp_protocol::Message<'static> {
 }
 
 impl Recorder {
-    pub fn new(state: Arc<State>, retry: Option<RetryPolicy>) -> Self {
+    pub fn new(state: Arc<State>, retry: Option<RetryPolicy>, desktop: bool) -> Self {
         Self {
             state,
             retry,
+            desktop,
             notes: Mutex::default(),
         }
     }
@@ -65,10 +72,54 @@ impl Recorder {
         lock(&self.notes).report
     }
 
+    pub fn desktop(&self) -> bool {
+        self.desktop
+    }
+
     pub fn emit(&self, record: &Value) {
-        if self.reporting() != Report::Quiet {
+        let report = self.reporting();
+        if report == Report::Quiet {
+            return;
+        }
+        if self.desktop && report == Report::Rpc {
+            if let Some(record) = desktop::event(record.clone()) {
+                output::line(&record);
+            }
+        } else {
             output::line(record);
         }
+    }
+
+    pub fn expect_input(&self, message: &Value, id: &str) {
+        let input = (user_text(message), id.to_owned());
+        lock(&self.notes).inputs.push(input);
+    }
+
+    /// The app's id for a message that is starting.
+    fn input_id(&self, message: &Value) -> Option<String> {
+        let text = user_text(message);
+        let mut notes = lock(&self.notes);
+        let at = notes.inputs.iter().position(|(held, _)| *held == text)?;
+        Some(notes.inputs.remove(at).1)
+    }
+
+    /// Empties the queued texts and gives them back.
+    pub fn clear_queued(&self) -> (Vec<String>, Vec<String>) {
+        let cleared = {
+            let mut notes = lock(&self.notes);
+            notes.inputs.clear();
+            (
+                std::mem::take(&mut notes.steering),
+                std::mem::take(&mut notes.follow_up),
+            )
+        };
+        self.queue_update();
+        cleared
+    }
+
+    /// Whether the run just made had a good response before it ended.
+    pub fn answered(&self) -> bool {
+        lock(&self.notes).answered
     }
 
     fn queue_update(&self) {
@@ -115,7 +166,9 @@ impl Recorder {
     }
 
     pub fn clear_response(&self) {
-        lock(&self.notes).response = None;
+        let mut notes = lock(&self.notes);
+        notes.response = None;
+        notes.answered = false;
     }
 
     pub fn retry_attempt(&self, attempt: u32) {
@@ -129,7 +182,11 @@ impl Recorder {
         {
             return;
         }
-        let attempt = std::mem::take(&mut lock(&self.notes).retry_attempt);
+        let attempt = {
+            let mut notes = lock(&self.notes);
+            notes.answered = true;
+            std::mem::take(&mut notes.retry_attempt)
+        };
         if attempt > 0 {
             self.emit(&json!({ "type": "auto_retry_end", "success": true, "attempt": attempt }));
         }
@@ -206,7 +263,13 @@ impl Recorder {
             } => record["willRetry"] = (!aborted && self.will_retry(messages)).into(),
             _ => {}
         }
-        output::line(&record);
+        if let AgentEvent::MessageStart { message } = event
+            && message["role"] == "user"
+            && let Some(id) = self.input_id(message)
+        {
+            record["desktopInputId"] = id.into();
+        }
+        self.emit(&record);
         if let AgentEvent::MessageEnd { message, .. } = event
             && message["role"] == "assistant"
         {

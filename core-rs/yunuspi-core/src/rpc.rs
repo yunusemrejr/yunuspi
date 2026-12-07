@@ -12,8 +12,9 @@ use yp_agent::{Aborter, abort_pair};
 use crate::output;
 use crate::session::{Report, Session, user_message};
 
-const SUPPORTED: &str =
-    "prompt, steer, follow_up, abort, get_state, get_messages, set_model, new_session, compact";
+const SUPPORTED: &str = "prompt, steer, follow_up, abort, clear_queue, get_state, get_messages, \
+    get_session_stats, get_commands, get_available_models, refresh_models, set_model, \
+    get_available_thinking_levels, set_thinking_level, new_session, compact";
 
 /// The prompt or compaction in progress.
 struct Work {
@@ -69,6 +70,17 @@ impl Server {
 
     fn prompt(&mut self, id: Value, command: &Value) -> Result<(), String> {
         let prompt = user_message(field(command, "message")?, command.get("images"));
+        let input_id = command.get("desktopInputId").filter(|id| !id.is_null());
+        // The app asks what became of a message it numbered.
+        let disposition = |what: &str| input_id.map(|_| json!({ "disposition": what }));
+        if let Some(input_id) = input_id {
+            let uuid = input_id.as_str().filter(|id| {
+                id.len() == 36 && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
+            });
+            let uuid = uuid.filter(|_| self.session.for_desktop());
+            let uuid = uuid.ok_or("Invalid desktop input ID.")?;
+            self.session.expect_input(&prompt, uuid);
+        }
         if self.busy() {
             if self.compacting.get() {
                 return Err("Cannot take a prompt while compacting".to_owned());
@@ -81,11 +93,11 @@ impl Server {
                 }
             };
             self.session.queue(follow_up, prompt);
-            respond(&id, "prompt", Ok(None));
+            respond(&id, "prompt", Ok(disposition("queued")));
             return Ok(());
         }
         self.session.check_credentials()?;
-        respond(&id, "prompt", Ok(None));
+        respond(&id, "prompt", Ok(disposition("started")));
         let (aborter, stop) = abort_pair();
         let session = self.session.clone();
         let task = tokio::task::spawn_local(async move {
@@ -120,6 +132,36 @@ impl Server {
         });
     }
 
+    /// There is no network catalog here, so a refresh rereads `models.json`.
+    fn refresh_models(&self, command: &Value) -> Result<Value, String> {
+        let cached = &command["cachedOnly"];
+        if !cached.is_null() && !cached.is_boolean() {
+            return Err("cachedOnly must be a boolean".to_owned());
+        }
+        let offline = std::env::var("PI_OFFLINE")
+            .is_ok_and(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes"));
+        if cached != true && offline {
+            return Err(
+                "Offline mode is on (PI_OFFLINE is set), so model catalogs are not fetched."
+                    .to_owned(),
+            );
+        }
+        let total = self.session.available_models()?.len();
+        Ok(json!({ "total": total, "errors": [], "aborted": false }))
+    }
+
+    /// With a `recoveryId` the app asks for queued messages to be saved before it closes
+    /// the session. Only an empty queue can be confirmed; otherwise it stays open.
+    fn clear_queue(&self, command: &Value) -> Result<Value, String> {
+        let Some(recovery) = command.get("recoveryId").filter(|id| !id.is_null()) else {
+            return Ok(self.session.clear_queue());
+        };
+        if self.session.has_queued_messages() {
+            return Err("yunuspi-core cannot save queued messages yet".to_owned());
+        }
+        Ok(json!({ "recovery": { "id": recovery, "count": 0 } }))
+    }
+
     /// Handles one command; every path answers.
     async fn handle(&mut self, line: &[u8]) {
         let command: Value = match serde_json::from_slice(line) {
@@ -150,7 +192,27 @@ impl Server {
                 let streaming = self.busy() && !compacting;
                 Ok(Some(self.session.rpc_state(streaming, compacting)))
             }
+            "get_messages" if command["projection"] == "desktop" => {
+                let streaming = self.busy() && !self.compacting.get();
+                self.session.desktop_history(&command, streaming).map(Some)
+            }
             "get_messages" => Ok(Some(json!({ "messages": self.session.messages() }))),
+            "get_session_stats" => Ok(Some(self.session.stats())),
+            // Commands come from extensions, skills and templates, none of which run here.
+            "get_commands" => Ok(Some(json!({ "commands": [] }))),
+            "get_available_models" => self
+                .session
+                .available_models()
+                .map(|models| Some(json!({ "models": models }))),
+            "refresh_models" => self.refresh_models(&command).map(Some),
+            "get_available_thinking_levels" => {
+                Ok(Some(json!({ "levels": self.session.thinking_levels() })))
+            }
+            "set_thinking_level" => field(&command, "level")
+                .and_then(|level| self.session.set_thinking_level(level))
+                .map(|()| None),
+            "clear_queue" => self.clear_queue(&command).map(Some),
+            "export_html" => Err("yunuspi-core cannot export a session to HTML yet".to_owned()),
             "set_model" => field(&command, "provider").and_then(|provider| {
                 let model = field(&command, "modelId")?;
                 self.session.set_model(provider, model).map(Some)

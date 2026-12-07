@@ -76,12 +76,14 @@ All under `core-rs/`.
 | 4 | `yp-host` and the extension host | the extension tests that go through the core pass, command safety first |
 | 5 | launchers and installer use the Rust binary; the JavaScript core is deleted | clean install and upgrade on all three systems |
 
-Stage 3 is built except its gate. `yp-agent`, `yp-policy` and `yunuspi-core` (print and RPC modes) are compared with the JavaScript core in `core-rs/tests/`. The binary starts only with `--no-extensions`, because the command safety gates are extensions, and no launcher or the desktop app uses it. Before the gate can be met it needs:
+Stage 3 is done: the desktop app completes a prompt with a read call on `yunuspi-core`. `node core-rs/tests/desktop-gate.mjs` repeats that check on a private X display with a fake model server, pointing `YUNUSPI_NODE_BINARY` at a shim, so the app needs no change. `yp-agent`, `yp-policy` and the binary are compared with the JavaScript core in `core-rs/tests/`.
 
-- the built-in model catalog and account sign-in refresh (models come from `models.json` only; Codex has not run end to end)
-- the guardian, the skills list, `SYSTEM.md` and `APPEND_SYSTEM.md`, piped input and `!command` keys
-- the RPC commands beyond prompt, steer, follow_up, abort, get_state, get_messages, set_model, new_session and compact
-- a retry budget that restarts after each good reply, and usage receipts for summaries
+The binary starts only with `--no-extensions`, because the command safety gates are extensions, and no launcher uses it. Everyday use still needs:
+
+- extensions (safety checks, slash commands, skills, subagents): stage 4
+- the built-in model catalog, account sign-in refresh and Auto (models come from `models.json` only; Codex has not run end to end)
+- the guardian, `!command` keys, project settings and saved trust, cost figures, summary usage receipts and HTML export
+- closing a session that still has queued messages (refused today)
 
 The remaining providers move between stages 4 and 5. Until then a model on one of them keeps the install on the JavaScript core.
 
