@@ -17,6 +17,9 @@ const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "yp-tools-
 const agentDir = path.join(scratch, "agent");
 fs.mkdirSync(agentDir);
 process.env.PI_CODING_AGENT_DIR = agentDir;
+// A user's ripgrep settings change neither search.
+process.env.RIPGREP_CONFIG_PATH = path.join(scratch, "ripgreprc");
+fs.writeFileSync(process.env.RIPGREP_CONFIG_PATH, "--ignore-case\n");
 // Windows cannot remove the folder of a process Git Bash left behind until it ends.
 after(() => fs.promises.rm(scratch, { recursive: true, force: true, maxRetries: 25, retryDelay: 100 }));
 

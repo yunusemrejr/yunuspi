@@ -271,7 +271,13 @@ pub fn grep(args: GrepArgs, context: Context) -> Result<Job> {
         let around = args.context.filter(|n| *n > 0.0).unwrap_or(0.0) as u64;
         let limit = args.limit.unwrap_or(GREP_LIMIT).max(1.0);
         let mut command = shell::hidden_command(&rg);
-        command.args(["--json", "--line-number", "--color=never", "--hidden"]);
+        command.args([
+            "--no-config",
+            "--json",
+            "--line-number",
+            "--color=never",
+            "--hidden",
+        ]);
         if cfg!(windows) {
             command.arg("--crlf");
         }
