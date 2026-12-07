@@ -525,7 +525,7 @@ try {
   let rustCore = { built: false, binary: null, reason: 'dependencies not installed (no --install-deps)' };
   if (deps) {
     const { runNpm } = await import('./lib/npm.mjs');
-    const result = phase('npm ci', () => runNpm(['ci', '--ignore-scripts', '--no-audit', '--no-fund', ...(offline ? ['--offline'] : [])], { cwd: runtime, stdio: 'inherit', timeout: 300000 }));
+    const result = phase('npm ci', () => runNpm(['ci', '--ignore-scripts', '--no-audit', '--no-fund', offline ? '--offline' : '--prefer-offline'], { cwd: runtime, stdio: 'inherit', timeout: 900_000 }));
     if (result.error || result.status !== 0) throw Error(`Dependency install failed: ${result.error?.message ?? result.status}`);
     const build = phase('build:core', () => runNpm(['run', 'build:core'], { cwd: runtime, stdio: 'inherit', timeout: 300000, env: { ...process.env, ...(sourceCommit ? { YUNUSPI_SOURCE_COMMIT: sourceCommit } : {}) } }));
     if (build.error || build.status !== 0) throw Error(`Owned core build failed: ${build.error?.message ?? build.status}`);

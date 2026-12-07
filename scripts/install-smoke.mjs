@@ -41,13 +41,15 @@ function scratchEnvironment(scratch, download) {
     HOME: 'home', USERPROFILE: 'home', XDG_CONFIG_HOME: 'config', XDG_DATA_HOME: 'data',
     XDG_CACHE_HOME: 'cache', XDG_STATE_HOME: 'state', XDG_RUNTIME_DIR: 'run',
     APPDATA: 'appdata', LOCALAPPDATA: 'localappdata', TMPDIR: 'tmp', TMP: 'tmp', TEMP: 'tmp',
-    npm_config_cache: 'npm-cache',
   }).map(([key, name]) => [key, path.join(scratch, name)]));
   dirs.electron_config_cache = electronCache(scratch, download);
   for (const dir of new Set(Object.values(dirs))) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  // The scratch HOME hides the Rust toolchain and its crate cache, so cargo and rustup keep the real ones.
-  const rust = { CARGO_HOME: process.env.CARGO_HOME || path.join(os.homedir(), '.cargo'), RUSTUP_HOME: process.env.RUSTUP_HOME || path.join(os.homedir(), '.rustup') };
-  return { ...env, ...rust, ...dirs, PATH: [path.dirname(process.execPath), process.env.PATH].filter(Boolean).join(path.delimiter),
+  // The scratch HOME would hide the Rust toolchain, the crate cache and npm's cache, so those stay the real ones:
+  // npm's cache is content-addressed and warmed by setup-node, as a reinstall on a used machine would find it.
+  const npmCache = process.env.npm_config_cache
+    || (process.platform === 'win32' ? path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'npm-cache') : path.join(os.homedir(), '.npm'));
+  const kept = { npm_config_cache: npmCache, CARGO_HOME: process.env.CARGO_HOME || path.join(os.homedir(), '.cargo'), RUSTUP_HOME: process.env.RUSTUP_HOME || path.join(os.homedir(), '.rustup') };
+  return { ...env, ...kept, ...dirs, PATH: [path.dirname(process.execPath), process.env.PATH].filter(Boolean).join(path.delimiter),
     npm_config_userconfig: path.join(scratch, 'npmrc'), npm_config_globalconfig: path.join(scratch, 'global-npmrc'),
     DBUS_SESSION_BUS_ADDRESS: `unix:path=${path.join(scratch, 'no-session-bus')}`,
     CI: '1', PI_OFFLINE: '1', PI_SKIP_VERSION_CHECK: '1', ...(download ? {} : { ELECTRON_MIRROR: electronMirror }) };
