@@ -67,4 +67,10 @@ jobs:
         env:
           YP_REQUIRE_SEARCH: '1'
         # One file at a time: the tool test times commands.
-        run: node --test --test-concurrency=1 core-rs/tests/interop.test.mjs core-rs/tests/stream-parity.test.mjs core-rs/tests/tool-parity.test.mjs
+        shell: bash
+        run: |
+          set -o pipefail
+          node --test --test-concurrency=1 --test-reporter=spec core-rs/tests/interop.test.mjs core-rs/tests/stream-parity.test.mjs core-rs/tests/tool-parity.test.mjs 2>&1 | tee "$RUNNER_TEMP/parity.log"
+      - name: Annotate parity failure
+        if: failure()
+        run: node scripts/ci-failure-tail.mjs 'Test against the JavaScript core' "$RUNNER_TEMP/parity.log"
