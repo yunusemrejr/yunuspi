@@ -20,7 +20,7 @@ import path from "node:path";
 import { getAgentDir } from "@yunuspi/coding-agent";
 import { Type } from "typebox";
 import { choices } from "./lib/tool-schema.ts";
-import { createTasteNotebook, TasteNotebookError, TASTE_FIELDS, type TasteNotebook } from "./lib/taste-notebook.ts";
+import { canonicalWebUrl, createTasteNotebook, TasteNotebookError, TASTE_FIELDS, type TasteNotebook } from "./lib/taste-notebook.ts";
 import { recentTasteDirections, rememberTasteDirection } from "./lib/taste-directions.ts";
 import { sharedTasteLedger, resetSharedTasteLedger, recordTasteMutation, markTasteUnavailable, tasteReceipts } from "./lib/taste-ledger.ts";
 import { shellWrittenFiles, finalTurn } from "./lib/check-evidence.ts";
@@ -92,7 +92,6 @@ export type TasteChildDeps = {
 	agentDir?: string;
 	now?: () => Date;
 	/** Injected in tests; otherwise the web-access result store is read. */
-	searchResult?: (id: string) => unknown;
 };
 
 const fail = (error: string): TasteValidation => ({ ok: false, error });
@@ -126,7 +125,7 @@ function readObject(value: unknown, fields: readonly string[]): Record<string, u
 	return value;
 }
 
-/** Canonical http(s) URL: host plus path, query string and fragment dropped. */
+/** The canonical form of an http(s) URL, or undefined for anything else. */
 export function normalizeTasteUrl(value: unknown): string | undefined {
 	if (typeof value !== "string") return undefined;
 	const trimmed = value.trim();
@@ -134,16 +133,11 @@ export function normalizeTasteUrl(value: unknown): string | undefined {
 	try {
 		const url = new URL(trimmed);
 		if ((url.protocol !== "http:" && url.protocol !== "https:") || url.username || url.password) return undefined;
-		return normalizeTasteUrlOf(url);
+		return canonicalWebUrl(url);
 	} catch {
 		return undefined;
 	}
 }
-
-const normalizeTasteUrlOf = (url: URL): string => {
-	const pathname = url.pathname.replace(/\/+$/, "");
-	return `${url.protocol}//${url.hostname.toLowerCase()}${url.port ? `:${url.port}` : ""}${pathname || "/"}`;
-};
 
 /** Normalize a local path the way the tool results report it: `@`, `~`, then cwd. */
 function normalizePath(value: unknown, cwd: string | undefined): string | undefined {
@@ -294,7 +288,6 @@ export function observeTasteTool(
 	details: unknown,
 	isError: boolean,
 	ctx: { cwd?: string; modelInput?: readonly string[] } | undefined,
-	searchResult: (id: string) => unknown,
 ): { looked: string[]; sources: string[] } {
 	const add: { looked: string[]; sources: string[] } = { looked: [], sources: [] };
 	if (isError) return add;
@@ -322,8 +315,8 @@ export function observeTasteTool(
 		// An image part is only evidence when the model could receive it.
 		if (hasImage && canSee && typeof input?.path === "string") add.looked.push(lookTarget(input.path, cwd));
 	}
-	if (["fetch_content", "get_search_content", "web_research", "browser_session", "web_search"].includes(toolName)) {
-		for (const url of openedUrls(toolName, input, details, searchResult)) {
+	if (["fetch_content", "get_search_content", "web_research", "browser_session"].includes(toolName)) {
+		for (const url of openedUrls(toolName, input, details)) {
 			const normalized = normalizeTasteUrl(url);
 			if (normalized) add.sources.push(normalized);
 		}
@@ -331,32 +324,25 @@ export function observeTasteTool(
 	return add;
 }
 
-/** The page URLs a successful discovery or fetch actually returned. */
-function openedUrls(toolName: string, input: Record<string, unknown> | undefined, details: unknown, searchResult: (id: string) => unknown): string[] {
+/** The pages a call really loaded. A link in a search result is not an opened page. */
+function openedUrls(toolName: string, input: Record<string, unknown> | undefined, details: unknown): string[] {
 	const urls: string[] = [];
 	const push = (value: unknown) => {
 		if (typeof value === "string" && value.trim()) urls.push(value);
 	};
 	if (toolName === "fetch_content") {
-		if (isRecord(details) && Array.isArray(details.urls)) details.urls.forEach(push);
+		if (isRecord(details) && Array.isArray(details.loaded)) details.loaded.forEach(push);
 	}
 	if (toolName === "web_research") {
-		if (isRecord(details) && Array.isArray(details.results)) {
-			for (const row of details.results) if (isRecord(row) && Array.isArray(row.sources)) row.sources.forEach((source: any) => push(source?.url));
-		}
-	}
-	if (toolName === "web_search") {
-		const id = isRecord(details) && typeof details.searchId === "string" ? details.searchId : undefined;
-		if (id) {
-			const stored = searchResult(id);
-			if (isRecord(stored) && Array.isArray(stored.queries)) {
-				for (const query of stored.queries) if (isRecord(query) && Array.isArray(query.results)) query.results.forEach((row: any) => push(row?.url));
-			}
+		if (isRecord(details) && details.view === "sources" && Array.isArray(details.results)) {
+			for (const row of details.results) if (isRecord(row) && row.state === "read") push(row.url);
 		}
 	}
 	if (toolName === "browser_session") {
 		const action = String(input?.action ?? "");
-		if ((action === "navigate" || action === "goto" || action === "open") && isRecord(details) && details.ok === true) push(details.url);
+		const navigated = ["navigate", "new_tab", "open"].includes(action)
+			|| (action === "batch" && Array.isArray(input?.steps) && input.steps.some((step: any) => step?.action === "navigate"));
+		if (navigated && isRecord(details) && details.ok === true) push(details.url);
 	}
 	if (toolName === "get_search_content") {
 		if (isRecord(details) && typeof details.url === "string") push(details.url);
@@ -431,7 +417,6 @@ export function registerTasteChild(
 	const file = deps.notebookFile ?? path.join(deps.agentDir ?? getAgentDir(), "taste", "notebook.json");
 	const notebook = deps.notebook ?? createTasteNotebook({ file, now });
 	const directionsFile = path.join(path.dirname(file), "directions.json");
-	const searchResult = deps.searchResult ?? (() => undefined);
 
 	pi.on?.("tool_result", (event: any, ctx: any) => {
 		try {
@@ -444,7 +429,6 @@ export function registerTasteChild(
 				event?.details,
 				event?.isError === true,
 				{ cwd: event?.cwd ?? ctx?.cwd, modelInput: Array.isArray(modelInput) ? modelInput : undefined },
-				searchResult,
 			);
 			for (const target of added.looked) if (!observations.looked.includes(target)) observations.looked.push(target);
 			for (const url of added.sources) if (!observations.sources.includes(url)) observations.sources.push(url);

@@ -127,7 +127,7 @@ async function runBrowserFixture(t, requests) {
   });
   const page = Object.assign(new EventEmitter(), {
     url: () => "about:blank", frames: () => [], setDefaultTimeout() {}, setDefaultNavigationTimeout() {},
-    getByText: () => ({ first: () => ({ waitFor: async ({ timeout }) => waitBudgets.push(timeout) }) }),
+    getByText: () => ({ filter() { return this; }, first: () => ({ waitFor: async ({ timeout }) => waitBudgets.push(timeout) }) }),
     locator: () => ({
       evaluate: async (fn, args, options) => {
         if (fn.name !== "anonymous") return {};

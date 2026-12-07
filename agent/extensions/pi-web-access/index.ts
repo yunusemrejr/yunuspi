@@ -2529,6 +2529,7 @@ export default function (pi: ExtensionAPI) {
 						content,
 						details: {
 							urls: urlList,
+							loaded: urlList,
 							urlCount: 1,
 							successful: 1,
 							totalChars: fullLength,
@@ -2569,7 +2570,7 @@ export default function (pi: ExtensionAPI) {
 
 				return {
 					content: [{ type: "text", text: output }],
-					details: { urls: urlList, urlCount: urlList.length, successful, totalChars, ...(storedContent ? { responseId } : {}) },
+					details: { urls: urlList, loaded: urlList.filter((_, i) => presentedResults[i] && !presentedResults[i].error), urlCount: urlList.length, successful, totalChars, ...(storedContent ? { responseId } : {}) },
 				};
 			});
 		},

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import registerTaste, {
+import registerTaste, { normalizeTasteUrl,
   registerTasteChild,
   isTasteChild,
   validateTasteVerdict,
@@ -11,7 +11,7 @@ import registerTaste, {
   NO_VISION_REFUSAL,
   TASTE_VERDICT_ENTRY,
 } from '../agent/extensions/taste.ts';
-import { TasteNotebookError } from '../agent/extensions/lib/taste-notebook.ts';
+import { normalizeTasteUrl as notebookUrl, TasteNotebookError } from '../agent/extensions/lib/taste-notebook.ts';
 
 const CHILD = { PI_SUBAGENT_CHILD: '1', PI_SUBAGENT_CHILD_AGENT: 'taste' };
 const FIXED = new Date('2026-12-06T10:00:00.000Z');
@@ -158,13 +158,15 @@ test('the harness records looked evidence and opened URLs; the model cannot add 
   emit({ toolName: 'browser_session', input: { action: 'observe' }, details: { ok: true, url: 'http://localhost:5173/' }, content: [{ type: 'image', data: 'AAAA', mimeType: 'image/png' }] });
   // A capture that returned no pixels is not a look.
   emit({ toolName: 'browser_session', input: { action: 'screenshot' }, details: { ok: true, url: 'http://localhost:9999/' }, content: [] });
-  emit({ toolName: 'fetch_content', input: { url: REF_A }, details: { urls: [REF_A] }, content: [] });
-  emit({ toolName: 'web_research', input: {}, details: { results: [{ sources: [{ url: `${REF_B}/#frag` }] }] }, content: [] });
+  emit({ toolName: 'fetch_content', input: { url: REF_A }, details: { urls: [REF_A], loaded: [REF_A] }, content: [] });
+  emit({ toolName: 'web_research', input: {}, details: { view: 'sources', results: [{ url: `${REF_B}/#frag`, state: 'read' }, { url: 'https://unread.example/', state: 'failed' }] }, content: [] });
+  emit({ toolName: 'web_research', input: {}, details: { view: 'queries', results: [{ sources: [{ url: 'https://listed.example/' }] }] }, content: [] });
   emit({ toolName: 'browser_session', input: { action: 'navigate', url: SOURCE_1 }, details: { ok: true, url: SOURCE_1 }, content: [] });
   emit({ toolName: 'web_search', input: { query: 'x' }, details: { searchId: 's1' }, content: [] });
   assert.deepEqual(observations.looked.sort(), [path.resolve('index.html'), 'https://gallery.example/', 'http://localhost:5173/'].sort());
   assert.deepEqual(observations.sources.sort(), [REF_A, REF_B, SOURCE_1].sort());
-  emit({ toolName: 'fetch_content', input: { url: SOURCE_2 }, details: { urls: [SOURCE_2] }, isError: true, content: [] });
+  emit({ toolName: 'fetch_content', input: { url: SOURCE_2 }, details: { urls: [SOURCE_2], loaded: [SOURCE_2] }, isError: true, content: [] });
+  emit({ toolName: 'fetch_content', input: { url: SOURCE_2 }, details: { urls: [SOURCE_2], successful: 0 }, content: [] });
   assert.equal(observations.sources.includes(SOURCE_2), false);
 });
 
@@ -180,10 +182,13 @@ test('a read records looked evidence only when the model can receive the image',
   assert.equal(noVision.observations.vision, false);
 });
 
-test('a search result URL is read from the stored result, not model text', () => {
-  const store = (id) => (id === 's1' ? { queries: [{ results: [{ url: 'https://found.example/page?x=1' }] }] } : null);
-  const added = observeTasteTool('web_search', { query: 'x' }, [], { searchId: 's1' }, false, { cwd: '/tmp' }, store);
-  assert.deepEqual(added.sources, ['https://found.example/page']);
+test('opened means a page loaded, in one canonical form for verdicts and the notebook', () => {
+  const opened = (tool, input, details) => observeTasteTool(tool, input, [], details, false, { cwd: '/tmp' }).sources;
+  assert.deepEqual(opened('web_search', { query: 'x' }, { searchId: 's1' }), []);
+  assert.deepEqual(opened('browser_session', { action: 'new_tab', url: 'x' }, { ok: true, url: 'https://found.example/work/?utm=1' }), ['https://found.example/work']);
+  assert.deepEqual(opened('browser_session', { action: 'batch', steps: [{ action: 'navigate' }] }, { ok: true, url: 'https://found.example/batch/' }), ['https://found.example/batch']);
+  assert.deepEqual(opened('browser_session', { action: 'batch', steps: [{ action: 'click' }] }, { ok: true, url: 'https://found.example/' }), []);
+  assert.equal(notebookUrl('https://found.example/work/'), normalizeTasteUrl('https://found.example/work/'));
 });
 
 test('a direction is refused until it carries decisions and opened references and fresh notes', () => {
@@ -474,7 +479,7 @@ test('three overlapping REVISE verdicts do not trigger another taste follow-up',
 });
 
 test('PASS accepts only an observed output target, not a reference gallery capture', () => {
-  const gallery = observeTasteTool('render_see', { source: 'https://gallery.example/work' }, [], { output: '/tmp/gallery.png' }, false, { cwd: '/tmp' }, () => undefined);
+  const gallery = observeTasteTool('render_see', { source: 'https://gallery.example/work' }, [], { output: '/tmp/gallery.png' }, false, { cwd: '/tmp' });
   assert.deepEqual(gallery.looked, ['https://gallery.example/work']);
   assert.equal(validateTasteVerdict(verdict('PASS'), observations({ looked: gallery.looked })).ok, false);
   for (const target of ['/tmp/site.html', 'file:///tmp/site.html', 'http://localhost:3000/', 'http://127.0.0.1/', 'http://[::1]/', ...[[10, 2, 3, 4], [172, 16, 0, 1], [192, 168, 2, 1]].map((octets) => `http://${octets.join('.')}/`), 'http://project.local/']) {

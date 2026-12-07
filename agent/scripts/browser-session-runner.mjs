@@ -11,6 +11,7 @@ import {
   RequestFault,
   EvaluateScriptError,
   browserFailure,
+  mayMutate,
   createBrowserEvents,
   diagnosticText,
   inspectBrowserElement,
@@ -112,6 +113,28 @@ const validateBrowserTarget = new Function('el', 'expected', `
   return !!row && row.tag === expected.tag && row.name === expected.name && row.role === expected.role;
 `);
 const CHANGE_ACTIONS = new Set(['click', 'fill', 'press', 'select', 'check', 'upload']);
+
+const SCREENSHOT_LIMIT_BYTES = 1_100_000;
+/** A screenshot small enough to attach: a larger one is re-encoded as JPEG and says so. */
+async function captureScreenshot(target) {
+  const options = { timeout: 10000 };
+  const png = await target.screenshot({ ...options, type: "png" });
+  if (png.length <= SCREENSHOT_LIMIT_BYTES) return { png: png.toString("base64"), mimeType: "image/png" };
+  for (const quality of [80, 55, 30, 12]) {
+    const jpeg = await target.screenshot({ ...options, type: "jpeg", quality, scale: "css" });
+    if (jpeg.length <= SCREENSHOT_LIMIT_BYTES) return {
+      png: jpeg.toString("base64"),
+      mimeType: "image/jpeg",
+      reencoded: `Shown as JPEG at quality ${quality}: the lossless capture was ${(png.length / 1e6).toFixed(1)} MB, over the attachment limit. Fine detail may be lost.`,
+    };
+  }
+  throw fault("Screenshot exceeds attachment limit even as JPEG; use a smaller viewport or capture one element");
+}
+
+// Several matches are no error for a wait: visible means one of them shows,
+// hidden that none does, attached and detached speak about the whole set.
+const waitForState = (locator, state = "visible", timeout) =>
+  (state === "visible" || state === "hidden" ? locator.filter({ visible: true }) : locator).first().waitFor({ state, timeout });
 
 const collectChangeState = new Function('controls', `
   const info = ${findTargetInfo};
@@ -463,6 +486,12 @@ export async function runBrowserSession(input, output) {
   const requests = new WeakMap();
   const record = (kind, extra) => logs?.record(kind, extra);
   const workspaceTrust = createWorkspaceTrust();
+  // Imported sign-in cookies go into the private browser only: an attached browser
+  // has its own, and writing older copies over them could sign the user out.
+  const seedCookies = async (cookies) => {
+    if (attachedOverCdp || !Array.isArray(cookies) || !cookies.length) return undefined;
+    try { await context.addCookies(cookies); } catch { return "the browser refused the imported cookies"; }
+  };
   const pageUrl = (raw) => {
     const url = browserUrl(raw);
     if (url.startsWith(WORKSPACE_ORIGIN + "/") && !workspaceRoot)
@@ -526,6 +555,8 @@ export async function runBrowserSession(input, output) {
       let id,
         action,
         waitKind,
+        cookieProblem,
+        batch,
         uploadDispatched = false,
         stage = "validation";
       const probeHandles = [];
@@ -599,9 +630,8 @@ export async function runBrowserSession(input, output) {
                 serviceWorkers: "block",
                 permissions: [],
               });
-          if (Array.isArray(p.initialCookies) && p.initialCookies.length > 0) {
-            await context.addCookies(p.initialCookies).catch(() => {});
-          }
+          cookieProblem = await seedCookies(p.initialCookies);
+          if (cookieProblem) connectionMode = "isolated";
           const sessionRoot = typeof p.localRoot === "string" && path.isAbsolute(p.localRoot)
             ? await fs.realpath(p.localRoot).catch(() => undefined) : undefined;
           const tempRoot = typeof p.tempRoot === "string" && path.isAbsolute(p.tempRoot) ? p.tempRoot : undefined;
@@ -719,9 +749,7 @@ export async function runBrowserSession(input, output) {
             selectTab(tabs.values().next().value);
           }
         }
-        if (Array.isArray(p.seedCookies) && p.seedCookies.length > 0 && context) {
-          await context.addCookies(p.seedCookies).catch(() => {});
-        }
+        if (context && p.seedCookies) cookieProblem = await seedCookies(p.seedCookies);
         if (p.tab) {
           const selected = tabs.get(p.tab);
           if (!selected) throw fault("Unknown tab; use tabs to inspect live tab ids");
@@ -1034,7 +1062,7 @@ export async function runBrowserSession(input, output) {
             await surface.waitForLoadState(p.state ?? "load", { timeout });
           } else if (kind === "text") {
             if (typeof p.text !== "string" || !p.text) throw fault("Text wait requires nonempty text");
-            await surface.getByText(p.text, { exact: false }).first().waitFor({ state: p.state ?? "visible", timeout });
+            await waitForState(surface.getByText(p.text, { exact: false }), p.state, timeout);
           } else if (kind === "function") {
             if (typeof p.script !== "string" || !p.script || p.script.length > 8000) throw fault("Function wait requires script (return a boolean)");
             const handle = await surface.waitForFunction(new Function(expressionBody(p.script, Function)), null, { timeout, polling: 100 });
@@ -1045,7 +1073,7 @@ export async function runBrowserSession(input, output) {
             if (p.ref || p.marker) {
               if (["attached", "detached"].includes(p.state)) throw fault("Use an observed selector for attached/detached waits");
               await target.waitForElementState(p.state ?? "visible", { timeout });
-            } else await target.waitFor({ state: p.state ?? "visible", timeout });
+            } else await waitForState(target, p.state, timeout);
           } else throw fault("Invalid wait kind");
         } else if (action === "viewport") {
           if (
@@ -1096,12 +1124,8 @@ export async function runBrowserSession(input, output) {
           const collected = await targets(true);
           try {
             await page.evaluate(paintMarkers, collected.rows);
-            const png = await page.screenshot({ type: "png", timeout: 10000 });
-            if (png.length > 1_100_000)
-              throw fault("Screenshot exceeds attachment limit");
             result = {
-              png: png.toString("base64"),
-              mimeType: "image/png",
+              ...await captureScreenshot(page),
               markers: collected.rows,
               markerCount: collected.rows.length,
               visited: collected.visited,
@@ -1116,9 +1140,7 @@ export async function runBrowserSession(input, output) {
           const state = await surface
             .locator(":root")
             .evaluate(inspectPageState, {}, { timeout });
-          const png = await page.screenshot({ type: "png", timeout: 10000 });
-          if (png.length > 1_100_000)
-            throw fault("Screenshot exceeds attachment limit");
+          const shot = await captureScreenshot(page);
           const cursor = logs.summary().cursor;
           const recent = logs.read({
             since: Math.max(0, cursor - 30),
@@ -1128,8 +1150,7 @@ export async function runBrowserSession(input, output) {
           result = {
             pageState: state,
             frames: frameList(),
-            png: png.toString("base64"),
-            mimeType: "image/png",
+            ...shot,
             consoleErrors: recent.events.filter(
               (event) =>
                 event.kind === "console-error" ||
@@ -1149,17 +1170,16 @@ export async function runBrowserSession(input, output) {
               "Bounded event history; bodies, cookies, authorization headers and URL parameters omitted. includeText enables best-effort minimized console/script messages; application prose can still contain private data.",
           };
         } else if (action === "screenshot") {
-          const png = await (
+          result = await captureScreenshot(
             hasLocatorTarget() ? await locate() : page
-          ).screenshot({ type: "png", timeout: 10000 });
-          if (png.length > 1_100_000)
-            throw fault("Screenshot exceeds attachment limit");
-          result = { png: png.toString("base64"), mimeType: "image/png" };
+          );
         } else if (action === "batch") {
           if (!Array.isArray(p.steps) || p.steps.length < 1 || p.steps.length > 10)
             throw fault("batch requires steps array of 1–10 browser actions");
           const stepResults = [];
+          batch = { completed: 0, mutated: false };
           for (let i = 0; i < p.steps.length; i++) {
+            batch.completed = i;
             const s = p.steps[i];
             if (!s || typeof s !== "object" || typeof s.action !== "string")
               throw fault(`batch step ${i + 1} requires an action`);
@@ -1174,6 +1194,7 @@ export async function runBrowserSession(input, output) {
             if (!Number.isInteger(stepTimeout) || stepTimeout < 100 || stepTimeout > 15_000)
               throw fault("Invalid timeoutMs: use 100–15000");
             stage = `batch:${stepAction}`;
+            batch.mutated ||= mayMutate(stepAction, s.kind);
             if (!changeStarted && CHANGE_ACTIONS.has(stepAction)) {
               changeStarted = true;
               beforeChange = await prepareChange(p.steps.slice(i)).catch(() => undefined);
@@ -1243,14 +1264,14 @@ export async function runBrowserSession(input, output) {
               const kind = s.kind ?? "element";
               if (kind === "url") await surface.waitForURL(s.url, { timeout: stepTimeout, waitUntil: "domcontentloaded" });
               else if (kind === "load") await surface.waitForLoadState(s.state ?? "load", { timeout: stepTimeout });
-              else if (kind === "text") await surface.getByText(s.text, { exact: false }).first().waitFor({ state: s.state ?? "visible", timeout: stepTimeout });
+              else if (kind === "text") await waitForState(surface.getByText(s.text, { exact: false }), s.state, stepTimeout);
               else if (kind === "function") {
                 const handle = await surface.waitForFunction(new Function(expressionBody(s.script, Function)), null, { timeout: stepTimeout, polling: 100 });
                 await handle.dispose();
               } else {
                 const target = await locate(s);
                 if (s.ref || s.marker) await target.waitForElementState(s.state ?? "visible", { timeout: stepTimeout });
-                else await target.waitFor({ state: s.state ?? "visible", timeout: stepTimeout });
+                else await waitForState(target, s.state, stepTimeout);
               }
             } else if (stepAction === "verify") {
               if (s.kind === "function") {
@@ -1271,6 +1292,7 @@ export async function runBrowserSession(input, output) {
             }
             stepResults.push({ step: i + 1, action: stepAction, ok: true, page: ranOn });
           }
+          batch.completed = p.steps.length;
           stage = "observation";
           const state = await surface.locator(":root").evaluate(inspectPageState, { summary: true }, { timeout });
           result = {
@@ -1328,6 +1350,7 @@ export async function runBrowserSession(input, output) {
           ok: true,
           ...(turnedAway ? { workspacePageRefused: WORKSPACE_REFUSAL } : {}),
           ...(action === "open" ? { connectionMode } : {}),
+          ...(cookieProblem ? { cookieProblem } : {}),
           tab: activeTab()?.id,
           url: page ? safeBrowserUrl(page.url()) : undefined,
           pageIdentity: page ? pageKey(page) : undefined,
@@ -1340,7 +1363,7 @@ export async function runBrowserSession(input, output) {
         };
         output.write(JSON.stringify({ id, result }) + "\n");
       } catch (error) {
-        const failure = browserFailure(error, stage, action, waitKind);
+        const failure = browserFailure(error, stage, action, waitKind, batch);
         if (uploadDispatched && stage !== "observation") {
           failure.outcome = "unknown; effects may have occurred";
           failure.nextStep = "Inspect current state and logs before retrying; do not replay a mutation automatically.";

@@ -130,7 +130,12 @@ export function renderNavigationFailure(error) {
 export class RequestFault extends Error {}
 export class EvaluateScriptError extends Error {}
 
-export function browserFailure(error, stage, action, waitKind) {
+const MUTATIONS = new Set(["click", "fill", "press", "select", "check", "hover", "scroll", "drag", "evaluate", "back", "forward", "reload", "navigate", "new_tab"]);
+/** Whether a dispatched operation may have changed the page even though it then failed. */
+export const mayMutate = (operation, kind) => MUTATIONS.has(operation) || ((operation === "wait" || operation === "verify") && kind === "function");
+
+/** `batch` is {completed, mutated}: how far a batch got and whether any dispatched step could change the page. */
+export function browserFailure(error, stage, action, waitKind, batch) {
   const text = String(error?.message ?? error);
   const scriptError = error instanceof EvaluateScriptError && (stage === "evaluate" || stage === "batch:evaluate");
   // A script's message is untrusted page text. Return just its minimized first line, not its stack.
@@ -157,14 +162,11 @@ export function browserFailure(error, stage, action, waitKind) {
                 )
               ? "invalid-request"
               : "action-failed";
-  const mutation = stage !== "validation" && (
-    stage === "batch:evaluate" ||
-    ["click", "fill", "press", "select", "check", "hover", "scroll", "drag", "evaluate", "back", "forward", "reload", "navigate", "new_tab"].includes(action) ||
-    (["wait", "verify"].includes(action) && waitKind === "function")
-  );
+  const mutation = stage !== "validation" && (batch ? batch.mutated : mayMutate(action, waitKind));
   return {
     stage,
     kind,
+    ...(batch ? { stepsCompleted: batch.completed } : {}),
     ...(scriptError || reason ? { reason } : {}),
     outcome: mutation ? "unknown; effects may have occurred" : "not-completed",
     nextStep:

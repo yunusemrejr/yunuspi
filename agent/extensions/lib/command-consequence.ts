@@ -13,7 +13,7 @@
 
 export type ConsequenceKind =
 	| "push" | "publish" | "deploy" | "remote-delete" | "remote-code"
-	| "send" | "local-loss" | "privilege" | "system";
+	| "send" | "local-loss" | "privilege" | "system" | "credentials";
 
 export interface Consequence {
 	kind: ConsequenceKind;
@@ -310,6 +310,22 @@ function httpUpload(name: string, args: readonly string[]): Consequence | undefi
 }
 
 /** The consequence of one command, from its executable name and operands. */
+// A browser profile under a home directory: the whole folder, one of its profiles, or a file that holds sign-ins.
+const HOME_PREFIX = String.raw`(?:~|\$\{?HOME\}?|/home/[^/'"\s]+|/root|(?:[A-Za-z]:)?/Users/[^/'"\s]+)/`;
+const PROFILE_ROOT = String.raw`(?:(?:snap/[\w-]+/common/|\.var/app/[\w.]+/)?(?:\.config|config)/(?:google-chrome(?:-beta|-unstable)?|chromium|BraveSoftware/Brave-Browser|microsoft-edge(?:-beta|-dev)?|net\.imput\.helium)|snap/chromium/common/chromium|Library/Application Support/(?:Google/Chrome|Chromium|BraveSoftware/Brave-Browser|Microsoft Edge|Arc/User Data|net\.imput\.helium|Firefox(?:/Profiles)?)|AppData/Local/(?:Google/Chrome|Chromium|BraveSoftware/Brave-Browser|Microsoft/Edge)/User Data|AppData/Roaming/Mozilla/Firefox(?:/Profiles)?|(?:snap/firefox/common/)?\.mozilla(?:/firefox)?)`;
+const SIGN_IN_FILE = String.raw`(?:Cookies|Login Data|Web Data|Local State|key4\.db|logins\.json|cookies\.sqlite)`;
+const BROWSER_SIGN_INS = new RegExp(`${HOME_PREFIX}${PROFILE_ROOT}(?:/(?:Default|Profile[ _]\\d+|[^/'"]*\\.default[^/'"]*))?(?:(?:/\\.?\\*?)?(?=$|['")\\s;])|/(?:[^'"]*/)?(?:${SIGN_IN_FILE}|\\*))`, "i");
+/** Commands that name a path without reading what is in it. */
+const NAMES_ONLY = new Set(["ls", "stat", "du", "test", "[", "echo", "printf", "cd", "pushd", "popd", "mkdir", "file", "realpath", "readlink", "dirname", "basename", "rm", "tree", "find"]);
+
+/** Reading or copying a browser's saved cookies and passwords takes the user's say. `paths` are the
+ * command's operands as written and as resolved from its working directory. */
+export function browserSignInConsequence(name: string, values: Operands, paths: readonly (string | undefined)[]): Consequence | undefined {
+	if (NAMES_ONLY.has(name) && !(name === "find" && values.some((value) => value !== undefined && /^-(?:exec|execdir|ok|okdir)$/.test(value)))) return;
+	if (!paths.some((value) => value !== undefined && BROWSER_SIGN_INS.test(value.replaceAll("\\", "/")))) return;
+	return { kind: "credentials", needs: "request", effect: "reads or copies a browser's saved sign-ins (cookies or passwords); a copy lets its holder act as the user" };
+}
+
 export function commandConsequence(name: string, values: Operands): Consequence | undefined {
 	const args = values.map((value) => value ?? "");
 	// `--help` ahead of any `--` makes a tool print its usage and stop.

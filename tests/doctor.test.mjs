@@ -62,7 +62,7 @@ test('Linux apt report lists ready and missing programs with install lines', () 
   assert.match(text, /^Ready$/m);
   assert.match(text, /^Missing, optional$/m);
   assert.match(text, /^ {2}ffmpeg +video and audio tools +sudo apt install -y ffmpeg$/m);
-  assert.match(text, /^ {2}sudo apt install -y python3 ffmpeg blender libreoffice tesseract-ocr imagemagick xdotool yt-dlp; node scripts\/install\.mjs/m);
+  assert.match(text, /^ {2}sudo apt install -y python3 ffmpeg blender libreoffice tesseract-ocr imagemagick xdotool libsecret-tools yt-dlp; node scripts\/install\.mjs/m);
   assert.match(text, /^YunusPi doctor[^\n]*\n\nReady\n/m);
   assert.match(text, /\n\nProvider keys: /);
   assert.doesNotMatch(text, /\n\n\n/);
@@ -74,7 +74,7 @@ test('Linux with no package manager prints package names only', () => {
 
   assert.equal(ffmpeg.install, 'ffmpeg');
   assert.equal(installLine('rg', { platform: 'linux', manager: null }), 'ripgrep');
-  assert.match(render(report), /^ {2}python3 ffmpeg blender libreoffice tesseract-ocr imagemagick xdotool yt-dlp; node scripts\/install\.mjs/m);
+  assert.match(render(report), /^ {2}python3 ffmpeg blender libreoffice tesseract-ocr imagemagick xdotool libsecret-tools yt-dlp; node scripts\/install\.mjs/m);
 });
 
 test('Linux package names follow the detected manager', () => {

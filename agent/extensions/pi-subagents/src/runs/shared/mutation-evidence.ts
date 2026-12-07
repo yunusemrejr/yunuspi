@@ -64,6 +64,12 @@ function sameFingerprint(left: TrackedMutationFingerprint | undefined, right: Tr
 	return left.digest === right.digest;
 }
 
+/** Why git could not be read. Git answers outside a repository with its whole help text. */
+function unavailableReason(error: unknown): string {
+	const message = error instanceof Error ? error.message : String(error);
+	return message.split(/\r?\n/).slice(0, 2).join(" ").trim().slice(0, 300);
+}
+
 export function snapshotTrackedMutations(cwd: string): TrackedMutationSnapshot {
 	try {
 		const changed = listChangedTrackedFiles(cwd);
@@ -71,7 +77,7 @@ export function snapshotTrackedMutations(cwd: string): TrackedMutationSnapshot {
 		for (const file of changed.paths) fingerprints[file] = fingerprintPath(cwd, file);
 		return { source: "tracked-files", trackedOnly: true, cwd, dirtyFiles: changed.paths, fingerprints, truncated: changed.truncated };
 	} catch (error) {
-		return { source: "tracked-files", trackedOnly: true, cwd, dirtyFiles: [], fingerprints: {}, unavailable: error instanceof Error ? error.message : String(error) };
+		return { source: "tracked-files", trackedOnly: true, cwd, dirtyFiles: [], fingerprints: {}, unavailable: unavailableReason(error) };
 	}
 }
 
@@ -100,7 +106,7 @@ export function collectTrackedMutationEvidence(snapshot: TrackedMutationSnapshot
 			truncated: snapshot.truncated || current.truncated || undefined,
 		};
 	} catch (error) {
-		return { source: "tracked-files", trackedOnly: true, changedFiles: [], attemptedMutation: false, unavailable: error instanceof Error ? error.message : String(error) };
+		return { source: "tracked-files", trackedOnly: true, changedFiles: [], attemptedMutation: false, unavailable: unavailableReason(error) };
 	}
 }
 

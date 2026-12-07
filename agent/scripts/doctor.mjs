@@ -41,6 +41,7 @@ const PROGRAM_SPECS = [
     { id: "tesseract", required: false, purpose: "reading text in images" },
     { id: "imagemagick", required: false, purpose: "image work and desktop screenshots" },
     { id: "xdotool", required: false, purpose: "desktop control", platforms: ["linux"] },
+    { id: "secret-tool", required: false, purpose: "reading your browser sign-in", platforms: ["linux"] },
     { id: "yt-dlp", required: false, purpose: "media downloads" },
 ];
 
@@ -56,6 +57,7 @@ const COMMANDS = {
 };
 
 const APT_PACKAGES = {
+    "secret-tool": "libsecret-tools",
     git: "git",
     bash: "bash",
     bwrap: "bubblewrap",
@@ -69,8 +71,10 @@ const APT_PACKAGES = {
     xdotool: "xdotool",
     "yt-dlp": "yt-dlp",
 };
-const DNF_PACKAGES = { ...APT_PACKAGES, tesseract: "tesseract", imagemagick: "ImageMagick" };
-const PACMAN_PACKAGES = { ...APT_PACKAGES, tesseract: "tesseract", imagemagick: "imagemagick", libreoffice: "libreoffice-fresh" };
+const DNF_PACKAGES = {
+    "secret-tool": "libsecret", ...APT_PACKAGES, tesseract: "tesseract", imagemagick: "ImageMagick" };
+const PACMAN_PACKAGES = {
+    "secret-tool": "libsecret", ...APT_PACKAGES, tesseract: "tesseract", imagemagick: "imagemagick", libreoffice: "libreoffice-fresh" };
 
 const WINGET_IDS = {
     git: "Git.Git",
@@ -368,6 +372,10 @@ export function probePrograms({
             result = probeWithCommands([["bwrap", ["--version"]]], run);
         } else if (spec.id === "seatbelt") {
             result = exists(SEATBELT) ? { status: "ready", version: null } : { status: "missing", version: null };
+        } else if (spec.id === "secret-tool") {
+            // It has no version flag, so being on PATH is the check.
+            const found = String(env.PATH || "").split(path.delimiter).some((dir) => dir && exists(path.join(dir, "secret-tool")));
+            result = { status: found ? "ready" : "missing", version: null };
         } else if (spec.id === "xdotool") {
             result = probeWithCommands([["xdotool", ["version"]]], run);
         } else {

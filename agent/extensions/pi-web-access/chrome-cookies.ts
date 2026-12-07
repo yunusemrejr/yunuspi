@@ -81,7 +81,9 @@ const WINDOWS_BROWSER_CONFIGS: BrowserConfig[] = [
 	{ id: "brave", name: "Brave", baseDir: "BraveSoftware/Brave-Browser/User Data", usesLocalAppData: true },
 ];
 
-const browserPasswordCache = new Map<string, Promise<string | null>>();
+/** A cookie key and, when the system's own key could not be read, why. */
+type BrowserPassword = { password: string | null; problem?: string };
+const browserPasswordCache = new Map<string, Promise<BrowserPassword>>();
 let lastCookieDiagnostic: string | null = null;
 let lastCookieDiagnosticDetails: BrowserCookieDiagnosticDetails | null = null;
 let sqliteModule: typeof import("node:sqlite") | null = null;
@@ -184,6 +186,7 @@ export async function getBrowserCookiesForHosts(
 	let sawUnsafeProfilePath = false;
 	let sawWindowsAppBoundCookie = false;
 	let sawDecryptionFailure = false;
+	let keyProblem: string | undefined;
 
 	for (const config of configs) {
 		const profiles = requestedProfile ? [requestedProfile] : listBrowserProfiles(home, config);
@@ -226,9 +229,10 @@ export async function getBrowserCookiesForHosts(
 					sawRequiredCookies = true;
 				}
 
+				const secret = currentPlatform === "win32" ? null : await readBrowserPassword(config, currentPlatform);
 				const key = currentPlatform === "win32"
 					? await readWindowsEncryptionKey(config, home)
-					: await readBrowserPassword(config, currentPlatform).then((password) => password ? pbkdf2Sync(password, "saltysalt", currentPlatform === "darwin" ? 1003 : 1, 16, "sha1") : null);
+					: secret?.password ? pbkdf2Sync(secret.password, "saltysalt", currentPlatform === "darwin" ? 1003 : 1, 16, "sha1") : null;
 				if (!key) {
 					warningSet.add(currentPlatform === "win32"
 						? `Could not read ${config.name} Windows cookie encryption key`
@@ -252,6 +256,7 @@ export async function getBrowserCookiesForHosts(
 				const entries: BrowserCookieEntry[] = [];
 				const cookies: CookieMap = {};
 				const requiredDecryptFailures = new Set<string>();
+				let undecrypted = 0;
 				for (const row of rowsResult.rows) {
 					const name = typeof row.name === "string" ? row.name : "";
 					if (!name) continue;
@@ -262,7 +267,10 @@ export async function getBrowserCookiesForHosts(
 						value = currentPlatform === "win32"
 							? decryptWindowsCookieValue(encrypted, key, metaVersion.value >= 24)
 							: decryptCookieValue(encrypted, key, metaVersion.value >= 24);
-						if (!value && requiredCookies?.includes(name)) requiredDecryptFailures.add(name);
+						if (!value && encrypted.length > 0) {
+							undecrypted++;
+							if (requiredCookies?.includes(name)) requiredDecryptFailures.add(name);
+						}
 					}
 					if (!value) continue;
 					const path = typeof row.path === "string" && row.path.startsWith("/") ? row.path : "/";
@@ -273,6 +281,7 @@ export async function getBrowserCookiesForHosts(
 				}
 
 				if (entries.length > 0) sawAnyHostCookie = true;
+				if (undecrypted > 0 && secret?.problem) keyProblem = secret.problem;
 				if (requiredCookies?.length && !requiredCookies.every((name) => Boolean(cookies[name]))) {
 					if (requiredCookies.some((name) => !cookies[name] && requiredDecryptFailures.has(name))) {
 						sawDecryptionFailure = true;
@@ -283,10 +292,11 @@ export async function getBrowserCookiesForHosts(
 					continue;
 				}
 				if (entries.length === 0) {
-					recordCookieAttempt(attempts, config, profile, requiredDecryptFailures.size > 0 ? "decryption-failed" : "no-host-cookies");
-					if (requiredDecryptFailures.size > 0) sawDecryptionFailure = true;
+					recordCookieAttempt(attempts, config, profile, undecrypted > 0 ? "decryption-failed" : "no-host-cookies");
+					if (undecrypted > 0) sawDecryptionFailure = true;
 					continue;
 				}
+				if (undecrypted > 0) warningSet.add(`${undecrypted} ${config.name} cookie(s) could not be decrypted${secret?.problem ? `: ${secret.problem}` : ""}`);
 				return {
 					cookies,
 					entries,
@@ -313,12 +323,14 @@ export async function getBrowserCookiesForHosts(
 			: "No detected Chromium profile contains a cookie database.", attempts);
 	} else if (requiredCookies?.length && !sawRequiredCookies) {
 		setCookieDiagnostic(`No detected Chromium profile contains the required ${options.requiredLabel ?? "browser"} cookies.`, attempts);
+	} else if (keyProblem) {
+		setCookieDiagnostic(keyProblem, attempts);
 	} else if (sawWindowsAppBoundCookie) {
 		setCookieDiagnostic("Windows Chromium v20 app-bound cookies are not supported.", attempts);
 	} else if (warningSet.size > 0) {
 		setCookieDiagnostic([...warningSet][0], attempts);
 	} else if (sawDecryptionFailure) {
-		setCookieDiagnostic(`Required ${options.requiredLabel ?? "browser"} cookies could not be decrypted.`, attempts);
+		setCookieDiagnostic(`${requiredCookies?.length ? "Required " : "The "}${options.requiredLabel ?? "browser"} cookies could not be decrypted.`, attempts);
 	} else if (!sawAnyHostCookie) {
 		setCookieDiagnostic(options.requestUrl
 			? "No detected Chromium profile contains cookies for the requested URL."
@@ -453,7 +465,7 @@ function removePkcs7Padding(buf: Buffer): Buffer {
 	return !padding || padding > 16 ? buf : buf.subarray(0, buf.length - padding);
 }
 
-function readBrowserPassword(config: BrowserConfig, currentPlatform: typeof process.platform): Promise<string | null> {
+function readBrowserPassword(config: BrowserConfig, currentPlatform: typeof process.platform): Promise<BrowserPassword> {
 	const cacheKey = `${currentPlatform}:${config.name}`;
 	const cached = browserPasswordCache.get(cacheKey);
 	if (cached) return cached;
@@ -464,9 +476,9 @@ function readBrowserPassword(config: BrowserConfig, currentPlatform: typeof proc
 		: currentPlatform === "linux"
 			? readLinuxPassword(config.secretToolApp)
 			: Promise.resolve({ password: null, cacheable: false });
-	const passwordPromise = passwordResult.then(({ password, cacheable }) => {
+	const passwordPromise = passwordResult.then(({ cacheable, ...secret }) => {
 		if (!cacheable) browserPasswordCache.delete(cacheKey);
-		return password;
+		return secret;
 	}, (error) => {
 		browserPasswordCache.delete(cacheKey);
 		throw error;
@@ -513,13 +525,17 @@ function readKeychainPassword(account: string, service: string): Promise<string 
 	});
 }
 
-function readLinuxPassword(secretToolApp: string | undefined): Promise<{ password: string; cacheable: boolean }> {
+function readLinuxPassword(secretToolApp: string | undefined): Promise<BrowserPassword & { cacheable: boolean }> {
 	if (!secretToolApp) return Promise.resolve({ password: "peanuts", cacheable: true });
 	return new Promise((resolve) => {
 		execFile("secret-tool", ["lookup", "application", secretToolApp], { timeout: 5000 }, (err, stdout) => {
-			if (err) { resolve({ password: "peanuts", cacheable: false }); return; }
-			const password = stdout.trim();
-			resolve(password ? { password, cacheable: true } : { password: "peanuts", cacheable: false });
+			const password = err ? "" : stdout.trim();
+			if (password) { resolve({ password, cacheable: true }); return; }
+			// "peanuts" only opens cookies Chrome saved without a keyring.
+			const problem = (err as NodeJS.ErrnoException | null)?.code === "ENOENT"
+				? "secret-tool is not installed (package libsecret-tools), so the keyring key of the cookies cannot be read"
+				: `secret-tool returned no ${secretToolApp} key from the keyring; unlock the keyring and try again`;
+			resolve({ password: "peanuts", problem, cacheable: false });
 		});
 	});
 }

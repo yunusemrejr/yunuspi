@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { serviceNotificationOnly } from "./service-policy.ts";
 import type {
   ExtensionAPI,
@@ -28,9 +29,12 @@ export function createCompletionNotifier(
   const graceMs = Number.isFinite(options.graceMs)
     ? Math.max(0, Math.min(1000, options.graceMs!)) : 200;
   let blocked = false, compactionBlocked = false, active = true,
-    pending = 0, pendingStalls = 0, generation = 0, drainRequested = false;
-  // Receipts accepted before the request now being answered, so that request carried them.
-  let carried = 0, carriedStalls = 0;
+    generation = 0, drainRequested = false;
+  /** Saved receipts nothing has answered yet: id to whether it reports a stall. */
+  const pending = new Map<string, boolean>();
+  // The receipts found in the messages of the request now being answered.
+  let carried: string[] = [];
+  const settle = (ids: string[]) => { for (const id of ids) pending.delete(id); };
   let inFlight: object | undefined;
   let graceDeadline: number | undefined;
   let wakeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -54,10 +58,9 @@ export function createCompletionNotifier(
   const pause = () => { blocked = true; clearWake(); clearCompact(); };
   const onRunAbort = () => pause();
   const settleCarried = () => {
-    pending = Math.max(0, pending - carried);
-    pendingStalls = Math.max(0, pendingStalls - carriedStalls);
-    carried = 0; carriedStalls = 0;
-    if (!pending) { graceDeadline = undefined; clearWake(); }
+    settle(carried);
+    carried = [];
+    if (!pending.size) { graceDeadline = undefined; clearWake(); }
   };
   const clearRunSignal = () => {
     runSignal?.removeEventListener("abort", onRunAbort);
@@ -65,8 +68,8 @@ export function createCompletionNotifier(
   };
   const flush = async () => {
     if (inFlight) { drainRequested = true; return; }
-    if (!active || !pending || blocked || compactionBlocked || context()?.signal?.aborted || !context()?.isIdle()) return;
-    const count = pending, stalls = Math.min(pendingStalls, pending), ticket = generation;
+    if (!active || !pending.size || blocked || compactionBlocked || context()?.signal?.aborted || !context()?.isIdle()) return;
+    const ids = [...pending.keys()], stalls = [...pending.values()].filter(Boolean).length, ticket = generation;
     const deadline = graceDeadline;
     clearWake(); graceDeadline = undefined;
     const delivery = {};
@@ -78,19 +81,19 @@ export function createCompletionNotifier(
       inFlight = undefined;
       const requested = drainRequested;
       drainRequested = false;
-      if (requested && (delivered || ticket !== generation) && active && pending) requestFlush();
+      if (requested && (delivered || ticket !== generation) && active && pending.size) requestFlush();
     };
     const accepted = () => {
       if (delivered || rejected || inFlight !== delivery) return;
       delivered = true;
-      if (ticket === generation) { pending = Math.max(0, pending - count); pendingStalls = Math.max(0, pendingStalls - stalls); }
+      if (ticket === generation) settle(ids);
       if (finished) finish();
     };
     try {
       await pi.sendMessage(
       {
         customType: "background-completion-wake",
-        content: wakeText(count - stalls, stalls),
+        content: wakeText(ids.length - stalls, stalls),
         display: false,
       },
       { deliverAs: "followUp", triggerTurn: true, onAccepted: accepted },
@@ -111,7 +114,7 @@ export function createCompletionNotifier(
   };
   const requestFlush = () => {
     const ctx = context();
-    if (!active || !pending || blocked || compactionBlocked || ctx?.signal?.aborted) return;
+    if (!active || !pending.size || blocked || compactionBlocked || ctx?.signal?.aborted) return;
     // A missing deadline means this batch is already in flight. Only a newly
     // accepted receipt can open another grace window while it is being sent.
     if (graceDeadline === undefined) return;
@@ -134,7 +137,7 @@ export function createCompletionNotifier(
   pi.on("session_start", (_event, ctx) => {
     clearReceiptRetries();
     clearRunSignal();
-    generation++; clearWake(); clearCompact(); graceDeadline = undefined; inFlight = undefined; drainRequested = false; active = true; compactionBlocked = false; pending = 0; pendingStalls = 0; carried = 0; carriedStalls = 0;
+    generation++; clearWake(); clearCompact(); graceDeadline = undefined; inFlight = undefined; drainRequested = false; active = true; compactionBlocked = false; pending.clear(); carried = [];
     const last = [...ctx.sessionManager.getBranch()]
       .reverse()
       .find(
@@ -150,11 +153,14 @@ export function createCompletionNotifier(
     if (runSignal?.aborted) onRunAbort();
     else runSignal?.addEventListener("abort", onRunAbort, { once: true });
   });
-  // A receipt is saved before the next request is built; once that request is answered, a wake would repeat it.
-  pi.on("context", () => { carried = pending; carriedStalls = pendingStalls; });
+  // Once a request that holds a receipt is answered, a wake would repeat it. A receipt saved
+  // while that request was being prepared is not in it and still needs its wake.
+  pi.on("context", (event) => {
+    carried = (event?.messages ?? []).flatMap((message: any) => pending.has(message?.details?.wakeReceipt) ? [message.details.wakeReceipt] : []);
+  });
   pi.on("message_end", (event) => {
     if (pausesCompletionWake(event.message)) {
-      carried = 0; carriedStalls = 0;
+      carried = [];
       pause();
     } else if (event.message.role === "assistant" && !runSignal?.aborted) {
       blocked = false;
@@ -165,7 +171,7 @@ export function createCompletionNotifier(
   pi.on("input", (event) => {
     if (event.source !== "extension") {
       generation++; clearWake(); clearCompact(); graceDeadline = undefined; inFlight = undefined; drainRequested = false; blocked = false; compactionBlocked = false;
-      pending = 0; pendingStalls = 0; carried = 0; carriedStalls = 0;
+      pending.clear(); carried = [];
     }
   });
   pi.on("session_compact_failed", () => {
@@ -189,7 +195,7 @@ export function createCompletionNotifier(
   pi.on("session_shutdown", () => {
     clearReceiptRetries();
     clearRunSignal();
-    generation++; clearWake(); clearCompact(); graceDeadline = undefined; inFlight = undefined; drainRequested = false; active = false; pending = 0; pendingStalls = 0; carried = 0; carriedStalls = 0;
+    generation++; clearWake(); clearCompact(); graceDeadline = undefined; inFlight = undefined; drainRequested = false; active = false; pending.clear(); carried = [];
   });
   return (message: any, options: { triggerTurn: boolean }) => {
     if (!active) return;
@@ -206,13 +212,14 @@ export function createCompletionNotifier(
     const receiptOwner = receiptEpoch;
     const ownsReceipt = () => active && receiptOwner === receiptEpoch;
     let acknowledged = false;
+    const receiptId = randomUUID();
+    const recorded = { ...message, details: { ...message?.details, wakeReceipt: receiptId } };
     const accepted = () => {
       if (acknowledged || !ownsReceipt()) return;
       acknowledged = true;
       // Never wake a newer request for an old receipt or before its results arrive.
       if (active && ticket === generation && options.triggerTurn) {
-        pending++;
-        if (message?.customType === "background-task-stall") pendingStalls++;
+        pending.set(receiptId, message?.customType === "background-task-stall");
         // Fixed first-arrival deadline: steady arrivals cannot postpone work.
         graceDeadline ??= performance.now() + graceMs;
         requestFlush();
@@ -235,7 +242,7 @@ export function createCompletionNotifier(
         timer.unref?.();
       };
       try {
-        const receipt = pi.sendMessage(message, { deliverAs: "followUp", triggerTurn: false, onAccepted: accepted });
+        const receipt = pi.sendMessage(recorded, { deliverAs: "followUp", triggerTurn: false, onAccepted: accepted });
         // A resolved send can already be in the host's pending-message queue.
         // Retry rejection only, before acceptance, to avoid a duplicate append.
         void Promise.resolve(receipt).catch(rejected);

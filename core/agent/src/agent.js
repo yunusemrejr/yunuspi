@@ -322,6 +322,16 @@ export class Agent {
         this._state.messages.push(message);
         this.activeRun?.appended.push(message);
     }
+    // A message added during a run may sit between a tool call and its result. At a boundary
+    // where no call is open it moves to the end, the same place the running loop puts it.
+    commitAppendedMessages() {
+        // A message rolled back, or rebuilt by compaction, has left the transcript under this identity.
+        const appended = this.activeRun?.appended.splice(0).filter((message) => this._state.messages.includes(message)) ?? [];
+        if (appended.length) {
+            this._state.messages = [...this._state.messages.filter((message) => !appended.includes(message)), ...appended];
+        }
+        return appended;
+    }
     createContextSnapshot() {
         return {
             systemPrompt: this._state.systemPrompt,
@@ -369,8 +379,7 @@ export class Agent {
             transformContext: this.transformContext,
             takeAppendedMessages: () => {
                 this.flushDeferredMessages?.();
-                // A message rolled back, or rebuilt by compaction, has left the transcript under this identity.
-                return this.activeRun?.appended.splice(0).filter((message) => this._state.messages.includes(message)) ?? [];
+                return this.commitAppendedMessages();
             },
             getApiKey: this.getApiKey,
             hasInterruptingSteering: () => this.steeringQueue.hasInterrupt(),
@@ -430,6 +439,7 @@ export class Agent {
         await this.processEvents({ type: "agent_end", messages: [failureMessage] });
     }
     finishRun() {
+        this.commitAppendedMessages();
         this._state.isStreaming = false;
         this._state.streamingMessage = undefined;
         this._state.pendingToolCalls = new Set();

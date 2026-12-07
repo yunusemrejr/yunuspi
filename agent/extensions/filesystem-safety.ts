@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import {
-	commandConsequence, downloadConsequence, downloadedFiles, downloadHost, elevatedConsequence, gitConsequence, gitVerb, isDownloader, isShell,
+	browserSignInConsequence, commandConsequence, downloadConsequence, downloadedFiles, downloadHost, elevatedConsequence, gitConsequence, gitVerb, isDownloader, isShell,
 	makeRecipes, makeRequest, packageScript, pipedProgram, pipelineConsequence, pipelineDownloads, programFile, programOperands, REACHES_OUT,
 	shellReadsStdin, substitutionConsequence,
 	type Consequence, type ParsedCommand,
@@ -1078,6 +1078,8 @@ function assessShell(
 			(stdinProgram ? holdsDownload(hereString) : undefined) ??
 			ranDownload(invoked, name, values, stdin);
 		consequential(named, name, relocated);
+		const input = stdinFile ? shellValue(stdinFile, state) : undefined;
+		consequential(browserSignInConsequence(name, values, [...values, input, ...[...values, input].map(placed)]), name);
 		// Running as administrator is its own effect: asking for a push is not asking for a push as root.
 		if (elevated) consequential(elevatedConsequence(name, values, invoked), name);
 		if (stdinProgram && hereString !== undefined) {

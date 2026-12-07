@@ -150,6 +150,11 @@ function parseText(value: unknown, label: string): string {
   return text;
 }
 
+/** The one canonical form of a web address in taste evidence: no query, fragment or trailing slash. */
+export function canonicalWebUrl(url: URL): string {
+  return `${url.protocol}//${url.host}${url.pathname.replace(/\/+$/, '') || '/'}`;
+}
+
 function parseUrl(value: unknown, label: string): string {
   if (typeof value !== 'string') throw invalid(`${label} must be a string URL`);
   const raw = value.trim();
@@ -161,12 +166,12 @@ function parseUrl(value: unknown, label: string): string {
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') throw invalid(`${label} must use http or https`);
   if (url.username || url.password) throw invalid(`${label} must not contain credentials`);
-  const normalized = `${url.protocol}//${url.host}${url.pathname}`;
+  const normalized = canonicalWebUrl(url);
   if (normalized.length > TASTE_MAX_CHARS) throw invalid(`${label} must be at most ${TASTE_MAX_CHARS} characters after normalization`);
   return normalized;
 }
 
-/** Canonical web URL: http(s) only, lowercase host, path kept, query and fragment dropped. */
+/** Validate a web address (http or https, no credentials) and return its canonical form. */
 export function normalizeTasteUrl(value: unknown): string {
   return parseUrl(value, 'url');
 }

@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { Type } from "typebox";
 import { createRenderQueue } from "./render-queue.ts";
 import { ownProcessGroup } from "./process-owner.ts";
-import { discoverUserBrowserCdpCandidates, getBrowserCookiesForHosts } from "../pi-web-access/chrome-cookies.ts";
+import { discoverUserBrowserCdpCandidates, getBrowserCookiesForHosts, getLastBrowserCookieDiagnostic } from "../pi-web-access/chrome-cookies.ts";
 import type { BrowserCookiePreset } from "../pi-web-access/gemini-web-config.ts";
 
 import { choices } from "./tool-schema.ts";
@@ -218,6 +218,17 @@ export function prepareBrowserArguments(args: unknown): any {
   }
   return input;
 }
+/** The user's sign-in cookies for these hosts, with the reason when some or all could not be read. */
+async function userCookiesFor(hosts: string[], from: { browser?: BrowserCookiePreset; profile?: string }) {
+  try {
+    const found = await getBrowserCookiesForHosts({ hosts, browser: from.browser, profile: from.profile, allowExplicit: true });
+    if (found?.entries.length) return { entries: found.entries, problem: found.warnings[0] };
+    return { entries: [], problem: getLastBrowserCookieDiagnostic() ?? "no cookies were found for these hosts" };
+  } catch (error) {
+    return { entries: [], problem: `browser cookies could not be read: ${String(error instanceof Error ? error.message : error).slice(0, 200)}` };
+  }
+}
+
 export function registerBrowserSession(pi: any) {
   const sessions = new Map<
     string,
@@ -420,9 +431,12 @@ export function registerBrowserSession(pi: any) {
           return rejected("invalid-limit", "find limit must be an integer from 1 to 10.");
       }
       // The live handles ride along so recovery never needs a separate list call.
-      const unknownSession = () => rejected("unknown-session", sessions.size
-        ? "No action was dispatched. Retry with one of the open sessions below (UUID or alias); handles cannot cross agents or restarts."
-        : "No action was dispatched. No browser session is open in this agent; open one with a URL or the path of a page in the workspace.", { open: [...sessions.keys()], aliases: Object.fromEntries(aliases) });
+      const unknownSession = () => rejected("unknown-session", !sessions.size
+        ? "No action was dispatched. No browser session is open in this agent; open one with a URL or the path of a page in the workspace."
+        : p.session === undefined
+          ? `No action was dispatched. ${p.action} needs session: pass one of the open sessions below (UUID or alias).`
+          : "No action was dispatched. That session is not open in this agent (handles cannot cross agents or restarts); retry with one of the open sessions below (UUID or alias).",
+        { open: [...sessions.keys()], aliases: Object.fromEntries(aliases) });
       if (p.action !== "open" && aliases.has(p.session)) p = { ...p, session: aliases.get(p.session) };
       // Agents shorten returned UUIDs to their first block; a unique prefix of
       // this agent's own sessions is unambiguous and saves a failed turn.
@@ -483,6 +497,7 @@ export function registerBrowserSession(pi: any) {
         } finally { helping = false; }
       }
       let id = p.session;
+      let signInProblem: string | undefined;
       const INVALID_URL = "Use an HTTP(S) URL without embedded credentials, or the path of an existing page inside the workspace (index.html, dist/index.html). A file outside the workspace is captured with render_see.";
       if (["navigate", "new_tab"].includes(p.action) && typeof p.url === "string" && !/^https?:\/\//i.test(p.url)) return rejected("invalid-url", INVALID_URL);
       const strayStep = p.action === "batch" && Array.isArray(p.steps) ? p.steps.findIndex((step: any) => step?.action === "navigate" && typeof step.url === "string" && !/^https?:\/\//i.test(step.url)) : -1;
@@ -531,15 +546,9 @@ export function registerBrowserSession(pi: any) {
           }
           userCookies = { browser: p.browser, profile: p.profile, seededHosts: new Set(hosts) };
           if (hosts.size > 0) {
-            const extracted = await getBrowserCookiesForHosts({
-              hosts: [...hosts],
-              browser: p.browser,
-              profile: p.profile,
-              allowExplicit: true,
-            }).catch(() => null);
-            if (extracted?.entries?.length) {
-              p = { ...p, initialCookies: extracted.entries };
-            }
+            const { entries, problem } = await userCookiesFor([...hosts], userCookies);
+            signInProblem = problem;
+            if (entries.length) p = { ...p, initialCookies: entries };
           }
         }
         id = randomUUID();
@@ -635,21 +644,13 @@ export function registerBrowserSession(pi: any) {
       if (!session)
         return unknownSession();
       if (session.userCookies && (p.action === "navigate" || p.action === "new_tab") && typeof p.url === "string") {
-        try {
-          const host = new URL(p.url).hostname;
-          if (host && !session.userCookies.seededHosts.has(host)) {
-            session.userCookies.seededHosts.add(host);
-            const extracted = await getBrowserCookiesForHosts({
-              hosts: [host],
-              browser: session.userCookies.browser,
-              profile: session.userCookies.profile,
-              allowExplicit: true,
-            }).catch(() => null);
-            if (extracted?.entries?.length) {
-              p = { ...p, seedCookies: extracted.entries };
-            }
-          }
-        } catch {}
+        const host = URL.parse(p.url)?.hostname;
+        if (host && !session.userCookies.seededHosts.has(host)) {
+          session.userCookies.seededHosts.add(host);
+          const { entries, problem } = await userCookiesFor([host], session.userCookies);
+          signInProblem = problem;
+          if (entries.length) p = { ...p, seedCookies: entries };
+        }
       }
       let release: () => void;
       try {
@@ -705,21 +706,31 @@ export function registerBrowserSession(pi: any) {
           await close(id);
           return reply({ ...result, closed: true });
         }
+        // Attached to the live browser, its own sign-in applies and nothing needs importing.
+        if (result.connectionMode === "cdp") {
+          session.userCookies = undefined;
+          signInProblem = undefined;
+        }
+        if (signInProblem || result.cookieProblem) {
+          result.signIn = `Your browser sign-in was not fully imported: ${signInProblem ?? result.cookieProblem}. Pages here may show you as signed out. To use the live sign-in, start your browser with --remote-debugging-port=9222 and open with connectionMode:cdp.`;
+          delete result.cookieProblem;
+        }
         const images = [];
         if (result.png) {
-          const output = path.join(session.dir, `capture-${randomUUID()}.png`);
+          const mimeType = result.mimeType === "image/jpeg" ? "image/jpeg" : "image/png";
+          const output = path.join(session.dir, `capture-${randomUUID()}.${mimeType === "image/jpeg" ? "jpg" : "png"}`);
           await fs.writeFile(output, Buffer.from(result.png, "base64"), {
             mode: 0o600,
           });
           if (ctx.model?.input?.includes("image"))
             images.push({
               type: "image",
-              mimeType: "image/png",
+              mimeType,
               data: result.png,
             });
           delete result.png;
           const captures = (await fs.readdir(session.dir)).filter((name) =>
-            /^capture-[a-f0-9-]+\.png$/.test(name),
+            /^capture-[a-f0-9-]+\.(png|jpg)$/.test(name),
           );
           const ranked = await Promise.all(
             captures.map(async (name) => ({

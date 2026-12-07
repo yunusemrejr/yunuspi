@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { createCompletionNotifier } from '../agent/extensions/pi-background-tasks/src/core/completion-wake.ts';
+import { Agent } from '../core/agent/src/agent.js';
 import { AssistantMessageEventStream } from '../core/ai/src/utils/event-stream.js';
 import { DefaultResourceLoader } from '../core/coding-agent/dist/core/resource-loader.js';
 import { createAgentSession } from '../core/coding-agent/dist/core/sdk.js';
@@ -100,3 +101,58 @@ for (const useTool of [true, false]) {
     assert.equal(carries(requests[1], 'TASK-DONE'), 1);
   });
 }
+
+test('a completion saved after a request was built is not settled by that request', async () => {
+  const handlers = {}, sent = [];
+  let idle = false;
+  const context = { isIdle: () => idle, sessionManager: { getBranch: () => [] } };
+  const notify = createCompletionNotifier({ on: (name, handler) => { handlers[name] = handler; },
+    sendMessage: (message, options) => { sent.push(message); options.onAccepted(); } }, () => context, { graceMs: 0 });
+  handlers.session_start({}, context);
+  handlers.agent_start({}, context);
+  const finished = content => notify({ customType: 'background-task-notification', content, display: false }, { triggerTurn: true });
+  finished('IN-REQUEST');
+  finished('AFTER-REQUEST');
+  handlers.context({ messages: [{ role: 'custom', ...sent[0] }] });
+  handlers.message_end({ message: { role: 'assistant', stopReason: 'stop' } });
+  idle = true;
+  handlers.agent_settled({});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(sent.length, 3, 'one wake follows');
+  assert.match(sent[2].content, /^1 background task completion/);
+});
+
+test('a message appended to the agent during a tool lands after the result in both histories', async () => {
+  const requests = [];
+  let agent;
+  const late = { role: 'user', content: [{ type: 'text', text: 'APPENDED' }], timestamp: Date.now() };
+  agent = new Agent({
+    initialState: { model, tools: [{ name: 'step', label: 'step', description: 'step', parameters: { type: 'object', properties: {} },
+      execute: async () => { agent.appendMessage(late); return { content: [{ type: 'text', text: 'stepped' }], details: {} }; } }] },
+    streamFn: (_model, request) => {
+      requests.push(request.messages.map(message => message.role));
+      const call = requests.length === 1;
+      const message = { role: 'assistant', provider: model.provider, model: model.id, api: model.api, timestamp: Date.now(), usage,
+        content: call ? [{ type: 'toolCall', id: 'call-1', name: 'step', arguments: {} }] : [{ type: 'text', text: 'ok' }], stopReason: call ? 'toolUse' : 'stop' };
+      const stream = new AssistantMessageEventStream();
+      queueMicrotask(() => stream.push({ type: 'done', reason: message.stopReason, message }));
+      return stream;
+    },
+  });
+  await agent.prompt('go');
+  assert.deepEqual(requests[1], ['user', 'assistant', 'toolResult', 'user']);
+  assert.deepEqual(agent.state.messages.map(message => message.role), ['user', 'assistant', 'toolResult', 'user', 'assistant']);
+  assert.equal(agent.state.messages[3], late);
+});
+
+test('a context message sent while the context is being transformed waits for the following request', async t => {
+  let transforms = 0;
+  const { session, requests } = await fixture(t, { extensions: [pi => {
+    pi.on('context', () => { if (++transforms === 1) pi.sendMessage(note('TRANSFORM-NOTE'), { triggerTurn: false }); });
+  }] });
+  await session.prompt('go');
+  assert.equal(requests.length, 2);
+  assert.equal(carries(requests[0], 'TRANSFORM-NOTE'), 0);
+  assert.equal(carries(requests[1], 'TRANSFORM-NOTE'), 1);
+  assert.deepEqual(requests[1].map(message => message.role), ['user', 'assistant', 'toolResult', 'user']);
+});
