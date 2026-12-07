@@ -24,6 +24,14 @@ const HABITS: [&str; 6] = [
 ];
 
 /// The text of a JavaScript string literal that starts right after `marker`.
+/// Windows canonical paths carry a `\\?\` prefix that JavaScript's paths lack.
+fn plain(path: &str) -> String {
+    match path.strip_prefix(r"\\?\UNC\") {
+        Some(share) => format!(r"\\{share}"),
+        None => path.strip_prefix(r"\\?\").unwrap_or(path).to_owned(),
+    }
+}
+
 fn literal<'a>(source: &'a str, marker: &str, end: &str) -> Option<&'a str> {
     let (_, rest) = source.split_once(marker)?;
     rest.split_once(end).map(|(text, _)| text)
@@ -191,11 +199,15 @@ pub fn system_prompt(
             guidelines.push(guideline);
         }
     }
-    let package = std::fs::canonicalize(PACKAGE)
-        .map_or_else(|_| PACKAGE.to_owned(), |path| path.display().to_string());
+    let package = std::fs::canonicalize(PACKAGE).map_or_else(
+        |_| PACKAGE.to_owned(),
+        |path| plain(&path.display().to_string()),
+    );
+    let inside = |name| Path::new(&package).join(name).display().to_string();
+    let (readme, docs) = (inside("README.md"), inside("docs"));
     let guidelines: Vec<String> = guidelines.iter().map(|g| format!("- {g}")).collect();
     let mut prompt = format!(
-        "You are YunusPi, an expert agent working on the user's own machine through its tools. The work may be software, research, operating a browser, documents and data, design and media, or a task that mixes them; bring a senior practitioner's judgment to whichever it is.\n\nGuidelines:\n{}\n\nYunusPi's own documentation, for questions about this harness and before changing it: {package}/README.md and {package}/docs (extensions, themes, skills, prompt-templates, tui, keybindings, sdk, custom-provider, models, packages and environment-variables, each a .md). A docs/... path resolves there, not in the working directory. Never install or upgrade upstream Pi to repair or update YunusPi.\n\n{}",
+        "You are YunusPi, an expert agent working on the user's own machine through its tools. The work may be software, research, operating a browser, documents and data, design and media, or a task that mixes them; bring a senior practitioner's judgment to whichever it is.\n\nGuidelines:\n{}\n\nYunusPi's own documentation, for questions about this harness and before changing it: {readme} and {docs} (extensions, themes, skills, prompt-templates, tui, keybindings, sdk, custom-provider, models, packages and environment-variables, each a .md). A docs/... path resolves there, not in the working directory. Never install or upgrade upstream Pi to repair or update YunusPi.\n\n{}",
         guidelines.join("\n"),
         working_notes(agent_dir)?
     );

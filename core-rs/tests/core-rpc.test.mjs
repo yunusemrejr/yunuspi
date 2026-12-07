@@ -193,7 +193,7 @@ test("json mode: the same events and the same session file; JavaScript opens it"
 	const files = { js: sessionFile(boxes.js), rust: sessionFile(boxes.rust) };
 	assert.equal(files.rust.folder.replace(/run-\w+/, "run"), files.js.folder.replace(/run-\w+/, "run"));
 	assert.deepEqual(normal(entries(files.rust.files[0]), boxes.rust), normal(entries(files.js.files[0]), boxes.js));
-	assert.equal(statSync(files.rust.files[0]).mode & 0o777, 0o600);
+	if (process.platform !== "win32") assert.equal(statSync(files.rust.files[0]).mode & 0o777, 0o600); // Windows has no file modes
 	for (const text of [runs.rust.stdout, runs.rust.stderr, readFileSync(files.rust.files[0], "utf8")]) assert.ok(!text.includes(KEY));
 
 	const opened = start("js", boxes.rust, ["--mode", "rpc", "--session", files.rust.files[0]]);
