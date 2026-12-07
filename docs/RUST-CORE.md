@@ -2,7 +2,7 @@
 
 The agent core moves from JavaScript to Rust. Extensions stay in TypeScript and run on Node.
 
-The JavaScript core in `core/` serves every install until stage 5. A stage counts as done when its gate passes on Linux, macOS and Windows.
+An install with a Rust toolchain runs `yunuspi-core` for the command line (`-p`, `--mode`) and for every desktop session. The JavaScript core in `core/` stays installed: the extension host is built on it, and `YUNUSPI_CORE=js` runs it instead. A stage counts as done when its gate passes on Linux, macOS and Windows.
 
 ## Processes
 
@@ -12,7 +12,7 @@ desktop / CLI  <-- JSONL RPC -->  yunuspi-core (Rust)  <-- JSONL -->  extension 
 
 `yunuspi-core` owns the session file, the agent loop, model streaming, the built-in tools, and the print and RPC front ends. There is no Rust terminal UI: the front ends are the desktop app and the command line.
 
-The extension host loads `agent/extensions` as it is today. The core starts one per session.
+The extension host (`core-rs/host/`) loads `agent/extensions` as it is today. The core starts one per session; `--no-extensions` starts none. The protocol between them is in [EXTENSION-HOST.md](EXTENSION-HOST.md).
 
 ## Extension calls that read host state synchronously
 
@@ -24,7 +24,7 @@ The host therefore keeps a copy of that state:
 - Reads are served from the copy.
 - A write from an extension is applied to the copy at once and sent to the core on the same ordered pipe. The core is the only writer of the session file.
 
-Hooks that can block or rewrite (`tool_call`, `context`, `before_provider_request`, `tool_result`, `input`) are request and reply. If the host dies or a `tool_call` hook fails, the tool does not run.
+Hooks that can block or rewrite (`tool_call`, `context`, `before_provider_request`, `tool_result`, `input`) are request and reply. A handler that throws is reported and skipped, as in the JavaScript core. If the host has exited or a hook request fails as a whole, the tool does not run and the run ends with an error.
 
 The libraries extensions import (`@yunuspi/ai`, `@yunuspi/agent-core`, `@yunuspi/tui`, `@yunuspi/coding-agent`) remain as a JavaScript package used only inside the host.
 
@@ -74,21 +74,18 @@ All under `core-rs/`.
 | 2 | `yp-ai`: OpenAI completions, Codex responses, Anthropic messages | recorded provider streams give the same messages, tool calls and usage as the JavaScript core |
 | 3 | `yp-tools`, `yp-agent`, `yunuspi-core` | the desktop app completes a prompt with tool calls against the Rust binary |
 | 4 | `yp-host` and the extension host | the extension tests that go through the core pass, command safety first |
-| 5 | launchers and installer use the Rust binary; the JavaScript core is deleted | clean install and upgrade on all three systems |
+| 5 | launchers and installer use the Rust binary; the JavaScript core stays as the host's library and the `YUNUSPI_CORE=js` rollback | clean install and upgrade on all three systems |
 
 Stage 3 is done: the desktop app completes a prompt with a read call on `yunuspi-core`. `node core-rs/tests/desktop-gate.mjs` repeats that check on a private X display with a fake model server, pointing `YUNUSPI_NODE_BINARY` at a shim, so the app needs no change. `yp-agent`, `yp-policy` and the binary are compared with the JavaScript core in `core-rs/tests/`.
 
-The binary starts only with `--no-extensions`, because the command safety gates are extensions, and no launcher uses it. Everyday use still needs:
+Stage 4 is done when the real `agent/extensions` run through the core: they load without errors, the command safety extensions block what they block on the JavaScript core, extension tools, commands, prompt templates and skills work in print and RPC mode, dialogs reach the desktop, and a subagent child runs on the Rust core. `core-rs/tests/core-host*.test.mjs` and `extension-host.test.mjs` hold the protocol tests. The model catalog, keys and sign-in refresh come from the host, and wire formats `yp-ai` does not speak (Anthropic messages for Kimi Coding and MiniMax, Google, Responses) stream through it, so every configured provider works on the Rust core.
 
-- extensions (safety checks, slash commands, skills, subagents): stage 4
-- the built-in model catalog, account sign-in refresh and Auto (models come from `models.json` only; Codex has not run end to end)
-- the guardian, `!command` keys, project settings and saved trust, cost figures, summary usage receipts and HTML export
-- closing a session that still has queued messages (refused today)
+Still on the JavaScript core only: HTML export, saving queued messages when the desktop closes a session (the core refuses the close instead), and extensions that open, fork, switch or navigate sessions themselves (none of the bundled extensions does).
 
-The remaining providers move between stages 4 and 5. Until then a model on one of them keeps the install on the JavaScript core.
-
-Anthropic's subscription is not used in YunusPi (owner's decision), and the Anthropic messages format is not ported; Kimi Coding and MiniMax speak it and stay on the JavaScript core. Stage 2 also lacks the Codex WebSocket transport and zstd request compression, constrained sampling and grammar tools, hosted-tool metering, and the payload and response callbacks. Retry and overflow classification, host failover, provider speeds, model aliases and the shared cooldown belong to the layers above and come with stage 3.
+Anthropic's subscription is not used in YunusPi (owner's decision). Stage 2 also lacks the Codex WebSocket transport and zstd request compression, constrained sampling and grammar tools, hosted-tool metering, and the payload and response callbacks. Retry and overflow classification, host failover, provider speeds, model aliases and the shared cooldown belong to the layers above and come with stage 3.
 
 ## Building
 
-Installs are made from source, so from stage 5 an install needs a Rust toolchain.
+Installs are made from source. With `--install-deps` the installer builds the binary with `cargo build --release --locked` into `<agent>/runtime/rust/yunuspi-core` (`.exe` on Windows), using the toolchain pinned in `core-rs/rust-toolchain.toml` and a dependency cache under the user cache folder. Without cargo the install completes on the JavaScript core and prints how to install Rust with rustup.
+
+A launch picks its core from `YUNUSPI_CORE` (`rust` or `js`), else from `<agent>/runtime/default-core`, which the installer writes as `rust` only when it built the binary, else `js`. The Rust core serves print mode, `--mode` and the desktop's session workers; `--version`, `--help` and opening the desktop go through the JavaScript CLI. A chosen Rust core whose binary is missing prints one line and runs the JavaScript core. `YUNUSPI_EXTENSION_HOST` and `YUNUSPI_NODE_BINARY` override the host script and the Node binary.

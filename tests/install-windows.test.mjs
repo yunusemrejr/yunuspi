@@ -140,7 +140,7 @@ test('chooses the core from YUNUSPI_CORE, the installed default and the binary',
 });
 
 test('the installer default core is a named constant the launchers read from runtime/default-core', () => {
-  assert.equal(DEFAULT_CORE, 'js');
+  assert.equal(DEFAULT_CORE, 'rust');
   assert.equal(defaultCoreFile('/agent', 'linux'), '/agent/runtime/default-core');
 });
 

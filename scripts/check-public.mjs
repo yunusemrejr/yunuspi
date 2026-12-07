@@ -58,7 +58,7 @@ const PUBLIC_BINARY_SHA256 = {
     "e377cfea6d7f421fe0850ad1ebc1b866a7d908e0784f9e173a9cd475354c6c46",
   // Screenshot of the desktop Architecture view with the nothing-selected map.
   "docs/assets/architecture.png":
-    "c57a19db2000f91a7b3069c88e24b26014c0e5da9c4511c092bdf1a9bb70dfc7",
+    "6e1533fe2aec2a25354f4e8ec722e8a086e72d84e690f7514229ecc925d789b8",
   "release-template/docs/assets/rat.gif":
     "5509522c162182f1d42e3cdc705f0cd5da93cf894bda8651dae0e550cb6bc1c6",
   "agent/extensions/pi-lens/grammars/tree-sitter-bash.wasm":

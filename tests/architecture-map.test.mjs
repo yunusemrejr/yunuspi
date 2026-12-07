@@ -124,7 +124,10 @@ test('the map has the eight loop stages, the four sides and a 9-12 step tour', (
   assert.equal(stageIndex[stages[0].id], stages[0]);
   for (const stage of stages) {
     assert.ok(stage.label && stage.description, `${stage.id} has a label and description`);
-    assert.ok(stage.package && stage.package.startsWith('@yunuspi/'), `${stage.id} names its package`);
+    assert.ok(
+      stage.package && (stage.package === 'core-rs/host' || fs.existsSync(path.join(root, 'core-rs', stage.package, 'Cargo.toml'))),
+      `${stage.id} names a crate under core-rs or core-rs/host`,
+    );
   }
   const sides = new Set(outerNodes.map(node => node.side));
   for (const side of ['left', 'top', 'right', 'bottom', 'bottom-right']) assert.ok(sides.has(side), `has ${side} nodes`);

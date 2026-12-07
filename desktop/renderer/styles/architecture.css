@@ -139,7 +139,7 @@
 .arch-layer[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 1.5px var(--accent); }
 .arch-layer-name { font: 600 20px/1.3 var(--font-display); }
 .arch-layer-package { color: var(--route); font-size: 13px; }
-.arch-layer.is-agent { border-color: var(--crust); border-width: 3px; }
+.arch-layer.is-core { border-color: var(--crust); border-width: 3px; }
 .arch-layer.is-providers { border-color: var(--rat); border-style: dashed; background: var(--bg); }
 .arch-layer.is-foundations { margin-top: 26px; padding-block: 12px; background: var(--bg); }
 .arch-layer.is-foundations .arch-layer-name { font-size: 15px; }

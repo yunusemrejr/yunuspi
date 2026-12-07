@@ -20,13 +20,13 @@ export function createLayers(data, { onPick }) {
     buttons.push(button);
     return button;
   };
-  const plugs = el('span', { class: 'arch-plugs' }, info['coding-agent'].plugs.map(text => el('span', { text })));
+  const plugs = el('span', { class: 'arch-plugs' }, info.host.plugs.map(text => el('span', { text })));
   const element = el('div', { class: 'arch-layers' },
     el('div', { class: 'arch-stack' },
       el('div', { class: 'arch-fronts' }, FRONT.map(id => el('div', {}, layer(id), link('ask')))),
-      layer('coding-agent', plugs),
+      layer('core'),
       link('ask'),
-      layer('agent'),
+      layer('host', plugs),
       link('ask'),
       layer('ai'),
       link('model'),

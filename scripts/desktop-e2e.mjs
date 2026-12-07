@@ -726,10 +726,10 @@ try {
   for (let i = 0; i < 4; i++) await page.locator('#arch-next').click();
   await archShot('arch-ask-8.png');
   await page.locator('[data-arch-tab="layers"]').click(); await archShot('arch-layers.png');
-  await page.locator('[data-layer="agent"]').focus(); await page.keyboard.press('Enter');
-  assert.equal(await page.locator('[data-layer="agent"]').getAttribute('aria-pressed'), 'true');
-  assert.match(await page.locator('#arch-panel').innerText(), /core\/agent\/src\/agent-loop\.js/);
-  await page.locator('[data-layer="coding-agent"]').click(); await archShot('arch-layers-core.png');
+  await page.locator('[data-layer="core"]').focus(); await page.keyboard.press('Enter');
+  assert.equal(await page.locator('[data-layer="core"]').getAttribute('aria-pressed'), 'true');
+  assert.match(await page.locator('#arch-panel').innerText(), /core-rs\/yp-agent\/src\/run\.rs/);
+  await page.locator('[data-layer="host"]').click(); await archShot('arch-layers-host.png');
   await page.locator('[data-arch-tab="pie"]').click(); await page.locator('.arch-layers').waitFor({ state: 'hidden' });
   await page.locator('[data-arch-tab="where"]').click(); await archShot('arch-where.png');
   {

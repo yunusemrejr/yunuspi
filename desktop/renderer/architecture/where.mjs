@@ -7,7 +7,8 @@ const NODES = {
   renderer: { x: 100, y: 200, label: 'Window page', note: 'sandboxed, no Node' },
   main: { x: 378, y: 200, label: 'Main process', note: 'sessions and storage' },
   historyReader: { x: 378, y: 350, label: 'History reader' },
-  sessionWorker: { x: 642, y: 200, label: 'Session worker', note: 'one per open session', stacked: true },
+  sessionWorker: { x: 642, y: 200, label: 'Session worker', note: 'Rust core per session', stacked: true },
+  extensionHost: { x: 642, y: 52, label: 'Extension host', note: 'Node, one per core' },
   providers: { x: 900, y: 62, label: 'Model providers', kind: 'model' },
   tools: { x: 900, y: 200, label: 'Files and shell' },
   subagent: { x: 900, y: 342, label: 'Subagent process' },
@@ -23,9 +24,11 @@ const LINKS = {
   send: { d: 'M466 188H554', label: ['JSON in', 510, 178] },
   back: { d: 'M554 214H466', label: ['JSON out', 510, 236] },
   history: { d: 'M378 232V318', label: ['worker thread', 438, 282] },
-  call: { d: 'M656 168C676 96 740 52 812 52', label: ['API call', 702, 70], kind: 'model' },
-  stream: { d: 'M812 76C756 84 720 112 700 168', label: ['stream', 772, 118], kind: 'model' },
-  tool: { d: 'M730 200H812', label: ['tool call', 771, 190] },
+  hooks: { d: 'M610 156V84', label: ['hooks', 578, 124] },
+  models: { d: 'M730 52H812', label: ['sign-in', 771, 42], kind: 'model' },
+  call: { d: 'M730 172C780 172 815 140 828 94', label: ['API call', 768, 128], kind: 'model' },
+  stream: { d: 'M868 94C858 140 810 188 730 188', label: ['stream', 852, 128], kind: 'model' },
+  tool: { d: 'M730 214H812', label: ['tool call', 771, 232] },
   child: { d: 'M656 232C676 300 740 342 812 342', label: ['child process', 704, 330] },
 };
 
@@ -33,9 +36,10 @@ const LINKS = {
 const TRIP = [
   ['ask', 'The page sends your prompt through the preload bridge.'],
   ['send', 'The main process writes it to the session worker as one line of JSON.'],
-  ['call', 'The worker calls the model provider.'],
+  ['hooks', 'The core asks its extension host to run input hooks and build the system prompt.'],
+  ['call', 'The core calls the model provider.'],
   ['stream', 'The reply streams back, with any tool calls in it.'],
-  ['tool', 'Tools run from inside the worker, under their limits.'],
+  ['tool', 'Built-in tools run in the core and extension tools in the extension host, under their limits.'],
   ['back', 'Events return to the main process, line by line.'],
   ['show', 'The page draws them into the conversation.'],
 ];
@@ -43,7 +47,7 @@ const LEG_MS = 1900;
 
 export function createWhere(data) {
   const info = new Map(data.platforms.processes.nodes.map(node => [node.id, node]));
-  const picture = svg('svg', { class: 'arch-processes', viewBox: '0 0 1000 396', role: 'img', 'aria-label': 'The window page talks to the main process through a preload bridge. The main process talks to one worker per session. The worker calls model providers, runs tools and starts subagents.' });
+  const picture = svg('svg', { class: 'arch-processes', viewBox: '0 0 1000 396', role: 'img', 'aria-label': 'The window page talks to the main process through a preload bridge. The main process talks to one worker per session. Each worker is a Rust core with its own extension host; it calls model providers, runs tools and starts subagents.' });
   const paths = {};
   for (const [id, link] of Object.entries(LINKS)) {
     paths[id] = svg('path', { class: 'arch-flow', d: link.d });

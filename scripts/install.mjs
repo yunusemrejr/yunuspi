@@ -13,8 +13,8 @@ import { defaultCoreFile, rustCoreBinary, rustCoreRelative } from '../agent/scri
 const repo = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const source = path.join(repo, 'agent');
 const win32 = process.platform === 'win32';
-/** The core launchers start when YUNUSPI_CORE is unset: 'js' or 'rust'. Flip to 'rust' once the extension-host gate passes. */
-export const DEFAULT_CORE = 'js';
+/** The core the launchers start when YUNUSPI_CORE is unset: 'rust' or 'js'. Written to runtime/default-core only when the Rust core was built. */
+export const DEFAULT_CORE = 'rust';
 // Prints "Phase <name>: <seconds> s"; scripts/install-smoke.mjs lists these lines in the CI step summary.
 function phase(name, action) {
   const started = performance.now();
@@ -540,7 +540,8 @@ try {
     if (rustCore.built) console.log(`Rust core built in ${((performance.now() - started) / 1000).toFixed(1)} s; dependencies cached in ${rustCore.targetDir}, so the next install is faster.`);
     else console.log(`Rust core not built: ${rustCore.reason}. This install runs the JavaScript core.`);
   }
-  fs.writeFileSync(defaultCoreFile(stage), `${DEFAULT_CORE}\n`);
+  // The default core only when it was built here, so a machine without Rust starts quietly on the JavaScript core.
+  fs.writeFileSync(defaultCoreFile(stage), `${rustCore.built ? DEFAULT_CORE : 'js'}\n`);
   if (!win32) installModuleLinks(stage);
   const bin = path.join(stage, 'bin');
   fs.mkdirSync(bin);
