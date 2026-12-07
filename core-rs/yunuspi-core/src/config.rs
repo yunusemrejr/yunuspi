@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value, json};
 use yp_ai::ApiKey;
 
-const SUPPORTED_APIS: [&str; 2] = ["openai-completions", "openai-codex-responses"];
+/// The wire formats `yp-ai` speaks; others stream through the extension host.
+pub const SUPPORTED_APIS: [&str; 2] = ["openai-completions", "openai-codex-responses"];
 
 pub struct Config {
     pub agent_dir: PathBuf,

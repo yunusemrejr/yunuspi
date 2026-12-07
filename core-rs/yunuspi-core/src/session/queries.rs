@@ -11,8 +11,12 @@ use crate::config::Config;
 use crate::desktop;
 
 impl Session {
-    /// Read again from disk, so a model added meanwhile shows up.
+    /// The host's catalog when there is one (see [`Session::refresh_catalog`]), else
+    /// `models.json` read again from disk, so a model added meanwhile shows up.
     pub fn available_models(&self) -> Result<Vec<Value>, String> {
+        if let Some(catalog) = &*lock(&self.runtime.catalog) {
+            return Ok(catalog.available());
+        }
         Config::load().map(|config| config.available_models())
     }
 

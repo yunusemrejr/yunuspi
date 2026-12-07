@@ -13,6 +13,7 @@ mod port;
 mod print;
 mod prompt;
 mod rpc;
+mod rpc_ui;
 mod session;
 
 use std::process::ExitCode;
@@ -52,6 +53,7 @@ async fn serve(args: args::Args) -> Result<ExitCode, String> {
         Some(link)
     };
     let current = current::Current::new(session);
+    current.ui().set_rpc(args.mode == Mode::Rpc);
     if let Some(link) = &link {
         current::serve_host(&current, link);
         current.get().begin_host().await?;

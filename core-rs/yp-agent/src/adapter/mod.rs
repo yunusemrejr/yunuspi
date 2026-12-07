@@ -3,5 +3,5 @@
 mod ai;
 mod tools;
 
-pub use ai::{AiStream, Credentials, Outgoing, Rewrite};
+pub use ai::{AiStream, Auth, Credentials, Outgoing, Rewrite};
 pub use tools::builtin_tools;

@@ -283,6 +283,10 @@ impl Server {
         };
         let id = command["id"].clone();
         let name = command["type"].as_str().unwrap_or_default().to_owned();
+        // The answer to a dialog an extension opened: nothing is said back.
+        if name == "extension_ui_response" {
+            return self.current.ui().answer(&command);
+        }
         let outcome = match name.as_str() {
             "prompt" => match self.prompt(id.clone(), &command) {
                 Ok(()) => return,
@@ -315,13 +319,22 @@ impl Server {
             }
             "get_messages" => Ok(Some(json!({ "messages": self.session.messages() }))),
             "get_session_stats" => Ok(Some(self.session.stats())),
-            // Commands come from extensions, skills and templates, none of which run here.
+            // Commands come from extensions, skills and templates, which the host knows.
+            "get_commands" if self.session.has_host() => self
+                .session
+                .port()
+                .request("commands", json!({}))
+                .await
+                .map(Some),
             "get_commands" => Ok(Some(json!({ "commands": [] }))),
             "get_available_models" => self
                 .session
                 .available_models()
                 .map(|models| Some(json!({ "models": models }))),
-            "refresh_models" => self.refresh_models(&command).map(Some),
+            "refresh_models" => match self.session.refresh_catalog(true).await {
+                Ok(()) => self.refresh_models(&command).map(Some),
+                Err(error) => Err(error),
+            },
             "get_available_thinking_levels" => {
                 Ok(Some(json!({ "levels": self.session.thinking_levels() })))
             }

@@ -26,8 +26,8 @@ const PROTOCOL: u32 = 1;
 
 /// A call from the host that the session acts on, in the order it arrived.
 pub enum Incoming {
-    /// A notice the session may act on; only its name matters so far.
-    Notice(String),
+    /// A notice the session or the front end may act on.
+    Notice { method: String, params: Value },
     Request {
         method: String,
         params: Value,
@@ -49,6 +49,8 @@ struct HostHandler {
     shared: Rc<Shared>,
     /// Where `tool_update` notices go: straight to the call that is running.
     routes: ToolRoutes,
+    /// Where `stream_event` notices go.
+    port: HostPort,
 }
 
 impl Handler for HostHandler {
@@ -72,8 +74,11 @@ impl Handler for HostHandler {
         if method == "tool_update" {
             return self.routes.deliver(&params);
         }
+        if method == "stream_event" {
+            return self.port.deliver_stream(&params);
+        }
         // The receiver lives as long as the link, which outlives the host's pipe.
-        let _ = self.incoming.send(Incoming::Notice(method));
+        let _ = self.incoming.send(Incoming::Notice { method, params });
     }
 
     fn gone(&self, reason: &str) {
@@ -206,6 +211,7 @@ pub async fn start(args: &Args, session: &Session) -> Result<Rc<Link>, String> {
         incoming: send,
         shared: shared.clone(),
         routes: session.tool_routes(),
+        port: session.port(),
     });
     let host = Rc::new(Host::spawn(&launch, handler.clone()).map_err(|error| error.to_string())?);
     *handler.host.borrow_mut() = Rc::downgrade(&host);

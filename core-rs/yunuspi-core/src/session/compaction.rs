@@ -4,6 +4,7 @@ use std::error::Error;
 
 use serde_json::{Value, json};
 use yp_agent::Signal;
+use yp_agent::adapter::Auth;
 use yp_ai::{ApiKey, Client, Context, Model, Options, abort_pair, prepare};
 use yp_policy::compaction::{
     CompactionOptions, Summarizer, SummaryModel, SummaryRequest, compact, estimate_context_tokens,
@@ -12,12 +13,15 @@ use yp_policy::compaction::{
 
 use super::record::protocol;
 use super::run::Host;
-use super::{Session, lock, text};
+use super::{Session, host_models, lock, text};
 use crate::config::Config;
+use crate::port::HostPort;
 
 struct Summaries {
     client: Client,
+    port: HostPort,
     model: Value,
+    /// From `auth.json` or `models.json`; with a host attached the host is asked with each request.
     key: Option<ApiKey>,
     session_id: String,
     stop: Signal,
@@ -30,32 +34,60 @@ impl Summarizer for Summaries {
         &mut self,
         request: &SummaryRequest,
     ) -> impl Future<Output = Result<yp_protocol::Message<'static>, Failure>> + Send {
-        let context = Context {
-            system_prompt: Some(request.system_prompt.to_owned()),
-            messages: vec![json!({
-                "role": "user",
-                "content": [{ "type": "text", "text": request.prompt }],
-                "timestamp": 0,
-            })],
-            tools: Vec::new(),
-        };
-        let options = Options {
-            api_key: self.key.clone(),
-            max_tokens: Some(request.max_tokens),
-            reasoning: request.reasoning.map(str::to_owned),
-            // A one-off request must not write a prompt cache entry.
-            cache_retention: Some("none".to_owned()),
-            session_id: Some(self.session_id.clone()),
-            retry_owner: Some("session".to_owned()),
-            ..Options::default()
-        };
-        let prepared = prepare(&Model(self.model.clone()), &context, &options);
-        let (client, stop) = (self.client.clone(), self.stop.clone());
+        let messages = vec![json!({
+            "role": "user",
+            "content": [{ "type": "text", "text": request.prompt }],
+            "timestamp": 0,
+        })];
+        let system_prompt = request.system_prompt.to_owned();
+        let reasoning = request.reasoning.map(str::to_owned);
+        let max_tokens = request.max_tokens;
+        let (client, port, stop) = (self.client.clone(), self.port.clone(), self.stop.clone());
+        let (model, key) = (self.model.clone(), self.key.clone());
+        let session_id = self.session_id.clone();
         async move {
-            let prepared = prepared.map_err(|error| error.to_string())?;
-            let (_aborter, abort) = abort_pair();
+            let sent = async {
+                if host_models::is_delegated(&port, &model) {
+                    let mut options =
+                        host_models::request_options(&session_id, reasoning.as_deref());
+                    options.insert("maxTokens".to_owned(), json!(max_tokens));
+                    // A one-off request must not write a prompt cache entry.
+                    options.insert("cacheRetention".to_owned(), json!("none"));
+                    let message =
+                        host_models::complete(&port, &model, &system_prompt, &messages, options)
+                            .await?;
+                    return Ok(protocol(&message));
+                }
+                let auth = if port.is_attached() {
+                    host_models::host_auth(&port, &model).await?
+                } else {
+                    Auth {
+                        api_key: key,
+                        ..Auth::default()
+                    }
+                };
+                let mut model = Model(model);
+                let mut options = Options {
+                    max_tokens: Some(max_tokens),
+                    reasoning,
+                    cache_retention: Some("none".to_owned()),
+                    session_id: Some(session_id),
+                    retry_owner: Some("session".to_owned()),
+                    ..Options::default()
+                };
+                auth.apply(&mut model, &mut options);
+                let context = Context {
+                    system_prompt: Some(system_prompt),
+                    messages,
+                    tools: Vec::new(),
+                };
+                let prepared = prepare(&model, &context, &options).map_err(|e| e.to_string())?;
+                let (_aborter, abort) = abort_pair();
+                let outcome = client.send(&prepared, abort, |_, _| {}).await;
+                Ok::<_, String>(protocol(&outcome.message))
+            };
             tokio::select! {
-                outcome = client.send(&prepared, abort, |_, _| {}) => Ok(protocol(&outcome.message)),
+                outcome = sent => outcome.map_err(Failure::from),
                 () = stop.aborted() => Err("Compaction cancelled".into()),
             }
         }
@@ -116,12 +148,15 @@ impl Session {
             .ok_or("Nothing to compact (session too small)")?;
         let provider = text(&model, "provider");
         let config = &self.runtime.config;
-        let keys = config.provider_keys();
-        let key = Config::api_key(
-            &config.agent_dir,
-            &provider,
-            keys.get(&provider).map(String::as_str),
-        )?;
+        let port = self.runtime.port.clone();
+        // With a host attached it provides the key, as it does for a turn.
+        let key = if port.is_attached() {
+            None
+        } else {
+            let keys = config.provider_keys();
+            let fallback = keys.get(&provider).map(String::as_str);
+            Some(Config::api_key(&config.agent_dir, &provider, fallback)?)
+        };
         let summary_model = SummaryModel {
             id: text(&model, "id"),
             max_tokens: model["maxTokens"].as_f64().unwrap_or_default(),
@@ -131,8 +166,9 @@ impl Session {
         };
         let mut summaries = Summaries {
             client: self.runtime.client.clone(),
+            port,
             model,
-            key: Some(key),
+            key,
             session_id,
             stop: stop.clone(),
         };

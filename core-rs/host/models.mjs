@@ -25,11 +25,16 @@ export class ModelService {
     };
   }
 
-  /** Key, headers and base URL for a model; an OAuth token near its expiry is refreshed by the runtime before it answers. */
+  /**
+   * Key, headers and base URL for a model; an OAuth token near its expiry is refreshed by the runtime before it answers.
+   * `subscription` says the provider is signed in with an account that is a flat-rate plan (the core marks the cost of
+   * its native requests with it).
+   */
   async auth({ provider, modelId }) {
     const model = this.registry.find(provider, modelId);
     if (!model) return { ok: false, error: `Unknown model: ${provider}/${modelId}` };
-    return this.registry.getApiKeyAndHeaders(model);
+    const answer = await this.registry.getApiKeyAndHeaders(model);
+    return answer.ok ? { ...answer, subscription: this.modelRuntime.isUsingSubscription(model.provider) } : answer;
   }
 
   /**

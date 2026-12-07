@@ -116,8 +116,8 @@ async function prompt(hostScript, answers, { env = {}, setup = () => {}, keepSes
 test("starts the host, says hello, then shutdown on exit", () => {
 	const result = run([]);
 	assert.equal(result.status, 0, result.stderr);
-	assert.deepEqual(result.frames.map((frame) => frame.m), ["hello", "system_prompt", "emit", "shutdown"]);
-	assert.deepEqual(result.frames[2].p, { event: { type: "session_start", reason: "startup" } });
+	assert.deepEqual(result.frames.map((frame) => frame.m), ["hello", "models", "system_prompt", "emit", "shutdown"]);
+	assert.deepEqual(result.frames[3].p, { event: { type: "session_start", reason: "startup" } });
 	const hello = result.frames[0].p;
 	assert.equal(hello.protocol, 1);
 	assert.equal(hello.mode, "rpc");
@@ -128,7 +128,7 @@ test("starts the host, says hello, then shutdown on exit", () => {
 	assert.match(hello.sessionFile, /\.jsonl$/);
 	assert.match(hello.version, /^\d+\.\d+\.\d+/);
 	assert.deepEqual(hello.flags, {});
-	assert.deepEqual(result.frames[3].p, { reason: "quit" });
+	assert.deepEqual(result.frames[4].p, { reason: "quit" });
 	assert.equal(result.stderr, "");
 });
 
@@ -175,7 +175,7 @@ test("a host that refuses hello stops the start with its words", () => {
 test("print mode starts and stops the host too", () => {
 	const result = run(["--mode", "json"]);
 	assert.equal(result.status, 0, result.stderr);
-	assert.deepEqual(result.frames.map((frame) => frame.m), ["hello", "system_prompt", "emit", "shutdown"]);
+	assert.deepEqual(result.frames.map((frame) => frame.m), ["hello", "models", "system_prompt", "emit", "shutdown"]);
 });
 
 /** The `m` of each event, with the entry type of an `entry` notice. */
@@ -188,7 +188,7 @@ const outline = (events) =>
 test("the host's copy of a new session starts with a session notice that carries its entries", () => {
 	const result = run([]);
 	assert.equal(result.status, 0, result.stderr);
-	assert.deepEqual(outline(result.events), ["hello", "session", "state", "system_prompt", "emit:session_start", "shutdown"]);
+	assert.deepEqual(outline(result.events), ["hello", "session", "state", "models", "system_prompt", "emit:session_start", "shutdown"]);
 	const session = result.events[1].p;
 	assert.deepEqual(session.entries.map((entry) => entry.type), ["model_change", "thinking_level_change"]);
 	assert.equal(session.header.type, "session");
@@ -202,8 +202,8 @@ test("the host's copy of a new session starts with a session notice that carries
 test("an appended entry and a changed level reach the host in order, and a new session starts a new copy", () => {
 	const result = run([], {}, [{ id: "a", type: "set_thinking_level", level: "high" }, { id: "b", type: "new_session" }]);
 	assert.equal(result.status, 0, result.stderr);
-	assert.deepEqual(outline(result.events), ["hello", "session", "state", "system_prompt", "emit:session_start", "entry:thinking_level_change", "state", "emit:thinking_level_select", "session", "state", "system_prompt", "emit:session_start", "shutdown"]);
-	const [, first, , , , entry, state, , second] = result.events;
+	assert.deepEqual(outline(result.events), ["hello", "session", "state", "models", "system_prompt", "emit:session_start", "entry:thinking_level_change", "state", "emit:thinking_level_select", "session", "state", "system_prompt", "emit:session_start", "shutdown"]);
+	const [, first, , , , , entry, state, , second] = result.events;
 	assert.equal(entry.p.entry.thinkingLevel, "high");
 	assert.equal(entry.p.entry.parentId, first.p.leafId);
 	assert.equal(state.p.thinkingLevel, "high");

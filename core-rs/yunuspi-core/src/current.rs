@@ -7,12 +7,14 @@ use std::rc::Rc;
 use tokio::sync::Notify;
 
 use crate::host::{Incoming, Link};
+use crate::rpc_ui::UiRelay;
 use crate::session::Session;
 
 pub struct Current {
     session: RefCell<Rc<Session>>,
     closing: Cell<bool>,
     closed: Notify,
+    ui: UiRelay,
 }
 
 impl Current {
@@ -21,6 +23,7 @@ impl Current {
             session: RefCell::new(Rc::new(session)),
             closing: Cell::new(false),
             closed: Notify::new(),
+            ui: UiRelay::default(),
         })
     }
 
@@ -30,6 +33,11 @@ impl Current {
 
     pub fn set(&self, session: Rc<Session>) {
         *self.session.borrow_mut() = session;
+    }
+
+    /// The dialogs and notices extensions send to the RPC client.
+    pub fn ui(&self) -> &UiRelay {
+        &self.ui
     }
 
     /// An extension asked to end the session; the front end stops once the run is done.
@@ -59,10 +67,23 @@ pub fn serve_host(current: &Rc<Current>, link: &Link) {
     tokio::task::spawn_local(async move {
         while let Some(call) = incoming.recv().await {
             match call {
-                Incoming::Notice(method) if method == "shutdown_requested" => {
-                    current.request_close();
+                Incoming::Notice { method, params } => match method.as_str() {
+                    "shutdown_requested" => current.request_close(),
+                    "ui_closed" => current.ui().closed(&params),
+                    "extension_error" => current.ui().error(&params),
+                    _ => {}
+                },
+                // Written now, so the lines keep the host's order; the answer comes later.
+                Incoming::Request {
+                    method,
+                    params,
+                    reply,
+                } if method == "ui" => {
+                    let answer = current.ui().request(params);
+                    tokio::task::spawn_local(async move {
+                        let _ = reply.send(answer.await);
+                    });
                 }
-                Incoming::Notice(_) => {}
                 Incoming::Request {
                     method,
                     params,

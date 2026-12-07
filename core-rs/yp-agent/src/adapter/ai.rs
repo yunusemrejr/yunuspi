@@ -10,8 +10,37 @@ use yp_ai::{ApiKey, Client, Context, Model, Options, abort_pair, prepare};
 use crate::signal::Signal;
 use crate::stream::{ModelStream, StreamEvent, StreamRequest};
 
-/// The key for a provider, asked before every request because tokens expire.
-pub type Credentials = Arc<dyn Fn(&str) -> Option<ApiKey> + Send + Sync>;
+/// What a request is sent with besides its body.
+#[derive(Default)]
+pub struct Auth {
+    /// Without a key the request goes out as it is and fails with the provider's own answer.
+    pub api_key: Option<ApiKey>,
+    /// Added to the model's headers.
+    pub headers: Map<String, Value>,
+    /// Replaces the model's base URL.
+    pub base_url: Option<String>,
+    /// The key belongs to a flat-rate plan: the response's cost is marked `subscription`.
+    pub subscription: bool,
+}
+
+impl Auth {
+    /// Puts the credentials on a request: the key and the headers on its options, the base URL
+    /// on its model.
+    pub fn apply(self, model: &mut Model, options: &mut Options) {
+        if let Some(base_url) = self.base_url {
+            model.0["baseUrl"] = base_url.into();
+        }
+        if self.api_key.is_some() {
+            options.api_key = self.api_key;
+        }
+        options.headers.extend(self.headers);
+    }
+}
+
+/// Asked for the model of every request because tokens expire. An error ends the response
+/// with that message and sends nothing.
+pub type Credentials =
+    Arc<dyn Fn(&Value) -> BoxFuture<'static, Result<Auth, String>> + Send + Sync>;
 
 /// What a request is about to send.
 pub struct Outgoing {
@@ -46,12 +75,12 @@ impl ModelStream for AiStream {
         events: mpsc::UnboundedSender<StreamEvent>,
     ) -> BoxFuture<'_, Result<Value, String>> {
         Box::pin(async move {
-            let model = Model(request.model);
+            let auth = (self.credentials)(&request.model).await?;
+            let mut model = Model(request.model);
             let mut options = self.options.clone();
             options.reasoning = request.reasoning;
-            if let Some(key) = (self.credentials)(model.provider()) {
-                options.api_key = Some(key);
-            }
+            let subscription = auth.subscription;
+            auth.apply(&mut model, &mut options);
             let tools = request.tools.iter().map(|tool| {
                 let definition = tool.definition();
                 json!({
@@ -97,7 +126,11 @@ impl ModelStream for AiStream {
                     }
                 })
                 .await;
-            Ok(outcome.message)
+            let mut message = outcome.message;
+            if subscription && message["usage"]["cost"].is_object() {
+                message["usage"]["cost"]["billing"] = "subscription".into();
+            }
+            Ok(message)
         })
     }
 }

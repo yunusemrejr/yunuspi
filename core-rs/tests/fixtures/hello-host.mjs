@@ -9,16 +9,38 @@
 // `$tool_prepare` and `$tool_execute` script those requests: `answer`, `updates` (partial results sent as
 // `tool_update` notices before the answer), `echoArgs` (a tool answers with the arguments it got), `exit`.
 // `$input` scripts the `input` request: `answer` (default: continue with the same text), `exit`.
+// `$models` (`answer`), `$auth` (`answer`) and `$stream` script the model requests; without them `models` lists the
+// models of the agent directory's models.json (all with credentials) and `auth` answers with that provider's `apiKey`.
+// `$auths` is a list of auth answers for the first, second ... request (the last serves any later request).
+// `$stream` is `{ events: [...], answer }`, or a list of them for the first, second ... request: each event goes out as a
+// `stream_event` notice for the request, then the answer (the last entry serves any later request); `hang` leaves the request unanswered.
 // `$send` makes the host send requests of its own: `{ "<event type or 'input'>": [{ "m": "append_entry", "p": {...} }] }`;
 // when that event (or an input) arrives, the requests go out one by one, each answer is logged as
 // `{ t: "res", m, ok, v|e }`, and only then is the event answered.
+// An entry `{ "n": "<method>", "p": {...} }` sends a notice instead and does not wait.
+// `$commands` is the answer to the `commands` request (default `{ "commands": [] }`).
 import { appendFileSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 const log = (frame) => process.env.HELLO_HOST_LOG && appendFileSync(process.env.HELLO_HOST_LOG, `${JSON.stringify(frame)}\n`);
 const script = process.env.HELLO_HOST_SCRIPT ? JSON.parse(readFileSync(process.env.HELLO_HOST_SCRIPT, "utf8")) : {};
 const send = (frame) => process.stdout.write(`${JSON.stringify(frame)}\n`);
+let agentDir = "";
+const catalog = () => {
+	let providers = {};
+	try {
+		providers = JSON.parse(readFileSync(`${agentDir}/models.json`, "utf8")).providers ?? {};
+	} catch {}
+	return Object.entries(providers).flatMap(([provider, config]) =>
+		(config.models ?? []).map((entry) => ({
+			name: entry.id, api: config.api, provider, baseUrl: config.baseUrl, reasoning: false, input: ["text"],
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128000, maxTokens: 16384, ...entry,
+		})),
+	);
+};
 let nextId = 0;
+let streamed = 0;
+let authenticated = 0;
 const waiting = new Map();
 const ask = (m, p) =>
 	new Promise((done) => {
@@ -28,7 +50,10 @@ const ask = (m, p) =>
 	});
 /** Sends the requests the script attaches to `trigger`, and waits for each answer. */
 async function sendScripted(trigger) {
-	for (const { m, p } of script.$send?.[trigger] ?? []) await ask(m, p);
+	for (const { m, n, p } of script.$send?.[trigger] ?? []) {
+		if (n) send({ t: "note", m: n, p });
+		else await ask(m, p);
+	}
 }
 
 createInterface({ input: process.stdin }).on("line", async (line) => {
@@ -41,8 +66,9 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
 	}
 	if (frame.t === "note") return log({ t: "note", m: frame.m, p: frame.p });
 	if (frame.t !== "req") return;
-	log({ t: "req", m: frame.m, p: frame.p });
+	log({ t: "req", m: frame.m, p: frame.p, ...(frame.m === "stream" && { id: frame.id }) });
 	if (frame.m === "hello") {
+		agentDir = frame.p.agentDir;
 		if (process.env.HELLO_HOST_MODE === "silent") return;
 		if (process.env.HELLO_HOST_MODE === "refuse") return send({ t: "res", id: frame.id, ok: false, e: "no extension may load" });
 		return send({ t: "res", id: frame.id, ok: true, v: { tools: [], commands: [], providers: [], flags: [], errors: [], ...script.$hello } });
@@ -71,6 +97,25 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
 			tool_execute: rule.echoArgs ? { content: [{ type: "text", text: JSON.stringify(frame.p.args) }] } : { content: [{ type: "text", text: "executed" }] },
 		};
 		return send({ t: "res", id: frame.id, ok: true, v: rule.answer ?? defaults[frame.m] });
+	}
+	if (frame.m === "commands") return send({ t: "res", id: frame.id, ok: true, v: script.$commands ?? { commands: [] } });
+	if (frame.m === "models") {
+		const models = catalog();
+		const available = models.map((model) => ({ provider: model.provider, id: model.id }));
+		return send({ t: "res", id: frame.id, ok: true, v: script.$models?.answer ?? { models, available, errors: [] } });
+	}
+	if (frame.m === "auth") {
+		const config = JSON.parse(readFileSync(`${agentDir}/models.json`, "utf8")).providers?.[frame.p.provider];
+		const answers = script.$auths;
+		const scripted = answers && answers[Math.min(authenticated++, answers.length - 1)];
+		return send({ t: "res", id: frame.id, ok: true, v: scripted ?? script.$auth?.answer ?? { ok: true, apiKey: config?.apiKey } });
+	}
+	if (frame.m === "stream") {
+		const rules = [].concat(script.$stream ?? {});
+		const rule = rules[Math.min(streamed++, rules.length - 1)];
+		for (const event of rule.events ?? []) send({ t: "note", m: "stream_event", p: { id: frame.id, event } });
+		if (rule.hang) return;
+		return send({ t: "res", id: frame.id, ok: true, v: rule.answer });
 	}
 	if (frame.m === "shutdown") {
 		send({ t: "res", id: frame.id, ok: true, v: {} });

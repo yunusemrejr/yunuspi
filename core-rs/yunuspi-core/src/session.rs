@@ -4,6 +4,7 @@
 mod actions;
 mod compaction;
 mod hooks;
+mod host_models;
 mod host_tools;
 mod lifecycle;
 mod queries;
@@ -139,6 +140,8 @@ struct Runtime {
     port: HostPort,
     /// Where the host's `tool_update` notices go.
     routes: ToolRoutes,
+    /// The host's model catalog; `None` until it has been read (and always without a host).
+    catalog: Mutex<Option<host_models::Catalog>>,
 }
 
 pub struct Session {
@@ -254,6 +257,7 @@ impl Session {
             args: args.clone(),
             port: HostPort::default(),
             routes: ToolRoutes::default(),
+            catalog: Mutex::new(None),
         });
         Self::open(runtime, store)
     }
@@ -282,7 +286,7 @@ impl Session {
             .model
             .clone()
             .or_else(|| saved("model_change", "modelId", "defaultModel"));
-        let model = config.model(provider.as_deref(), model_id.as_deref())?;
+        let model = runtime.start_model(provider.as_deref(), model_id.as_deref())?;
         let wanted = args.thinking.clone().or_else(|| {
             saved(
                 "thinking_level_change",
@@ -304,7 +308,7 @@ impl Session {
             active_tools: Mutex::new(TOOLS.map(str::to_owned).to_vec()),
             base_prompt: Mutex::new(String::new()),
         });
-        if new {
+        if new && !host_models::is_pending(&model) {
             state.write(NewEntry::ModelChange {
                 provider: text(&model, "provider"),
                 model_id: text(&model, "id"),
@@ -314,25 +318,26 @@ impl Session {
             })?;
         }
         let session_id = lock(&state.store).session_id().to_owned();
-        let keys = config.provider_keys();
-        let agent_dir = config.agent_dir.clone();
         let stream = AiStream {
             client: runtime.client.clone(),
             options: Options {
-                session_id: Some(session_id),
+                session_id: Some(session_id.clone()),
                 retry_owner: Some("session".to_owned()),
                 ..Options::default()
             },
-            credentials: Arc::new(move |provider| {
-                let fallback = keys.get(provider).map(String::as_str);
-                // A missing key surfaces as the request's own failure, with this reason.
-                Config::api_key(&agent_dir, provider, fallback)
-                    .inspect_err(|error| eprintln!("{error}"))
-                    .ok()
-            }),
+            credentials: host_models::credentials(
+                runtime.port.clone(),
+                config.provider_keys(),
+                config.agent_dir.clone(),
+            ),
             rewrite: Some(Arc::new(hooks::HostRewrite {
                 port: runtime.port.clone(),
             })),
+        };
+        let stream = host_models::Routed {
+            native: stream,
+            port: runtime.port.clone(),
+            session_id,
         };
         let specs: Value =
             serde_json::from_str(yp_tools::SPECS).map_err(|error| error.to_string())?;
@@ -351,8 +356,9 @@ impl Session {
         let recorder = Arc::new(Recorder::new(state.clone(), retry, desktop));
         let mut options = AgentOptions::new(
             Arc::new(hooks::Billed {
-                stream,
+                stream: Box::new(stream),
                 agent_dir: config.agent_dir.clone(),
+                port: runtime.port.clone(),
             }),
             Arc::new(hooks::SessionHooks {
                 state: state.clone(),
@@ -422,6 +428,7 @@ impl Session {
 
     /// The start-up conversation with the extensions: the prompt they shape, then `session_start`.
     pub async fn begin_host(&self) -> Result<(), String> {
+        self.start_catalog().await?;
         self.refresh_prompt("startup").await?;
         self.emit_event(json!({ "type": "session_start", "reason": "startup" }))
             .await
@@ -571,8 +578,12 @@ impl Session {
     }
 
     pub async fn set_model(&self, provider: &str, id: &str) -> Result<Value, String> {
-        let model = self.runtime.config.model(Some(provider), Some(id))?;
-        self.credentials_for(provider)?;
+        let model = self.runtime.find_model(Some(provider), Some(id))?;
+        if self.runtime.port.is_attached() {
+            self.check_host_credentials(&model).await?;
+        } else {
+            self.credentials_for(provider)?;
+        }
         self.state.append(NewEntry::ModelChange {
             provider: provider.to_owned(),
             model_id: id.to_owned(),
@@ -633,6 +644,10 @@ impl Session {
 
     /// Fails when the current model has no usable key, before anything is sent.
     pub fn check_credentials(&self) -> Result<(), String> {
+        // With a host the key is asked for with each request, and a refusal ends the turn.
+        if self.runtime.port.is_attached() {
+            return Ok(());
+        }
         let provider = text(&lock(&self.state.model), "provider");
         self.credentials_for(&provider)
     }

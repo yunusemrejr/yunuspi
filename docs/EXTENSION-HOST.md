@@ -59,9 +59,9 @@ A write from an extension is applied to the copy at once and sent to the core as
 | `before_agent_start` | `{prompt, images?, systemPrompt}` | `{messages?, systemPrompt?}` |
 | `tool_prepare` | `{name, args}` | the prepared args (only for tools that declared `prepareArguments`) |
 | `tool_execute` | `{toolCallId, name, args}` | the tool result `{content, details?, isError?, usage?, terminate?}`; progress comes as `tool_update` notices |
-| `models` | `{refresh?: bool}` | `{models, errors}`: the composed catalog the JavaScript core shows |
-| `auth` | `{provider, modelId}` | `{ok, apiKey?, headers?, baseUrl?, error?}`; OAuth tokens are refreshed here |
-| `stream` | `{model, context, options}` | the final assistant message; events come as `stream_event` notices with the request id |
+| `models` | `{refresh?: bool}` | `{models, available, errors}`: the composed catalog the JavaScript core shows; `available` lists `{provider, id}` of the models with credentials |
+| `auth` | `{provider, modelId}` | `{ok, apiKey?, headers?, baseUrl?, subscription?, error?}`; OAuth tokens are refreshed here; `subscription` is true when the provider is signed in with a flat-rate plan, and the core marks the cost of its native requests with it (responses of `stream` carry the host's own mark, which the core keeps); asked for every request, compaction summaries included |
+| `stream` | `{model, context, options}` | the final assistant message; events come as `stream_event` notices with the request id; a compaction summary of such a model is one of these requests, without tools |
 | `user_bash` | `{command, excludeFromContext, cwd}` | the first handler result, as `emitUserBash` |
 | `shutdown` | `{reason}` | `{}` after `session_shutdown` handlers ran; the host then exits |
 

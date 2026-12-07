@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedSender;
-use yp_agent::adapter::{AiStream, Outgoing, Rewrite};
+use yp_agent::adapter::{Outgoing, Rewrite};
 use yp_agent::{
     AfterToolCall, BoxFuture, Hooks, Message, ModelStream, Signal, StreamEvent, StreamRequest,
     ToolCallContext, Verdict, message,
@@ -17,10 +17,13 @@ use super::{Runtime, State, lock, text};
 use crate::config::Config;
 use crate::port::HostPort;
 
-/// Marks each response with how it is paid for, as the JavaScript core does.
+/// Marks each response with how it is paid for, as the JavaScript core does. With a host attached
+/// the host decides: it stamps the responses of the models it streams, and tells the native stream
+/// whether the account is a flat-rate plan; `auth.json` is read only without a host.
 pub struct Billed {
-    pub stream: AiStream,
+    pub stream: Box<dyn ModelStream>,
     pub agent_dir: PathBuf,
+    pub port: HostPort,
 }
 
 impl ModelStream for Billed {
@@ -31,12 +34,15 @@ impl ModelStream for Billed {
         events: UnboundedSender<StreamEvent>,
     ) -> BoxFuture<'_, Result<Value, String>> {
         let provider = text(&request.model, "provider");
-        let flat = is_flat_plan(&provider) || Config::uses_oauth(&self.agent_dir, &provider);
-        let billing = if flat { "subscription" } else { "metered" };
+        let flat = is_flat_plan(&provider)
+            || (!self.port.is_attached() && Config::uses_oauth(&self.agent_dir, &provider));
         Box::pin(async move {
             let mut response = self.stream.stream(request, signal, events).await?;
             if response["usage"]["cost"].is_object() {
-                response["usage"]["cost"]["billing"] = billing.into();
+                let billing = &mut response["usage"]["cost"]["billing"];
+                if billing.as_str().is_none_or(str::is_empty) {
+                    *billing = if flat { "subscription" } else { "metered" }.into();
+                }
             }
             Ok(response)
         })

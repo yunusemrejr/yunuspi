@@ -5,6 +5,7 @@
 //! order they were made; the host writes a request when it is called, so that order is the
 //! order on the pipe.
 
+use std::collections::HashMap;
 use std::future::Future;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -13,11 +14,16 @@ use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
 use yp_host::Host;
 
+/// Where the `stream_event` notices of the requests in flight go, by request id.
+type StreamRoutes = Arc<Mutex<HashMap<i64, mpsc::UnboundedSender<Value>>>>;
+
 enum Call {
     Request {
         method: String,
         params: Value,
         reply: oneshot::Sender<Result<Value, String>>,
+        /// The request streams: its events go here.
+        events: Option<mpsc::UnboundedSender<Value>>,
     },
     Notice {
         method: String,
@@ -31,13 +37,14 @@ enum Call {
 #[derive(Clone, Default)]
 pub struct HostPort {
     calls: Arc<Mutex<Option<mpsc::UnboundedSender<Call>>>>,
+    streams: StreamRoutes,
 }
 
 impl HostPort {
     /// Starts the task that forwards to `host`. Needs a `LocalSet`.
     pub fn attach(&self, host: Rc<Host>) {
         let (send, receive) = mpsc::unbounded_channel();
-        tokio::task::spawn_local(forward(host, receive));
+        tokio::task::spawn_local(forward(host, receive, self.streams.clone()));
         *self.calls.lock().unwrap_or_else(PoisonError::into_inner) = Some(send);
     }
 
@@ -55,11 +62,31 @@ impl HostPort {
         method: &str,
         params: Value,
     ) -> impl Future<Output = Result<Value, String>> + Send + use<> {
+        self.call(method, params, None)
+    }
+
+    /// A `stream` request: the events the host sends for it arrive on `events` before the
+    /// answer settles.
+    pub fn stream(
+        &self,
+        params: Value,
+        events: mpsc::UnboundedSender<Value>,
+    ) -> impl Future<Output = Result<Value, String>> + Send + use<> {
+        self.call("stream", params, Some(events))
+    }
+
+    fn call(
+        &self,
+        method: &str,
+        params: Value,
+        events: Option<mpsc::UnboundedSender<Value>>,
+    ) -> impl Future<Output = Result<Value, String>> + Send + use<> {
         let (reply, answer) = oneshot::channel();
         let queued = self.queue(Call::Request {
             method: method.to_owned(),
             params,
             reply,
+            events,
         });
         async move {
             queued?;
@@ -82,6 +109,18 @@ impl HostPort {
         });
     }
 
+    /// A `stream_event` notice goes to the request it names; one for a request that has ended
+    /// is dropped.
+    pub fn deliver_stream(&self, params: &Value) {
+        let Some(id) = params["id"].as_i64() else {
+            return;
+        };
+        let routes = self.streams.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(events) = routes.get(&id) {
+            let _ = events.send(params["event"].clone());
+        }
+    }
+
     fn queue(&self, call: Call) -> Result<(), String> {
         let calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
         match calls.as_ref() {
@@ -93,7 +132,20 @@ impl HostPort {
     }
 }
 
-async fn forward(host: Rc<Host>, mut calls: mpsc::UnboundedReceiver<Call>) {
+/// Removes a stream's route when its request ends.
+struct Route {
+    streams: StreamRoutes,
+    id: i64,
+}
+
+impl Drop for Route {
+    fn drop(&mut self) {
+        let mut routes = self.streams.lock().unwrap_or_else(PoisonError::into_inner);
+        routes.remove(&self.id);
+    }
+}
+
+async fn forward(host: Rc<Host>, mut calls: mpsc::UnboundedReceiver<Call>, streams: StreamRoutes) {
     while let Some(call) = calls.recv().await {
         match call {
             // A host that is gone answers every request with an error and takes no notice.
@@ -102,9 +154,23 @@ async fn forward(host: Rc<Host>, mut calls: mpsc::UnboundedReceiver<Call>) {
                 method,
                 params,
                 mut reply,
+                events,
             } => {
                 let pending = host.request(&method, params);
+                // Registered before anything else runs, so no event of this request is missed.
+                let route = events.map(|events| {
+                    let id = pending.id();
+                    streams
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .insert(id, events);
+                    Route {
+                        streams: streams.clone(),
+                        id,
+                    }
+                });
                 tokio::task::spawn_local(async move {
+                    let _route = route;
                     let answer = tokio::select! {
                         answer = pending => Some(answer),
                         () = reply.closed() => None,

@@ -300,6 +300,28 @@ export class ExtensionHost {
   // ---------------------------------------------------------------------------------------------------------
   // Requests from the core
 
+  /** The `get_commands` list of modes/rpc/rpc-mode.js: extension commands, prompt templates, skills. */
+  #commandList() {
+    const session = this.session;
+    const commands = session.extensionRunner.getRegisteredCommands().map((command) => ({
+      name: command.invocationName,
+      description: command.description,
+      source: "extension",
+      sourceInfo: command.sourceInfo,
+      ...(command.argumentHint ? { argumentHint: command.argumentHint } : {}),
+      ...(command.chainable ? { chainable: true } : {}),
+      ...(command.hidden ? { hidden: true } : {}),
+      ...(command.interactiveOnly ? { interactiveOnly: true } : {}),
+    }));
+    for (const template of session.promptTemplates) {
+      commands.push({ name: template.name, description: template.description, source: "prompt", sourceInfo: template.sourceInfo });
+    }
+    for (const skill of session.resourceLoader.getSkills().skills) {
+      commands.push({ name: `skill:${skill.name}`, description: skill.description, source: "skill", sourceInfo: skill.sourceInfo });
+    }
+    return commands;
+  }
+
   #requests() {
     const afterHello = (method, handler) => (p, ctx) => {
       if (!this.session) throw new Error(`${method} arrived before hello`);
@@ -322,6 +344,7 @@ export class ExtensionHost {
         signal: ctx.signal,
         emitEvent: (event) => this.peer.notify("stream_event", { id: ctx.id, event }),
       })),
+      commands: afterHello("commands", () => ({ commands: this.#commandList() })),
       user_bash: afterHello("user_bash", (p) => this.#userBash(p)),
       shutdown: afterHello("shutdown", (p) => this.#shutdown(p)),
     };

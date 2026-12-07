@@ -7,7 +7,7 @@ use std::sync::mpsc::Sender;
 
 use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
-use yp_agent::adapter::{AiStream, Outgoing, Rewrite, builtin_tools};
+use yp_agent::adapter::{AiStream, Auth, Outgoing, Rewrite, builtin_tools};
 use yp_agent::{Agent, AgentOptions, Hooks};
 use yp_ai::{ApiKey, Client, Options};
 use yp_tools::Context;
@@ -80,7 +80,12 @@ async fn a_tool_call_runs_and_its_result_goes_back_to_the_model() {
     let stream = AiStream {
         client: Client::new().unwrap(),
         options: Options::default(),
-        credentials: Arc::new(|_| Some(ApiKey::new("test-key"))),
+        credentials: Arc::new(|_| {
+            Box::pin(std::future::ready(Ok(Auth {
+                api_key: Some(ApiKey::new("test-key")),
+                ..Auth::default()
+            })))
+        }),
         rewrite: None,
     };
     let mut options = AgentOptions::new(Arc::new(stream), Arc::new(Plain), model);
@@ -135,7 +140,12 @@ fn answering(model: &Value, rewrite: Arc<dyn Rewrite>) -> Agent {
     let stream = AiStream {
         client: Client::new().unwrap(),
         options: Options::default(),
-        credentials: Arc::new(|_| Some(ApiKey::new("test-key"))),
+        credentials: Arc::new(|_| {
+            Box::pin(std::future::ready(Ok(Auth {
+                api_key: Some(ApiKey::new("test-key")),
+                ..Auth::default()
+            })))
+        }),
         rewrite: Some(rewrite),
     };
     Agent::new(AgentOptions::new(

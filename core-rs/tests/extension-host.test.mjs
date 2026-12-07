@@ -444,6 +444,34 @@ export default function (pi) { pi.on("session_shutdown", (event) => fs.writeFile
     assert.equal(fs.readFileSync(path.join(scratch, "bye.txt"), "utf8"), "quit");
   });
 
+  test("auth hands out the key and says whether the account is a flat-rate plan", async () => {
+    const dir = path.join(scratch, "agent-auth");
+    writeAgentDir(dir);
+    const model = (id) => `{ id: ${JSON.stringify(id)}, name: ${JSON.stringify(id)}, reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 8000, maxTokens: 1000 }`;
+    fs.writeFileSync(path.join(dir, "extensions", "e-providers.js"), `export default function (pi) {
+  pi.registerProvider("plan", {
+    baseUrl: "http://127.0.0.1:9/v1", api: "openai-completions", models: [${model("plan-m")}],
+    oauth: { name: "Plan", isSubscription: true, login: async () => ({}), refreshToken: async (credential) => credential, getApiKey: (credential) => "key-of-" + credential.access },
+  });
+  pi.registerProvider("keyed", { baseUrl: "http://127.0.0.1:9/v1", api: "openai-completions", apiKey: "sk-fake-keyed", models: [${model("keyed-m")}] });
+}`);
+    fs.writeFileSync(path.join(dir, "auth.json"), JSON.stringify({ plan: { type: "oauth", access: "tok-a", refresh: "tok-r", expires: Date.now() + 3_600_000 } }));
+    await withCore(dir, async (core) => {
+      await core.ask("hello", HELLO());
+      const plan = await core.ask("auth", { provider: "plan", modelId: "plan-m" });
+      assert.equal(plan.ok, true, plan.error);
+      assert.equal(plan.apiKey, "key-of-tok-a");
+      assert.equal(plan.subscription, true);
+      const keyed = await core.ask("auth", { provider: "keyed", modelId: "keyed-m" });
+      assert.equal(keyed.ok, true, keyed.error);
+      assert.equal(keyed.apiKey, "sk-fake-keyed");
+      assert.equal(keyed.subscription, false);
+      const unknown = await core.ask("auth", { provider: "keyed", modelId: "nothing" });
+      assert.equal(unknown.ok, false);
+      assert.ok(!("subscription" in unknown));
+    });
+  });
+
   test("a flag that no extension registered is an error in the hello answer", async () => {
     const dir = path.join(scratch, "agent-unknown-flag");
     writeAgentDir(dir);
