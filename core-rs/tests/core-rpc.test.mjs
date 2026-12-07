@@ -188,7 +188,15 @@ test("json mode: the same events and the same session file; JavaScript opens it"
 	const wire = (kind) => normal(sent[kind].map(({ messages, tools, model }) => ({ model, tools, messages: messages.slice(1) })), boxes[kind]);
 	assert.deepEqual(wire("rust"), wire("js"));
 	const system = (kind) => normal(sent[kind][0].messages[0], boxes[kind]);
-	assert.deepEqual(system("rust"), system("js"));
+	const [ours, theirs] = ["rust", "js"].map((kind) => JSON.stringify(system(kind)));
+	if (ours !== theirs) {
+		let at = 0;
+		while (ours[at] === theirs[at]) at++;
+		const near = (text) => text.slice(Math.max(0, at - 100), at + 200);
+		// The workflow annotates PARITY lines; assert's own diff is cut off before the difference.
+		console.log(`PARITY system prompt differs at ${at}: rust=${near(ours)} js=${near(theirs)}`);
+	}
+	assert.ok(ours === theirs, "system prompts differ (see the PARITY line)");
 
 	const files = { js: sessionFile(boxes.js), rust: sessionFile(boxes.rust) };
 	assert.equal(files.rust.folder.replace(/run-\w+/, "run"), files.js.folder.replace(/run-\w+/, "run"));
