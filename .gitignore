@@ -31,3 +31,4 @@ needle.wasm
 
 core/*/dist/
 core/build.json
+core-rs/target/

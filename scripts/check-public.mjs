@@ -233,7 +233,7 @@ export function scanTree(root) {
       // working tree (both are gitignored here), so walking them only makes the
       // pre-push hook fail on every checkout that has run npm install. Tracked
       // copies of those paths are still caught by scanPath()/scanGit().
-      if (entry.isDirectory() && (entry.name === "node_modules" || entry.name === "__pycache__" || /^core\/[^/]+\/dist$/.test(name))) {
+      if (entry.isDirectory() && (entry.name === "node_modules" || entry.name === "__pycache__" || /^(?:core\/[^/]+\/dist|core-rs\/target)$/.test(name))) {
         continue;
       }
       if (!prefix && entry.name === ".git") continue;

@@ -1,0 +1,48 @@
+name: Rust core
+# The toolchain comes from core-rs/rust-toolchain.toml. The interoperability test drives the
+# JavaScript SessionManager against the Rust store, so it needs the built JavaScript core.
+on:
+  push:
+    branches: [main, 'ci/**']
+    paths:
+      - 'core-rs/**'
+      - '.github/workflows/rust.yml'
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  rust:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        working-directory: core-rs
+        run: rustup toolchain install
+      - name: Check formatting
+        working-directory: core-rs
+        run: cargo fmt --check
+      - name: Lint
+        working-directory: core-rs
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Test
+        working-directory: core-rs
+        run: cargo test --locked
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Build the JavaScript core
+        run: |
+          npm ci --ignore-scripts
+          npm run build:core
+      - name: Test against the JavaScript core
+        run: node --test core-rs/tests/interop.test.mjs
