@@ -18,6 +18,7 @@ import { Type } from "typebox";
 import { managedGitEnv, MANAGED_GIT_ARGS, managedRepositoryIdentity } from "./pi-subagents/src/runs/shared/git-command.ts";
 
 import { choices } from "./lib/tool-schema.ts";
+import { confirmApproval } from "./lib/approval.ts";
 const execFileP = promisify(execFile);
 const MAX_OUTPUT = 32768;
 const MAX_FILES = 100;
@@ -389,8 +390,9 @@ export default function gitTools(pi: any) {
     if (!risks.length) return undefined;
     const reason = `Commit stopped before recording: ${risks.slice(0, 5).join("; ")}. Remove the secret (rotate it if it was ever pushed) or resolve the marker, then commit again; git_info review lists the flagged files. Deliberate test fixtures can build such values at runtime.`;
     if (process.env.YUNUSPI_APPROVAL_MODE !== "unattended" && ctx?.hasUI && !ctx.signal?.aborted) {
-      const allowed = await ctx.ui.confirm("Commit may contain a secret or conflict marker", `${reason}\n\nCommit anyway?`, { signal: ctx.signal }).catch(() => false);
-      if (allowed) return undefined;
+      const result = await confirmApproval(ctx.ui, "Commit may contain a secret or conflict marker", `${reason}\n\nCommit anyway?`, ctx.signal);
+      if (result.allowed && !ctx.signal?.aborted) return undefined;
+      if (result.unanswered) return { block: true, reason: `${reason} Nobody answered the question about committing anyway. Do not get around this check; if the finding is deliberate, leave the commit, carry on, and report it as waiting for the user.` };
     }
     return { block: true, reason };
   });

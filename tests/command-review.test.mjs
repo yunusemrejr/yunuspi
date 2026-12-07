@@ -433,10 +433,13 @@ test('a git command whose verb is not written out is never guessed or judged: th
   }
   const session = harness(fixture(t), { words: ['push it'], answer: () => 'requested' });
   assert.match((await session.run('for v in push; do git $v origin main; done')).reason, /^Review required: The git subcommand is not written out, so what this command does cannot be read; write the command explicitly/);
+  assert.equal(session.confirmations.length, 0, 'the first attempt goes back to the model');
+  await session.run('for v in push; do git $v origin main; done');
   assert.equal(session.asked.length, 0, 'no judge reads a command that cannot be read');
   assert.equal(session.confirmations.length, 1, 'the user is shown the command');
   assert.match(session.confirmations[0].body, /git \$v origin main/);
   const approving = harness(fixture(t), { confirm: () => true });
+  assert.ok((await approving.run('for v in push; do git $v origin main; done')).block);
   assert.equal(await approving.run('for v in push; do git $v origin main; done'), undefined, 'the user said yes');
   const headless = harness(fixture(t), { hasUI: false, words: ['push it'], answer: () => 'requested' });
   assert.match((await headless.run('for v in push; do git $v origin main; done')).reason, /^Review required: The git subcommand is not written out/);
@@ -582,4 +585,47 @@ test('unattended review skips unapproved commands without a dialog or decision t
   assert.equal((await run.run('git push origin main')).block, true);
   assert.equal(run.asked.length, 0);
   assert.equal(run.confirmations.length, 0);
+});
+
+const COPY = 'for k in a b; do cp "tmp/$k.wav" "public/audio/vo/${M[$k]}.wav"; done';
+
+test('an unreadable copy goes back to the model first and asks only when the same command returns', async t => {
+  const session = harness(fixture(t), { confirm: () => true });
+  const first = await session.run(COPY);
+  assert.match(first.reason, /explicit, narrow targets/);
+  assert.match(first.reason, /sending it again asks the user/);
+  assert.equal(session.confirmations.length, 0);
+  assert.deepEqual(session.outcomes(), ['scope:returned']);
+  assert.equal(await session.run(COPY), undefined);
+  assert.equal(session.confirmations.length, 1);
+  assert.match(session.confirmations[0].body, /no answer counts as no\.$/);
+  for (const hook of session.hooks.get('input')) await hook({ source: 'interactive', text: 'go on' }, session.ctx);
+  assert.ok((await session.run(COPY)).block, 'a new message starts over');
+  assert.equal(session.confirmations.length, 1);
+});
+
+test('a dialog nobody answers closes as a no and says so', async t => {
+  process.env.YUNUSPI_APPROVAL_WAIT_SECONDS = '0.05';
+  t.after(() => { delete process.env.YUNUSPI_APPROVAL_WAIT_SECONDS; });
+  const session = harness(fixture(t));
+  const timeouts = [];
+  session.ctx.ui.confirm = (_title, _body, options) => { timeouts.push(options.timeout); return new Promise(resolve => setTimeout(resolve, options.timeout, false)); };
+  await session.run(COPY);
+  const unread = await session.run(COPY);
+  assert.match(unread.reason, /Nobody answered the approval request\. Rewrite the command with explicit literal paths/);
+  const named = await session.run('git push origin main');
+  assert.match(named.reason, /^Not run: nobody answered .*Do not reach the same effect another way.*waiting for the user/);
+  assert.doesNotMatch(named.reason, /said no/);
+  assert.deepEqual(timeouts, [50, 50]);
+  assert.deepEqual(session.outcomes(), ['scope:returned', 'scope:unanswered', 'push:unanswered']);
+  const waits = session.entries.filter(entry => entry.customType === 'fs-confirm-wait-v1');
+  assert.deepEqual(waits.map(entry => [entry.data.allowed, entry.data.unanswered]), [[false, true], [false, true]]);
+});
+
+test('the approval wait reads its setting: 180 s by default, 0 for no limit', async () => {
+  const { approvalWaitSeconds, confirmApproval } = await lib('approval.ts');
+  for (const [value, seconds] of [[undefined, 180], ['', 180], ['nope', 180], ['-1', 180], ['0', 0], ['30', 30]])
+    assert.equal(approvalWaitSeconds({ YUNUSPI_APPROVAL_WAIT_SECONDS: value }), seconds, String(value));
+  const declined = await confirmApproval({ confirm: async () => false }, 't', 'b');
+  assert.deepEqual([declined.allowed, declined.unanswered], [false, false]);
 });

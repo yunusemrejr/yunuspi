@@ -8,6 +8,7 @@ import {
 	shellReadsStdin, substitutionConsequence,
 	type Consequence, type ParsedCommand,
 } from "./lib/command-consequence.ts";
+import { confirmApproval, type Approval } from "./lib/approval.ts";
 import { commandIntent, HARNESS_INPUT_ENTRY, inputDigest, sessionModelAsker, userWords, type IntentReading } from "./lib/command-intent.ts";
 import { hostOperationRisk, LOOKED_UP_PID, OWN_JOB } from "./lib/host-operation-safety.ts";
 import { isDirectReplyPrompt } from "./lib/intent-context.ts";
@@ -2081,18 +2082,21 @@ export default function filesystemSafetyExtension(pi: ExtensionAPI) {
 		};
 	});
 	const approved = new Map<string, "file" | "directory">(),
-		denied = new Set<string>();
-	const pending = new Map<string, Promise<boolean>>();
+		denied = new Map<string, boolean>(); // scope -> nobody answered
+	/** Unreadable commands already handed back to the model once; the next identical one is asked. */
+	const returnedCommands = new Set<string>();
+	const pending = new Map<string, Promise<Approval>>();
 	/** What to tell the model about a snapshot taken before its command ran. */
 	const snapshotNotes = new Map<string, string>();
 	let generation = 0;
 	/** One approval opens the desktop tool for the rest of the session: a screenshot loop cannot wait for a click per call. */
-	let desktopApproval: Promise<boolean> | undefined;
+	let desktopApproval: Promise<Approval> | undefined;
 	const reset = () => {
 		desktopApproval = undefined;
 		generation++;
 		approved.clear();
 		denied.clear();
+		returnedCommands.clear();
 		pending.clear();
 		pendingWaiters.clear();
 		snapshotNotes.clear();
@@ -2101,6 +2105,7 @@ export default function filesystemSafetyExtension(pi: ExtensionAPI) {
 	pi.on("session_shutdown", reset);
 	pi.on("input", (event: any) => {
 		denied.clear();
+		returnedCommands.clear();
 		// A message the harness wrote itself (a follow-up prompt, a worker's
 		// result) is marked so it is never read as the user asking for something.
 		if (event?.source === "extension" && typeof event.text === "string" && event.text.trim())
@@ -2113,20 +2118,16 @@ export default function filesystemSafetyExtension(pi: ExtensionAPI) {
 	// handler cost. One receipt per dialog; shared waiters share it, and the
 	// receipt counts them so reconciliation subtracts the wait once per
 	// hook record it inflated instead of once per dialog.
-	const confirmAccounted = async (ctx: any, title: string, body: string, waiters?: () => number): Promise<boolean> => {
+	const refused: Approval = { allowed: false, unanswered: false, waitMs: 0 };
+	const confirmAccounted = async (ctx: any, title: string, body: string, waiters?: () => number): Promise<Approval> => {
 		// Keep every existing denial, scope check and snapshot; just decline unresolved modal requests.
-		if (process.env.YUNUSPI_APPROVAL_MODE === "unattended") return false;
-		const started = Date.now();
-		let allowed = false;
-		try {
-			allowed = await ctx.ui.confirm(title, body, { signal: ctx.signal }).catch(() => false);
-			return allowed;
-		} finally {
-			let shared = 1;
-			try { shared = waiters?.() ?? 1; } catch { shared = 1; }
-			if (!Number.isSafeInteger(shared) || shared < 1) shared = 1;
-			try { pi.appendEntry?.("fs-confirm-wait-v1", { title, waitMs: Date.now() - started, allowed, waiters: shared }); } catch { /* diagnostics never block safety */ }
-		}
+		if (process.env.YUNUSPI_APPROVAL_MODE === "unattended") return refused;
+		const result = await confirmApproval(ctx.ui, title, body, ctx.signal);
+		let shared = 1;
+		try { shared = waiters?.() ?? 1; } catch { shared = 1; }
+		if (!Number.isSafeInteger(shared) || shared < 1) shared = 1;
+		try { pi.appendEntry?.("fs-confirm-wait-v1", { title, ...result, waiters: shared }); } catch { /* diagnostics never block safety */ }
+		return result;
 	};
 	const pendingWaiters = new Map<string, number>();
 	pi.on("tool_call", async (event, ctx) => {
@@ -2138,14 +2139,14 @@ export default function filesystemSafetyExtension(pi: ExtensionAPI) {
 			// An approval that resolves after a session reset, or after this call was aborted, never releases the call.
 			const epoch = generation;
 			if (!desktopApproval) {
-				const asked: Promise<boolean> = (ctx.signal?.aborted ? Promise.resolve(false) : confirmAccounted(
+				const asked = (ctx.signal?.aborted ? Promise.resolve(refused) : confirmAccounted(
 					ctx, "Allow desktop access?",
 					"The agent will see your screen and send mouse and keyboard input to it for the rest of this session.",
-				)).then((ok) => { if (!ok && desktopApproval === asked) desktopApproval = undefined; return ok; });
+				)).then((result) => { if (!result.allowed && desktopApproval === asked) desktopApproval = undefined; return result; });
 				desktopApproval = asked;
 			}
-			const allowed = await desktopApproval;
-			if (!allowed || epoch !== generation || ctx.signal?.aborted) return { block: true, reason: "The person declined desktop access. Do not ask again unless they request it." };
+			const result = await desktopApproval;
+			if (!result.allowed || epoch !== generation || ctx.signal?.aborted) return { block: true, reason: result.unanswered ? "Nobody answered the desktop access request. Leave this step, carry on, and report it as waiting for the user; do not reach the same effect another way." : "The person declined desktop access. Do not ask again unless they request it." };
 			return undefined;
 		}
 		if (event.toolName !== "bash" && event.toolName !== "bg_run") {
@@ -2190,6 +2191,12 @@ export default function filesystemSafetyExtension(pi: ExtensionAPI) {
 				pi.appendEntry?.("command-review-v1", { target: one.target, kind: one.consequence?.kind ?? "scope", needs: one.consequence?.needs ?? "request", intent: reading.intent, by: reading.by, outcome });
 			} catch { /* diagnostics never block safety */ }
 		};
+		const unreadableOnly = (list: ShellRisk[]) => list.every((one) => !one.resolved && !one.consequence && !one.copy);
+		if (unreadableOnly(reviews) && ctx.hasUI && process.env.YUNUSPI_APPROVAL_MODE !== "unattended" && !returnedCommands.has(command)) {
+			returnedCommands.add(command);
+			for (const one of reviews) receipt(one, "returned");
+			return { block: true, reason: describeShellRisk(first) + narrow + " If this exact command is truly needed, sending it again asks the user." };
+		}
 		// A delegated task carries no user words, so a child never clears a
 		// request by itself.
 		const child = process.env.PI_SUBAGENT_CHILD === "1";
@@ -2231,12 +2238,15 @@ export default function filesystemSafetyExtension(pi: ExtensionAPI) {
 						: `${describeShellRisk(asks[0])}\n\nWorking directory: ${ctx.cwd}\n${command}`
 					: `This command line does ${asks.length} things that need your say:\n${asks.map((one) => `- ${sentence(one)}${unasked(one) ? " Your messages do not ask for that." : ""}`).join("\n")}\n\n${command}\n\nWorking directory: ${ctx.cwd}`;
 				const title = copy ? "Confirm external file copy" : named || unread ? "Run this command?" : "Review destructive operation";
-				const allowed = await confirmAccounted(ctx, title, body);
+				const { allowed, unanswered } = await confirmAccounted(ctx, title, body);
 				if (allowed && current()) {
 					each("confirmed");
 					return undefined;
 				}
-				each(allowed ? "stale" : "declined");
+				each(allowed ? "stale" : unanswered ? "unanswered" : "declined");
+				if (unanswered) return { block: true, reason: unreadableOnly(open)
+					? `${describeShellRisk(open[0])} Nobody answered the approval request. Rewrite the command with explicit literal paths and run that.`
+					: `Not run: nobody answered the approval request${effects.length ? ` (the command ${effects.join("; it ")})` : ""}. Do not reach the same effect another way; leave this step, carry on with the rest, and report it as waiting for the user.` };
 				if (copy) return { block: true, reason: allowed
 					? "The external copy changed while approval was pending. Read the current target before asking again."
 					: "The external copy was declined. Continue within scope." };
@@ -2396,7 +2406,7 @@ export default function filesystemSafetyExtension(pi: ExtensionAPI) {
 					pending.set(scope, decision);
 				}
 				pendingWaiters.set(scope, (pendingWaiters.get(scope) ?? 0) + 1);
-				const allowed = await decision.catch(() => false);
+				const { allowed, unanswered } = await decision.catch(() => refused);
 				if (pending.get(scope) === decision) { pending.delete(scope); pendingWaiters.delete(scope); }
 				if (
 					epoch === generation &&
@@ -2407,13 +2417,15 @@ export default function filesystemSafetyExtension(pi: ExtensionAPI) {
 						approved.set(scope, kind);
 						return undefined;
 					}
-					denied.add(scope);
+					denied.set(scope, unanswered);
 				}
 			}
 			return {
 				block: true,
 				reason: denied.has(scope)
-					? `The extra write scope for ${scope} was declined. Continue within scope.`
+					? denied.get(scope)
+						? `Nobody answered the request to write under ${scope}. Do not reach the same effect another way; leave this step, carry on, and report it as waiting for the user.`
+						: `The extra write scope for ${scope} was declined. Continue within scope.`
 					: `Approval is still required to write ${target}. Recheck the destination before resuming.`,
 			};
 		}
@@ -2445,13 +2457,13 @@ export default function filesystemSafetyExtension(pi: ExtensionAPI) {
 					: writeReplacementRisk(previous, event.input.content);
 			if (reason) {
 				const epoch = generation;
-				let accepted = false;
+				let accepted = false, unanswered = false;
 				if (ctx.hasUI && !ctx.signal?.aborted)
-					accepted = await confirmAccounted(
+					({ allowed: accepted, unanswered } = await confirmAccounted(
 						ctx,
 						"Review whole-file replacement",
 						`${reason}: ${target}. Allow this exact replacement?`,
-					);
+					));
 				let unchanged = false;
 				try {
 					unchanged =
@@ -2466,7 +2478,7 @@ export default function filesystemSafetyExtension(pi: ExtensionAPI) {
 				)
 					return {
 						block: true,
-						reason: `Review required: ${reason}. No file was changed. Use an edit with exact old text for an intentional replacement, or review this write interactively.`,
+						reason: `Review required: ${reason}. No file was changed.${unanswered ? " Nobody answered the approval request." : ""} Use an edit with exact old text for an intentional replacement, or review this write interactively.`,
 					};
 			}
 		}

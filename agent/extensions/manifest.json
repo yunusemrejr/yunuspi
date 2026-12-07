@@ -57,6 +57,7 @@
     "slow-commands.ts",
     "taste-directions.ts",
     "activity-indicators.ts",
+    "approval.ts",
     "ask-user.ts",
     "check-evidence.ts",
     "child-inspection.ts",

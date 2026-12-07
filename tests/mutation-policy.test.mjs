@@ -247,13 +247,16 @@ test("foreground and background hooks share policy; review approvals never overr
   for (const tool of ["bash", "bg_run"]) {
     assert.equal(await call("rm -rf ./build", tool), undefined);
     assert.equal((await call("rm -f /etc/passwd", tool))?.block, true);
-    // A target nobody can read is put to the user, not guessed and not refused unseen.
-    assert.equal(await call('rm -rf "$UNKNOWN"', tool), undefined);
+    // A target nobody can read goes back to the model first; the same command sent again is put to the user.
+    const unread = `rm -rf "$UNKNOWN_${tool}"`, asked = confirmations;
+    assert.equal((await call(unread, tool))?.block, true);
+    assert.equal(confirmations, asked, "no dialog for the first unreadable attempt");
+    assert.equal(await call(unread, tool), undefined);
     assert.equal(await call("rm -rf .", tool), undefined);
   }
   assert.equal(confirmations, 4);
   answer = false;
-  assert.equal((await call('rm -rf "$UNKNOWN"'))?.block, true, "declined");
+  assert.equal((await call('rm -rf "$UNKNOWN_bash"'))?.block, true, "declined");
   assert.equal(confirmations, 5);
   ctx.hasUI = false;
   assert.equal((await call("rm -rf ."))?.block, true);

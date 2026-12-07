@@ -1,3 +1,4 @@
+import { confirmApproval, UNANSWERED_APPROVAL } from "../../../../lib/approval.ts";
 import { fileVerificationSummary } from "../shared/file-verification.ts";
 import { attachTaskStateSliceDeep, expandCommonTask, taskSliceFocus } from "../shared/common-task.ts";
 import { launchChildren, refuseTwinLaunch, rememberLaunch, withSiblingBlocks } from "../shared/session-siblings.ts";
@@ -5812,12 +5813,12 @@ export function createSubagentExecutor(deps: ExecutorDeps): {
 				if (decision === "forbid") {
 					return { content: [{ type: "text", text: "Authority policy forbids worktree discard." }], isError: true, details: { mode: "management", results: [] } };
 				}
-				let confirmed = decision === "auto";
+				let confirmed = decision === "auto", unanswered = false;
 				if (decision === "confirm") {
 					if (!ctx.hasUI || process.env.YUNUSPI_APPROVAL_MODE === "unattended") return { content: [{ type: "text", text: "Authority policy requires user confirmation for worktree discard, but approvals are unavailable in this session. Preserved worktrees were not changed." }], isError: true, details: { mode: "management", results: [] } };
-					confirmed = await ctx.ui.confirm("Discard preserved subagent worktrees?", `This permanently removes preserved worktrees and temporary branches recorded in:\n${paramsWithResolvedCwd.handoffPath}`);
+					({ allowed: confirmed, unanswered } = await confirmApproval(ctx.ui, "Discard preserved subagent worktrees?", `This permanently removes preserved worktrees and temporary branches recorded in:\n${paramsWithResolvedCwd.handoffPath}`, signal));
 				}
-				if (!confirmed) return { content: [{ type: "text", text: "Worktree discard canceled; preserved worktrees were not changed." }], details: { mode: "management", results: [] } };
+				if (!confirmed) return { content: [{ type: "text", text: unanswered ? `Preserved worktrees were not changed. ${UNANSWERED_APPROVAL}` : "Worktree discard canceled; preserved worktrees were not changed." }], details: { mode: "management", results: [] } };
 				try {
 					const discarded = discardPreservedWorktrees(
 						path.isAbsolute(paramsWithResolvedCwd.handoffPath) ? paramsWithResolvedCwd.handoffPath : path.resolve(requestCwd, paramsWithResolvedCwd.handoffPath),
@@ -5895,8 +5896,8 @@ export function createSubagentExecutor(deps: ExecutorDeps): {
 				}
 				if (decision === "confirm") {
 					if (!ctx.hasUI || process.env.YUNUSPI_APPROVAL_MODE === "unattended") return { content: [{ type: "text", text: `Authority policy requires user confirmation for action '${action}', but approvals are unavailable in this session.` }], isError: true, details: { mode: "management", results: [] } };
-					const confirmed = await ctx.ui.confirm(`Authorize subagent ${action}?`, `Authority policy requires confirmation before '${action}'.`);
-					if (!confirmed) return { content: [{ type: "text", text: `Action '${action}' canceled; authority was not granted.` }], details: { mode: "management", results: [] } };
+					const { allowed: confirmed, unanswered } = await confirmApproval(ctx.ui, `Authorize subagent ${action}?`, `Authority policy requires confirmation before '${action}'.`, signal);
+					if (!confirmed) return { content: [{ type: "text", text: unanswered ? `Action '${action}' was not run. ${UNANSWERED_APPROVAL}` : `Action '${action}' canceled; authority was not granted.` }], details: { mode: "management", results: [] } };
 				}
 			}
 			if ((WATCHDOG_TOOL_ACTIONS as readonly string[]).includes(action)) {
@@ -5975,13 +5976,14 @@ export function createSubagentExecutor(deps: ExecutorDeps): {
 						details: { mode: "management", results: [], spawnBudget: preview.snapshot },
 					};
 				}
-				const confirmed = authority === "auto" || await ctx.ui.confirm(
-					"Grant subagent spawn budget?",
+				const approval = authority === "auto" ? undefined : await confirmApproval(
+					ctx.ui, "Grant subagent spawn budget?",
 					`Add ${additional} launches to this logical session?\n\n${formatSpawnBudget(preview.snapshot)}\n\nUsage is not reset. Compaction keeps the same budget; a new parent session starts a fresh one.`,
+					signal,
 				);
-				if (!confirmed) {
+				if (approval && !approval.allowed) {
 					return {
-						content: [{ type: "text", text: "Spawn budget grant canceled; no capacity was added." }],
+						content: [{ type: "text", text: approval.unanswered ? `No capacity was added. ${UNANSWERED_APPROVAL}` : "Spawn budget grant canceled; no capacity was added." }],
 						details: { mode: "management", results: [], spawnBudget: preview.snapshot },
 					};
 				}
