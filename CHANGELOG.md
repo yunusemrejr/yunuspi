@@ -1,3 +1,12 @@
+## 0.69.0 — Runs that keep going: harness bugs from real sessions fixed, and the first part of a Rust core
+
+- Approvals no longer wait forever, messages sent during a run reach its next request, and requirement tracking reads ranges and acceptance lists.
+- Fixes to session files, browser waits, sign-in import errors and screenshots, parallel web search, shared-folder project memory, narration and film tools.
+- Taken from upstream Pi: transient provider and gateway errors are retried, a longer identifier containing `request_too_large` no longer compacts, and a user's ripgrep config cannot change a search.
+- Windows: an over-long background launch is refused with a remedy. The end note lists copies of browser sign-in stores that still exist.
+- Dead and duplicated code removed (about 4,700 lines); the foreground subagent attempt is one module per step.
+- `core-rs/`: session store, OpenAI chat and Codex streaming, and the built-in tools in Rust, each compared with the JavaScript core on Linux, macOS and Windows. The JavaScript core still runs everything ([docs/RUST-CORE.md](docs/RUST-CORE.md)).
+
 ## 0.68.0 — Sessions that know where a change must land, how long things take, and that an unanswered question still owes the full result
 
 - The Where line now also shows unpushed commits (read from the status it already fetched, no extra git call) and names the caches in front of a live system (Cloudflare, LiteSpeed cache, a WordPress cache plugin, a service worker) when the project shows both a deploy sign and such a cache.
