@@ -183,7 +183,8 @@ export function registerPriming(
   sources: (cwd: string) => { global: string; project: string; daily: string },
 ) {
   let attempted = false;
-  let ci: Promise<{ text: string; status: string } | undefined> | undefined;
+  let ciFact: { text: string; status: string } | undefined;
+  let ciRequest = 0;
   pi.registerMessageRenderer?.("memory-prime-notice", (message: any) => new Text(typeof message.content === "string" ? message.content : "", 0, 0));
   const configPath = path.join(getAgentDir(), "memory-priming.json");
   const readConfig = async () => {
@@ -251,8 +252,12 @@ export function registerPriming(
     },
   });
   pi.on("session_start", (_e: any, ctx: any) => {
-    // Started early so the GitHub request overlaps the user's first prompt.
-    ci = ciFacts(ctx.cwd).catch(() => undefined);
+    // Started early so the GitHub request overlaps the user's first prompt; the prompt never waits for it.
+    // A delegated child does not push, so it asks nothing.
+    const request = ++ciRequest;
+    ciFact = undefined;
+    if (process.env.PI_SUBAGENT_CHILD !== "1")
+      ciFacts(ctx.cwd).then((fact) => { if (request === ciRequest) ciFact = fact; }, () => {});
     attempted = ctx.sessionManager
       .getEntries()
       .some(
@@ -290,11 +295,9 @@ export function registerPriming(
         .map((n) => path.join(s.daily, n)),
     ); // Ambiguous global prose is deliberately excluded: project memory/daily logs provide attribution.
     const dailyFiles = files.slice(1);
-    const [digest, previousFollowups, ciFact, semantic] = await Promise.all([
+    const [digest, previousFollowups, semantic] = await Promise.all([
       substantive ? retrieveDigest(files, e.prompt, cwd) : "",
       latestFollowups(dailyFiles).catch(() => undefined),
-      // Never hold the first request for the network: use CI facts only if ready.
-      Promise.race([ci ?? Promise.resolve(undefined), new Promise<undefined>(resolve => setTimeout(resolve, 300))]),
       substantive ? recallProjectContext(cwd, e.prompt, process.env.PI_SUBAGENT_CHILD === "1" ? "subagent" : "main") : "",
     ]);
     // Carry unrelated prior work only for an explicit continuation. A new

@@ -11,11 +11,15 @@
  * Pure: no I/O, no process state. An unresolved operand is `undefined`.
  */
 
+import path from "node:path";
+
 export type ConsequenceKind =
 	| "push" | "publish" | "deploy" | "remote-delete" | "remote-code"
 	| "send" | "local-loss" | "privilege" | "system" | "credentials";
 
 export interface Consequence {
+	/** Places a command that read browser sign-ins may have left a copy; see signInCopies. */
+	copies?: string[][];
 	kind: ConsequenceKind;
 	/** Completes "This command …" in plain words, for the user and the judge. */
 	effect: string;
@@ -320,10 +324,33 @@ const NAMES_ONLY = new Set(["ls", "stat", "du", "test", "[", "echo", "printf", "
 
 /** Reading or copying a browser's saved cookies and passwords takes the user's say. `paths` are the
  * command's operands as written and as resolved from its working directory. */
-export function browserSignInConsequence(name: string, values: Operands, paths: readonly (string | undefined)[]): Consequence | undefined {
+export function browserSignInConsequence(name: string, values: Operands, paths: readonly (string | undefined)[], place: (value: string) => string | undefined = (value) => value, writes: readonly string[] = []): Consequence | undefined {
 	if (NAMES_ONLY.has(name) && !(name === "find" && values.some((value) => value !== undefined && /^-(?:exec|execdir|ok|okdir)$/.test(value)))) return;
-	if (!paths.some((value) => value !== undefined && BROWSER_SIGN_INS.test(value.replaceAll("\\", "/")))) return;
-	return { kind: "credentials", needs: "request", effect: "reads or copies a browser's saved sign-ins (cookies or passwords); a copy lets its holder act as the user" };
+	if (!paths.some(isSignInPath)) return;
+	return { kind: "credentials", needs: "request", effect: "reads or copies a browser's saved sign-ins (cookies or passwords); a copy lets its holder act as the user", copies: signInCopies(name, values, place, writes) };
+}
+
+const isSignInPath = (value: string | undefined) => value !== undefined && BROWSER_SIGN_INS.test(value.replaceAll("\\", "/"));
+const COPIERS = new Set(["cp", "mv", "rsync", "scp", "install", "ditto"]);
+
+/** Where such a command leaves a copy, so it can be named while it still exists. Each entry lists the
+ * places one copy may be, most exact first: `cp a dir` writes dir/a, `cp -r a new` writes new. */
+function signInCopies(name: string, values: Operands, place: (value: string) => string | undefined, writes: readonly string[]): string[][] {
+	const words = values.map((value) => value ?? "");
+	const operands = words.filter((word) => word && !word.startsWith("-"));
+	const found = writes.filter((file) => !file.startsWith("/dev/")).map((file) => [file]);
+	const one = (file: string | undefined) => { const to = file ? place(file) : undefined; if (to) found.push([to]); };
+	if (COPIERS.has(name)) {
+		const flag = words.findIndex((word) => word === "-t" || word === "--target-directory");
+		const target = flag >= 0 ? words[flag + 1] : words.find((word) => word.startsWith("--target-directory="))?.slice(19) ?? operands.at(-1);
+		const to = target ? place(target) : undefined;
+		for (const source of operands) if (to && source !== target && (isSignInPath(source) || isSignInPath(place(source)))) found.push([path.join(to, path.basename(source)), to]);
+	} else if (name === "tar" && (words.includes("--create") || /^-?[a-zA-Z]*c/.test(words[0] ?? "") || words.some((word) => /^-[a-zA-Z]*c/.test(word)))) {
+		const flag = words.findIndex((word, at) => word === "--file" || /^-[a-zA-Z]*f$/.test(word) || (at === 0 && /^[a-zA-Z]*f$/.test(word)));
+		one(flag >= 0 ? words[flag + 1] : words.find((word) => word.startsWith("--file="))?.slice(7));
+	} else if (name === "zip") one(operands[0]);
+	else if (name === "dd") one(words.find((word) => word.startsWith("of="))?.slice(3));
+	return found.filter((places) => !places.some(isSignInPath));
 }
 
 export function commandConsequence(name: string, values: Operands): Consequence | undefined {

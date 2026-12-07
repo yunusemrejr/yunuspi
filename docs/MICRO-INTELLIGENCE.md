@@ -432,11 +432,9 @@ judgments unknown rather than adding invented dollars.
 
 Committed fixtures live in `tests/fixtures/micro-intel/`; run
 `node --test tests/micro-intel-bench.test.mjs` (Needle sections need
-installed assets, otherwise they skip with a note). New-layer fixtures
-(`traces.json`, `code-retrieval.json`) back the offline benchmark
-scripts: `agent/scripts/benchmark-span-sensor.mjs` (pipeline and
-keyword baseline; `--live` for the real Span route),
-`agent/scripts/benchmark-code-embeddings.mjs` (`--live` for Qwen3 and
+installed assets, otherwise they skip with a note). `traces.json` backs
+the span-sensor tests; `code-retrieval.json` backs the offline benchmark
+scripts `agent/scripts/benchmark-code-embeddings.mjs` (`--live` for Qwen3 and
 an optional `PI_CODE_EMBED_MODEL` candidate),
 `agent/scripts/benchmark-rerank.mjs` (lexical vs Needle vs a
 `PI_RERANK_MODEL` remote variant). New-layer unit coverage lives in

@@ -281,3 +281,29 @@ test('an unavailable legwork model and an unreadable team file keep the exit sum
   assert.deepEqual(broken.used, ['fixture/session-model'], 'an invalid team settings file must not cost the session its memory summary');
   assert.ok(broken.persisted && broken.recorded);
 });
+
+test('the first prompt never waits for the CI request, and a delegated child makes none', async t => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'yunuspi-prime-'));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(cwd, '.git', 'refs', 'heads'), { recursive: true });
+  fs.mkdirSync(path.join(cwd, '.github', 'workflows'), { recursive: true });
+  fs.writeFileSync(path.join(cwd, '.github', 'workflows', 'ci.yml'), 'name: CI\n');
+  fs.writeFileSync(path.join(cwd, '.git', 'HEAD'), `${'a'.repeat(40)}\n`);
+  fs.writeFileSync(path.join(cwd, '.git', 'config'), '[remote "origin"]\n\turl = https://github.com/fake-owner/fake-repo.git\n');
+  const real = globalThis.fetch, previousChild = process.env.PI_SUBAGENT_CHILD;
+  let requests = 0;
+  globalThis.fetch = () => { requests++; return new Promise(() => {}); };
+  t.after(() => { globalThis.fetch = real; if (previousChild === undefined) delete process.env.PI_SUBAGENT_CHILD; else process.env.PI_SUBAGENT_CHILD = previousChild; });
+  for (const child of ['0', '1']) {
+    process.env.PI_SUBAGENT_CHILD = child;
+    const handlers = {};
+    registerPriming({ on: (name, fn) => { handlers[name] = fn; }, appendEntry() {}, registerCommand() {} }, () => ({ global: path.join(cwd, 'g.md'), project: path.join(cwd, 'p.md'), daily: path.join(cwd, 'daily') }));
+    const ctx = { cwd, sessionManager: { getEntries: () => [] } };
+    handlers.session_start({}, ctx);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    const started = performance.now();
+    await handlers.before_agent_start({ prompt: 'repair the launch registry test' }, ctx);
+    assert.ok(performance.now() - started < 200, 'the prompt does not wait for GitHub');
+  }
+  assert.equal(requests, 1);
+});

@@ -183,3 +183,14 @@ test('bg_run preparation keeps a declared service and infers only its unambiguou
   for (const command of ['claude -p "fix it"', 'cd repo && codex exec "x"', 'pi -p "x"', 'yunuspi --print y'])
     assert.throws(() => prepare({ command, name: 'child' }), /requires isAgent boolean/, `a launched agent CLI keeps the declared contract: ${command}`);
 });
+
+test('a Windows launch longer than the command line limit is refused before spawn with a way out', async t => {
+  const f = fixture(t, { platform: 'win32', env: { ...process.env, PI_BG_SHELL: 'cmd', ComSpec: 'cmd.exe' } });
+  await assert.rejects(f.registry.startTask(f.ctx, `pi -p "${'x'.repeat(9000)}"`, { toolCallId: 'call-long', name: 'long', isAgent: true, notifyOnCompletion: false }),
+    /pi_command_line_too_long: .*cmd\.exe starts at most 8191.*pi -p @task\.md/);
+  assert.equal(f.spawns(), 0);
+  const { assertWindowsSpawnable, renderWindowsArgument } = await createJiti(import.meta.dirname).import('../agent/extensions/pi-background-tasks/src/core/windows-command-line.ts');
+  assert.equal(renderWindowsArgument('say "a\\" b\\'), '"say \\"a\\\\\\" b\\\\"');
+  assert.doesNotThrow(() => assertWindowsSpawnable(['bash.exe', '-c', 'x'.repeat(32000)], false));
+  assert.throws(() => assertWindowsSpawnable(['bash.exe', '-c', '"'.repeat(17000)], false), /Windows starts at most 32767/, 'quoting counts toward the limit');
+});

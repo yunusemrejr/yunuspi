@@ -45,6 +45,7 @@ import {
 } from "./common.js";
 import { closeAndFsyncOutputStream, writeJsonAtomic } from "./durable-fs.js";
 import { resolvePiLaunch, type PiLaunchSpec } from "./pi-launch.js";
+import { assertWindowsSpawnable, renderWindowsArgument, WINDOWS_COMMAND_LINE_LIMIT } from "./windows-command-line.js";
 import { backgroundCostControlSource, createBackgroundCostCapture, unknownBackgroundCost } from "./bg-cost.ts";
 import {
   runWindowsTaskkill,
@@ -257,7 +258,7 @@ export function createPiTelemetryWrapperSource(
 const { spawn } = require("node:child_process");
 const index = ${JSON.stringify(index)};
 const launch = ${JSON.stringify(launch)};
-const WINDOWS_COMMAND_LINE_LIMIT = 32767;
+const WINDOWS_COMMAND_LINE_LIMIT = ${String(WINDOWS_COMMAND_LINE_LIMIT)};
 ${backgroundCostControlSource(billingToken)}
 
 const tokenUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 };
@@ -329,31 +330,7 @@ function currentToolUsage() {
   return { total: toolUsage.total, failed: toolUsage.failed, byName: { ...toolUsage.byName } };
 }
 
-function renderWindowsArgument(value) {
-  if (value.length > 0 && !/[ \\t"]/.test(value)) return value;
-  let rendered = "\\"";
-  let backslashes = 0;
-  for (const char of value) {
-    if (char === "\\\\") {
-      backslashes += 1;
-      continue;
-    }
-    if (char === "\\"") {
-      rendered += "\\\\".repeat(backslashes * 2 + 1);
-      rendered += "\\"";
-      backslashes = 0;
-      continue;
-    }
-    if (backslashes > 0) {
-      rendered += "\\\\".repeat(backslashes);
-      backslashes = 0;
-    }
-    rendered += char;
-  }
-  if (backslashes > 0) rendered += "\\\\".repeat(backslashes * 2);
-  rendered += "\\"";
-  return rendered;
-}
+${renderWindowsArgument.toString()}
 
 function assertWindowsLimit(stage, args) {
   if (process.platform !== "win32") return;
@@ -1075,7 +1052,9 @@ export class BackgroundTaskRegistry {
       if (outputFailure !== undefined) throw new Error(outputFailure);
       const guarded = guardedCommand(invocation.shell, invocation.input === undefined ? invocation.args : [...invocation.args, invocation.input], { mountedReady: timeoutSeconds !== undefined, cwd: ctx.cwd });
       this.assertAdmissionActive(options.signal);
-      const child = this.spawn(guarded.command, invocation.input === undefined ? guarded.args : guarded.args.slice(0, -1), {
+      const spawnArgs = invocation.input === undefined ? guarded.args : guarded.args.slice(0, -1);
+      if (this.platform === "win32") assertWindowsSpawnable([guarded.command, ...spawnArgs], invocation.dialect === "cmd");
+      const child = this.spawn(guarded.command, spawnArgs, {
         cwd: ctx.cwd,
         detached: this.platform !== "win32",
         stdio: [invocation.input === undefined ? "ignore" : "pipe", "pipe", "pipe"],

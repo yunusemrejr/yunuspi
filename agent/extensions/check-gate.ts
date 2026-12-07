@@ -84,9 +84,11 @@ export default function checkGate(pi: ExtensionAPI, getReach?: (cwd: string) => 
 	const switches = () => ({ check: checkGateOn(), look: lookGateOn() });
 	let publishRan = false, subagents = 0;
 	const backups = new Set<string>(), unanswered: string[] = [];
+	/** Browser sign-in copies: announced by the command review, kept once that command has run. */
+	const reviewed = new Map<string, string[][]>(), signInCopies: string[][] = [];
 	/** When the current prompt began: a spare copy older than this was not made by this run. */
 	let factsSince = Date.now();
-	const resetFacts = () => { publishRan = false; subagents = 0; backups.clear(); unanswered.length = 0; factsSince = Date.now(); };
+	const resetFacts = () => { publishRan = false; subagents = 0; backups.clear(); unanswered.length = 0; reviewed.clear(); signInCopies.length = 0; factsSince = Date.now(); };
 
 	for (const name of ["session_start", "session_switch", "session_tree"] as const) pi.on(name as any, () => { ledger.reset(); resetFacts(); selfReview.newPrompt(); finalTurn.report = ""; finalTurn.stop = undefined; });
 	pi.on("input", (event: any) => { if (event?.source !== "extension") { ledger.newPrompt(typeof event.text === "string" ? event.text : ""); resetFacts(); selfReview.newPrompt(); clearHeld(); finalTurn.report = ""; } });
@@ -108,8 +110,13 @@ export default function checkGate(pi: ExtensionAPI, getReach?: (cwd: string) => 
 		} catch { /* a gate never breaks the task registry */ }
 	});
 
+	pi.events?.on?.("sign-in-copy", (data: any) => { if (typeof data?.toolCallId === "string" && Array.isArray(data.copies)) reviewed.set(data.toolCallId, data.copies); });
+
 	pi.on("tool_result", (event: any, ctx: any) => {
 		const name = String(event.toolName ?? "");
+		// A failed command may still have copied part of it; what is left on disk is checked at the end.
+		signInCopies.push(...reviewed.get(event.toolCallId) ?? []);
+		reviewed.delete(event.toolCallId);
 		const input = event.input as Record<string, unknown> | undefined;
 		const shellCommand = (name === "bash" || name === "bg_run") && typeof input?.command === "string" ? input.command : "";
 		try { selfReview.tool(event.isError !== true && (isEditTool(name) || shellCommand !== "" && shellWrittenFiles(shellCommand).length > 0)); } catch { /* never breaks a tool result */ }
@@ -177,8 +184,11 @@ export default function checkGate(pi: ExtensionAPI, getReach?: (cwd: string) => 
 			const runState = (globalThis as any)[Symbol.for("yunus-pi.run.v1")];
 			const minutes = typeof runState === "function" ? runState(ctx)?.minutes ?? 0 : 0;
 			const home = homedir();
-			const remaining = [...backups].filter(file => { try { return statSync(file).ctimeMs >= factsSince - 2_000; } catch { return false; } }).map(file => file === home ? "~" : file.startsWith(home + "/") ? "~" + file.slice(home.length) : file);
-			const bearings = endBearings({ changed: ledger.snapshot().anyThisPrompt, remote: reach.remote, unpushed: reach.unpushed, liveSigns: reach.liveSigns, cacheLayers: reach.cacheLayers, publishRan, backups: remaining, unanswered, subagents, minutes });
+			const fresh = (file: string) => { try { return statSync(file).ctimeMs >= factsSince - 2_000; } catch { return false; } };
+			const short = (file: string) => file === home ? "~" : file.startsWith(home + "/") ? "~" + file.slice(home.length) : file;
+			const remaining = [...backups].filter(fresh).map(short);
+			const signIns = [...new Set(signInCopies.flatMap(places => places.find(fresh) ?? []))].map(short);
+			const bearings = endBearings({ changed: ledger.snapshot().anyThisPrompt, remote: reach.remote, unpushed: reach.unpushed, liveSigns: reach.liveSigns, cacheLayers: reach.cacheLayers, publishRan, backups: remaining, signInCopies: signIns, unanswered, subagents, minutes });
 			const text = ledger.finish(switches(), lookOwned, finalTurn.report, bearings) || (selfReview.take("settle") ? SELF_REVIEW : "");
 			if (!text) return;
 			await pi.sendMessage({ customType: "check-gate", content: text, display: false }, { deliverAs: "followUp", triggerTurn: true });

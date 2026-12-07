@@ -1079,7 +1079,7 @@ function assessShell(
 			ranDownload(invoked, name, values, stdin);
 		consequential(named, name, relocated);
 		const input = stdinFile ? shellValue(stdinFile, state) : undefined;
-		consequential(browserSignInConsequence(name, values, [...values, input, ...[...values, input].map(placed)]), name);
+		consequential(browserSignInConsequence(name, values, [...values, input, ...[...values, input].map(placed)], placed, parsed.writes), name);
 		// Running as administrator is its own effect: asking for a push is not asking for a push as root.
 		if (elevated) consequential(elevatedConsequence(name, values, invoked), name);
 		if (stdinProgram && hereString !== undefined) {
@@ -2176,6 +2176,9 @@ export default function filesystemSafetyExtension(pi: ExtensionAPI) {
 		if (risk.level !== "review") return { block: true, reason: describeShellRisk(risk) };
 		const { also = [], ...first } = risk;
 		const reviews: ShellRisk[] = [first, ...also];
+		// The end-of-task note names these while they exist (check-gate listens, once the command has run).
+		const copies = reviews.flatMap((one) => one.consequence?.copies ?? []);
+		if (copies.length) pi.events?.emit("sign-in-copy", { toolCallId: event.toolCallId, copies });
 		if (ctx.signal?.aborted) return { block: true, reason: describeShellRisk(first) + narrow };
 		// A command that cannot be read is shown to the user, who is the only one
 		// who can clear it (no judge reads it); with no user present it is refused.

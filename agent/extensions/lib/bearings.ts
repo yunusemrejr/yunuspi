@@ -132,15 +132,18 @@ export function backupTargets(command: string): string[] {
 
 /** Inputs to the end-of-run facts note. */
 export interface EndFacts {
-  changed: boolean; remote: string | null; unpushed: number | null; liveSigns: string[]; publishRan: boolean; cacheLayers: string[]; backups: string[]; subagents: number; minutes: number; unanswered: string[];
+  changed: boolean; remote: string | null; unpushed: number | null; liveSigns: string[]; publishRan: boolean; cacheLayers: string[]; backups: string[]; signInCopies?: string[]; subagents: number; minutes: number; unanswered: string[];
 }
 function joinLayers(layers: string[]): string {
   return layers.length < 2 ? layers[0] : layers.slice(0, -1).join(', ') + ' and ' + layers[layers.length - 1];
 }
 /** Summarize the supplied facts that apply before a report. */
 export function endBearings(f: EndFacts): string {
-  if (!f.changed && !f.unanswered.length && !f.backups.length) return '';
+  const signIns = f.signInCopies ?? [];
+  if (!f.changed && !f.unanswered.length && !f.backups.length && !signIns.length) return '';
   const lines: string[] = [];
+  // First, so the length limit below never drops it.
+  if (signIns.length) lines.push(`Copies of browser sign-in stores (cookies or saved passwords) are still on disk: ${signIns.slice(0, 4).join(', ')}${signIns.length > 4 ? ` and ${signIns.length - 4} more` : ''}.`);
   if (f.unpushed !== null && f.unpushed > 0 && f.remote) lines.push(`${f.unpushed} commit${f.unpushed === 1 ? '' : 's'} here ${f.unpushed === 1 ? 'is' : 'are'} not on the branch's upstream yet.`);
   if (f.liveSigns.length && !f.publishRan) lines.push(`No push or deploy ran after the last change (in reach: ${f.liveSigns.slice(0, 3).join(', ')}).`);
   if (f.cacheLayers.length && f.liveSigns.length) lines.push(`A live copy may sit behind ${joinLayers(f.cacheLayers)}: a deployed change can stay invisible until that cache and the browser's are cleared.`);

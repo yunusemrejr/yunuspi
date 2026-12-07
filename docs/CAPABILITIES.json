@@ -2984,7 +2984,7 @@
       {
         "name": "memory-prime",
         "source": "agent/extensions/pi-memory/priming.ts",
-        "line": 221
+        "line": 222
       },
       {
         "name": "metrics",
@@ -4195,7 +4195,7 @@
       }
     ],
     "coverage": {
-      "sourceFiles": 701,
+      "sourceFiles": 702,
       "registrationSites": 68,
       "indirectRegistrationSites": 21,
       "stableRegistrationRows": 84,
