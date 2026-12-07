@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::task::{JoinHandle, LocalSet};
+use tokio::task::JoinHandle;
 use yp_agent::{Aborter, abort_pair};
 
 use crate::output;
@@ -234,6 +234,7 @@ impl Server {
     }
 }
 
+/// Needs a `LocalSet`: prompts run as local tasks.
 pub async fn serve(session: Session) -> Result<ExitCode, String> {
     session.report_events(Report::Rpc);
     let mut server = Server {
@@ -241,18 +242,14 @@ pub async fn serve(session: Session) -> Result<ExitCode, String> {
         work: None,
         compacting: Rc::default(),
     };
-    LocalSet::new()
-        .run_until(async move {
-            // Records end at LF only; other line separators are part of the JSON.
-            let mut lines = BufReader::new(tokio::io::stdin()).split(b'\n');
-            while let Some(line) = lines.next_segment().await.map_err(|e| e.to_string())? {
-                let line = line.strip_suffix(b"\r").unwrap_or(&line);
-                if !line.is_empty() {
-                    server.handle(line).await;
-                }
-            }
-            server.stop().await;
-            Ok(ExitCode::SUCCESS)
-        })
-        .await
+    // Records end at LF only; other line separators are part of the JSON.
+    let mut lines = BufReader::new(tokio::io::stdin()).split(b'\n');
+    while let Some(line) = lines.next_segment().await.map_err(|e| e.to_string())? {
+        let line = line.strip_suffix(b"\r").unwrap_or(&line);
+        if !line.is_empty() {
+            server.handle(line).await;
+        }
+    }
+    server.stop().await;
+    Ok(ExitCode::SUCCESS)
 }

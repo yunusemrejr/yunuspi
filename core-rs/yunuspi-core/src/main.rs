@@ -1,11 +1,12 @@
 //! `yunuspi-core`: the agent core as a program, with print and RPC front ends.
 //!
-//! Extensions do not run here yet. Command safety lives in them, so the program only
-//! starts when the caller says it knows that.
+//! Extensions run in a Node process, the extension host, which the program starts unless
+//! `--no-extensions` is given. Command safety lives in them.
 
 mod args;
 mod config;
 mod desktop;
+mod host;
 mod output;
 mod print;
 mod prompt;
@@ -13,6 +14,9 @@ mod rpc;
 mod session;
 
 use std::process::ExitCode;
+use std::rc::Rc;
+
+use tokio::task::LocalSet;
 
 use args::Mode;
 
@@ -30,12 +34,27 @@ async fn main() -> ExitCode {
 async fn run() -> Result<ExitCode, String> {
     let args = args::parse(std::env::args().skip(1))?;
     stop_commands_on_signal()?;
-    let session = session::Session::start(&args)?;
+    // The host's pipe and the front ends run as local tasks.
+    LocalSet::new().run_until(serve(args)).await
+}
+
+async fn serve(args: args::Args) -> Result<ExitCode, String> {
+    let mut session = session::Session::start(&args)?;
     let discard = session.discarded_folder();
+    let link = if args.no_extensions {
+        None
+    } else {
+        let link = host::start(&args, &session).await?;
+        session.attach_host(Rc::clone(&link));
+        Some(link)
+    };
     let code = match args.mode {
         Mode::Rpc => rpc::serve(session).await,
         Mode::Text | Mode::Json => print::run(session, args.mode, args.messages).await,
     };
+    if let Some(link) = link {
+        link.shutdown().await;
+    }
     yp_tools::kill_running_commands();
     if let Some(folder) = discard
         && let Err(error) = std::fs::remove_dir_all(&folder)

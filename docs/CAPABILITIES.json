@@ -7061,6 +7061,10 @@
         "path": "docs/ENGINEERING-RELIABILITY.md"
       },
       {
+        "name": "EXTENSION-HOST.md",
+        "path": "docs/EXTENSION-HOST.md"
+      },
+      {
         "name": "GOAL.md",
         "path": "docs/GOAL.md"
       },

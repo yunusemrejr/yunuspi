@@ -8,6 +8,7 @@ mod record;
 mod run;
 
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde_json::{Value, json};
@@ -21,6 +22,7 @@ use yp_session::{CreateOptions, SessionStore};
 
 use crate::args::Args;
 use crate::config::Config;
+use crate::host;
 use crate::prompt::system_prompt;
 use record::Recorder;
 pub use record::Report;
@@ -81,6 +83,8 @@ pub struct Session {
     retry: Option<RetryPolicy>,
     compaction: CompactionSettings,
     queue_modes: (QueueMode, QueueMode),
+    /// The extension host, unless `--no-extensions`.
+    host: Option<Rc<host::Link>>,
 }
 
 /// Where new session files of `cwd` go.
@@ -286,7 +290,30 @@ impl Session {
             state,
             agent,
             recorder,
+            host: None,
         })
+    }
+
+    pub fn cwd(&self) -> &Path {
+        &self.runtime.cwd
+    }
+
+    pub fn agent_dir(&self) -> &Path {
+        &self.runtime.config.agent_dir
+    }
+
+    /// The session file now in use.
+    pub fn file(&self) -> PathBuf {
+        lock(&self.state.store).path().to_path_buf()
+    }
+
+    pub fn attach_host(&mut self, link: Rc<host::Link>) {
+        self.host = Some(link);
+    }
+
+    #[expect(dead_code, reason = "the pieces that call the host read this")]
+    pub fn host(&self) -> Option<&Rc<host::Link>> {
+        self.host.as_ref()
     }
 
     /// Which events go to standard output.
@@ -365,7 +392,8 @@ impl Session {
         let folder = directory(&self.runtime.config, cwd, &self.runtime.args);
         let store =
             SessionStore::create(cwd, &folder, options).map_err(|error| error.to_string())?;
-        let next = Self::open(self.runtime.clone(), store)?;
+        let mut next = Self::open(self.runtime.clone(), store)?;
+        next.host.clone_from(&self.host);
         next.report_events(self.recorder.reporting());
         Ok(next)
     }

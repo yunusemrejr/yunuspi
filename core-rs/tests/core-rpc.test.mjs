@@ -155,13 +155,6 @@ const types = (run) => run.records.map((r) => (r.type === "response" ? `response
 
 // ---- the scenarios ---------------------------------------------------------------------
 
-test("refuses to start without --no-extensions and says why", () => {
-	assert.throws(
-		() => execFileSync(rustCli, ["-p", "hi"], { stdio: "pipe", env: { HOME: root } }),
-		(error) => /command-safety checks.*--no-extensions/s.test(String(error.stderr)),
-	);
-});
-
 test("print mode: tool call then answer, as text", async () => {
 	script = readThenAnswer;
 	const [js, rust] = [await print("js", sandbox(), ["-p", "read it"]), await print("rust", sandbox(), ["-p", "read it"])];

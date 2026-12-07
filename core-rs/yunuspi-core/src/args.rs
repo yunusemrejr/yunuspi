@@ -1,6 +1,9 @@
 //! The command line.
 
+use std::iter::Peekable;
 use std::path::PathBuf;
+
+use serde_json::{Map, Value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -22,11 +25,39 @@ pub struct Args {
     /// `--approve` and `--no-approve`: whether project files may shape the session.
     pub trusted: bool,
     pub messages: Vec<String>,
+    /// `--no-extensions`: no extension host, and with it no command-safety checks.
+    pub no_extensions: bool,
+    /// What the extension host decides on: resources, tools and extension flags.
+    pub host: HostArgs,
 }
 
-const REFUSAL: &str = "yunuspi-core cannot run extensions yet, so the command-safety checks that \
-come from them are absent: the model's shell commands and file changes run unchecked. \
-Pass --no-extensions to accept that.";
+/// The flags the extension host acts on. The core forwards them in `hello` and checks none.
+#[derive(Debug, Clone, Default)]
+pub struct HostArgs {
+    pub no_skills: bool,
+    pub no_prompt_templates: bool,
+    pub no_themes: bool,
+    pub no_context_files: bool,
+    pub offline: bool,
+    pub tools: Option<Vec<String>>,
+    pub no_tools: bool,
+    pub exclude_tools: Option<Vec<String>>,
+    pub extensions: Vec<String>,
+    pub mcp_config: Option<String>,
+    pub system_prompt: Option<String>,
+    pub append_system_prompt: Option<String>,
+    /// Every other `--name[=value]`: `true` without a value, else the text.
+    pub flags: Map<String, Value>,
+}
+
+/// A comma-separated list, as the JavaScript command line reads `--tools`.
+fn names(list: &str) -> Vec<String> {
+    list.split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
 
 pub fn parse(arguments: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut args = Args {
@@ -40,10 +71,11 @@ pub fn parse(arguments: impl Iterator<Item = String>) -> Result<Args, String> {
         no_session: false,
         trusted: false,
         messages: Vec::new(),
+        no_extensions: false,
+        host: HostArgs::default(),
     };
-    let mut no_extensions = false;
     let mut print = false;
-    let mut arguments = arguments;
+    let mut arguments: Peekable<_> = arguments.peekable();
     while let Some(argument) = arguments.next() {
         let mut value = || {
             arguments
@@ -51,7 +83,7 @@ pub fn parse(arguments: impl Iterator<Item = String>) -> Result<Args, String> {
                 .ok_or_else(|| format!("{argument} needs a value"))
         };
         match argument.as_str() {
-            "--no-extensions" | "-ne" => no_extensions = true,
+            "--no-extensions" | "-ne" => args.no_extensions = true,
             "--print" | "-p" => print = true,
             "--mode" => {
                 args.mode = match value()?.as_str() {
@@ -70,12 +102,33 @@ pub fn parse(arguments: impl Iterator<Item = String>) -> Result<Args, String> {
             "--no-session" => args.no_session = true,
             "--approve" | "-a" => args.trusted = true,
             "--no-approve" | "-na" => args.trusted = false,
+            "--no-skills" | "-ns" => args.host.no_skills = true,
+            "--no-prompt-templates" | "-np" => args.host.no_prompt_templates = true,
+            "--no-themes" => args.host.no_themes = true,
+            "--no-context-files" | "-nc" => args.host.no_context_files = true,
+            "--offline" => args.host.offline = true,
+            "--no-tools" | "-nt" => args.host.no_tools = true,
+            "--tools" | "-t" => args.host.tools = Some(names(&value()?)),
+            "--exclude-tools" | "-xt" => args.host.exclude_tools = Some(names(&value()?)),
+            "--extension" | "-e" => args.host.extensions.push(value()?),
+            "--mcp-config" => args.host.mcp_config = Some(value()?),
+            "--system-prompt" => args.host.system_prompt = Some(value()?),
+            "--append-system-prompt" => args.host.append_system_prompt = Some(value()?),
+            flag if flag.starts_with("--") && flag.len() > 2 => {
+                // An extension's flag: the host knows which exist and what type they have.
+                let (name, text) = match flag[2..].split_once('=') {
+                    Some((name, text)) => (name, Some(text.to_owned())),
+                    None => (&flag[2..], None),
+                };
+                let text = text.or_else(|| {
+                    arguments.next_if(|next| !next.starts_with('-') && !next.starts_with('@'))
+                });
+                let value = text.map_or(Value::Bool(true), Value::String);
+                args.host.flags.insert(name.to_owned(), value);
+            }
             flag if flag.starts_with('-') => return Err(format!("Unknown option: {flag}")),
             _ => args.messages.push(argument),
         }
-    }
-    if !no_extensions {
-        return Err(REFUSAL.to_owned());
     }
     if args.provider.is_none() && args.model.as_deref() == Some("auto") {
         return Err("yunuspi-core cannot choose a model automatically yet; pick one".to_owned());
@@ -84,4 +137,93 @@ pub fn parse(arguments: impl Iterator<Item = String>) -> Result<Args, String> {
         return Err("yunuspi-core has print (-p) and --mode json or rpc only".to_owned());
     }
     Ok(args)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse_line(line: &[&str]) -> Result<Args, String> {
+        parse(line.iter().map(|word| (*word).to_owned()))
+    }
+
+    #[test]
+    fn extensions_are_on_unless_switched_off() {
+        assert!(!parse_line(&["-p", "hi"]).unwrap().no_extensions);
+        assert!(parse_line(&["-p", "-ne", "hi"]).unwrap().no_extensions);
+    }
+
+    #[test]
+    fn unknown_long_flags_are_the_extensions() {
+        let args = parse_line(&[
+            "-p",
+            "--plan",
+            "--tag=a=b",
+            "--level",
+            "high",
+            "--last",
+            "hi",
+        ]);
+        let flags = args.unwrap().host.flags;
+        assert_eq!(flags["plan"], Value::Bool(true));
+        assert_eq!(flags["tag"], "a=b");
+        assert_eq!(flags["level"], "high");
+        // `--last` is followed by the prompt, which a flag takes as its value as in the JS line.
+        assert_eq!(flags["last"], "hi");
+    }
+
+    #[test]
+    fn a_flag_before_another_flag_or_a_file_has_no_value() {
+        let args = parse_line(&["-p", "--plan", "--other", "--file", "@notes.md"]).unwrap();
+        assert_eq!(args.host.flags["plan"], Value::Bool(true));
+        assert_eq!(args.host.flags["other"], Value::Bool(true));
+        assert_eq!(args.host.flags["file"], Value::Bool(true));
+    }
+
+    #[test]
+    fn host_options_are_read_with_their_short_names() {
+        let args = parse_line(&[
+            "-p",
+            "-ns",
+            "-np",
+            "-nc",
+            "--no-themes",
+            "--offline",
+            "-xt",
+            "bash, ",
+            "-t",
+            "read,write",
+            "-e",
+            "a.js",
+            "--extension",
+            "b.js",
+            "--mcp-config",
+            "m.json",
+            "--system-prompt",
+            "s",
+            "--append-system-prompt",
+            "t",
+            "hi",
+        ])
+        .unwrap();
+        let host = args.host;
+        assert!(host.no_skills && host.no_prompt_templates && host.no_context_files);
+        assert!(host.no_themes && host.offline && !host.no_tools);
+        assert_eq!(host.exclude_tools, Some(vec!["bash".to_owned()]));
+        assert_eq!(
+            host.tools,
+            Some(vec!["read".to_owned(), "write".to_owned()])
+        );
+        assert_eq!(host.extensions, ["a.js", "b.js"]);
+        assert_eq!(host.mcp_config.as_deref(), Some("m.json"));
+        assert_eq!(host.system_prompt.as_deref(), Some("s"));
+        assert_eq!(host.append_system_prompt.as_deref(), Some("t"));
+        assert!(host.flags.is_empty());
+        assert_eq!(args.messages, ["hi"]);
+    }
+
+    #[test]
+    fn an_unknown_short_option_is_an_error() {
+        assert_eq!(parse_line(&["-p", "-z"]).unwrap_err(), "Unknown option: -z");
+    }
 }

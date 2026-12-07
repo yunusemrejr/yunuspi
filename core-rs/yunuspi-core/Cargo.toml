@@ -10,9 +10,10 @@ publish.workspace = true
 [dependencies]
 yp-agent.workspace = true
 yp-ai.workspace = true
+yp-host.workspace = true
 yp-policy.workspace = true
 yp-protocol.workspace = true
 yp-session.workspace = true
 yp-tools.workspace = true
 serde_json.workspace = true
-tokio = { workspace = true, features = ["io-std", "io-util", "signal"] }
+tokio = { workspace = true, features = ["io-std", "io-util", "rt", "signal", "time"] }

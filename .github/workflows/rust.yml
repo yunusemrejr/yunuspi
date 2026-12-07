@@ -72,7 +72,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          node --test --test-concurrency=1 --test-reporter=spec core-rs/tests/interop.test.mjs core-rs/tests/stream-parity.test.mjs core-rs/tests/tool-parity.test.mjs core-rs/tests/agent-parity.test.mjs core-rs/tests/policy-parity.test.mjs core-rs/tests/core-rpc.test.mjs 2>&1 | tee "$RUNNER_TEMP/parity.log"
+          node --test --test-concurrency=1 --test-reporter=spec core-rs/tests/interop.test.mjs core-rs/tests/stream-parity.test.mjs core-rs/tests/tool-parity.test.mjs core-rs/tests/agent-parity.test.mjs core-rs/tests/policy-parity.test.mjs core-rs/tests/core-rpc.test.mjs core-rs/tests/core-host.test.mjs 2>&1 | tee "$RUNNER_TEMP/parity.log"
       - name: Annotate parity failure
         if: failure()
         # bash: PowerShell, the Windows default, does not expand $RUNNER_TEMP.

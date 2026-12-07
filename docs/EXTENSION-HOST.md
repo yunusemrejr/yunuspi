@@ -52,7 +52,7 @@ A write from an extension is applied to the copy at once and sent to the core as
 
 | method | params | answer |
 |---|---|---|
-| `hello` | `{cwd, agentDir, mode: "rpc"\|"print"\|"json", hasUI, desktop, flags, sessionFile, version}` | `{tools, commands, providers, flags, errors}` once extensions have loaded |
+| `hello` | `{protocol: 1, cwd, agentDir, mode: "rpc"\|"print"\|"json", hasUI, desktop, flags, options, sessionFile, version}`; `flags` holds extension flags only, `options` the resource and tool options of the command line: `noSkills, noPromptTemplates, noThemes, noContextFiles, offline, noTools, tools, excludeTools, extensions, mcpConfig, systemPrompt, appendSystemPrompt` | `{tools, commands, providers, flags, errors}` once extensions have loaded |
 | `emit` | `{event}` for every event below | the combined result, per the rules of `ExtensionRunner` (table below) |
 | `input` | `{text, images?, source, streamingBehavior?, requestId?}` | `{action: "handled"}` or `{action: "continue", text, images?, template?, skill?}`: commands run, `input` handlers chain, templates and `/skill:` expand, all as `AgentSession.prompt` does |
 | `system_prompt` | `{tools: [names], reason}` | `{systemPrompt, options}` built by `buildSystemPrompt` with resources and tool guidelines |
