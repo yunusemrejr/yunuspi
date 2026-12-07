@@ -16,7 +16,7 @@ function setup(t) {
   t.after(() => fs.rmSync(agent, { recursive: true, force: true, maxRetries: 3 }));
   const scripts = path.join(agent, 'scripts');
   fs.mkdirSync(path.join(scripts, 'lib'), { recursive: true });
-  for (const name of ['pi-launch.mjs', 'pi-launch.sh', 'lib/session-lease.mjs']) fs.copyFileSync(path.join(scriptsSource, name), path.join(scripts, name));
+  for (const name of ['pi-launch.mjs', 'pi-launch.sh', 'lib/session-lease.mjs', 'lib/rust-core.mjs']) fs.copyFileSync(path.join(scriptsSource, name), path.join(scripts, name));
   const entry = path.join(agent, 'entry #.mjs');
   fs.writeFileSync(entry, `console.log(JSON.stringify({
     argv: process.argv, env: Object.fromEntries([

@@ -26,6 +26,8 @@ on:
       - 'tests/platform-persistence.test.mjs'
       - 'package.json'
       - 'package-lock.json'
+      - 'core-rs/Cargo.lock'
+      - 'core-rs/rust-toolchain.toml'
       - '.github/workflows/macos.yml'
   pull_request:
     paths:
@@ -47,6 +49,8 @@ on:
       - 'tests/platform-persistence.test.mjs'
       - 'package.json'
       - 'package-lock.json'
+      - 'core-rs/Cargo.lock'
+      - 'core-rs/rust-toolchain.toml'
       - '.github/workflows/macos.yml'
   schedule:
     - cron: '41 4 * * 3'
@@ -60,7 +64,7 @@ jobs:
   macos:
     name: macOS ${{ matrix.arch }} install and checks
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -103,11 +107,25 @@ jobs:
       - name: Annotate platform test failure
         if: ${{ failure() && steps.platform-tests.outcome == 'failure' }}
         run: node scripts/ci-failure-tail.mjs 'Platform tests (guard, launcher, locks, sessions)' "$RUNNER_TEMP/platform-tests.log"
+      - name: Install the pinned Rust toolchain
+        working-directory: core-rs
+        shell: bash
+        run: rustup toolchain install
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ${{ runner.temp }}/yunuspi-rust-target
+          key: rust-install-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('core-rs/Cargo.lock', 'core-rs/rust-toolchain.toml') }}
+          restore-keys: rust-install-${{ runner.os }}-${{ runner.arch }}-
       - name: Smoke-test the macOS installer
         id: install-smoke
         env:
           YUNUSPI_SMOKE_STRICT: '1'
           electron_config_cache: ${{ runner.temp }}/electron-cache
+          CARGO_TARGET_DIR: ${{ runner.temp }}/yunuspi-rust-target
+          YUNUSPI_SMOKE_REQUIRE_RUST: '1'
         run: |
           set -o pipefail
           node scripts/install-smoke.mjs --download-electron --keep 2>&1 | tee "$RUNNER_TEMP/install-smoke.log"

@@ -1816,6 +1816,7 @@ The historical core transforms were deleted after the owned-core migration (see 
 - [`docs/DESKTOP.md`](DESKTOP.md)
 - [`docs/EMAIL.md`](EMAIL.md)
 - [`docs/ENGINEERING-RELIABILITY.md`](ENGINEERING-RELIABILITY.md)
+- [`docs/EXTENSION-HOST.md`](EXTENSION-HOST.md)
 - [`docs/GOAL.md`](GOAL.md)
 - [`docs/GUARDIAN-INTELLIGENCE.md`](GUARDIAN-INTELLIGENCE.md)
 - [`docs/GUIDANCE-AND-DIAGNOSTICS.md`](GUIDANCE-AND-DIAGNOSTICS.md)

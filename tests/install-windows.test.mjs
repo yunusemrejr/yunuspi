@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { browserCache, installModuleLinks, readManagedFiles, receiptKey, renameForInstall, repairWorkspaceLinks, writeWindowsShims } from '../scripts/install.mjs';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { browserCache, buildRustCore, DEFAULT_CORE, installModuleLinks, readManagedFiles, receiptKey, renameForInstall, repairWorkspaceLinks, rustupHint, userCacheRoot, writeWindowsShims } from '../scripts/install.mjs';
+import { chooseCore, defaultCoreFile, rustCoreBinary } from '../agent/scripts/lib/rust-core.mjs';
 import { runNpm } from '../scripts/lib/npm.mjs';
 
 test('writes identical CRLF shims and doubles percent in the Node path', t => {
@@ -107,4 +110,134 @@ test('workspace links left pointing into the staging folder are pointed at the i
   assert.equal(JSON.parse(fs.readFileSync(path.join(modules, '@example', 'tui', 'package.json'), 'utf8')).copied, true);
   assert.equal(fs.existsSync(path.join(runtime, 'escape')), false);
   assert.equal(repairWorkspaceLinks(directory), 2, 'a second run gives the same links');
+});
+
+test('chooses the core from YUNUSPI_CORE, the installed default and the binary', () => {
+  const agent = path.join(os.tmpdir(), 'agent'), binary = path.join(agent, 'runtime', 'rust', 'yunuspi-core');
+  const cli = path.join(agent, 'runtime/core/coding-agent/dist/cli.js'), rpc = path.join(agent, 'runtime/core/coding-agent/dist/rpc-entry.js');
+  const choose = (env, entry, args, { present = true, installed = '' } = {}) => chooseCore({
+    env, agentDir: agent, entry, args, platform: 'linux', exists: file => present && file === binary, readDefault: () => installed,
+  });
+  // The installed default applies until the variable overrides it, and an unset default means js.
+  assert.equal(choose({}, cli, ['-p', 'hi']).core, 'js');
+  assert.equal(choose({}, cli, ['-p', 'hi'], { installed: 'rust' }).core, 'rust');
+  assert.equal(choose({ YUNUSPI_CORE: 'js' }, cli, ['-p', 'hi'], { installed: 'rust' }).core, 'js');
+  const print = choose({ YUNUSPI_CORE: 'rust' }, cli, ['-p', 'hi']);
+  assert.deepEqual([print.core, print.binary, print.args, print.notice], ['rust', binary, ['-p', 'hi'], null]);
+  // The desktop worker starts rpc-entry.js, which the binary serves as --mode rpc.
+  assert.deepEqual(choose({ YUNUSPI_CORE: 'rust' }, rpc, ['--no-session']).args, ['--mode', 'rpc', '--no-session']);
+  // --gui and --version stay on the JavaScript core but pass the choice on to the desktop.
+  for (const args of [['--gui'], ['--version'], []]) {
+    const kept = choose({ YUNUSPI_CORE: 'rust' }, cli, args);
+    assert.deepEqual([kept.core, kept.requested, kept.notice], ['js', 'rust', null]);
+  }
+  // A missing binary falls back with one line and tells children to use js.
+  const missing = choose({ YUNUSPI_CORE: 'rust' }, cli, ['-p', 'hi'], { present: false });
+  assert.deepEqual([missing.core, missing.requested, missing.binary], ['js', 'js', null]);
+  assert.match(missing.notice, /Rust core is not installed.*running the JavaScript core/);
+  assert.match(choose({ YUNUSPI_CORE: 'go' }, cli, ['-p', 'hi']).notice, /YUNUSPI_CORE=go is not rust or js/);
+  assert.equal(rustCoreBinary(String.raw`C:\agent`, 'win32'), String.raw`C:\agent\runtime\rust\yunuspi-core.exe`);
+});
+
+test('the installer default core is a named constant the launchers read from runtime/default-core', () => {
+  assert.equal(DEFAULT_CORE, 'js');
+  assert.equal(defaultCoreFile('/agent', 'linux'), '/agent/runtime/default-core');
+});
+
+test('a missing cargo leaves the install on the JavaScript core with the rustup hint', t => {
+  const runtime = fs.mkdtempSync(path.join(os.tmpdir(), 'yunuspi rust test '));
+  t.after(() => fs.rmSync(runtime, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(runtime, 'core-rs'));
+  fs.writeFileSync(path.join(runtime, 'core-rs', 'Cargo.toml'), '[workspace]\n');
+  const noCargo = fs.mkdtempSync(path.join(runtime, 'empty-path-'));
+  const result = buildRustCore({ runtime, env: { PATH: noCargo, HOME: runtime } });
+  assert.equal(result.built, false);
+  assert.match(result.reason, /cargo is not on PATH.*rustup/);
+  assert.equal(fs.existsSync(path.join(runtime, 'rust')), false);
+  assert.match(rustupHint('win32'), /rustup\.rs/);
+  assert.match(rustupHint('linux'), /sh\.rustup\.rs/);
+  assert.equal(buildRustCore({ runtime: path.join(runtime, 'nowhere') }).reason, 'core-rs is not in this source tree');
+});
+
+test('builds with --locked, honours --offline, copies the binary and reuses the target folder', t => {
+  const agent = fs.mkdtempSync(path.join(os.tmpdir(), 'yunuspi rust build '));
+  t.after(() => fs.rmSync(agent, { recursive: true, force: true }));
+  const runtime = path.join(agent, 'runtime'), targetDir = path.join(agent, 'target');
+  fs.mkdirSync(path.join(runtime, 'core-rs'), { recursive: true });
+  fs.writeFileSync(path.join(runtime, 'core-rs', 'Cargo.toml'), '[workspace]\n');
+  const calls = [];
+  const spawn = (command, args, options) => {
+    calls.push([command, args, options.env?.CARGO_TARGET_DIR]);
+    if (command === 'cargo' && args[0] === 'build') {
+      fs.mkdirSync(path.join(targetDir, 'release'), { recursive: true });
+      fs.writeFileSync(path.join(targetDir, 'release', 'yunuspi-core'), 'binary');
+    }
+    return { status: 0 };
+  };
+  for (const offline of [false, true]) {
+    const result = buildRustCore({ runtime, offline, env: { CARGO_TARGET_DIR: targetDir }, platform: 'linux', spawn });
+    assert.deepEqual([result.built, result.binary], [true, 'runtime/rust/yunuspi-core']);
+    assert.equal(fs.readFileSync(path.join(runtime, 'rust', 'yunuspi-core'), 'utf8'), 'binary');
+    const build = calls.findLast(([command, args]) => command === 'cargo' && args[0] === 'build');
+    assert.deepEqual(build[1], ['build', '--release', '--locked', ...(offline ? ['--offline'] : []), '--manifest-path', path.join(runtime, 'core-rs', 'Cargo.toml'), '-p', 'yunuspi-core']);
+    assert.equal(build[2], targetDir);
+  }
+  // Offline never asks rustup to download a toolchain: only the first (online) run did.
+  assert.equal(calls.filter(([command]) => command === 'rustup').length, 1);
+  const failing = buildRustCore({ runtime, env: {}, spawn: (command, args) => ({ status: command === 'cargo' && args[0] === 'build' ? 101 : 0 }) });
+  assert.deepEqual([failing.built, failing.reason], [false, 'cargo build failed (exit 101)']);
+});
+
+test('uses the platform cache folder for the Rust target', () => {
+  assert.equal(userCacheRoot({ XDG_CACHE_HOME: '/x' }, 'linux'), '/x');
+  assert.equal(userCacheRoot({ HOME: '/h' }, 'darwin'), path.join('/h', 'Library', 'Caches'));
+  assert.equal(userCacheRoot({ localappdata: String.raw`D:\L` }, 'win32'), String.raw`D:\L`);
+});
+
+test('pi-launch.sh runs the Rust binary, falls back with one line, and keeps --gui on node', { skip: process.platform !== 'linux' }, t => {
+  const agent = fs.mkdtempSync(path.join(os.tmpdir(), 'yunuspi launch test '));
+  t.after(() => fs.rmSync(agent, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(agent, 'scripts'));
+  fs.copyFileSync(new URL('../agent/scripts/pi-launch.sh', import.meta.url), path.join(agent, 'scripts', 'pi-launch.sh'));
+  const dist = path.join(agent, 'runtime/core/coding-agent/dist');
+  fs.mkdirSync(dist, { recursive: true });
+  for (const name of ['cli.js', 'rpc-entry.js']) fs.writeFileSync(path.join(dist, name), '');
+  const node = path.join(agent, 'fake-node');
+  fs.writeFileSync(node, '#!/bin/sh\necho "node $* core=$YUNUSPI_CORE rust=${YUNUSPI_RUST_CORE:-}"\n', { mode: 0o755 });
+  const binary = path.join(agent, 'runtime/rust/yunuspi-core');
+  const run = (entry, args, env = {}) => spawnSync('/bin/bash', [path.join(agent, 'scripts/pi-launch.sh'), node, path.join(dist, entry), ...args], {
+    encoding: 'utf8', env: { PATH: process.env.PATH, HOME: agent, PI_CODING_AGENT_DIR: agent, ...env },
+  });
+  // Default js: node runs the entry, with no binary yet.
+  assert.equal(run('cli.js', ['-p', 'hi']).stdout.trim(), `node ${path.join(dist, 'cli.js')} -p hi core=js rust=`);
+  // Rust chosen, binary missing: one line on stderr, then the JavaScript core.
+  const fallback = run('cli.js', ['-p', 'hi'], { YUNUSPI_CORE: 'rust' });
+  assert.match(fallback.stdout, /^node .* core=js/);
+  assert.equal(fallback.stderr.trim().split('\n').length, 1);
+  assert.match(fallback.stderr, /Rust core is not installed/);
+  fs.mkdirSync(path.dirname(binary), { recursive: true });
+  fs.writeFileSync(binary, '#!/bin/sh\necho "rust $* core=$YUNUSPI_CORE rust=$YUNUSPI_RUST_CORE"\n', { mode: 0o755 });
+  assert.equal(run('cli.js', ['-p', 'hi'], { YUNUSPI_CORE: 'rust' }).stdout.trim(), `rust -p hi core=rust rust=${binary}`);
+  assert.equal(run('rpc-entry.js', ['--no-session'], { YUNUSPI_CORE: 'rust' }).stdout.trim(), `rust --mode rpc --no-session core=rust rust=${binary}`);
+  // The installed default is used when the variable is unset; --gui stays on node and keeps the choice for the desktop.
+  fs.writeFileSync(path.join(agent, 'runtime/default-core'), 'rust\n');
+  assert.match(run('cli.js', ['-p', 'hi']).stdout, /^rust /);
+  assert.equal(run('cli.js', ['--gui']).stdout.trim(), `node ${path.join(dist, 'cli.js')} --gui core=rust rust=${binary}`);
+  assert.equal(run('cli.js', ['-p', 'hi'], { YUNUSPI_CORE: 'js' }).stdout.startsWith('node '), true);
+});
+
+test('pi-launch.mjs hands print and RPC launches to the Rust binary and returns its exit status', { skip: process.platform === 'win32' }, t => {
+  const agent = fs.mkdtempSync(path.join(os.tmpdir(), 'yunuspi launch mjs '));
+  t.after(() => fs.rmSync(agent, { recursive: true, force: true }));
+  const binary = rustCoreBinary(agent);
+  fs.mkdirSync(path.dirname(binary), { recursive: true });
+  fs.writeFileSync(binary, '#!/bin/sh\necho "rust $* core=$YUNUSPI_CORE rust=$YUNUSPI_RUST_CORE"\nexit 7\n', { mode: 0o755 });
+  const launcher = fileURLToPath(new URL('../agent/scripts/pi-launch.mjs', import.meta.url));
+  const entry = path.join(agent, 'runtime/core/coding-agent/dist/rpc-entry.js');
+  const run = env => spawnSync(process.execPath, [launcher, entry, '--no-session'], { encoding: 'utf8', env: { PATH: process.env.PATH, PI_CODING_AGENT_DIR: agent, ...env } });
+  const result = run({ YUNUSPI_CORE: 'rust' });
+  assert.equal(result.stdout.trim(), `rust --mode rpc --no-session core=rust rust=${binary}`);
+  assert.equal(result.status, 7);
+  // Without the choice the JavaScript entry is required, and it is not built here.
+  assert.match(run({}).stderr, /YunusPi core is not built/);
 });

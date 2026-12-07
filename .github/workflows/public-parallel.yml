@@ -35,7 +35,7 @@ jobs:
   linux-install-smoke:
     if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -52,11 +52,25 @@ jobs:
         with:
           path: ${{ runner.temp }}/electron-cache
           key: electron-${{ runner.os }}-${{ runner.arch }}-${{ steps.electron.outputs.version }}
+      - name: Install the pinned Rust toolchain
+        working-directory: core-rs
+        shell: bash
+        run: rustup toolchain install
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ${{ runner.temp }}/yunuspi-rust-target
+          key: rust-install-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('core-rs/Cargo.lock', 'core-rs/rust-toolchain.toml') }}
+          restore-keys: rust-install-${{ runner.os }}-${{ runner.arch }}-
       - name: Smoke-test the Linux installer
         id: install-smoke
         shell: bash
         env:
           electron_config_cache: ${{ runner.temp }}/electron-cache
+          CARGO_TARGET_DIR: ${{ runner.temp }}/yunuspi-rust-target
+          YUNUSPI_SMOKE_REQUIRE_RUST: '1'
         run: node scripts/install-smoke.mjs --download-electron 2>&1 | tee "$RUNNER_TEMP/install-smoke.log"
       - name: Annotate Linux smoke failure
         if: ${{ failure() && steps.install-smoke.outcome == 'failure' }}

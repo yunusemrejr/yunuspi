@@ -8,10 +8,13 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { activePiProcesses } from '../agent/scripts/lib/active-core-processes.mjs';
+import { defaultCoreFile, rustCoreBinary, rustCoreRelative } from '../agent/scripts/lib/rust-core.mjs';
 
 const repo = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const source = path.join(repo, 'agent');
 const win32 = process.platform === 'win32';
+/** The core launchers start when YUNUSPI_CORE is unset: 'js' or 'rust'. Flip to 'rust' once the extension-host gate passes. */
+export const DEFAULT_CORE = 'js';
 // Prints "Phase <name>: <seconds> s"; scripts/install-smoke.mjs lists these lines in the CI step summary.
 function phase(name, action) {
   const started = performance.now();
@@ -129,21 +132,64 @@ export async function renameForInstall(from, to, { platform = process.platform, 
   }
 }
 
-export function browserCache(source = process.env, platform = process.platform) {
-  // Match isolatedBrowserEnvironment in agent/extensions/lib/browser-session.ts.
-  const windows = platform === 'win32', paths = windows ? path.win32 : path;
-  const get = name => windows
-    ? source[Object.keys(source).find(key => key.toLowerCase() === name.toLowerCase())]
-    : source[name];
-  const installed = get('PLAYWRIGHT_BROWSERS_PATH');
-  if (installed === '0') return '0';
-  const cacheRoot = windows
+function environmentReader(source, platform) {
+  return platform === 'win32'
+    ? name => source[Object.keys(source).find(key => key.toLowerCase() === name.toLowerCase())]
+    : name => source[name];
+}
+
+/** The per-user cache folder of the platform; build artifacts that are slow to make again live under it. */
+export function userCacheRoot(source = process.env, platform = process.platform) {
+  const paths = platform === 'win32' ? path.win32 : path, get = environmentReader(source, platform);
+  return platform === 'win32'
     ? get('LOCALAPPDATA') || paths.join(os.homedir(), 'AppData', 'Local')
     : platform === 'darwin'
       ? paths.join(get('HOME') || os.homedir(), 'Library', 'Caches')
       : get('XDG_CACHE_HOME') || paths.join(get('HOME') || os.homedir(), '.cache');
-  return paths.resolve(get('INIT_CWD') || process.cwd(), installed || paths.join(cacheRoot, 'ms-playwright'));
 }
+
+export function browserCache(source = process.env, platform = process.platform) {
+  // Match isolatedBrowserEnvironment in agent/extensions/lib/browser-session.ts.
+  const paths = platform === 'win32' ? path.win32 : path, get = environmentReader(source, platform);
+  const installed = get('PLAYWRIGHT_BROWSERS_PATH');
+  if (installed === '0') return '0';
+  return paths.resolve(get('INIT_CWD') || process.cwd(), installed || paths.join(userCacheRoot(source, platform), 'ms-playwright'));
+}
+
+export function rustupHint(platform = process.platform) {
+  return platform === 'win32'
+    ? 'install Rust from https://rustup.rs (rustup-init.exe)'
+    : "install Rust with: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh";
+}
+
+/**
+ * Builds the Rust core from the runtime copy of core-rs and copies the binary to runtime/rust. Never throws: a missing
+ * cargo or a failed build returns { built: false, reason } and the install stays on the JavaScript core. Dependencies
+ * are compiled into a target folder under the user cache, so a later install only rebuilds the workspace crates.
+ */
+export function buildRustCore({ runtime, offline = false, env = process.env, platform = process.platform, spawn = spawnSync, clock = () => performance.now() }) {
+  const crates = path.join(runtime, 'core-rs'), manifest = path.join(crates, 'Cargo.toml');
+  const failed = reason => ({ built: false, binary: null, reason });
+  if (!fs.existsSync(manifest)) return failed('core-rs is not in this source tree');
+  const probe = spawn('cargo', ['--version'], { encoding: 'utf8', env, timeout: 30_000 });
+  if (probe.error || probe.status !== 0) return failed(`cargo is not on PATH (${rustupHint(platform)})`);
+  const targetDir = env.CARGO_TARGET_DIR || path.join(userCacheRoot(env, platform), 'yunuspi', 'rust-target');
+  fs.mkdirSync(targetDir, { recursive: true });
+  const started = clock();
+  // rustup 1.28 no longer installs the toolchain named in rust-toolchain.toml on first use; it must not update itself.
+  if (!offline) spawn('rustup', ['toolchain', 'install', '--no-self-update'], { cwd: crates, env, stdio: 'inherit', timeout: 900_000 });
+  const build = spawn('cargo', ['build', '--release', '--locked', ...(offline ? ['--offline'] : []), '--manifest-path', manifest, '-p', 'yunuspi-core'],
+    { env: { ...env, CARGO_TARGET_DIR: targetDir }, stdio: 'inherit', timeout: 2_400_000 });
+  if (build.error || build.status !== 0) return failed(`cargo build failed (${build.error?.message ?? build.signal ?? `exit ${build.status}`})`);
+  const built = path.join(targetDir, 'release', `yunuspi-core${platform === 'win32' ? '.exe' : ''}`);
+  if (!fs.existsSync(built)) return failed(`cargo built no ${path.basename(built)} in ${targetDir}`);
+  const binary = rustCoreBinary(path.dirname(runtime), platform);
+  fs.mkdirSync(path.dirname(binary), { recursive: true });
+  fs.copyFileSync(built, binary);
+  if (platform !== 'win32') fs.chmodSync(binary, 0o755);
+  return { built: true, binary: rustCoreRelative(platform), seconds: Number(((clock() - started) / 1000).toFixed(1)), targetDir };
+}
+
 function assertTree(directory, skipped = new Set(['node_modules', '__pycache__'])) {
   const rootInfo = fs.lstatSync(directory);
   if (!rootInfo.isDirectory() || rootInfo.isSymbolicLink()) throw Error(`Source root must be a regular directory: ${path.relative(repo, directory)}`);
@@ -471,6 +517,12 @@ try {
     if (fs.existsSync(file)) fs.copyFileSync(file, path.join(runtime, 'agent/npm', name));
   }
   fs.cpSync(path.join(repo, 'core'), path.join(runtime, 'core'), { recursive: true, filter: file => !path.relative(path.join(repo, 'core'), file).split(path.sep).some(part => ['node_modules', '__pycache__', 'dist', '.git'].includes(part)) });
+  const crates = path.join(repo, 'core-rs');
+  if (fs.existsSync(crates)) {
+    assertTree(crates, new Set(['node_modules', '__pycache__', 'target']));
+    fs.cpSync(crates, path.join(runtime, 'core-rs'), { recursive: true, filter: file => !path.relative(crates, file).split(path.sep).some(part => ['target', 'node_modules', '__pycache__', '.git'].includes(part)) });
+  }
+  let rustCore = { built: false, binary: null, reason: 'dependencies not installed (no --install-deps)' };
   if (deps) {
     const { runNpm } = await import('./lib/npm.mjs');
     const result = phase('npm ci', () => runNpm(['ci', '--ignore-scripts', '--no-audit', '--no-fund', ...(offline ? ['--offline'] : [])], { cwd: runtime, stdio: 'inherit', timeout: 300000 }));
@@ -482,6 +534,13 @@ try {
       if (desktop.error || desktop.status !== 0) throw Error(`Desktop runtime setup failed: ${desktop.error?.message ?? desktop.status}`);
     }
   }
+  if (deps) {
+    const started = performance.now();
+    rustCore = phase('rust core', () => buildRustCore({ runtime, offline }));
+    if (rustCore.built) console.log(`Rust core built in ${((performance.now() - started) / 1000).toFixed(1)} s; dependencies cached in ${rustCore.targetDir}, so the next install is faster.`);
+    else console.log(`Rust core not built: ${rustCore.reason}. This install runs the JavaScript core.`);
+  }
+  fs.writeFileSync(defaultCoreFile(stage), `${DEFAULT_CORE}\n`);
   if (!win32) installModuleLinks(stage);
   const bin = path.join(stage, 'bin');
   fs.mkdirSync(bin);
@@ -502,7 +561,7 @@ exec /bin/bash "$AGENT/scripts/pi-launch.sh" ${quote(process.execPath)} "$YUNUSP
 `, { mode: 0o755 });
     fs.symlinkSync('yunuspi', path.join(stage, 'bin/pi'));
   }
-  fs.writeFileSync(path.join(stage, 'installation.json'), JSON.stringify({ product: 'YunusPi', core: coreManifest.name, coreVersion: coreManifest.version, source: 'repository-owned', sourceCommit, sourceRepo: sourceRepo ?? null, sourceBranch: sourceBranch ?? null, installedAt: new Date().toISOString(), built: deps, managedFiles, managedCoreFiles, managedDesktopFiles }, null, 2) + '\n', { mode: 0o600 });
+  fs.writeFileSync(path.join(stage, 'installation.json'), JSON.stringify({ product: 'YunusPi', core: coreManifest.name, coreVersion: coreManifest.version, source: 'repository-owned', sourceCommit, sourceRepo: sourceRepo ?? null, sourceBranch: sourceBranch ?? null, installedAt: new Date().toISOString(), built: deps, rustCore: { binary: rustCore.binary, built: rustCore.built, ...(rustCore.built ? {} : { reason: rustCore.reason }) }, managedFiles, managedCoreFiles, managedDesktopFiles }, null, 2) + '\n', { mode: 0o600 });
   // Recheck at the mutation boundary; never follow destination symlinks.
   assertIdleCore();
   assertAncestors(target);

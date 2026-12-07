@@ -30,6 +30,8 @@ on:
       - 'desktop/**'
       - 'package.json'
       - 'package-lock.json'
+      - 'core-rs/Cargo.lock'
+      - 'core-rs/rust-toolchain.toml'
       - '.github/workflows/windows.yml'
   pull_request:
     paths:
@@ -53,6 +55,8 @@ on:
       - 'desktop/**'
       - 'package.json'
       - 'package-lock.json'
+      - 'core-rs/Cargo.lock'
+      - 'core-rs/rust-toolchain.toml'
       - '.github/workflows/windows.yml'
   schedule:
     - cron: '23 4 * * 3'
@@ -66,7 +70,7 @@ jobs:
   windows:
     name: Windows ${{ matrix.arch }} install and checks
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -123,12 +127,36 @@ jobs:
         if: ${{ failure() && steps.platform-tests.outcome == 'failure' }}
         shell: pwsh
         run: node scripts/ci-failure-tail.mjs 'Windows platform tests' (Join-Path $env:RUNNER_TEMP 'platform-tests.log')
+      - name: Find or install rustup
+        shell: pwsh
+        run: |
+          if (-not (Get-Command rustup -ErrorAction SilentlyContinue)) {
+            $triple = if ('${{ matrix.arch }}' -eq 'arm64') { 'aarch64' } else { 'x86_64' }
+            Invoke-WebRequest "https://win.rustup.rs/$triple" -OutFile (Join-Path $env:RUNNER_TEMP 'rustup-init.exe')
+            & (Join-Path $env:RUNNER_TEMP 'rustup-init.exe') -y --default-toolchain none --profile minimal
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $env:USERPROFILE '.cargo\bin')
+          }
+      - name: Install the pinned Rust toolchain
+        working-directory: core-rs
+        shell: pwsh
+        run: rustup toolchain install
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ${{ runner.temp }}/yunuspi-rust-target
+          key: rust-install-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('core-rs/Cargo.lock', 'core-rs/rust-toolchain.toml') }}
+          restore-keys: rust-install-${{ runner.os }}-${{ runner.arch }}-
       - name: Smoke-test the Windows installer
         id: install-smoke
         shell: pwsh
         env:
           YUNUSPI_SMOKE_STRICT: '1'
           electron_config_cache: ${{ runner.temp }}/electron-cache
+          CARGO_TARGET_DIR: ${{ runner.temp }}/yunuspi-rust-target
+          YUNUSPI_SMOKE_REQUIRE_RUST: '1'
         run: |
           $PSNativeCommandUseErrorActionPreference = $false
           node scripts/install-smoke.mjs --download-electron --keep 2>&1 | Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'install-smoke.log')

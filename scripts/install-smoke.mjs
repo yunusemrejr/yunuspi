@@ -35,7 +35,7 @@ function electronCache(scratch, download) {
 }
 
 function scratchEnvironment(scratch, download) {
-  const inherited = /^(PATH|PATHEXT|SystemRoot|SystemDrive|ComSpec|WINDIR|ProgramFiles(?:\(x86\))?|ProgramW6432|OS|LANG|LC_[A-Z_]+)$/i;
+  const inherited = /^(PATH|PATHEXT|SystemRoot|SystemDrive|ComSpec|WINDIR|ProgramFiles(?:\(x86\))?|ProgramW6432|OS|LANG|LC_[A-Z_]+|CARGO_HOME|RUSTUP_HOME|CARGO_TARGET_DIR|RUSTUP_TOOLCHAIN)$/i;
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => inherited.test(key) && key.toUpperCase() !== 'PATH'));
   const dirs = Object.fromEntries(Object.entries({
     HOME: 'home', USERPROFILE: 'home', XDG_CONFIG_HOME: 'config', XDG_DATA_HOME: 'data',
@@ -45,7 +45,9 @@ function scratchEnvironment(scratch, download) {
   }).map(([key, name]) => [key, path.join(scratch, name)]));
   dirs.electron_config_cache = electronCache(scratch, download);
   for (const dir of new Set(Object.values(dirs))) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  return { ...env, ...dirs, PATH: [path.dirname(process.execPath), process.env.PATH].filter(Boolean).join(path.delimiter),
+  // The scratch HOME hides the Rust toolchain and its crate cache, so cargo and rustup keep the real ones.
+  const rust = { CARGO_HOME: process.env.CARGO_HOME || path.join(os.homedir(), '.cargo'), RUSTUP_HOME: process.env.RUSTUP_HOME || path.join(os.homedir(), '.rustup') };
+  return { ...env, ...rust, ...dirs, PATH: [path.dirname(process.execPath), process.env.PATH].filter(Boolean).join(path.delimiter),
     npm_config_userconfig: path.join(scratch, 'npmrc'), npm_config_globalconfig: path.join(scratch, 'global-npmrc'),
     DBUS_SESSION_BUS_ADDRESS: `unix:path=${path.join(scratch, 'no-session-bus')}`,
     CI: '1', PI_OFFLINE: '1', PI_SKIP_VERSION_CHECK: '1', ...(download ? {} : { ELECTRON_MIRROR: electronMirror }) };
@@ -210,12 +212,19 @@ async function main() {
         return 'reused scratch install';
       }
       if (!download) seedElectronCache(env.electron_config_cache);
-      const { stdout } = await run(process.execPath, [path.join(root, 'scripts', 'install.mjs'), '--apply', '--install-deps', '--skip-needle'], { ...options, timeout: 440_000 });
+      const { stdout } = await run(process.execPath, [path.join(root, 'scripts', 'install.mjs'), '--apply', '--install-deps', '--skip-needle'], { ...options, timeout: 1_800_000 });
       for (const line of stdout.split(/\r?\n/)) {
         const match = /^Phase (.+): ([\d.]+) s$/.exec(line);
         if (match) { console.log(line); timings.push([`install: ${match[1]}`, match[2]]); }
       }
       assert(fs.existsSync(path.join(target, 'installation.json')), 'Installer did not create the scratch target');
+      const { rustCore } = JSON.parse(fs.readFileSync(path.join(target, 'installation.json'), 'utf8'));
+      console.log(`Rust core: ${rustCore?.built ? `built (${rustCore.binary})` : `not built (${rustCore?.reason ?? 'no receipt'})`}`);
+      // CI sets this on every runner that has the toolchain, so a silent fall back to the JavaScript core fails the job.
+      if (process.env.YUNUSPI_SMOKE_REQUIRE_RUST === '1') {
+        assert.equal(rustCore?.built, true, `installation.json rustCore.built is not true: ${rustCore?.reason ?? 'no rustCore entry'}`);
+        assert(fs.existsSync(path.join(target, rustCore.binary)), `The recorded Rust binary is missing: ${rustCore.binary}`);
+      }
       listOutsideTarget(scratch, target);
     });
     if (installed) {

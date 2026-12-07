@@ -1,10 +1,11 @@
 #!/usr/bin/env node
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { enableCompileCache } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { acquireShared } from './lib/session-lease.mjs';
+import { chooseCore } from './lib/rust-core.mjs';
 
 const scriptsDir = path.dirname(fileURLToPath(import.meta.url));
 const missingCore = 'YunusPi core is not built. Run npm ci --ignore-scripts and npm run build:core inside agent/runtime, or reinstall with --install-deps.';
@@ -17,6 +18,19 @@ export function configureLauncher(env, agentDir, platform = process.platform) {
   env.PI_SUBAGENT_PI_BINARY ??= paths.join(bin, platform === 'win32' ? 'yunuspi.cmd' : 'yunuspi');
   const pathKey = platform === 'win32' ? Object.keys(env).find(key => key.toUpperCase() === 'PATH') ?? 'PATH' : 'PATH';
   env[pathKey] = env[pathKey] ? `${bin}${paths.delimiter}${env[pathKey]}` : bin;
+}
+
+/** Runs the Rust binary with this process's streams, passing termination signals on, and resolves with its exit status. */
+function runRustCore(binary, args, env) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(binary, args, { stdio: 'inherit', env, windowsHide: true });
+    const forward = signal => child.kill(signal);
+    const signals = ['SIGINT', 'SIGTERM'];
+    for (const signal of signals) process.on(signal, forward);
+    const done = finish => (...value) => { for (const signal of signals) process.off(signal, forward); finish(...value); };
+    child.once('error', done(reject));
+    child.once('exit', done((code, signal) => resolve(code ?? (signal ? 128 : 1))));
+  });
 }
 
 async function main([entry, ...args]) {
@@ -36,6 +50,14 @@ async function main([entry, ...args]) {
 
   if (args[0] === '--unattended' || args[0] === '--interactive-approvals') {
     env.YUNUSPI_APPROVAL_MODE = args.shift() === '--unattended' ? 'unattended' : 'interactive';
+  }
+  const choice = chooseCore({ env, agentDir, entry, args });
+  env.YUNUSPI_CORE = choice.requested;
+  if (choice.binary) env.YUNUSPI_RUST_CORE = choice.binary;
+  if (choice.notice) console.error(choice.notice);
+  if (choice.core === 'rust') {
+    await acquireShared(agentDir, { onWait: () => console.error('YunusPi is waiting for a harness update or verification to finish...') });
+    return runRustCore(choice.binary, choice.args, env);
   }
   if (!entry || !fs.statSync(entry, { throwIfNoEntry: false })?.isFile()) throw Error(missingCore);
   if (!Object.hasOwn(env, 'NODE_COMPILE_CACHE')) {

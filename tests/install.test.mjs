@@ -13,7 +13,7 @@ async function posixInstallerChecks() {
 const root=fs.mkdtempSync(path.join(os.tmpdir(),'yunuspi-installer-test-'));
 const repo=path.join(root,'repo'), script=path.join(repo,'scripts/install.mjs');
 const source=path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-for(const file of ['scripts/install.mjs','scripts/lib/npm.mjs','agent/scripts/pi-launch.mjs','agent/scripts/lib/active-core-processes.mjs','agent/scripts/lib/session-lease.mjs']){
+for(const file of ['scripts/install.mjs','scripts/lib/npm.mjs','agent/scripts/pi-launch.mjs','agent/scripts/lib/active-core-processes.mjs','agent/scripts/lib/session-lease.mjs','agent/scripts/lib/rust-core.mjs']){
   fs.mkdirSync(path.dirname(path.join(repo,file)),{recursive:true});fs.copyFileSync(path.join(source,file),path.join(repo,file));
 }
 fs.writeFileSync(path.join(repo,'scripts/build-core.mjs'),'// owned build fixture');
@@ -27,11 +27,13 @@ fs.writeFileSync(path.join(repo,'core/coding-agent/src/cli.js'),'console.log("Yu
 fs.mkdirSync(path.join(repo,'agent/extensions'),{recursive:true});fs.writeFileSync(path.join(repo,'agent/extensions/manifest.json'),'{}');
 fs.mkdirSync(path.join(repo,'agent/scripts'),{recursive:true});
 fs.copyFileSync(path.join(source,'agent/scripts/pi-launch.sh'),path.join(repo,'agent/scripts/pi-launch.sh'));
+fs.mkdirSync(path.join(repo,'core-rs/target'),{recursive:true});fs.writeFileSync(path.join(repo,'core-rs/Cargo.toml'),'[workspace]\n');fs.writeFileSync(path.join(repo,'core-rs/target/leftover'),'build output');
 fs.mkdirSync(path.join(repo,'config'));for(const name of ['settings','models'])fs.writeFileSync(path.join(repo,'config',name+'.example.json'),'{}');
 fs.mkdirSync(path.join(repo,'agent/npm'),{recursive:true});fs.writeFileSync(path.join(repo,'agent/npm/package.json'),'{}');fs.writeFileSync(path.join(repo,'agent/test.txt'),'public');
 const target=path.join(root,'target');
 const bin=path.join(root,'bin');fs.mkdirSync(bin);
 fs.writeFileSync(path.join(bin,'npm'),`#!${process.execPath}\nconst fs=require('node:fs');const a=process.argv.slice(2);if(a[0]==='run'&&process.env.YUNUSPI_TEST_BUILD_FAIL)process.exit(7);fs.appendFileSync(${JSON.stringify(path.join(root,'npm.log'))},JSON.stringify(a)+'\\n');if(a[0]==='run'){fs.mkdirSync('core/coding-agent/dist',{recursive:true});fs.copyFileSync('core/coding-agent/src/cli.js','core/coding-agent/dist/cli.js');}`,{mode:0o755});
+fs.writeFileSync(path.join(bin,'cargo'),`#!${process.execPath}\nconst a=process.argv.slice(2);if(a[0]==='build')process.exit(101);`,{mode:0o755});
 const env={...process.env,PATH:bin+path.delimiter+process.env.PATH};
 const run=(...args)=>spawnSync(process.execPath,[script,'--target',target,'--skip-needle',...args],{encoding:'utf8',env});
 try {
@@ -57,6 +59,16 @@ assert.notEqual(run('--apply').status,0);assert(fs.existsSync(path.join(target,'
 assert.equal(run('--apply','--backup-existing','--offline').status,0);assert(!fs.existsSync(path.join(target,'private.txt')));
 const calls=fs.readFileSync(path.join(root,'npm.log'),'utf8').trim().split('\n').map(JSON.parse);
 assert.deepEqual(calls,[['ci','--ignore-scripts','--no-audit','--no-fund','--offline'],['run','build:core']]);
+// A failed Rust build never fails the install: it records built:false and the launcher keeps the JavaScript core.
+const receipt=JSON.parse(fs.readFileSync(path.join(target,'installation.json'),'utf8'));
+assert.deepEqual([receipt.rustCore.built,receipt.rustCore.binary],[false,null]);assert.match(receipt.rustCore.reason,/cargo build failed \(exit 101\)/);
+assert(fs.existsSync(path.join(target,'runtime/core-rs/Cargo.toml')));assert(!fs.existsSync(path.join(target,'runtime/core-rs/target')));
+assert.equal(fs.readFileSync(path.join(target,'runtime/default-core'),'utf8'),'js\n');
+// Without cargo on PATH the install completes too, and says so in one line with the rustup hint.
+{const bare=path.join(root,'bare-bin');fs.mkdirSync(bare);fs.copyFileSync(path.join(bin,'npm'),path.join(bare,'npm'));fs.chmodSync(path.join(bare,'npm'),0o755);
+const noCargo=spawnSync(process.execPath,[script,'--target',path.join(root,'no-cargo-target'),'--skip-needle','--apply','--offline'],{encoding:'utf8',env:{...env,PATH:bare}});
+assert.equal(noCargo.status,0,noCargo.stderr);assert.match(noCargo.stdout,/Rust core not built: cargo is not on PATH \(install Rust with: curl .*rustup/);
+assert.equal(JSON.parse(fs.readFileSync(path.join(root,'no-cargo-target/installation.json'),'utf8')).rustCore.built,false);}
 const launched=spawnSync(path.join(target,'bin/yunuspi'),['--version'],{encoding:'utf8'});assert.equal(launched.status,0,launched.stderr);assert.match(launched.stdout,/YunusPi fixture/);
 fs.writeFileSync(path.join(target,'runtime/core/coding-agent/dist/cli.js'),'console.log(JSON.stringify(process.argv.slice(2)));');
 const modelUpdate=spawnSync(path.join(target,'bin/yunuspi'),['update','--models'],{encoding:'utf8'});

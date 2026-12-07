@@ -33,7 +33,34 @@ case "${1:-}" in
   --unattended) export YUNUSPI_APPROVAL_MODE=unattended; shift ;;
   --interactive-approvals) export YUNUSPI_APPROVAL_MODE=interactive; shift ;;
 esac
-if [[ ! -f "$ENTRY" ]]; then
+# YUNUSPI_CORE picks the core: rust (the yunuspi-core binary) or js; unset uses the default the installer wrote.
+# The Rust binary serves print mode and the desktop's RPC worker; anything else (--gui, --version) stays on the
+# JavaScript core. Keep this selection in step with chooseCore in lib/rust-core.mjs.
+CORE="${YUNUSPI_CORE:-}"
+if [[ -z "$CORE" && -r "$AGENT/runtime/default-core" ]]; then read -r CORE < "$AGENT/runtime/default-core" || true; fi
+CORE="${CORE:-js}"
+RUST_BINARY="$AGENT/runtime/rust/yunuspi-core"
+[[ -x "$RUST_BINARY" ]] && export YUNUSPI_RUST_CORE="$RUST_BINARY"
+RUST_RUN=false
+case "$CORE" in
+  js) ;;
+  rust)
+    RUST_SERVES=false
+    [[ "${ENTRY##*/}" == rpc-entry.js ]] && RUST_SERVES=true
+    for arg in "$@"; do
+      case "$arg" in -p|--print|--mode) RUST_SERVES=true ;; esac
+    done
+    if [[ "$RUST_SERVES" == true ]]; then
+      if [[ -x "$RUST_BINARY" ]]; then RUST_RUN=true
+      else
+        echo "YunusPi: the Rust core is not installed ($RUST_BINARY); running the JavaScript core. Install Rust with rustup and run the installer again to build it." >&2
+        CORE=js
+      fi
+    fi ;;
+  *) echo "YunusPi: YUNUSPI_CORE=$CORE is not rust or js; running the JavaScript core." >&2; CORE=js ;;
+esac
+export YUNUSPI_CORE="$CORE"
+if [[ "$RUST_RUN" != true && ! -f "$ENTRY" ]]; then
   echo 'YunusPi core is not built. Run npm ci --ignore-scripts and npm run build:core inside agent/runtime, or reinstall with --install-deps.' >&2
   exit 1
 fi
@@ -53,5 +80,9 @@ exec 8<"$LOCK"
 if ! flock --shared --nonblock 8; then
   echo 'YunusPi is waiting for a harness update or verification to finish...' >&2
   flock --shared 8
+fi
+if [[ "$RUST_RUN" == true ]]; then
+  [[ "${ENTRY##*/}" == rpc-entry.js ]] && set -- --mode rpc "$@"
+  exec "$RUST_BINARY" "$@"
 fi
 exec "$NODE" "$ENTRY" "$@"
