@@ -1,0 +1,19 @@
+[package]
+name = "yp-policy"
+description = "Retry, overflow and compaction rules"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+yp-protocol.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+# MIT or Apache-2.0.
+regex = "1"
+httpdate.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true

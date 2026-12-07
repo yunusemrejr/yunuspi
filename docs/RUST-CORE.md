@@ -61,7 +61,8 @@ All under `core-rs/`.
 | `yp-session` | the session store |
 | `yp-ai` | model streaming |
 | `yp-tools` | read, write, edit, bash, powershell, grep, find, ls |
-| `yp-agent` | the agent loop, retries, compaction |
+| `yp-agent` | the agent loop, queues, tool argument validation |
+| `yp-policy` | retry, overflow, backoff and compaction rules |
 | `yp-host` | the extension host bridge |
 | `yunuspi-core` | the binary: print and RPC modes |
 
@@ -75,11 +76,16 @@ All under `core-rs/`.
 | 4 | `yp-host` and the extension host | the extension tests that go through the core pass, command safety first |
 | 5 | launchers and installer use the Rust binary; the JavaScript core is deleted | clean install and upgrade on all three systems |
 
-Of stage 3, `yp-tools` exists (all eight tools; PowerShell is untested on Windows); the agent loop and the binary do not. Argument validation and coercion belong to the loop.
+Stage 3 is built except its gate. `yp-agent`, `yp-policy` and `yunuspi-core` (print and RPC modes) are compared with the JavaScript core in `core-rs/tests/`. The binary starts only with `--no-extensions`, because the command safety gates are extensions, and no launcher or the desktop app uses it. Before the gate can be met it needs:
+
+- the built-in model catalog and account sign-in refresh (models come from `models.json` only; Codex has not run end to end)
+- the guardian, the skills list, `SYSTEM.md` and `APPEND_SYSTEM.md`, piped input and `!command` keys
+- the RPC commands beyond prompt, steer, follow_up, abort, get_state, get_messages, set_model, new_session and compact
+- a retry budget that restarts after each good reply, and usage receipts for summaries
 
 The remaining providers move between stages 4 and 5. Until then a model on one of them keeps the install on the JavaScript core.
 
-Stage 2 still lacks Anthropic messages (MiniMax uses it), the Codex WebSocket transport and zstd request compression, constrained sampling and grammar tools, hosted-tool metering, and the payload and response callbacks. Retry and overflow classification, host failover, provider speeds, model aliases and the shared cooldown belong to the layers above and come with stage 3.
+Anthropic's subscription is not used in YunusPi (owner's decision), and the Anthropic messages format is not ported; Kimi Coding and MiniMax speak it and stay on the JavaScript core. Stage 2 also lacks the Codex WebSocket transport and zstd request compression, constrained sampling and grammar tools, hosted-tool metering, and the payload and response callbacks. Retry and overflow classification, host failover, provider speeds, model aliases and the shared cooldown belong to the layers above and come with stage 3.
 
 ## Building
 

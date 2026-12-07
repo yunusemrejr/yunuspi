@@ -130,6 +130,11 @@ impl<'a> SessionHeader<'a> {
         }
     }
 
+    /// The record as written.
+    pub fn fields(self) -> &'a Map<String, Value> {
+        self.0
+    }
+
     pub fn id(self) -> Option<&'a str> {
         self.text("id")
     }

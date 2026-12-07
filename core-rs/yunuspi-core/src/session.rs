@@ -1,0 +1,389 @@
+//! One conversation: the agent, its session file, and the work around a run that is not
+//! part of the loop (saving, retries and compaction).
+
+mod compaction;
+mod hooks;
+mod record;
+mod run;
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use serde_json::{Value, json};
+use yp_agent::adapter::{AiStream, builtin_tools};
+use yp_agent::{Agent, AgentOptions, Message, QueueMode, message};
+use yp_ai::{Client, Options};
+use yp_policy::compaction::{CompactionSettings, context_messages};
+use yp_policy::retry::RetryPolicy;
+use yp_protocol::NewEntry;
+use yp_session::{CreateOptions, SessionStore};
+
+use crate::args::Args;
+use crate::config::Config;
+use crate::prompt::system_prompt;
+use record::Recorder;
+pub use record::Report;
+
+const TOOLS: [&str; 4] = ["bash", "edit", "read", "write"];
+
+/// What the recorder, the hooks and the front end share.
+pub struct State {
+    store: Mutex<SessionStore>,
+    model: Mutex<Value>,
+    thinking: Mutex<String>,
+    /// The first failure to save; the front end reports it and the run stops.
+    save_error: Mutex<Option<String>>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    // Each holder leaves the value whole, so a panic elsewhere does not spoil it.
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl State {
+    fn append(&self, entry: NewEntry) -> Result<(), String> {
+        let saved = lock(&self.store).append(entry);
+        saved.map(drop).map_err(|error| {
+            let error = error.to_string();
+            lock(&self.save_error).get_or_insert(error.clone());
+            error
+        })
+    }
+
+    /// The transcript the model sees for the current branch.
+    fn context(&self) -> Result<Vec<Message>, String> {
+        let store = lock(&self.store);
+        let branch = store.branch(None).map_err(|error| error.to_string())?;
+        let branch: Vec<_> = branch.into_iter().cloned().collect();
+        let messages = context_messages(&branch)
+            .map_err(|_| "The session file has a cycle in its history".to_owned())?;
+        Ok(messages
+            .into_iter()
+            .map(|held| message(Value::Object(held.into_fields())))
+            .collect())
+    }
+}
+
+struct Runtime {
+    config: Config,
+    cwd: PathBuf,
+    client: Client,
+    /// The command line, which a new session starts from again.
+    args: Args,
+}
+
+pub struct Session {
+    runtime: Arc<Runtime>,
+    state: Arc<State>,
+    agent: Agent,
+    recorder: Arc<Recorder>,
+    retry: Option<RetryPolicy>,
+    compaction: CompactionSettings,
+    queue_modes: (QueueMode, QueueMode),
+}
+
+fn directory(config: &Config, cwd: &std::path::Path) -> PathBuf {
+    let name = cwd.display().to_string();
+    let name = name
+        .trim_start_matches(['/', '\\'])
+        .replace(['/', '\\', ':'], "-");
+    config
+        .agent_dir
+        .join("sessions")
+        .join(format!("--{name}--"))
+}
+
+fn retry_policy(settings: &Value) -> Option<RetryPolicy> {
+    let retry = &settings["retry"];
+    Some(RetryPolicy {
+        enabled: retry["enabled"].as_bool().unwrap_or(true),
+        max_retries: retry["maxRetries"]
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .unwrap_or(3),
+        base_delay_ms: retry["baseDelayMs"].as_f64().unwrap_or(2000.0),
+        max_retry_delay_ms: retry["provider"]["maxRetryDelayMs"].as_f64(),
+    })
+}
+
+fn compaction_settings(settings: &Value) -> CompactionSettings {
+    let compaction = &settings["compaction"];
+    let default = CompactionSettings::default();
+    let number = |key: &str, otherwise| compaction[key].as_f64().unwrap_or(otherwise);
+    CompactionSettings {
+        enabled: compaction["enabled"].as_bool().unwrap_or(default.enabled),
+        reserve_tokens: number("reserveTokens", default.reserve_tokens),
+        keep_recent_tokens: number("keepRecentTokens", default.keep_recent_tokens),
+    }
+}
+
+/// The level a model runs at: `off` without reasoning, else the wanted one.
+fn thinking_for(model: &Value, wanted: Option<String>) -> String {
+    if model["reasoning"] == true {
+        wanted.unwrap_or_else(|| "medium".to_owned())
+    } else {
+        "off".to_owned()
+    }
+}
+
+fn mode_name(mode: QueueMode) -> &'static str {
+    match mode {
+        QueueMode::All => "all",
+        QueueMode::OneAtATime => "one-at-a-time",
+    }
+}
+
+impl Session {
+    pub fn start(args: &Args) -> Result<Self, String> {
+        let config = Config::load()?;
+        let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
+        let store = match &args.session {
+            Some(path) => SessionStore::open(path, &cwd),
+            None => SessionStore::create(&cwd, &directory(&config, &cwd), CreateOptions::default()),
+        }
+        .map_err(|error| error.to_string())?;
+        let runtime = Arc::new(Runtime {
+            client: Client::new().map_err(|error| error.to_string())?,
+            config,
+            cwd,
+            args: args.clone(),
+        });
+        Self::open(runtime, store)
+    }
+
+    fn open(runtime: Arc<Runtime>, store: SessionStore) -> Result<Self, String> {
+        let args = &runtime.args;
+        let config = &runtime.config;
+        let settings = &config.settings;
+        // A resumed session keeps the model and level it last used.
+        let branch = store.branch(None).map_err(|error| error.to_string())?;
+        let last = |kind: &str, key: &str| {
+            branch
+                .iter()
+                .rev()
+                .find(|entry| entry.fields().get("type").is_some_and(|t| t == kind))
+                .and_then(|entry| entry.fields().get(key)?.as_str().map(str::to_owned))
+        };
+        let saved = |kind: &str, key: &str, setting: &str| {
+            last(kind, key).or_else(|| settings[setting].as_str().map(str::to_owned))
+        };
+        let provider = args
+            .provider
+            .clone()
+            .or_else(|| saved("model_change", "provider", "defaultProvider"));
+        let model_id = args
+            .model
+            .clone()
+            .or_else(|| saved("model_change", "modelId", "defaultModel"));
+        let model = config.model(provider.as_deref(), model_id.as_deref())?;
+        let wanted = args.thinking.clone().or_else(|| {
+            saved(
+                "thinking_level_change",
+                "thinkingLevel",
+                "defaultThinkingLevel",
+            )
+        });
+        let thinking = thinking_for(&model, wanted);
+        let new = branch.is_empty();
+        drop(branch);
+
+        let state = Arc::new(State {
+            store: Mutex::new(store),
+            model: Mutex::new(model.clone()),
+            thinking: Mutex::new(thinking.clone()),
+            save_error: Mutex::new(None),
+        });
+        if new {
+            state.append(NewEntry::ModelChange {
+                provider: text(&model, "provider"),
+                model_id: text(&model, "id"),
+            })?;
+            state.append(NewEntry::ThinkingLevelChange {
+                thinking_level: thinking.clone(),
+            })?;
+        }
+        let session_id = lock(&state.store).session_id().to_owned();
+        let keys = config.provider_keys();
+        let agent_dir = config.agent_dir.clone();
+        let stream = AiStream {
+            client: runtime.client.clone(),
+            options: Options {
+                session_id: Some(session_id),
+                retry_owner: Some("session".to_owned()),
+                ..Options::default()
+            },
+            credentials: Arc::new(move |provider| {
+                let fallback = keys.get(provider).map(String::as_str);
+                // A missing key surfaces as the request's own failure, with this reason.
+                Config::api_key(&agent_dir, provider, fallback)
+                    .inspect_err(|error| eprintln!("{error}"))
+                    .ok()
+            }),
+        };
+        let specs: Value =
+            serde_json::from_str(yp_tools::SPECS).map_err(|error| error.to_string())?;
+        let active: Vec<&Value> = TOOLS.iter().map(|name| &specs[*name]).collect();
+        let mode = |key: &str, otherwise: QueueMode| match settings[key].as_str() {
+            Some("all") => QueueMode::All,
+            Some("one-at-a-time") => QueueMode::OneAtATime,
+            _ => otherwise,
+        };
+        let queue_modes = (
+            mode("steeringMode", QueueMode::All),
+            mode("followUpMode", QueueMode::OneAtATime),
+        );
+        let retry = retry_policy(settings);
+        let recorder = Arc::new(Recorder::new(state.clone(), retry));
+        let mut options = AgentOptions::new(
+            Arc::new(hooks::Billed {
+                stream,
+                agent_dir: config.agent_dir.clone(),
+            }),
+            Arc::new(hooks::SessionHooks),
+            model,
+        );
+        options.system_prompt = system_prompt(&config.agent_dir, &runtime.cwd, &active)?;
+        options.thinking_level = thinking;
+        options.tools = builtin_tools(&TOOLS, hooks::tool_context(&runtime, &state))?;
+        options.messages = state.context()?;
+        (options.steering_mode, options.follow_up_mode) = queue_modes;
+        let agent = Agent::new(options);
+        agent.subscribe(recorder.clone());
+        Ok(Self {
+            retry,
+            compaction: compaction_settings(settings),
+            queue_modes,
+            runtime,
+            state,
+            agent,
+            recorder,
+        })
+    }
+
+    /// Which events go to standard output.
+    pub fn report_events(&self, report: Report) {
+        self.recorder.report(report);
+    }
+
+    pub fn header(&self) -> Option<Value> {
+        let store = lock(&self.state.store);
+        store
+            .header()
+            .and_then(|header| serde_json::to_value(header.fields()).ok())
+    }
+
+    pub fn messages(&self) -> Vec<Value> {
+        self.agent
+            .messages()
+            .iter()
+            .map(|held| Value::clone(held))
+            .collect()
+    }
+
+    pub fn rpc_state(&self, streaming: bool, compacting: bool) -> Value {
+        let (steering, follow_up) = self.agent.queued_messages();
+        let store = lock(&self.state.store);
+        let mut state = json!({
+            "model": *lock(&self.state.model),
+            "thinkingLevel": *lock(&self.state.thinking),
+            "isStreaming": streaming,
+            "isCompacting": compacting,
+            "steeringMode": mode_name(self.queue_modes.0),
+            "followUpMode": mode_name(self.queue_modes.1),
+            "sessionFile": store.path(),
+            "sessionId": store.session_id(),
+            "autoCompactionEnabled": self.compaction.enabled,
+            "messageCount": self.agent.messages().len(),
+            "pendingMessageCount": steering.len() + follow_up.len(),
+        });
+        if let Some(name) = store.session_name() {
+            state["sessionName"] = name.into();
+        }
+        state
+    }
+
+    pub fn set_model(&self, provider: &str, id: &str) -> Result<Value, String> {
+        let model = self.runtime.config.model(Some(provider), Some(id))?;
+        self.credentials_for(provider)?;
+        self.state.append(NewEntry::ModelChange {
+            provider: provider.to_owned(),
+            model_id: id.to_owned(),
+        })?;
+        let previous = std::mem::replace(&mut *lock(&self.state.model), model.clone());
+        self.agent.set_model(model.clone());
+        // A model without reasoning forces `off`; coming from one restores the default.
+        let current = lock(&self.state.thinking).clone();
+        let kept = (previous["reasoning"] == true).then(|| current.clone());
+        let setting = self.runtime.config.settings["defaultThinkingLevel"].as_str();
+        let level = thinking_for(&model, kept.or_else(|| setting.map(str::to_owned)));
+        if level != current {
+            self.state.append(NewEntry::ThinkingLevelChange {
+                thinking_level: level.clone(),
+            })?;
+            self.agent.set_thinking_level(level.clone());
+            *lock(&self.state.thinking) = level;
+        }
+        Ok(model)
+    }
+
+    /// A fresh session as the command line and the settings describe it.
+    pub fn renew(&self, parent_session: Option<String>) -> Result<Self, String> {
+        let options = CreateOptions {
+            parent_session,
+            ..CreateOptions::default()
+        };
+        let cwd = &self.runtime.cwd;
+        let store = SessionStore::create(cwd, &directory(&self.runtime.config, cwd), options)
+            .map_err(|error| error.to_string())?;
+        let next = Self::open(self.runtime.clone(), store)?;
+        next.report_events(self.recorder.reporting());
+        Ok(next)
+    }
+
+    /// Fails when the current model has no usable key, before anything is sent.
+    pub fn check_credentials(&self) -> Result<(), String> {
+        let provider = text(&lock(&self.state.model), "provider");
+        self.credentials_for(&provider)
+    }
+
+    fn credentials_for(&self, provider: &str) -> Result<(), String> {
+        let config = &self.runtime.config;
+        let keys = config.provider_keys();
+        let fallback = keys.get(provider).map(String::as_str);
+        Config::api_key(&config.agent_dir, provider, fallback).map(drop)
+    }
+
+    pub fn abort(&self) {
+        self.agent.abort();
+    }
+
+    /// Queues a message for the run in progress.
+    pub fn queue(&self, follow_up: bool, prompt: Message) {
+        self.recorder.queued(follow_up, &prompt);
+        if follow_up {
+            self.agent.follow_up(prompt, None);
+        } else {
+            self.agent.steer(prompt, None, None);
+        }
+    }
+}
+
+fn text(value: &Value, key: &str) -> String {
+    value[key].as_str().unwrap_or_default().to_owned()
+}
+
+/// A user message as the JavaScript core writes it.
+pub fn user_message(prompt: &str, images: Option<&Value>) -> Message {
+    let mut content = vec![json!({ "type": "text", "text": prompt })];
+    content.extend(
+        images
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .cloned(),
+    );
+    let now = std::time::UNIX_EPOCH
+        .elapsed()
+        .map_or(0, |since| since.as_millis() as u64);
+    message(json!({ "role": "user", "content": content, "timestamp": now }))
+}

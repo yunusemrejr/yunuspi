@@ -1,0 +1,169 @@
+//! The system prompt, as `system-prompt.js` builds it without extensions or skills.
+//! The working notes and the owner's rule are read from the JavaScript sources they live
+//! in, so both cores send the same words.
+
+use std::path::Path;
+
+use serde_json::Value;
+
+const NOTES_SOURCE: &str = include_str!("../../../core/coding-agent/src/core/working-notes.js");
+const RULE_SOURCE: &str = include_str!("../../../core/coding-agent/src/core/owner-rule.js");
+/// The sources this program was built from, which carry the documentation.
+const PACKAGE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../core/coding-agent");
+
+const MAX_USER_NOTES_CHARS: usize = 16_000;
+const MAX_CONTEXT_FILE_CHARS: usize = 65_536;
+
+const HABITS: [&str; 6] = [
+    "Before choosing an approach, weigh the tools, languages, engines and providers that fit the task on this machine and its real targets (servers, repositories, deploy paths); what the user named explicitly is decided, not an option.",
+    "Send every independent read, search or check you already know you need in one assistant turn, and chain dependent inspection steps into one shell command; each extra turn re-reads the whole conversation.",
+    "Do not repeat a file read or command whose result is already in context unless the file changed or a different range is needed.",
+    "Keep reasoning on routine tool continuations brief; reserve deep reasoning for design, diagnosis and failures.",
+    "Change files with edit or write, never by authoring or rewriting file content through bash heredocs, python -c, perl -pi or sed -i.",
+    "Be concise, and show file paths clearly when working with files.",
+];
+
+/// The text of a JavaScript string literal that starts right after `marker`.
+fn literal<'a>(source: &'a str, marker: &str, end: &str) -> Option<&'a str> {
+    let (_, rest) = source.split_once(marker)?;
+    rest.split_once(end).map(|(text, _)| text)
+}
+
+fn unescape(text: &str) -> String {
+    let mut out = String::new();
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => out.extend(
+                chars
+                    .next()
+                    .map(|next| if next == 'n' { '\n' } else { next }),
+            ),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// `OWNER_RULE`: quoted lines and the iteration rule, joined by newlines.
+fn owner_rule() -> Option<String> {
+    let iterate = literal(RULE_SOURCE, "export const ITERATE_RULE = '", "';")?;
+    let list = literal(RULE_SOURCE, "export const OWNER_RULE = [", "].join")?;
+    let lines = list.lines().filter_map(|line| {
+        let line = line.trim().trim_end_matches(',');
+        if line == "ITERATE_RULE" {
+            return Some(unescape(iterate));
+        }
+        let quote = line.chars().next().filter(|c| matches!(c, '\'' | '"'))?;
+        Some(unescape(line.strip_prefix(quote)?.strip_suffix(quote)?))
+    });
+    Some(lines.collect::<Vec<_>>().join("\n"))
+}
+
+fn capped(text: &str, limit: usize) -> Option<&str> {
+    text.char_indices().nth(limit).map(|(at, _)| &text[..at])
+}
+
+fn working_notes(agent_dir: &Path) -> Result<String, String> {
+    let rule = owner_rule().ok_or("owner-rule.js has a shape this build cannot read")?;
+    if matches!(
+        std::env::var("PI_WORKING_NOTES").as_deref(),
+        Ok("0" | "off")
+    ) {
+        return Ok(rule);
+    }
+    let own = std::fs::read_to_string(agent_dir.join("NOTES.md")).unwrap_or_default();
+    let notes = match own.trim() {
+        "" => literal(NOTES_SOURCE, "export const WORKING_NOTES = `", "`;")
+            .map(unescape)
+            .ok_or("working-notes.js has a shape this build cannot read")?,
+        own => match capped(own, MAX_USER_NOTES_CHARS - 1) {
+            Some(head) => format!("{head}…"),
+            None => own.to_owned(),
+        },
+    };
+    Ok(format!("{notes}\n\n{rule}"))
+}
+
+/// The project notes of the agent directory and of every folder down to `cwd`.
+fn context_files(agent_dir: &Path, cwd: &Path) -> String {
+    let mut folders: Vec<&Path> = cwd.ancestors().collect();
+    folders.push(agent_dir);
+    let mut sections = String::new();
+    let mut seen = Vec::new();
+    for folder in folders.into_iter().rev() {
+        let names = [
+            "AGENTS.override.md",
+            "AGENTS.md",
+            "AGENTS.MD",
+            "CLAUDE.md",
+            "CLAUDE.MD",
+        ];
+        let Some(path) = names
+            .iter()
+            .map(|name| folder.join(name))
+            .find(|p| p.is_file())
+        else {
+            continue;
+        };
+        let Ok(content) = std::fs::read_to_string(&path) else {
+            eprintln!("Warning: could not read {}", path.display());
+            continue;
+        };
+        if seen.contains(&path) {
+            continue;
+        }
+        let content = match capped(&content, MAX_CONTEXT_FILE_CHARS) {
+            Some(head) => format!(
+                "{head}\n\n[Truncated: {} is {} chars; only the first {MAX_CONTEXT_FILE_CHARS} are inlined. Read the file for the rest.]",
+                path.display(),
+                content.chars().count()
+            ),
+            None => content,
+        };
+        sections.push_str(&format!(
+            "<project_instructions path=\"{}\">\n{content}\n</project_instructions>\n\n",
+            path.display()
+        ));
+        seen.push(path);
+    }
+    sections
+}
+
+/// `specs` are the active built-in tools, in order.
+pub fn system_prompt(agent_dir: &Path, cwd: &Path, specs: &[&Value]) -> Result<String, String> {
+    let has = |name: &str| specs.iter().any(|spec| spec["name"] == name);
+    let mut guidelines: Vec<&str> = Vec::new();
+    if has("bash") && !has("grep") && !has("find") && !has("ls") {
+        guidelines.push("Use bash for file operations like ls, rg, find");
+    }
+    let from_tools = specs
+        .iter()
+        .filter_map(|spec| spec["promptGuidelines"].as_array())
+        .flatten()
+        .filter_map(Value::as_str);
+    for guideline in from_tools.chain(HABITS) {
+        let guideline = guideline.trim();
+        if !guideline.is_empty() && !guidelines.contains(&guideline) {
+            guidelines.push(guideline);
+        }
+    }
+    let package = std::fs::canonicalize(PACKAGE)
+        .map_or_else(|_| PACKAGE.to_owned(), |path| path.display().to_string());
+    let guidelines: Vec<String> = guidelines.iter().map(|g| format!("- {g}")).collect();
+    let mut prompt = format!(
+        "You are YunusPi, an expert agent working on the user's own machine through its tools. The work may be software, research, operating a browser, documents and data, design and media, or a task that mixes them; bring a senior practitioner's judgment to whichever it is.\n\nGuidelines:\n{}\n\nYunusPi's own documentation, for questions about this harness and before changing it: {package}/README.md and {package}/docs (extensions, themes, skills, prompt-templates, tui, keybindings, sdk, custom-provider, models, packages and environment-variables, each a .md). A docs/... path resolves there, not in the working directory. Never install or upgrade upstream Pi to repair or update YunusPi.\n\n{}",
+        guidelines.join("\n"),
+        working_notes(agent_dir)?
+    );
+    let context = context_files(agent_dir, cwd);
+    if !context.is_empty() {
+        prompt
+            .push_str("\n\n<project_context>\n\nProject-specific instructions and guidelines:\n\n");
+        prompt.push_str(&context);
+        prompt.push_str("</project_context>\n");
+    }
+    let cwd = cwd.display().to_string().replace('\\', "/");
+    prompt.push_str(&format!("\nCurrent working directory: {cwd}"));
+    Ok(prompt)
+}

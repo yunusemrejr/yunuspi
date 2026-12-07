@@ -2,16 +2,20 @@
 
 use std::time::Duration;
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use tokio::sync::watch;
 use tokio::time::{Instant, sleep, sleep_until, timeout};
+use yp_policy::provider_retry::{
+    capture_retry_advice, is_retryable_request, read_retry_after_ms, request_retry_delay_ms,
+};
+use yp_protocol::Message;
 
 use crate::codex;
 use crate::event::Event;
 use crate::js;
 use crate::request::{Api, Request};
 use crate::sse;
-use crate::turn::{Decode, Failure, Flow, Turn};
+use crate::turn::{Decode, Failure, Flow, Rejection, Turn};
 
 /// Aborts the request holding the matching [`Abort`].
 pub struct Aborter(watch::Sender<bool>);
@@ -319,17 +323,21 @@ impl Api {
 
     /// A non-2xx response.
     fn rejected(&self, status: u16, headers: &reqwest::header::HeaderMap, body: &str) -> Failure {
-        let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
-        let should_retry = header("x-should-retry").filter(|v| matches!(*v, "true" | "false"));
+        let pairs: Vec<(&str, &str)> = headers
+            .iter()
+            .filter_map(|(name, value)| Some((name.as_str(), value.to_str().ok()?)))
+            .collect();
+        let should_retry = headers
+            .get("x-should-retry")
+            .and_then(|v| v.to_str().ok())
+            .filter(|v| matches!(*v, "true" | "false"));
+        let mut provider_error = String::new();
         let mut failure = match self {
             Api::Completions => {
                 let (text, sdk) = openai_error(status, body);
                 let mut failure = Failure::new(text);
-                failure.retryable = should_retry.map_or(
-                    matches!(status, 408 | 409 | 429) || status >= 500,
-                    |allowed| allowed == "true",
-                );
-                failure.detail = format!(". {sdk}").into();
+                failure.retryable = is_retryable_request(Some(status), &pairs);
+                provider_error = sdk;
                 failure
             }
             Api::Codex => {
@@ -343,15 +351,14 @@ impl Api {
                 failure
             }
         };
-        failure.retry.insert("status".to_owned(), status.into());
-        if let Some(ms) = retry_after_ms(header("retry-after-ms"), header("retry-after")) {
-            failure.retry.insert("retryAfterMs".to_owned(), ms.into());
-        }
-        if let Some(allowed) = should_retry {
-            failure
-                .retry
-                .insert("retryAllowed".to_owned(), (allowed == "true").into());
-        }
+        failure.retry = advice(status, &pairs);
+        failure.rejection = Some(Box::new(Rejection {
+            headers: pairs
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+                .collect(),
+            provider_error,
+        }));
         failure
     }
 
@@ -365,26 +372,50 @@ impl Api {
         if !failure.retryable {
             return Ok(None);
         }
-        let ms = match failure.retry.get("retryAfterMs").and_then(Value::as_u64) {
-            Some(ms) if ms > max_ms => {
-                return Err(Failure::new(format!(
-                    "Server requested {}s retry delay (max: {}s){}",
-                    ms.div_ceil(1000),
-                    max_ms.div_ceil(1000),
-                    failure.detail
-                )));
-            }
-            Some(ms) => ms as f64,
-            None => match self {
-                Api::Completions => {
-                    let jitter = (js::now_ms() % 1000.0) / 1000.0;
-                    let base = (0.5 * 2f64.powi(attempt.min(8) as i32)).min(8.0) * 1000.0;
-                    base * (1.0 - jitter * 0.25)
-                }
-                Api::Codex => 1000.0 * 2f64.powi(attempt.min(16) as i32),
-            },
-        };
-        Ok(Some(Duration::from_millis(ms as u64)))
+        // A failure that is not a response (a lost connection) has no headers.
+        let none = Rejection::default();
+        let rejection = failure.rejection.as_deref().unwrap_or(&none);
+        let headers: Vec<(&str, &str)> = rejection
+            .headers
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .collect();
+        let now = js::now_ms();
+        // Codex backs off on its own schedule; what a server asks for follows one rule.
+        if matches!(self, Api::Codex) && read_retry_after_ms(&headers, now).is_none() {
+            let ms = 1000.0 * 2f64.powi(attempt.min(16) as i32);
+            return Ok(Some(Duration::from_millis(ms as u64)));
+        }
+        let provider_error = rejection.provider_error.as_str();
+        let random = (now % 1000.0) / 1000.0;
+        request_retry_delay_ms(
+            &headers,
+            attempt,
+            Some(max_ms as f64),
+            provider_error,
+            now,
+            random,
+        )
+        .map(|ms| Some(Duration::from_millis(ms as u64)))
+        .map_err(|error| {
+            let text = error.to_string();
+            // Without a provider message the sentence ends at the limit.
+            Failure::new(if provider_error.is_empty() {
+                text.trim_end_matches(['.', ' '])
+            } else {
+                &text
+            })
+        })
+    }
+}
+
+/// The `providerRetry` advice of a rejected request.
+fn advice(status: u16, headers: &[(&str, &str)]) -> Map<String, Value> {
+    let mut message = Message::new(Map::new());
+    capture_retry_advice(&mut message, Some(status), headers, js::now_ms());
+    match message.into_fields().remove("providerRetry") {
+        Some(Value::Object(advice)) => advice,
+        _ => Map::new(),
     }
 }
 
@@ -392,24 +423,6 @@ fn transient(message: String) -> Failure {
     let mut failure = Failure::new(message);
     failure.retryable = true;
     failure
-}
-
-/// `retry-after-ms`, else `retry-after` as seconds or an HTTP date.
-fn retry_after_ms(exact: Option<&str>, hint: Option<&str>) -> Option<u64> {
-    let number = |text: Option<&str>, scale: f64| {
-        let text = text?.trim();
-        let plain = text.starts_with(|c: char| c.is_ascii_digit())
-            && text.chars().all(|c| c.is_ascii_digit() || c == '.');
-        let value: f64 = text.parse().ok().filter(|_| plain)?;
-        Some((value * scale).ceil() as u64)
-    };
-    number(exact, 1.0)
-        .or_else(|| number(hint, 1000.0))
-        .or_else(|| {
-            let date = httpdate::parse_http_date(hint?).ok()?;
-            let wait = date.duration_since(std::time::SystemTime::now()).ok()?;
-            Some(wait.as_millis() as u64)
-        })
 }
 
 /// The text the OpenAI SDK and `utils/error-body.js` make of an error response.
@@ -482,42 +495,5 @@ mod tests {
         let echoed = redact(format!("account-1 sent h.{claims}.s"), &codex);
         assert_eq!(echoed, "[redacted] sent [redacted]");
         assert_eq!(codex.first_event_ms, codex.idle_ms);
-    }
-
-    #[test]
-    fn retry_waits_follow_the_provider() {
-        assert_eq!(retry_after_ms(Some("250"), Some("9")), Some(250));
-        assert_eq!(retry_after_ms(None, Some("1.5")), Some(1500));
-        assert_eq!(retry_after_ms(None, Some("soon")), None);
-        assert_eq!(
-            retry_after_ms(None, Some("Wed, 21 Oct 2015 07:28:00 GMT")),
-            None
-        );
-
-        let mut failure = Failure::new("429 slow down");
-        failure.retryable = true;
-        failure.detail = ". 429 slow down".into();
-        let wait = Api::Completions
-            .retry_delay(&failure, 1, 60_000)
-            .unwrap()
-            .unwrap();
-        assert!((750..=1000).contains(&wait.as_millis()), "{wait:?}");
-
-        failure.retry.insert("retryAfterMs".into(), 90_000.into());
-        let refused = Api::Completions
-            .retry_delay(&failure, 0, 60_000)
-            .unwrap_err();
-        assert_eq!(
-            refused.message,
-            "Server requested 90s retry delay (max: 60s). 429 slow down"
-        );
-
-        failure.retryable = false;
-        assert!(
-            Api::Completions
-                .retry_delay(&failure, 0, 60_000)
-                .unwrap()
-                .is_none()
-        );
     }
 }

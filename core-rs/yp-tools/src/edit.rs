@@ -38,7 +38,7 @@ fn single(value: &Value) -> bool {
 }
 
 /// Accepts the shapes models send instead of an `edits` array.
-fn normalize_arguments(mut args: Value) -> Value {
+pub(crate) fn normalize_arguments(mut args: Value) -> Value {
     let Some(object) = args.as_object_mut() else {
         return args;
     };

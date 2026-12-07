@@ -1,0 +1,360 @@
+// `yunuspi-core` against the JavaScript core with extensions off: the same fake model
+// server, the same commands, then events and session files compared.
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, afterEach, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const workspace = fileURLToPath(new URL("..", import.meta.url));
+const jsCli = join(workspace, "../core/coding-agent/src/cli.js");
+const rustCli = join(process.env.CARGO_TARGET_DIR ?? join(workspace, "target"), "debug", "yunuspi-core");
+const KEY = "sk-test-never-shown-4711";
+const root = mkdtempSync(join(tmpdir(), "yp-core-"));
+
+// ---- fake OpenAI-completions server ----------------------------------------------------
+
+let script; // (request, index) => reply
+const requests = [];
+const chunk = (delta, finish = null) =>
+	`data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", model: "m1", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+const usage = `data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", model: "m1", choices: [], usage: { prompt_tokens: 7, completion_tokens: 3, total_tokens: 10 } })}\n\ndata: [DONE]\n\n`;
+const say = (text) => ({ body: chunk({ role: "assistant", content: text }) + chunk({}, "stop") + usage });
+const call = (name, args) => ({
+	body:
+		chunk({ role: "assistant", tool_calls: [{ index: 0, id: "call_1", type: "function", function: { name, arguments: JSON.stringify(args) } }] }) +
+		chunk({}, "tool_calls") +
+		usage,
+});
+// A summary request offers no tools; a turn of the conversation always does.
+const forSummary = (request) => !request.tools?.length;
+const readThenAnswer = (request) => (request.messages.at(-1).role === "tool" ? say("done") : call("read", { path: "note.txt" }));
+
+const server = createServer((req, res) => {
+	let body = "";
+	req.on("data", (data) => (body += data));
+	req.on("end", async () => {
+		const request = JSON.parse(body);
+		requests.push(request);
+		const reply = await script(request, requests.length - 1);
+		if (!reply) return; // left hanging until the client gives up
+		if (reply.status) {
+			res.writeHead(reply.status, { "content-type": "application/json" });
+			res.end(JSON.stringify({ error: { message: reply.message } }));
+			return;
+		}
+		res.writeHead(200, { "content-type": "text/event-stream" });
+		res.end(reply.body);
+	});
+});
+
+before(async () => {
+	execFileSync("cargo", ["build", "-j", "4", "--locked", "-p", "yunuspi-core"], { cwd: workspace, stdio: "inherit" });
+	await new Promise((done) => server.listen(0, "127.0.0.1", done));
+});
+after(() => {
+	server.closeAllConnections();
+	server.close();
+	rmSync(root, { recursive: true, force: true });
+});
+
+// ---- running either core ---------------------------------------------------------------
+
+function sandbox({ settings = {}, api = "openai-completions" } = {}) {
+	const dir = mkdtempSync(join(root, "run-"));
+	const agent = join(dir, "agent");
+	const cwd = join(dir, "work");
+	mkdirSync(agent);
+	mkdirSync(cwd);
+	writeFileSync(join(cwd, "note.txt"), "the note\n");
+	const baseUrl = `http://127.0.0.1:${server.address().port}/v1`;
+	writeFileSync(join(agent, "models.json"), JSON.stringify({ providers: { fake: { baseUrl, api, apiKey: KEY, models: [{ id: "m1" }, { id: "m2" }] } } }), { mode: 0o600 });
+	writeFileSync(join(agent, "settings.json"), JSON.stringify({ defaultProvider: "fake", defaultModel: "m1", ...settings }));
+	return { dir, agent, cwd };
+}
+
+const children = new Set();
+// A failed assertion must not leave a core waiting for its next command.
+afterEach(() => {
+	for (const child of children) child.kill("SIGKILL");
+	children.clear();
+});
+
+function start(kind, box, args) {
+	const [program, first] = kind === "js" ? [process.execPath, [jsCli]] : [rustCli, []];
+	const child = spawn(program, [...first, "--no-extensions", ...args], {
+		cwd: box.cwd,
+		env: { PATH: process.env.PATH, HOME: box.dir, PI_CODING_AGENT_DIR: box.agent, PI_OFFLINE: "1" },
+	});
+	children.add(child);
+	const run = { child, records: [], stdout: "", stderr: "" };
+	let rest = "";
+	const waiting = [];
+	child.stdout.on("data", (data) => {
+		run.stdout += data;
+		rest += data;
+		const lines = rest.split("\n");
+		rest = lines.pop();
+		for (const line of lines) if (line.startsWith("{")) run.records.push(JSON.parse(line));
+		for (const check of [...waiting]) check();
+	});
+	child.stderr.on("data", (data) => (run.stderr += data));
+	run.exit = new Promise((done) => child.on("close", done));
+	run.send = (command) => child.stdin.write(`${typeof command === "string" ? command : JSON.stringify(command)}\r\n`);
+	run.until = (match) =>
+		new Promise((resolve, reject) => {
+			const timer = setTimeout(() => reject(new Error(`timed out; saw ${run.records.map((r) => r.type)}\n${run.stderr}`)), 20_000);
+			const check = () => {
+				const found = run.records.find(match);
+				if (!found) return;
+				clearTimeout(timer);
+				waiting.splice(waiting.indexOf(check), 1);
+				resolve(found);
+			};
+			waiting.push(check);
+			check();
+		});
+	run.response = (id) => run.until((r) => r.type === "response" && r.id === id);
+	run.ask = (command) => {
+		run.send(command);
+		return run.response(command.id);
+	};
+	run.close = async () => {
+		child.stdin.end();
+		return run.exit;
+	};
+	return run;
+}
+
+async function print(kind, box, args) {
+	const run = start(kind, box, args);
+	run.child.stdin.end();
+	run.code = await run.exit;
+	return run;
+}
+
+function sessionFile(box) {
+	const base = join(box.agent, "sessions");
+	const folder = join(base, readdirSync(base)[0]);
+	const files = readdirSync(folder).filter((name) => name.endsWith(".jsonl"));
+	return { folder: readdirSync(base)[0], files: files.map((name) => join(folder, name)) };
+}
+const entries = (path) => readFileSync(path, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+
+// Times, ids and temp paths differ between runs; everything else must not.
+function normal(value, box) {
+	const volatile = new Set(["id", "parentId", "timestamp", "responseId", "sessionId", "firstKeptEntryId"]);
+	return JSON.parse(
+		JSON.stringify(value, (key, item) => (volatile.has(key) && typeof item !== "object" ? "*" : typeof item === "string" ? item.replaceAll(box.dir, "<dir>") : item)),
+	);
+}
+const types = (run) => run.records.map((r) => (r.type === "response" ? `response:${r.command}` : r.type));
+
+// ---- the scenarios ---------------------------------------------------------------------
+
+test("refuses to start without --no-extensions and says why", () => {
+	assert.throws(
+		() => execFileSync(rustCli, ["-p", "hi"], { stdio: "pipe", env: { HOME: root } }),
+		(error) => /command-safety checks.*--no-extensions/s.test(String(error.stderr)),
+	);
+});
+
+test("print mode: tool call then answer, as text", async () => {
+	script = readThenAnswer;
+	const [js, rust] = [await print("js", sandbox(), ["-p", "read it"]), await print("rust", sandbox(), ["-p", "read it"])];
+	assert.equal(rust.code, 0, rust.stderr);
+	assert.equal(rust.stdout, js.stdout);
+	assert.equal(rust.stdout, "done\n");
+});
+
+test("json mode: the same events and the same session file; JavaScript opens it", async () => {
+	script = readThenAnswer;
+	const boxes = { js: sandbox(), rust: sandbox() };
+	const runs = {};
+	const sent = {};
+	for (const kind of ["js", "rust"]) {
+		const from = requests.length;
+		runs[kind] = await print(kind, boxes[kind], ["--mode", "json", "-p", "read it"]);
+		sent[kind] = requests.slice(from);
+		assert.equal(runs[kind].code, 0, runs[kind].stderr);
+	}
+	assert.deepEqual(types(runs.rust), types(runs.js));
+	const finals = (kind) => normal(runs[kind].records.filter((r) => /^(message_end|tool_execution_|print_settled|agent_end)/.test(r.type)), boxes[kind]);
+	assert.deepEqual(finals("rust"), finals("js"));
+
+	const wire = (kind) => normal(sent[kind].map(({ messages, tools, model }) => ({ model, tools, messages: messages.slice(1) })), boxes[kind]);
+	assert.deepEqual(wire("rust"), wire("js"));
+	const system = (kind) => normal(sent[kind][0].messages[0], boxes[kind]);
+	assert.deepEqual(system("rust"), system("js"));
+
+	const files = { js: sessionFile(boxes.js), rust: sessionFile(boxes.rust) };
+	assert.equal(files.rust.folder.replace(/run-\w+/, "run"), files.js.folder.replace(/run-\w+/, "run"));
+	assert.deepEqual(normal(entries(files.rust.files[0]), boxes.rust), normal(entries(files.js.files[0]), boxes.js));
+	assert.equal(statSync(files.rust.files[0]).mode & 0o777, 0o600);
+	for (const text of [runs.rust.stdout, runs.rust.stderr, readFileSync(files.rust.files[0], "utf8")]) assert.ok(!text.includes(KEY));
+
+	const opened = start("js", boxes.rust, ["--mode", "rpc", "--session", files.rust.files[0]]);
+	const { data } = await opened.ask({ id: "m", type: "get_messages" });
+	assert.deepEqual(data.messages.map((m) => m.role), ["user", "assistant", "toolResult", "assistant"]);
+	await opened.close();
+});
+
+test("rpc: prompt, state, messages, models, new session, unknown commands", async () => {
+	script = readThenAnswer;
+	const results = {};
+	for (const kind of ["js", "rust"]) {
+		const box = sandbox();
+		const run = start(kind, box, ["--mode", "rpc"]);
+		const replies = [];
+		replies.push(await run.ask({ id: "s0", type: "get_state" }));
+		await run.ask({ id: "p", type: "prompt", message: "read it" });
+		await run.until((r) => r.type === "agent_settled");
+		const events = types(run).slice(1);
+		replies.push(await run.ask({ id: "s1", type: "get_state" }));
+		replies.push(await run.ask({ id: "m", type: "get_messages" }));
+		replies.push(await run.ask({ id: "bad", type: "set_model", provider: "fake", modelId: "nope" }));
+		replies.push(await run.ask({ id: "set", type: "set_model", provider: "fake", modelId: "m2" }));
+		replies.push(await run.ask({ id: "new", type: "new_session" }));
+		replies.push(await run.ask({ id: "s2", type: "get_state" }));
+		const unknown = await run.ask({ id: "x", type: "nope" });
+		run.send("not json");
+		const parse = await run.until((r) => r.command === "parse");
+		assert.equal(await run.close(), 0, run.stderr);
+		const kept = replies.map((reply) => {
+			const copy = structuredClone(reply);
+			delete copy.data?.sessionFile;
+			return copy;
+		});
+		results[kind] = { events, replies: normal(kept, box), unknown, parse };
+	}
+	assert.deepEqual(results.rust.events, results.js.events);
+	assert.deepEqual(results.rust.replies, results.js.replies);
+	assert.equal(results.rust.unknown.success, false);
+	assert.ok(results.rust.unknown.error.startsWith(results.js.unknown.error));
+	assert.equal(results.rust.parse.success, false);
+});
+
+test("steer reaches the next request, follow_up runs after, the prompt is saved at once", async () => {
+	const box = sandbox();
+	const run = start("rust", box, ["--mode", "rpc"]);
+	let release;
+	const held = new Promise((done) => (release = done));
+	const from = requests.length;
+	let savedFirst;
+	script = async (request) => {
+		const index = requests.length - 1 - from;
+		if (index === 0) {
+			savedFirst = entries(sessionFile(box).files[0]).some((e) => e.message?.role === "user");
+			await held;
+			return call("read", { path: "note.txt" });
+		}
+		return say(`answer ${index}`);
+	};
+	await run.ask({ id: "p", type: "prompt", message: "start" });
+	const refused = await run.ask({ id: "p2", type: "prompt", message: "again" });
+	assert.match(refused.error, /streamingBehavior/);
+	await run.ask({ id: "st", type: "steer", message: "steered" });
+	await run.ask({ id: "fu", type: "follow_up", message: "later" });
+	assert.equal((await run.ask({ id: "s", type: "get_state" })).data.pendingMessageCount, 2);
+	release();
+	await run.until((r) => r.type === "agent_settled");
+	const sent = requests.slice(from).map((r) => JSON.stringify(r.messages.slice(1)));
+	assert.equal(savedFirst, true);
+	assert.equal(sent.length, 3, JSON.stringify(requests.slice(from).map((r) => r.messages.slice(1))));
+	assert.ok(sent[1].includes("steered") && !sent[1].includes("later"), sent[1].slice(-600));
+	assert.ok(sent[2].includes("later"), sent[2].slice(-600));
+	await run.close();
+});
+
+test("abort stops a hanging request", async () => {
+	script = () => undefined;
+	const run = start("rust", sandbox(), ["--mode", "rpc"]);
+	const from = requests.length;
+	await run.ask({ id: "p", type: "prompt", message: "hang" });
+	while (requests.length === from) await new Promise((done) => setTimeout(done, 20));
+	assert.equal((await run.ask({ id: "a", type: "abort" })).success, true);
+	await run.until((r) => r.type === "agent_settled");
+	assert.equal((await run.ask({ id: "s", type: "get_state" })).data.isStreaming, false);
+	await run.close();
+});
+
+test("a transient failure is retried like the JavaScript core does", async () => {
+	const settings = { retry: { baseDelayMs: 5 } };
+	const seen = {};
+	for (const kind of ["js", "rust"]) {
+		const from = requests.length;
+		script = () => (requests.length - 1 === from ? { status: 500, message: "internal server error" } : say("recovered"));
+		const run = start(kind, sandbox({ settings }), ["--mode", "rpc"]);
+		await run.ask({ id: "p", type: "prompt", message: "go" });
+		await run.until((r) => r.type === "agent_settled");
+		await run.close();
+		seen[kind] = { events: types(run), requests: requests.length - from };
+	}
+	assert.deepEqual(seen.rust, seen.js);
+	assert.equal(seen.rust.requests, 2);
+	assert.ok(seen.rust.events.includes("auto_retry_start"));
+});
+
+test("compact writes a summary the next request and JavaScript both use", async () => {
+	const box = sandbox({ settings: { compaction: { keepRecentTokens: 1 } } });
+	const run = start("rust", box, ["--mode", "rpc"]);
+	script = (request) => say(forSummary(request) ? "SUMMARY OF IT" : "fine");
+	for (const id of ["one", "two"]) {
+		run.records.length = 0;
+		await run.ask({ id, type: "prompt", message: `question ${id}` });
+		await run.until((r) => r.type === "agent_settled");
+	}
+	const compacted = await run.ask({ id: "c", type: "compact" });
+	assert.equal(compacted.success, true, compacted.error);
+	assert.match(compacted.data.summary, /SUMMARY OF IT/);
+	assert.ok(forSummary(requests.at(-1)) && !("prompt_cache_key" in requests.at(-1)));
+	await run.ask({ id: "three", type: "prompt", message: "question three" });
+	await run.until((r) => r.type === "agent_end" && JSON.stringify(r).includes("question three"));
+	const after = JSON.stringify(requests.at(-1).messages.slice(1));
+	assert.match(after, /SUMMARY OF IT/);
+	assert.doesNotMatch(after, /question one/);
+	await run.close();
+	const [file] = sessionFile(box).files;
+	assert.ok(entries(file).some((e) => e.type === "compaction"));
+	const opened = start("js", box, ["--mode", "rpc", "--session", file]);
+	const { data } = await opened.ask({ id: "m", type: "get_messages" });
+	assert.equal(data.messages[0].role, "compactionSummary");
+	await opened.close();
+});
+
+test("a context overflow is compacted and answered, like the JavaScript core does", async () => {
+	const settings = { compaction: { keepRecentTokens: 1 }, retry: { baseDelayMs: 5 } };
+	const seen = {};
+	for (const kind of ["js", "rust"]) {
+		let overflowed = false;
+		script = (request) => {
+			if (forSummary(request)) return say("SUMMARY OF IT");
+			if (overflowed || !JSON.stringify(request.messages.slice(1)).includes("second")) return say("fine");
+			overflowed = true;
+			return { status: 400, message: "This model's maximum context length is 128000 tokens. (context_length_exceeded)" };
+		};
+		const run = start(kind, sandbox({ settings }), ["--mode", "rpc"]);
+		await run.ask({ id: "one", type: "prompt", message: "first" });
+		await run.until((r) => r.type === "agent_settled");
+		run.records.length = 0;
+		// The JavaScript core only compacts a context it estimates as nearly full.
+		await run.ask({ id: "two", type: "prompt", message: `second ${"x".repeat(450_000)}` });
+		await run.until((r) => r.type === "agent_settled");
+		const { data } = await run.ask({ id: "m", type: "get_messages" });
+		await run.close();
+		seen[kind] = { // `entry_appended` is JavaScript's accounting receipt for a summary request,
+			// which the Rust core does not write yet.
+			events: types(run).filter((type) => type !== "message_update" && type !== "entry_appended"), roles: data.messages.map((m) => `${m.role}:${m.stopReason ?? ""}`) };
+	}
+	assert.deepEqual(seen.rust, seen.js);
+	assert.ok(seen.rust.events.includes("compaction_end"), seen.rust.events.join());
+});
+
+test("an unsupported model API fails with a clear message", async () => {
+	const rust = await print("rust", sandbox({ api: "anthropic-messages" }), ["-p", "hi"]);
+	assert.notEqual(rust.code, 0);
+	assert.match(rust.stderr, /anthropic-messages.*does not support/s);
+});

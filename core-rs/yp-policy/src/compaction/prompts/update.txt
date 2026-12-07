@@ -1,0 +1,46 @@
+The messages above are NEW conversation messages to incorporate into the existing summary provided in <previous-summary> tags.
+
+Update the existing structured summary with new information. RULES:
+- PRESERVE all existing information from the previous summary
+- ADD new progress, decisions, and context from the new messages
+- UPDATE the Progress section: move items from "In Progress" to "Done" when completed
+- UPDATE "Next Steps" based on what was accomplished
+- PRESERVE exact file paths, function names, and error messages
+- If something is no longer relevant, you may remove it
+
+Use this EXACT format:
+
+## Goal
+[Preserve existing goals, add new ones if the task expanded]
+
+## Constraints & Preferences
+- [Preserve existing, add new ones discovered]
+
+## Progress
+### Done
+- [x] [Include previously done items AND newly completed items]
+
+### In Progress
+- [ ] [Current work - update based on progress]
+
+### Blocked
+- [Current blockers - remove if resolved]
+
+## Key Decisions
+- **[Decision]**: [Brief rationale] (preserve all previous, add new)
+
+## Errors and Fixes
+- [Preserve still-relevant errors and their resolutions, add new ones]
+
+## Next Steps
+1. [Update based on current state and the most recent request]
+
+## Critical Context
+- [Preserve important context, add new if needed]
+
+Rules:
+- Use terse bullets. Keep every section in order; write "(none)" for an empty one.
+- Preserve exact file paths, commands, identifiers, error strings, numeric values and function names.
+- Capture user feedback and explicit instructions faithfully, especially corrections.
+- Do not mention this summarization request or that the context was compacted.
+- Output only the summary text: do not call any tool or take any other action.

@@ -1,0 +1,41 @@
+The messages above are a conversation to summarize. Create a structured context checkpoint summary that another LLM will use to continue the work.
+
+Use this EXACT format:
+
+## Goal
+[What is the user trying to accomplish? Can be multiple items if the session covers different tasks. Quote the user verbatim where the exact wording matters.]
+
+## Constraints & Preferences
+- [Any constraints, preferences, requirements and corrections stated by the user, captured faithfully]
+- [Or "(none)" if none were mentioned]
+
+## Progress
+### Done
+- [x] [Completed tasks/changes]
+
+### In Progress
+- [ ] [Current work]
+
+### Blocked
+- [Issues preventing progress, if any]
+
+## Key Decisions
+- **[Decision]**: [Brief rationale]
+
+## Errors and Fixes
+- [Error: how it was resolved, or that it is still open]
+- [Or "(none)"]
+
+## Next Steps
+1. [Ordered list of what should happen next, directly in line with the most recent request]
+
+## Critical Context
+- [Any data, examples, or references needed to continue]
+- [Or "(none)" if not applicable]
+
+Rules:
+- Use terse bullets. Keep every section in order; write "(none)" for an empty one.
+- Preserve exact file paths, commands, identifiers, error strings, numeric values and function names.
+- Capture user feedback and explicit instructions faithfully, especially corrections.
+- Do not mention this summarization request or that the context was compacted.
+- Output only the summary text: do not call any tool or take any other action.

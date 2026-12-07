@@ -26,6 +26,14 @@ mod write;
 
 pub use shell::kill_running_commands;
 
+/// The rewrite of a call's arguments that happens before they are validated.
+pub fn prepare_arguments(name: &str, args: Value) -> Value {
+    match name {
+        "edit" => edit::normalize_arguments(args),
+        _ => args,
+    }
+}
+
 /// Name, description, prompt text and parameter schema of every tool, keyed by name.
 pub const SPECS: &str = include_str!("../specs.json");
 

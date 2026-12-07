@@ -66,14 +66,21 @@ impl<'a, 'b> Turn<'a, 'b> {
     }
 }
 
+#[derive(Debug, Default)]
+pub(crate) struct Rejection {
+    pub headers: Vec<(String, String)>,
+    /// What a refused retry wait adds to its message.
+    pub provider_error: String,
+}
+
 /// Why a response could not be completed.
 #[derive(Debug, Default)]
 pub(crate) struct Failure {
     pub message: String,
     /// Whether the request may be sent again.
     pub retryable: bool,
-    /// What a refused retry wait adds to its message.
-    pub detail: Box<str>,
+    /// What the retry rules need from a rejected response.
+    pub rejection: Option<Box<Rejection>>,
     /// `providerRetry` advice kept on the message for the agent loop.
     pub retry: Map<String, Value>,
     /// The caller aborted or the stream stalled: the partial message stays as it is.

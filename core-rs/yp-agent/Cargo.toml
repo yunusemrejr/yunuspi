@@ -1,0 +1,17 @@
+[package]
+name = "yp-agent"
+description = "The YunusPi agent loop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+yp-ai.workspace = true
+yp-tools.workspace = true
+tokio.workspace = true
+# MIT or Apache-2.0; join_all and the boxed future type.
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
+regex = "1"

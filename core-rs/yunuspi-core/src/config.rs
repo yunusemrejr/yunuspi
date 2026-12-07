@@ -1,0 +1,236 @@
+//! Settings, models and credentials from the agent directory. Keys stay inside [`ApiKey`],
+//! which does not print.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use serde_json::{Map, Value, json};
+use yp_ai::ApiKey;
+
+const SUPPORTED_APIS: [&str; 2] = ["openai-completions", "openai-codex-responses"];
+
+pub struct Config {
+    pub agent_dir: PathBuf,
+    pub settings: Value,
+    providers: Map<String, Value>,
+}
+
+/// A JSON file of the agent directory; absent means empty.
+fn read(path: &Path) -> Result<Value, String> {
+    match std::fs::read_to_string(path) {
+        // The parser's message could quote the file, which may hold keys.
+        Ok(text) => {
+            serde_json::from_str(&text).map_err(|_| format!("{} is not valid JSON", path.display()))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(json!({})),
+        Err(error) => Err(format!("Cannot read {}: {error}", path.display())),
+    }
+}
+
+fn agent_dir() -> Result<PathBuf, String> {
+    let set = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
+    if let Some(dir) = set("PI_CODING_AGENT_DIR") {
+        return std::path::absolute(dir).map_err(|error| error.to_string());
+    }
+    let home = set("HOME")
+        .or_else(|| set("USERPROFILE"))
+        .ok_or("Neither PI_CODING_AGENT_DIR nor HOME is set")?;
+    Ok(PathBuf::from(home).join(".pi").join("agent"))
+}
+
+/// `$NAME` and `${NAME}` from the environment, `$$` and `$!` literally.
+fn expand(template: &str) -> Result<String, String> {
+    if template.starts_with('!') {
+        return Err("a key that is a shell command (!...) is not supported yet".to_owned());
+    }
+    let mut out = String::new();
+    let mut rest = template;
+    while let Some(at) = rest.find('$') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at + 1..];
+        if let Some(literal) = rest.chars().next().filter(|c| matches!(c, '$' | '!')) {
+            out.push(literal);
+            rest = &rest[1..];
+            continue;
+        }
+        let braced = rest.strip_prefix('{').and_then(|r| r.split_once('}'));
+        let (name, after) = braced.unwrap_or_else(|| {
+            let end = rest
+                .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .unwrap_or(rest.len());
+            rest.split_at(end)
+        });
+        if name.is_empty() {
+            out.push('$');
+            continue;
+        }
+        // The name stays out of the message: it may be part of a literal key with a `$`.
+        let value = std::env::var(name)
+            .ok()
+            .filter(|value| !value.is_empty())
+            .ok_or("an environment variable the key refers to is not set")?;
+        out.push_str(&value);
+        rest = after;
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+/// A model of `models.json` with the defaults the JavaScript core fills in.
+fn complete(provider: &str, config: &Value, entry: &Value) -> Value {
+    let id = entry["id"].as_str().unwrap_or_default();
+    let mut model = json!({
+        "id": id, "name": id, "api": config["api"], "provider": provider,
+        "baseUrl": config["baseUrl"], "reasoning": false, "input": ["text"],
+        "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 },
+        "contextWindow": 128_000, "maxTokens": 16_384,
+    });
+    for source in [config, entry] {
+        for key in ["compat", "headers"] {
+            if let Some(Value::Object(fields)) = source.get(key) {
+                if !model[key].is_object() {
+                    model[key] = json!({});
+                }
+                for (name, value) in fields {
+                    model[key][name] = value.clone();
+                }
+            }
+        }
+    }
+    for (key, value) in entry.as_object().into_iter().flatten() {
+        if !matches!(key.as_str(), "compat" | "headers") {
+            model[key] = value.clone();
+        }
+    }
+    model
+}
+
+impl Config {
+    pub fn load() -> Result<Self, String> {
+        let agent_dir = agent_dir()?;
+        let settings = read(&agent_dir.join("settings.json"))?;
+        let providers = match read(&agent_dir.join("models.json"))?.get_mut("providers") {
+            Some(Value::Object(providers)) => std::mem::take(providers),
+            _ => Map::new(),
+        };
+        Ok(Self {
+            agent_dir,
+            settings,
+            providers,
+        })
+    }
+
+    fn models(&self) -> impl Iterator<Item = Value> {
+        self.providers.iter().flat_map(|(provider, config)| {
+            let entries = config["models"].as_array().into_iter().flatten();
+            entries.map(move |entry| complete(provider, config, entry))
+        })
+    }
+
+    /// The named model, else the first of the provider, else the first of all.
+    pub fn model(&self, provider: Option<&str>, id: Option<&str>) -> Result<Value, String> {
+        let model = self
+            .models()
+            .find(|model| {
+                provider.is_none_or(|wanted| model["provider"] == wanted)
+                    && id.is_none_or(|wanted| model["id"] == wanted)
+            })
+            .ok_or_else(|| {
+                format!(
+                    "Model not found: {}/{}",
+                    provider.unwrap_or("*"),
+                    id.unwrap_or("*")
+                )
+            })?;
+        let api = model["api"].as_str().unwrap_or_default();
+        if !SUPPORTED_APIS.contains(&api) {
+            return Err(format!(
+                "Model {}/{} uses the {api:?} API, which yunuspi-core does not support (only {}).",
+                model["provider"].as_str().unwrap_or_default(),
+                model["id"].as_str().unwrap_or_default(),
+                SUPPORTED_APIS.join(" and ")
+            ));
+        }
+        Ok(model)
+    }
+
+    /// The key for a provider: `auth.json` first, then `models.json`. Read on every
+    /// request, so a login made meanwhile counts.
+    pub fn api_key(
+        agent_dir: &Path,
+        provider: &str,
+        fallback: Option<&str>,
+    ) -> Result<ApiKey, String> {
+        let auth = read(&agent_dir.join("auth.json"))?;
+        let stored = &auth[provider];
+        let about = |error: String| format!("No usable key for {provider}: {error}");
+        match stored["type"].as_str() {
+            Some("api_key") => {
+                let key = stored["key"]
+                    .as_str()
+                    .ok_or_else(|| about("auth.json has no key".into()))?;
+                expand(key).map(ApiKey::new).map_err(about)
+            }
+            Some("oauth") => {
+                let expired = stored["expires"].as_f64().is_some_and(|at| {
+                    std::time::UNIX_EPOCH
+                        .elapsed()
+                        .is_ok_and(|now| now.as_millis() as f64 >= at)
+                });
+                let access = stored["access"]
+                    .as_str()
+                    .filter(|_| !expired)
+                    .ok_or_else(|| {
+                        about("the login has expired and yunuspi-core cannot refresh it yet".into())
+                    })?;
+                Ok(ApiKey::new(access))
+            }
+            _ => {
+                let template = fallback.ok_or_else(|| about("none is configured".into()))?;
+                expand(template).map(ApiKey::new).map_err(about)
+            }
+        }
+    }
+
+    /// Whether a provider is signed in with an account instead of a key.
+    pub fn uses_oauth(agent_dir: &Path, provider: &str) -> bool {
+        read(&agent_dir.join("auth.json")).is_ok_and(|auth| auth[provider]["type"] == "oauth")
+    }
+
+    /// The `apiKey` templates of `models.json`, by provider.
+    pub fn provider_keys(&self) -> HashMap<String, String> {
+        self.providers
+            .iter()
+            .filter_map(|(name, config)| {
+                Some((name.clone(), config["apiKey"].as_str()?.to_owned()))
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_expand_without_leaking_into_errors() {
+        assert_eq!(expand("a$$b$!c$").unwrap(), "a$b!c$");
+        let path = std::env::var("PATH").unwrap();
+        assert_eq!(expand("sk-${PATH}").unwrap(), format!("sk-{path}"));
+        let error = expand("sk-live$YP_NOT_SET_SECRETPART").unwrap_err();
+        assert!(!error.contains("SECRETPART"), "{error}");
+        assert!(expand("!security find-key").is_err());
+    }
+
+    #[test]
+    fn unsupported_apis_are_named() {
+        let providers = json!({ "p": { "api": "anthropic-messages", "models": [{ "id": "m" }] } });
+        let config = Config {
+            agent_dir: PathBuf::new(),
+            settings: json!({}),
+            providers: providers.as_object().cloned().unwrap_or_default(),
+        };
+        let error = config.model(Some("p"), None).unwrap_err();
+        assert!(error.contains("anthropic-messages"), "{error}");
+    }
+}
