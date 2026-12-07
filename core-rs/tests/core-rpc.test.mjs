@@ -148,7 +148,7 @@ const entries = (path) => readFileSync(path, "utf8").trim().split("\n").map((lin
 function normal(value, box) {
 	const volatile = new Set(["id", "parentId", "timestamp", "responseId", "sessionId", "firstKeptEntryId"]);
 	return JSON.parse(
-		JSON.stringify(value, (key, item) => (volatile.has(key) && typeof item !== "object" ? "*" : typeof item === "string" ? item.replaceAll(box.dir, "<dir>") : item)),
+		JSON.stringify(value, (key, item) => (volatile.has(key) && typeof item !== "object" ? "*" : typeof item === "string" ? item.replaceAll(box.dir, "<dir>").replaceAll(box.dir.replaceAll("\\", "/"), "<dir>") : item)),
 	);
 }
 const types = (run) => run.records.map((r) => (r.type === "response" ? `response:${r.command}` : r.type));
