@@ -8,6 +8,7 @@ mod config;
 mod desktop;
 mod host;
 mod output;
+mod port;
 mod print;
 mod prompt;
 mod rpc;
@@ -41,11 +42,12 @@ async fn run() -> Result<ExitCode, String> {
 async fn serve(args: args::Args) -> Result<ExitCode, String> {
     let mut session = session::Session::start(&args)?;
     let discard = session.discarded_folder();
+    let port = session.port();
     let link = if args.no_extensions {
         None
     } else {
         let link = host::start(&args, &session).await?;
-        session.attach_host(Rc::clone(&link));
+        session.attach_host(Rc::clone(&link)).await?;
         Some(link)
     };
     let code = match args.mode {
@@ -53,7 +55,7 @@ async fn serve(args: args::Args) -> Result<ExitCode, String> {
         Mode::Text | Mode::Json => print::run(session, args.mode, args.messages).await,
     };
     if let Some(link) = link {
-        link.shutdown().await;
+        link.shutdown(&port).await;
     }
     yp_tools::kill_running_commands();
     if let Some(folder) = discard

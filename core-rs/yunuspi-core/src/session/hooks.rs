@@ -3,15 +3,19 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedSender;
-use yp_agent::adapter::AiStream;
-use yp_agent::{BoxFuture, Hooks, Message, ModelStream, Signal, StreamEvent, StreamRequest};
+use yp_agent::adapter::{AiStream, Outgoing, Rewrite};
+use yp_agent::{
+    AfterToolCall, BoxFuture, Hooks, Message, ModelStream, Signal, StreamEvent, StreamRequest,
+    ToolCallContext, Verdict, message,
+};
 use yp_policy::compaction::is_flat_plan;
 
 use super::record::protocol;
 use super::{Runtime, State, lock, text};
 use crate::config::Config;
+use crate::port::HostPort;
 
 /// Marks each response with how it is paid for, as the JavaScript core does.
 pub struct Billed {
@@ -39,9 +43,56 @@ impl ModelStream for Billed {
     }
 }
 
-pub struct SessionHooks;
+/// Shown for a tool call when the extension host cannot be asked, because the handlers that
+/// guard tools cannot be skipped.
+const HOST_STOPPED: &str =
+    "The extension host has stopped; tools are blocked until YunusPi restarts.";
+
+/// The conversion for the model, and the extension handlers' say over context and tools.
+pub struct SessionHooks {
+    pub state: Arc<State>,
+}
+
+impl SessionHooks {
+    /// The handlers' answer, or `None` when no host is attached or the run was aborted meanwhile
+    /// (the loop then ends the call itself).
+    async fn ask(&self, event: Value, signal: &Signal) -> Result<Option<Value>, String> {
+        let port = &self.state.port;
+        if !port.is_attached() {
+            return Ok(None);
+        }
+        let kind = event["type"].as_str().unwrap_or_default().to_owned();
+        let pending = port.emit(event);
+        tokio::select! {
+            biased;
+            () = signal.aborted() => Ok(None),
+            answer = pending => answer
+                .map(Some)
+                .map_err(|error| self.state.host_failed(&kind, &error)),
+        }
+    }
+}
 
 impl Hooks for SessionHooks {
+    fn transform_context<'a>(
+        &'a self,
+        messages: Vec<Message>,
+        signal: &'a Signal,
+    ) -> BoxFuture<'a, Result<Vec<Message>, String>> {
+        Box::pin(async move {
+            let held: Vec<Value> = messages.iter().map(|held| Value::clone(held)).collect();
+            let event = json!({ "type": "context", "messages": held });
+            let answer = self.ask(event, signal).await?;
+            let replaced = answer
+                .as_ref()
+                .and_then(|answer| answer["messages"].as_array());
+            Ok(match replaced {
+                Some(replaced) => replaced.iter().cloned().map(message).collect(),
+                None => messages,
+            })
+        })
+    }
+
     fn convert_to_llm<'a>(
         &'a self,
         messages: Vec<Message>,
@@ -52,6 +103,115 @@ impl Hooks for SessionHooks {
             .map(|message| Value::Object(message.into_fields()))
             .collect();
         Box::pin(std::future::ready(Ok(converted)))
+    }
+
+    fn before_tool_call<'a>(
+        &'a self,
+        context: ToolCallContext<'a>,
+        args: &'a mut Value,
+        signal: &'a Signal,
+    ) -> BoxFuture<'a, Result<Verdict, String>> {
+        Box::pin(async move {
+            let event = json!({
+                "type": "tool_call", "toolName": context.call["name"],
+                "toolCallId": context.call["id"], "input": args.clone(),
+            });
+            let answer = match self.ask(event, signal).await {
+                Ok(answer) => answer,
+                // The run ends with the failure; the tool does not run and the loop stops
+                // after this batch.
+                Err(_) => {
+                    return Ok(Verdict {
+                        block: true,
+                        reason: Some(HOST_STOPPED.to_owned()),
+                        terminate: true,
+                    });
+                }
+            };
+            let Some(answer) = answer else {
+                return Ok(Verdict::default());
+            };
+            if answer["input"].is_object() {
+                *args = answer["input"].clone();
+            }
+            Ok(Verdict {
+                block: answer["block"] == true,
+                reason: answer["reason"].as_str().map(str::to_owned),
+                terminate: answer["terminate"] == true,
+            })
+        })
+    }
+
+    fn after_tool_call<'a>(
+        &'a self,
+        context: ToolCallContext<'a>,
+        args: &'a Value,
+        result: &'a Value,
+        is_error: bool,
+        signal: &'a Signal,
+    ) -> BoxFuture<'a, Result<AfterToolCall, String>> {
+        Box::pin(async move {
+            let content = match &result["content"] {
+                Value::Null => json!([]),
+                content => content.clone(),
+            };
+            let event = json!({
+                "type": "tool_result", "toolName": context.call["name"],
+                "toolCallId": context.call["id"], "input": args, "content": content,
+                "details": result["details"], "isError": is_error, "usage": result["usage"],
+            });
+            let Some(answer) = self.ask(event, signal).await? else {
+                return Ok(AfterToolCall::default());
+            };
+            let present = |key: &str| Some(answer[key].clone()).filter(|value| !value.is_null());
+            Ok(AfterToolCall {
+                content: present("content"),
+                details: present("details"),
+                usage: present("usage"),
+                terminate: None,
+                is_error: answer["isError"].as_bool(),
+            })
+        })
+    }
+}
+
+/// Lets the extension handlers see and change each model request, as `before_provider_headers`
+/// and `before_provider_request`.
+pub struct HostRewrite {
+    pub port: HostPort,
+}
+
+impl Rewrite for HostRewrite {
+    fn rewrite<'a>(&'a self, mut outgoing: Outgoing) -> BoxFuture<'a, Result<Outgoing, String>> {
+        Box::pin(async move {
+            if !self.port.is_attached() {
+                return Ok(outgoing);
+            }
+            let failed = |event: &str, error: String| {
+                format!("The extension host failed on {event}: {error}")
+            };
+            let headers = json!({ "type": "before_provider_headers", "headers": outgoing.headers });
+            let answer = self
+                .port
+                .emit(headers)
+                .await
+                .map_err(|error| failed("before_provider_headers", error))?;
+            if let Some(changed) = answer["headers"].as_object() {
+                outgoing.headers = changed.clone();
+            }
+            let request = json!({
+                "type": "before_provider_request", "payload": outgoing.body, "model": outgoing.model,
+            });
+            let answer = self
+                .port
+                .emit(request)
+                .await
+                .map_err(|error| failed("before_provider_request", error))?;
+            if !answer["payload"].is_null() {
+                outgoing.body = answer["payload"].clone();
+            }
+            Ok(outgoing)
+        })
     }
 }
 

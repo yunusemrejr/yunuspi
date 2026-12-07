@@ -208,19 +208,25 @@ impl Server {
             "get_available_thinking_levels" => {
                 Ok(Some(json!({ "levels": self.session.thinking_levels() })))
             }
-            "set_thinking_level" => field(&command, "level")
-                .and_then(|level| self.session.set_thinking_level(level))
-                .map(|()| None),
+            "set_thinking_level" => match field(&command, "level") {
+                Ok(level) => self.session.set_thinking_level(level).await.map(|()| None),
+                Err(error) => Err(error),
+            },
             "clear_queue" => self.clear_queue(&command).map(Some),
             "export_html" => Err("yunuspi-core cannot export a session to HTML yet".to_owned()),
-            "set_model" => field(&command, "provider").and_then(|provider| {
-                let model = field(&command, "modelId")?;
-                self.session.set_model(provider, model).map(Some)
-            }),
+            "set_model" => {
+                match field(&command, "provider").and_then(|p| Ok((p, field(&command, "modelId")?)))
+                {
+                    Ok((provider, model)) => {
+                        self.session.set_model(provider, model).await.map(Some)
+                    }
+                    Err(error) => Err(error),
+                }
+            }
             "new_session" => {
                 self.stop().await;
                 let parent = command["parentSession"].as_str().map(str::to_owned);
-                self.session.renew(parent).map(|next| {
+                self.session.renew(parent).await.map(|next| {
                     self.session = Rc::new(next);
                     Some(json!({ "cancelled": false }))
                 })

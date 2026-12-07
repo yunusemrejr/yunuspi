@@ -295,6 +295,19 @@ pub struct Request {
 }
 
 impl Request {
+    /// The headers that will be sent, as `{name: value}`.
+    pub fn header_map(&self) -> Map<String, Value> {
+        let named = self.headers.0.iter();
+        named
+            .map(|(name, value)| (name.clone(), Value::String(value.clone())))
+            .collect()
+    }
+
+    /// Applies `{name: string | null}` to the headers: a string sets one, `null` removes it.
+    pub fn merge_headers(&mut self, changes: &Map<String, Value>) {
+        self.headers.merge(Some(changes));
+    }
+
     pub(crate) fn decoder(&self) -> Box<dyn Decode> {
         match self.api {
             Api::Completions => Box::new(completions::Stream::new(&self.model, &self.body)),

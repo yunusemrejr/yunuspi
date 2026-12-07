@@ -21,11 +21,12 @@ impl Session {
     }
 
     /// Takes the nearest level the model offers.
-    pub fn set_thinking_level(&self, level: &str) -> Result<(), String> {
+    pub async fn set_thinking_level(&self, level: &str) -> Result<(), String> {
         let level = Model(lock(&self.state.model).clone())
             .clamp_level(level)
             .to_owned();
-        if level == *lock(&self.state.thinking) {
+        let previous = lock(&self.state.thinking).clone();
+        if level == previous {
             return Ok(());
         }
         self.state.append(NewEntry::ThinkingLevelChange {
@@ -34,8 +35,12 @@ impl Session {
         self.agent.set_thinking_level(level.clone());
         self.recorder
             .emit(&json!({ "type": "thinking_level_changed", "level": level }));
-        *lock(&self.state.thinking) = level;
-        Ok(())
+        *lock(&self.state.thinking) = level.clone();
+        self.state.announce_state();
+        self.emit_event(json!({
+            "type": "thinking_level_select", "level": level, "previousLevel": previous,
+        }))
+        .await
     }
 
     pub fn clear_queue(&self) -> Value {

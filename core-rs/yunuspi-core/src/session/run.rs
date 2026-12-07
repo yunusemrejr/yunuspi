@@ -120,7 +120,7 @@ impl Session {
             }
         }
         self.recorder.emit(&json!({ "type": "agent_settled" }));
-        Ok(())
+        self.emit_event(json!({ "type": "agent_settled" })).await
     }
 
     /// One run of the loop, repeated while the retry rules ask for it. Without a prompt it
@@ -157,6 +157,11 @@ impl Session {
                 first = false;
                 runs += 1;
                 run.map_err(|error| Halt::Failed(error.to_string()))?;
+                // A tool that was blocked or a result that was kept only because the host
+                // stopped answering: the run is not a success.
+                if let Some(error) = lock(&self.state.host_error).take() {
+                    return Err(Halt::Failed(error));
+                }
                 if let Some(error) = lock(&self.state.save_error).clone() {
                     return Err(Halt::Failed(format!(
                         "The session could not be saved: {error}"

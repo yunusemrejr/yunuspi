@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use tokio::sync::mpsc;
 use yp_ai::{ApiKey, Client, Context, Model, Options, abort_pair, prepare};
 
@@ -13,11 +13,29 @@ use crate::stream::{ModelStream, StreamEvent, StreamRequest};
 /// The key for a provider, asked before every request because tokens expire.
 pub type Credentials = Arc<dyn Fn(&str) -> Option<ApiKey> + Send + Sync>;
 
+/// What a request is about to send.
+pub struct Outgoing {
+    /// The catalog model the request is for.
+    pub model: Value,
+    pub body: Value,
+    /// `{name: value}`.
+    pub headers: Map<String, Value>,
+}
+
+/// Lets the owner of the stream change a request after it is built and before it is sent.
+pub trait Rewrite: Send + Sync {
+    /// Gives back the body to send and header changes: a string sets a header, `null` removes
+    /// it. An error ends the response with that message and sends nothing.
+    fn rewrite<'a>(&'a self, outgoing: Outgoing) -> BoxFuture<'a, Result<Outgoing, String>>;
+}
+
 pub struct AiStream {
     pub client: Client,
     /// Everything but the key and the thinking level, which change between requests.
     pub options: Options,
     pub credentials: Credentials,
+    /// Called for every request; `None` sends it as built.
+    pub rewrite: Option<Arc<dyn Rewrite>>,
 }
 
 impl ModelStream for AiStream {
@@ -47,8 +65,18 @@ impl ModelStream for AiStream {
                 messages: request.messages,
                 tools: tools.collect(),
             };
-            let prepared =
+            let mut prepared =
                 prepare(&model, &context, &options).map_err(|error| error.to_string())?;
+            if let Some(rewrite) = &self.rewrite {
+                let outgoing = Outgoing {
+                    model: model.0.clone(),
+                    body: std::mem::take(&mut prepared.body),
+                    headers: prepared.header_map(),
+                };
+                let changed = rewrite.rewrite(outgoing).await?;
+                prepared.body = changed.body;
+                prepared.merge_headers(&changed.headers);
+            }
             // The loop cancels by dropping this future, which closes the connection.
             let (_aborter, abort) = abort_pair();
             let outcome = self

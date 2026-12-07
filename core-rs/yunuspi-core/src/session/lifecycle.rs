@@ -1,0 +1,76 @@
+//! Tells the extension host what the loop does, before the recorder saves or shows it.
+
+use std::future::ready;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use serde_json::json;
+use yp_agent::{AgentEvent, BoxFuture, Listener, Signal};
+
+use crate::port::HostPort;
+
+pub struct Lifecycle {
+    port: HostPort,
+    /// Turns begun since the run started, which `turn_start` and `turn_end` number from zero.
+    turns: AtomicU64,
+}
+
+impl Lifecycle {
+    pub fn new(port: HostPort) -> Self {
+        Self {
+            port,
+            turns: AtomicU64::new(0),
+        }
+    }
+}
+
+fn now_ms() -> u64 {
+    std::time::UNIX_EPOCH
+        .elapsed()
+        .map_or(0, |since| since.as_millis() as u64)
+}
+
+impl Listener for Lifecycle {
+    /// A request is queued when it is made, so the order of events on the pipe is the order
+    /// the loop publishes them; the loop then waits for the handlers' answer.
+    fn on_event<'a>(
+        &'a self,
+        event: &'a AgentEvent,
+        _signal: &'a Signal,
+    ) -> BoxFuture<'a, Result<(), String>> {
+        if !self.port.is_attached() {
+            return Box::pin(ready(Ok(())));
+        }
+        let mut value = event.to_json();
+        match event {
+            // The stream does not wait for these.
+            AgentEvent::MessageUpdate { .. } | AgentEvent::ToolExecutionUpdate { .. } => {
+                self.port.notify("event", json!({ "event": value }));
+                return Box::pin(ready(Ok(())));
+            }
+            AgentEvent::AgentStart => self.turns.store(0, Ordering::Relaxed),
+            AgentEvent::TurnStart => {
+                value["turnIndex"] = self.turns.fetch_add(1, Ordering::Relaxed).into();
+                value["timestamp"] = now_ms().into();
+            }
+            AgentEvent::TurnEnd { .. } => {
+                value["turnIndex"] = self.turns.load(Ordering::Relaxed).saturating_sub(1).into();
+            }
+            AgentEvent::AgentEnd { .. }
+            | AgentEvent::MessageStart { .. }
+            | AgentEvent::ToolExecutionStart { .. }
+            | AgentEvent::ToolExecutionEnd { .. } => {}
+            // `message_end` can be replaced by a handler and is sent where that is applied.
+            AgentEvent::MessageEnd { .. }
+            | AgentEvent::ToolRunBegin { .. }
+            | AgentEvent::ToolResultReady { .. } => return Box::pin(ready(Ok(()))),
+        }
+        let kind = event.kind();
+        let pending = self.port.emit(value);
+        Box::pin(async move {
+            pending
+                .await
+                .map(drop)
+                .map_err(|error| format!("The extension host failed on {kind}: {error}"))
+        })
+    }
+}

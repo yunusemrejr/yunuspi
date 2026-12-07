@@ -3,6 +3,7 @@
 
 mod compaction;
 mod hooks;
+mod lifecycle;
 mod queries;
 mod record;
 mod run;
@@ -23,6 +24,7 @@ use yp_session::{CreateOptions, SessionStore};
 use crate::args::Args;
 use crate::config::Config;
 use crate::host;
+use crate::port::HostPort;
 use crate::prompt::system_prompt;
 use record::Recorder;
 pub use record::Report;
@@ -36,6 +38,10 @@ pub struct State {
     thinking: Mutex<String>,
     /// The first failure to save; the front end reports it and the run stops.
     save_error: Mutex<Option<String>>,
+    /// Where entries and state changes are copied to the extension host.
+    port: HostPort,
+    /// The first time the extension host failed to answer a hook: the run ends with it.
+    host_error: Mutex<Option<String>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -44,13 +50,45 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl State {
+    /// The single place an entry is written; the host's copy hears of it before anything that
+    /// follows is queued.
     fn append(&self, entry: NewEntry) -> Result<(), String> {
-        let saved = lock(&self.store).append(entry);
-        saved.map(drop).map_err(|error| {
+        let written = self.write(entry)?;
+        if let Some(entry) = written {
+            self.port.notify("entry", json!({ "entry": entry }));
+        }
+        Ok(())
+    }
+
+    /// Notes that the host failed to answer `what`, so the run in progress ends with an error.
+    fn host_failed(&self, what: &str, error: &str) -> String {
+        let reason = format!("The extension host failed on {what}: {error}");
+        lock(&self.host_error).get_or_insert_with(|| reason.clone());
+        reason
+    }
+
+    /// Writes without telling the host, for a session whose first notice carries its entries.
+    /// Returns the entry as written when a host is attached to want it.
+    fn write(&self, entry: NewEntry) -> Result<Option<Value>, String> {
+        let mut store = lock(&self.store);
+        let id = store.append(entry).map_err(|error| {
             let error = error.to_string();
             lock(&self.save_error).get_or_insert(error.clone());
             error
-        })
+        })?;
+        Ok(self.port.is_attached().then(|| {
+            let fields = store.entry(&id).map(|entry| entry.fields().clone());
+            Value::Object(fields.unwrap_or_default())
+        }))
+    }
+
+    /// Tells the host the model and thinking level now in use.
+    fn announce_state(&self) {
+        let (model, thinking) = (lock(&self.model).clone(), lock(&self.thinking).clone());
+        self.port.notify(
+            "state",
+            json!({ "model": model, "thinkingLevel": thinking }),
+        );
     }
 
     /// The transcript the model sees for the current branch.
@@ -73,6 +111,8 @@ struct Runtime {
     client: Client,
     /// The command line, which a new session starts from again.
     args: Args,
+    /// Shared by every session of the run, so a renewed one keeps the host.
+    port: HostPort,
 }
 
 pub struct Session {
@@ -178,6 +218,7 @@ impl Session {
             config,
             cwd,
             args: args.clone(),
+            port: HostPort::default(),
         });
         Self::open(runtime, store)
     }
@@ -223,13 +264,15 @@ impl Session {
             model: Mutex::new(model.clone()),
             thinking: Mutex::new(thinking.clone()),
             save_error: Mutex::new(None),
+            port: runtime.port.clone(),
+            host_error: Mutex::new(None),
         });
         if new {
-            state.append(NewEntry::ModelChange {
+            state.write(NewEntry::ModelChange {
                 provider: text(&model, "provider"),
                 model_id: text(&model, "id"),
             })?;
-            state.append(NewEntry::ThinkingLevelChange {
+            state.write(NewEntry::ThinkingLevelChange {
                 thinking_level: thinking.clone(),
             })?;
         }
@@ -250,6 +293,9 @@ impl Session {
                     .inspect_err(|error| eprintln!("{error}"))
                     .ok()
             }),
+            rewrite: Some(Arc::new(hooks::HostRewrite {
+                port: runtime.port.clone(),
+            })),
         };
         let specs: Value =
             serde_json::from_str(yp_tools::SPECS).map_err(|error| error.to_string())?;
@@ -271,7 +317,9 @@ impl Session {
                 stream,
                 agent_dir: config.agent_dir.clone(),
             }),
-            Arc::new(hooks::SessionHooks),
+            Arc::new(hooks::SessionHooks {
+                state: state.clone(),
+            }),
             model,
         );
         options.system_prompt =
@@ -281,6 +329,8 @@ impl Session {
         options.messages = state.context()?;
         (options.steering_mode, options.follow_up_mode) = queue_modes;
         let agent = Agent::new(options);
+        // Before the recorder: the host hears of an event before it is saved and shown.
+        agent.subscribe(Arc::new(lifecycle::Lifecycle::new(runtime.port.clone())));
         agent.subscribe(recorder.clone());
         Ok(Self {
             retry,
@@ -307,8 +357,58 @@ impl Session {
         lock(&self.state.store).path().to_path_buf()
     }
 
-    pub fn attach_host(&mut self, link: Rc<host::Link>) {
+    /// How the rest of the core reaches the host.
+    pub fn port(&self) -> HostPort {
+        self.runtime.port.clone()
+    }
+
+    /// Connects the host and gives it the session as it is. Needs a `LocalSet`.
+    pub async fn attach_host(&mut self, link: Rc<host::Link>) -> Result<(), String> {
+        self.runtime.port.attach(link.handle());
         self.host = Some(link);
+        self.announce();
+        self.emit_event(json!({ "type": "session_start", "reason": "startup" }))
+            .await
+    }
+
+    /// Hands an event to the extension handlers and waits for them; nothing without a host.
+    async fn emit_event(&self, event: Value) -> Result<(), String> {
+        let port = &self.runtime.port;
+        if !port.is_attached() {
+            return Ok(());
+        }
+        let kind = event["type"].as_str().unwrap_or_default().to_owned();
+        port.emit(event)
+            .await
+            .map(drop)
+            .map_err(|error| self.state.host_failed(&kind, &error))
+    }
+
+    /// The `session` notice: the whole session file as the host's copy starts from it, then the
+    /// model and level in use.
+    fn announce(&self) {
+        let port = &self.runtime.port;
+        if !port.is_attached() {
+            return;
+        }
+        let store = lock(&self.state.store);
+        let entries: Vec<Value> = store
+            .entries()
+            .map(|entry| Value::Object(entry.fields().clone()))
+            .collect();
+        let mut payload = json!({
+            "header": store.header().map(|header| Value::Object(header.fields().clone())),
+            "entries": entries,
+            "leafId": store.leaf_id(),
+            "file": store.path(),
+            "id": store.session_id(),
+        });
+        if let Some(name) = store.session_name() {
+            payload["name"] = name.into();
+        }
+        drop(store);
+        port.notify("session", payload);
+        self.state.announce_state();
     }
 
     #[expect(dead_code, reason = "the pieces that call the host read this")]
@@ -358,7 +458,7 @@ impl Session {
         state
     }
 
-    pub fn set_model(&self, provider: &str, id: &str) -> Result<Value, String> {
+    pub async fn set_model(&self, provider: &str, id: &str) -> Result<Value, String> {
         let model = self.runtime.config.model(Some(provider), Some(id))?;
         self.credentials_for(provider)?;
         self.state.append(NewEntry::ModelChange {
@@ -366,24 +466,38 @@ impl Session {
             model_id: id.to_owned(),
         })?;
         let previous = std::mem::replace(&mut *lock(&self.state.model), model.clone());
+        let previous_model = previous.clone();
         self.agent.set_model(model.clone());
         // A model without reasoning forces `off`; coming from one restores the default.
         let current = lock(&self.state.thinking).clone();
         let kept = (previous["reasoning"] == true).then(|| current.clone());
         let setting = self.runtime.config.settings["defaultThinkingLevel"].as_str();
         let level = thinking_for(&model, kept.or_else(|| setting.map(str::to_owned)));
-        if level != current {
+        let level_changed = level != current;
+        if level_changed {
             self.state.append(NewEntry::ThinkingLevelChange {
                 thinking_level: level.clone(),
             })?;
             self.agent.set_thinking_level(level.clone());
             *lock(&self.state.thinking) = level;
         }
+        self.state.announce_state();
+        self.emit_event(json!({
+            "type": "model_select", "model": model, "previousModel": previous_model, "source": "set",
+        }))
+        .await?;
+        if level_changed {
+            let now = lock(&self.state.thinking).clone();
+            self.emit_event(json!({
+                "type": "thinking_level_select", "level": now, "previousLevel": current,
+            }))
+            .await?;
+        }
         Ok(model)
     }
 
     /// A fresh session as the command line and the settings describe it.
-    pub fn renew(&self, parent_session: Option<String>) -> Result<Self, String> {
+    pub async fn renew(&self, parent_session: Option<String>) -> Result<Self, String> {
         let options = CreateOptions {
             parent_session,
             ..CreateOptions::default()
@@ -395,6 +509,9 @@ impl Session {
         let mut next = Self::open(self.runtime.clone(), store)?;
         next.host.clone_from(&self.host);
         next.report_events(self.recorder.reporting());
+        next.announce();
+        next.emit_event(json!({ "type": "session_start", "reason": "new" }))
+            .await?;
         Ok(next)
     }
 

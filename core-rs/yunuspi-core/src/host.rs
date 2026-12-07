@@ -14,6 +14,7 @@ use tokio::time::timeout;
 use yp_host::{Handler, Host, Launch, LocalFuture};
 
 use crate::args::{Args, Mode};
+use crate::port::HostPort;
 use crate::session::Session;
 
 /// How long extensions may take to load before the start fails.
@@ -74,6 +75,11 @@ pub struct Link {
 }
 
 impl Link {
+    /// The host itself, for the task behind the [`HostPort`].
+    pub fn handle(&self) -> Rc<Host> {
+        self.host.clone()
+    }
+
     /// Why the host died, if it did before our `shutdown`.
     #[expect(dead_code, reason = "the host-death piece reads this")]
     pub fn death(&self) -> Option<String> {
@@ -81,10 +87,11 @@ impl Link {
     }
 
     /// Lets extensions run their `session_shutdown` handlers. The host is killed when the link
-    /// is dropped, so a host that stays silent only costs the wait.
-    pub async fn shutdown(&self) {
+    /// is dropped, so a host that stays silent only costs the wait. The request goes through
+    /// `port`, behind the notices queued before it.
+    pub async fn shutdown(&self, port: &HostPort) {
         self.shared.closing.set(true);
-        let reply = self.host.request("shutdown", json!({ "reason": "quit" }));
+        let reply = port.request("shutdown", json!({ "reason": "quit" }));
         match timeout(SHUTDOWN_WAIT, reply).await {
             Ok(Ok(_)) => {}
             Ok(Err(error)) => eprintln!("The extension host did not shut down cleanly: {error}"),
