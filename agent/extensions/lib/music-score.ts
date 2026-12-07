@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { inputFile, integer, number, outputFolder, produced, textPath } from "./media-process.ts";
+import { inputFile, integer, number, namedOutput, outputFolder, produced, textPath } from "./media-process.ts";
 import { runGuarded } from "./guarded-process.ts";
 
 const PPQ = 480, RATE = 44100, TABLE_SIZE = 8192, BLOCK = 8192;
@@ -144,7 +144,7 @@ export async function composeMusic(params: any, cwd: string, signal?: AbortSigna
     const bankStat = await fs.stat(bank);
     if (!/\.sf[23]$/i.test(bank) || bankStat.size > 512*1024*1024) throw Error('Use a local SF2/SF3 SoundFont up to 512 MiB');
     const sha256 = await bankDigest(bank, signal);
-    const dir = await outputFolder(params.outputDir, cwd);
+    const dir = await outputFolder(await namedOutput(params, cwd), cwd);
     try {
       const request = path.join(dir, 'request.json');
       await fs.writeFile(request, JSON.stringify({ score, soundfont: bank, releaseTail, output: path.join(dir, 'preview.wav') }));
@@ -221,7 +221,7 @@ export async function composeMusic(params: any, cwd: string, signal?: AbortSigna
     for (let i = block; i < Math.min(frames, block + BLOCK * 4); i++) for (let c = 0; c < channels; c++) wav.writeInt16LE(Math.round(mix[c][i] * gain * 32767), 44 + (i * channels + c) * 2);
   }
   signal?.throwIfAborted();
-  const dir = await outputFolder(params.outputDir, cwd);
+  const dir = await outputFolder(await namedOutput(params, cwd), cwd);
   try {
     await fs.writeFile(path.join(dir, "score.mid"), midi, { flag: "wx" });
     await fs.writeFile(path.join(dir, "preview.wav"), wav, { flag: "wx" });

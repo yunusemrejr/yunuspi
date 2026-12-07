@@ -3199,7 +3199,7 @@
       {
         "name": "audio_generate",
         "source": "agent/extensions/video-studio.ts",
-        "line": 101,
+        "line": 105,
         "kind": "factory"
       },
       {
@@ -3328,7 +3328,7 @@
       {
         "name": "git_info",
         "source": "agent/extensions/git-tools.ts",
-        "line": 397,
+        "line": 399,
         "kind": "literal"
       },
       {
@@ -3424,7 +3424,7 @@
       {
         "name": "narration_tts",
         "source": "agent/extensions/video-studio.ts",
-        "line": 97,
+        "line": 101,
         "kind": "factory"
       },
       {
@@ -3605,7 +3605,7 @@
       {
         "name": "video_browser",
         "source": "agent/extensions/video-studio.ts",
-        "line": 109,
+        "line": 113,
         "kind": "factory"
       },
       {
@@ -3617,19 +3617,19 @@
       {
         "name": "video_project",
         "source": "agent/extensions/video-studio.ts",
-        "line": 77,
+        "line": 81,
         "kind": "factory"
       },
       {
         "name": "video_qa",
         "source": "agent/extensions/video-studio.ts",
-        "line": 93,
+        "line": 97,
         "kind": "factory"
       },
       {
         "name": "video_render",
         "source": "agent/extensions/video-studio.ts",
-        "line": 86,
+        "line": 90,
         "kind": "factory"
       },
       {
@@ -3746,7 +3746,7 @@
       {
         "name": "git_info",
         "source": "agent/extensions/git-tools.ts",
-        "line": 397,
+        "line": 399,
         "kind": "literal"
       },
       {
@@ -4183,7 +4183,7 @@
           "registration passes names through a local factory; literal factory call sites are enumerated"
         ],
         "lines": [
-          42
+          44
         ],
         "knownNames": [
           "audio_generate",
@@ -4196,7 +4196,7 @@
       }
     ],
     "coverage": {
-      "sourceFiles": 702,
+      "sourceFiles": 703,
       "registrationSites": 68,
       "indirectRegistrationSites": 21,
       "stableRegistrationRows": 84,
@@ -4423,6 +4423,10 @@
       },
       {
         "path": "agent/extensions/lib/adaptive-workflows-impl.ts",
+        "exists": true
+      },
+      {
+        "path": "agent/extensions/lib/approval.ts",
         "exists": true
       },
       {
@@ -7130,6 +7134,10 @@
       {
         "name": "REVIEWS-AND-COUNCILS.md",
         "path": "docs/REVIEWS-AND-COUNCILS.md"
+      },
+      {
+        "name": "RUST-CORE.md",
+        "path": "docs/RUST-CORE.md"
       },
       {
         "name": "SANDBOXES.md",

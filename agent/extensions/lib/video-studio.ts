@@ -2,7 +2,7 @@
  * video QA loop shared by every film, whatever engine rendered it. */
 import { createWriteStream, existsSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
-import { FFMPEG_FLAGS, inputArgs, inputFile, probe, produced, run, number } from "./media-process.ts";
+import { namedOutput, FFMPEG_FLAGS, inputArgs, inputFile, probe, produced, run, number } from "./media-process.ts";
 import { studioFolder } from "./design-studio.ts";
 import { containsPath, selfMutationDenial } from "./self-mutation-guard.ts";
 import { runGuarded, type Progress } from "./guarded-process.ts";
@@ -307,7 +307,8 @@ export async function videoQa(params: any, cwd: string, signal?: AbortSignal, pr
   if(!Number.isInteger(first) || first<0)throw Error('startScene must be a non-negative integer');
   if (scenes.length && !selected.length) throw Error(`startScene must be below ${scenes.length}`);
   const times = Array.from({ length: 12 }, (_, i) => { const t = duration * (i + 0.5) / 12; return { t, label: `${t.toFixed(1)}s` }; });
-  const out = path.join(path.dirname(file), `qa-${path.basename(file, path.extname(file))}-${randomBytes(3).toString("hex")}`);
+  const stem = `qa-${path.basename(file, path.extname(file))}`, named = await namedOutput(params, cwd);
+  const out = named === undefined ? path.join(path.dirname(file), `${stem}-${randomBytes(3).toString("hex")}`) : await studioFolder(named, cwd, stem);
   const denial = selfMutationDenial(out, await fs.realpath(cwd));
   if (denial) throw new Error(denial);
   await fs.mkdir(out, { recursive: true });
@@ -398,8 +399,20 @@ async function piperHasAlignment(): Promise<boolean> {
 }
 async function piperStatus() {
   const installed = existsSync(piperPython());
-  const voices = Object.fromEntries(Object.entries(PIPER_VOICES).map(([name, v]) => [name, { installed: voiceFiles(name).every((f) => existsSync(f.path)), note: v.note }]));
-  return { engine: "piper", packages: PIPER_PACKAGES, installed, wordAlignment: await piperHasAlignment(), styles: Object.keys(VOICE_STYLES), home: piperHome(), voices };
+  return { engine: "piper", packages: PIPER_PACKAGES, installed, wordAlignment: await piperHasAlignment(), styles: Object.keys(VOICE_STYLES), home: piperHome(), voices: piperVoices() };
+}
+const piperVoices = () => Object.fromEntries(Object.entries(PIPER_VOICES).map(([name, v]) => [name, { installed: voiceFiles(name).every((f) => existsSync(f.path)), note: v.note }]));
+
+/** Local voices are always listed. A failed ElevenLabs listing is reported beside them,
+ * unless the caller asked for ElevenLabs. */
+async function narrationVoices(params: any, signal?: AbortSignal) {
+  const piper = { installed: existsSync(piperPython()), voices: piperVoices() };
+  if (params.backend === 'piper') return { provider: 'piper', piper };
+  try { return { ...await elevenVoices(signal), piper }; }
+  catch (error) {
+    if (params.backend === 'elevenlabs' || signal?.aborted) throw error;
+    return { provider: 'piper', piper, elevenlabsError: error instanceof Error ? error.message : String(error) };
+  }
 }
 
 export function planNarration(params: any) {
@@ -429,12 +442,18 @@ const PIPER_HINT = 'Piper is not installed; narration_tts action:install sets it
 type ElevenFallback = { from: { backend: 'elevenlabs'; status?: number; reason: string }; advice: string };
 const automaticBackend = (params: any) => (params.backend ?? 'auto') === 'auto';
 const piperReady = (voice: string) => existsSync(piperPython()) && voiceFiles(voice).every(file => existsSync(file.path));
-function withPiperHint(error: unknown) {
+function withPiperHint(error: unknown, hint = PIPER_HINT) {
   const failure = error instanceof Error ? error : new Error(String(error));
-  failure.message = `${failure.message.replace(/\.$/, '')}. ${PIPER_HINT}`;
+  failure.message = `${failure.message.replace(/\.$/, '')}. ${hint}`;
   return failure;
 }
-/** Why an automatic ElevenLabs attempt may hand speech to Piper, or undefined.
+/** How a caller who asked for ElevenLabs can choose the local voice instead; nothing switches by itself. */
+function localChoice() {
+  const voice = ['en_US-ryan-high', ...Object.keys(PIPER_VOICES)].find(piperReady);
+  return voice ? `The local backend works without ElevenLabs: call narration_tts again with backend:"piper" voice:"${voice}", without voiceId or model.`
+    : 'Local speech needs Piper: run narration_tts action:install, then call again with backend:"piper", without voiceId or model.';
+}
+/** Why an ElevenLabs refusal leaves local speech as the way forward, or undefined.
  * Paid audio already retained for this cache keeps the provider error for recovery. */
 async function elevenFallback(error: any, dir: string): Promise<ElevenFallback | undefined> {
   const retained = Boolean(error?.retainedSpeechCache);
@@ -458,7 +477,7 @@ export async function narrationSpeak(params: any, cwd: string, signal?: AbortSig
     if (!piperReady(voice)) throw withPiperHint(new Error(elevenStatus().setup));
     return narrationFallback(params, cwd, signal, progress, { from: { backend: 'elevenlabs', reason: 'ElevenLabs is not configured' }, advice: 'set ELEVENLABS_API_KEY to use ElevenLabs' });
   }
-  const plan = planNarration(params), dir = await studioFolder(params.outputDir, cwd, 'narration');
+  const plan = planNarration(params), dir = await studioFolder(await namedOutput(params, cwd), cwd, 'narration');
   try {
     const made = await elevenSpeech({ ...params, text: plan.spoken.text }, dir, signal, progress, undefined, onUsage);
     const file = path.join(dir, 'narration.wav');
@@ -466,23 +485,24 @@ export async function narrationSpeak(params: any, cwd: string, signal?: AbortSig
     const seconds = Number((await probe(file, signal)).format?.duration);
     if (!Number.isFinite(seconds) || seconds <= 0 || seconds > 120) throw Error('Standalone narration exceeds 120 seconds; synthesize project scenes instead');
     const words = displayWordTiming(plan.display, made.words, plan.counts);
-    const delivery = { ...made, raw: undefined, words, artifact: await produced(file), seconds, captions: await writeSpeechCaptions(dir, plan.display, seconds, words), loudnessLufs: mastered.lufs,
+    const delivery = { ...made, raw: undefined, outputDir: dir, words, artifact: await produced(file), seconds, captions: await writeSpeechCaptions(dir, plan.display, seconds, words), loudnessLufs: mastered.lufs,
       note: 'ElevenLabs speech, with provider character alignment. Listen to pronunciation and delivery. Captions and cueWords share these spans; provider alignment is not independent transcription.' };
     await fs.rm(made.raw, { force: true });
     await fs.writeFile(path.join(dir, 'narration.json'), JSON.stringify(delivery, null, 2) + '\n'); return delivery;
   } catch (error) {
-    const fallback = automatic ? await elevenFallback(error, dir) : undefined;
-    if (fallback && piperReady(voice)) { await fs.rm(dir, { recursive: true, force: true }); return narrationFallback(params, cwd, signal, progress, fallback); }
+    const fallback = await elevenFallback(error, dir);
+    if (automatic && fallback && piperReady(voice)) { await fs.rm(dir, { recursive: true, force: true }); return narrationFallback(params, cwd, signal, progress, fallback); }
+    const hinted = (failure: unknown) => fallback ? withPiperHint(failure, automatic ? PIPER_HINT : localChoice()) : failure;
     const retained = await retainedSpeechError(dir, error);
-    if (retained) throw fallback ? withPiperHint(retained) : retained;
-    await fs.rm(dir, { recursive: true, force: true }); throw fallback ? withPiperHint(error) : error;
+    if (retained) throw hinted(retained);
+    await fs.rm(dir, { recursive: true, force: true }); throw hinted(error);
   }
 }
 
 async function narrationPiper(params: any, cwd: string, signal?: AbortSignal, progress?: Progress) {
   const plan = planNarration(params), style = VOICE_STYLES[plan.style];
   signal?.throwIfAborted();
-  const dir = await studioFolder(params.outputDir, cwd, "narration"), requestPath = path.join(dir, "request.json");
+  const dir = await studioFolder(await namedOutput(params, cwd), cwd, "narration"), requestPath = path.join(dir, "request.json");
   try {
     await fs.writeFile(requestPath, JSON.stringify({ model: voiceFiles(plan.voice)[0].path, outDir: dir, threads: Math.min(4, Math.max(1, Math.floor(os.availableParallelism() / 3))), lengthScale: style.length / plan.speed, noiseScale: style.noise, noiseW: style.noiseW, sentenceSilence: style.sentence, paragraphSilence: style.paragraph, scenes: [{ id: "voice", text: plan.spoken.text, display: plan.display, counts: plan.counts }] }), { flag: "wx" });
     let result: any;
@@ -497,7 +517,7 @@ async function narrationPiper(params: any, cwd: string, signal?: AbortSignal, pr
     await fs.writeFile(path.join(dir, "captions.srt"), toSrt(track), { flag: "wx" });
     await fs.writeFile(path.join(dir, "captions.vtt"), toVtt(track), { flag: "wx" });
     await fs.rm(raw, { force: true });
-    const delivery = { voice: plan.voice, style: plan.style, speed: plan.speed, artifact: await produced(file), seconds, timing: made.exact ? "measured" : "estimated", words: made.words, captions: { srt: path.join(dir, "captions.srt"), vtt: path.join(dir, "captions.vtt") }, loudnessLufs: mastered.lufs, lexiconEdits: plan.spoken.edits, note: "Local Piper speech; listen for intelligibility, pacing and pronunciation. Caption timing is labeled measured or estimated. Use role:voice in audio_mix to duck a music bed." };
+    const delivery = { outputDir: dir, voice: plan.voice, style: plan.style, speed: plan.speed, artifact: await produced(file), seconds, timing: made.exact ? "measured" : "estimated", words: made.words, captions: { srt: path.join(dir, "captions.srt"), vtt: path.join(dir, "captions.vtt") }, loudnessLufs: mastered.lufs, lexiconEdits: plan.spoken.edits, note: "Local Piper speech; listen for intelligibility, pacing and pronunciation. Caption timing is labeled measured or estimated. Use role:voice in audio_mix to duck a music bed." };
     await fs.writeFile(path.join(dir, "narration.json"), JSON.stringify(delivery, null, 2) + "\n", { flag: "wx" });
     signal?.throwIfAborted();
     return delivery;
@@ -521,7 +541,7 @@ export async function narrationTts(params: any, cwd: string, signal?: AbortSigna
   if (action === "speak") return narrationSpeak(params, cwd, signal, progress, onUsage);
   let voice = params.voice ?? "en_US-ryan-high";
   if (action === "status") return { ...await piperStatus(), preferredBackend: narrationBackend(params), elevenlabs: elevenStatus() };
-  if (action === 'voices') return elevenVoices(signal);
+  if (action === 'voices') return narrationVoices(params, signal);
   if (action === "install") {
     await fs.mkdir(path.join(piperHome(), "voices"), { recursive: true, mode: 0o700 });
     if (!existsSync(piperPython())) {
@@ -586,7 +606,7 @@ export async function audioSynthStandalone(params: any, cwd: string, signal?: Ab
   const seconds = number(params.seconds, params.kind === 'music' ? 15 : .5, .02, 600, 'seconds');
   if (!['music', 'sfx'].includes(params.kind)) throw Error('kind must be music or sfx');
   if (params.kind === 'sfx' && !SFX_TYPES.includes(params.sfxType)) throw Error('Local SFX needs sfxType: ' + SFX_TYPES.join(', '));
-  const dir = await studioFolder(params.outputDir, cwd, 'audio');
+  const dir = await studioFolder(await namedOutput(params, cwd), cwd, 'audio');
   const spec = { kind: params.kind, seconds, brief: typeof params.prompt === "string" ? params.prompt.slice(0, 3000) : undefined, seed: params.seed ?? 7, ...(params.kind === 'music' ? { style: params.style ?? 'focused', bpm: params.bpm } : { type: params.sfxType }) };
   const specPath = path.join(dir, 'synthesis.json'), output = path.join(dir, 'generated.wav');
   try {

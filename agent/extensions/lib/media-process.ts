@@ -29,6 +29,13 @@ export async function inputFile(value: unknown, cwd: string): Promise<string> {
   if (!stat.isFile()) throw new Error("Input must be a regular local file");
   return file;
 }
+/** The folder a caller named for a tool's artifacts: outputDir, otherwise a `dir`
+ * other than the workspace root. A `dir` that is the root keeps the default place. */
+export async function namedOutput(params: { outputDir?: unknown; dir?: unknown }, cwd: string): Promise<unknown> {
+  if (params.outputDir !== undefined || params.dir === undefined) return params.outputDir;
+  const root = await fs.realpath(cwd);
+  return canonicalMutationPath(textPath(params.dir), root) === root ? undefined : params.dir;
+}
 export async function outputFolder(value: unknown, cwd: string): Promise<string> {
   const root = await fs.realpath(cwd);
   const parent = canonicalMutationPath(textPath(value ?? "."), root);

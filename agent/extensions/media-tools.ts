@@ -2,7 +2,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { Type } from "typebox";
-import { FFMPEG_FLAGS, inputArgs, inputFile, integer, number, outputFolder, probe, produced, requireStream, run, windowParams, mediaMap } from "./lib/media-process.ts";
+import { FFMPEG_FLAGS, inputArgs, inputFile, integer, number, namedOutput, outputFolder, probe, produced, requireStream, run, windowParams, mediaMap } from "./lib/media-process.ts";
 import { composeMusic } from "./lib/music-score.ts";
 import { audioMix } from "./lib/media-timeline.ts";
 import { videoMotion } from "./lib/video-motion.ts";
@@ -65,7 +65,7 @@ export async function videoFrames(params: any, cwd: string, signal?: AbortSignal
     times = Array.from({ length: count }, (_, i) => total * (i + 0.5) / count);
   }
   if (Number.isFinite(total) && times.some(t => t >= total)) throw new Error("Timestamp is outside the source duration");
-  const dir = await outputFolder(params.outputDir, cwd);
+  const dir = await outputFolder(await namedOutput(params, cwd), cwd);
   const extract = async (_time: number, index: number, active: AbortSignal) => {
     active.throwIfAborted();
     const output = path.join(dir, `frame-${String(index + 1).padStart(2, "0")}.png`);
@@ -131,7 +131,7 @@ export async function audioAnalyze(params: any, cwd: string, signal?: AbortSigna
     note: "Measurements cover only the requested window. Null means undefined/nonfinite, often silence or insufficient duration. Silence thresholds do not detect speech; no transcription, key or tempo inference is performed.",
   };
   if (params.spectrum === true) {
-    const dir = await outputFolder(params.outputDir, cwd), output = path.join(dir, "spectrum.png");
+    const dir = await outputFolder(await namedOutput(params, cwd), cwd), output = path.join(dir, "spectrum.png");
     try {
       await run("ffmpeg", [...FFMPEG_FLAGS, "-loglevel", "error", ...inputArgs(file, start), "-filter_complex", `[0:${stream.index}]atrim=duration=${duration},asetpts=PTS-STARTPTS,showspectrumpic=s=1200x600:legend=1:scale=log:fscale=log[v]`, "-map", "[v]", "-frames:v", "1", "-update", "1", output], signal);
       result.spectrum = await produced(output);

@@ -63,7 +63,7 @@ const speech = mp3 => body => Response.json({ audio_base64: mp3.toString('base64
 function mockFetch(t) {
   const original = globalThis.fetch, calls = [], queue = [];
   globalThis.fetch = async (_url, options) => {
-    calls.push(JSON.parse(options.body));
+    calls.push(options.body ? JSON.parse(options.body) : null);
     const reply = queue.shift();
     if (!reply) throw new Error('unexpected ElevenLabs call');
     return reply(calls.at(-1));
@@ -77,7 +77,7 @@ test('explicit ElevenLabs keeps the provider error and never falls back to Piper
   setEnv(t, { PI_CODING_AGENT_DIR: await installPiper(dir, wav), ELEVENLABS_API_KEY: KEY });
   const m = mockFetch(t); m.reply(failure(401));
   await assert.rejects(video.narrationTts({ action: 'speak', text: 'Hello there.', backend: 'elevenlabs' }, dir),
-    err => /HTTP 401/.test(err.message) && !err.message.includes('Piper'));
+    err => /HTTP 401/.test(err.message) && /backend:"piper"/.test(err.message));
   assert.equal(m.calls.length, 1);
 });
 
@@ -155,3 +155,58 @@ test('automatic route without an ElevenLabs key speaks with Piper and makes no p
   assert.match(result.note, /^ElevenLabs is not configured, so this narration used the local Piper voice en_US-ryan-high; set ELEVENLABS_API_KEY to use ElevenLabs\. /);
 });
 
+
+const refusal = (status, detail) => () => Response.json({ detail }, { status });
+
+test('a locale such as en_US is accepted and sent to the provider as its language', async t => {
+  const dir = await workspace(t), { mp3 } = await fixtures(dir);
+  setEnv(t, { PI_CODING_AGENT_DIR: path.join(dir, 'agent'), ELEVENLABS_API_KEY: KEY });
+  const tools = new Map();
+  const extension = await import(pathToFileURL(path.join(agent, 'extensions/video-studio.ts')).href);
+  extension.default({ registerTool: tool => tools.set(tool.name, tool), on() {} });
+  const pattern = new RegExp(tools.get('narration_tts').parameters.properties.language.pattern);
+  for (const ok of ['en', 'EN', 'en_us', 'en_US', 'en-us', 'pt-BR', 'zh-Hant-TW']) assert.ok(pattern.test(ok), ok);
+  for (const bad of ['e', 'english', 'en_', 'en us', 'en;rm', '../en', 'en-US-GB']) assert.ok(!pattern.test(bad), bad);
+  const m = mockFetch(t); m.reply(speech(mp3));
+  await video.narrationTts({ action: 'speak', text: 'Hello there.', backend: 'elevenlabs', language: 'en_US' }, dir);
+  assert.equal(m.calls[0].language_code, 'en');
+  await assert.rejects(video.narrationTts({ action: 'speak', text: 'Hello there.', backend: 'elevenlabs', language: 'english' }, dir), /language must be/);
+});
+
+test('six parallel speak calls with dir write six narrations inside that folder', async t => {
+  const dir = await fs.realpath(await workspace(t)), { wav } = await fixtures(dir);
+  setEnv(t, { PI_CODING_AGENT_DIR: await installPiper(dir, wav) });
+  const speak = extra => video.narrationTts({ action: 'speak', text: 'Hello there.', backend: 'piper', ...extra }, dir);
+  const made = await Promise.all(Array.from({ length: 6 }, () => speak({ dir: path.join(dir, 'work', 'vo') })));
+  for (const one of made) {
+    assert.equal(path.dirname(one.outputDir), path.join(dir, 'work', 'vo'));
+    assert.equal(one.artifact.path, path.join(one.outputDir, 'narration.wav'));
+    assert.ok(syncFs.existsSync(one.artifact.path));
+  }
+  assert.equal(new Set(made.map(one => one.artifact.path)).size, 6);
+  assert.equal(path.dirname((await speak({ dir })).outputDir), path.join(dir, '.pi', 'design'), 'the workspace root keeps the default place');
+  assert.equal(path.dirname((await speak({ dir: 'a', outputDir: 'b' })).outputDir), path.join(dir, 'b'), 'outputDir wins');
+  await assert.rejects(speak({ dir: path.dirname(dir) }), /inside the current workspace/);
+});
+
+test('a refused ElevenLabs voice listing still lists the local voices', async t => {
+  const dir = await workspace(t), { wav } = await fixtures(dir);
+  setEnv(t, { PI_CODING_AGENT_DIR: await installPiper(dir, wav), ELEVENLABS_API_KEY: KEY });
+  const m = mockFetch(t), denied = refusal(401, { status: 'missing_permissions', message: 'voices_read' });
+  m.reply(denied, denied);
+  const listed = await video.narrationTts({ action: 'voices' }, dir);
+  assert.equal(listed.piper.voices[VOICE].installed, true);
+  assert.match(listed.elevenlabsError, /missing_permissions/);
+  await assert.rejects(video.narrationTts({ action: 'voices', backend: 'elevenlabs' }, dir), /missing_permissions/);
+  await video.narrationTts({ action: 'voices', backend: 'piper' }, dir);
+  assert.equal(m.calls.length, 2, 'asking for local voices calls no provider');
+});
+
+test('a payment refusal on explicit ElevenLabs says how to select the local voice', async t => {
+  const dir = await workspace(t), { wav } = await fixtures(dir);
+  setEnv(t, { PI_CODING_AGENT_DIR: await installPiper(dir, wav), ELEVENLABS_API_KEY: KEY });
+  const m = mockFetch(t); m.reply(refusal(401, { status: 'payment_issue', message: 'failed payment' }));
+  await assert.rejects(video.narrationTts({ action: 'speak', text: 'Hello there.', backend: 'elevenlabs' }, dir),
+    err => /payment_issue/.test(err.message) && err.message.includes(`backend:"piper" voice:"${VOICE}"`));
+  assert.equal(m.calls.length, 1);
+});

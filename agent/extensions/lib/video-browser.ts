@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { FFMPEG_FLAGS, inputArgs, inputFile, integer, number, outputFolder, probe, produced, run } from './media-process.ts';
+import { FFMPEG_FLAGS, inputArgs, inputFile, integer, number, namedOutput, outputFolder, probe, produced, run } from './media-process.ts';
 import { runGuarded, type Progress } from './guarded-process.ts';
 import { isolatedBrowserEnvironment } from './browser-session.ts';
 import { createRenderQueue } from './render-queue.ts';
@@ -59,7 +59,7 @@ export async function videoBrowser(params: any, cwd: string, signal?: AbortSigna
   const release = await acquire(signal);
   let dir: string | undefined, profile: string | undefined, request: string | undefined;
   try {
-    dir = await outputFolder(params.outputDir, cwd);
+    dir = await outputFolder(await namedOutput(params, cwd), cwd);
     // Chromium creates a Unix-domain socket under TMPDIR. Keep this private
     // path short even when the video/output project is deeply nested.
     profile = await fs.mkdtemp(path.join(os.tmpdir(), 'pi-take-'));

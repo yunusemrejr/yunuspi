@@ -17,8 +17,9 @@ const AGENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".
 export const CINETIC = path.join(AGENT_ROOT, "skills/cinetic");
 const agentDir = () => process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), ".pi", "agent");
 /** Python for cinetic's render gates, blur and QA scripts; Remotion and three.js install per film. */
-export const filmPython = () => path.join(agentDir(), "local-tools", "film", "venv", "bin", "python");
-export const FILM_PYTHON_PACKAGES = ["numpy==2.5.4", "scipy==1.18.1", "soundfile==0.14.0", "opencv-python-headless==4.14.0.94", "pyloudnorm==0.2.0", "fonttools==4.67.0", "pillow==13.0.0"];
+const filmVenv = () => path.join(agentDir(), "local-tools", "film", "venv");
+export const filmPython = (platform = process.platform) => path.join(filmVenv(), ...(platform === "win32" ? ["Scripts", "python.exe"] : ["bin", "python"]));
+export const FILM_PYTHON_PACKAGES = ["numpy==2.5.4", "scipy==1.18.1", "soundfile==0.14.0", "opencv-python-headless==4.14.0.94", "pyloudnorm==0.2.0", "fonttools==4.67.0", "brotli==1.2.1", "pillow==13.0.0"];
 /** three.js in Remotion (@remotion/three) and the renderer used for fast stills, pinned to the starter's Remotion. */
 export const FILM_EXTRA_PACKAGES: Record<string, string> = {
 	"@remotion/three": "4.0.529", "@remotion/renderer": "4.0.529", "@remotion/bundler": "4.0.529",
@@ -44,7 +45,7 @@ export function filmBrowser(): string | undefined {
 
 async function pythonReady(signal?: AbortSignal): Promise<boolean> {
 	if (!existsSync(filmPython())) return false;
-	try { await run(filmPython(), ["-c", "import numpy, scipy, soundfile, cv2, pyloudnorm"], signal, 60_000); return true; } catch { return false; }
+	try { await run(filmPython(), ["-c", "import numpy, scipy, soundfile, cv2, pyloudnorm, fontTools, brotli"], signal, 60_000); return true; } catch { return false; }
 }
 
 /** A film directory inside the workspace (the folder holding src/index.ts once scaffolded). */
@@ -187,15 +188,35 @@ export async function filmStatus(signal?: AbortSignal) {
 	};
 }
 
+const installedStamp = () => path.join(filmVenv(), "yunuspi-packages.txt");
+
+async function installFilmPackages(signal?: AbortSignal, progress?: Progress) {
+	progress?.(`Installing ${FILM_PYTHON_PACKAGES.join(", ")} (binary wheels only)…`);
+	await runGuarded(filmPython(), ["-m", "pip", "install", "--quiet", "--only-binary=:all:", ...FILM_PYTHON_PACKAGES], { cwd: filmVenv(), signal, timeoutMs: 900_000, guard: false });
+	await fs.writeFile(installedStamp(), FILM_PYTHON_PACKAGES.join("\n"));
+}
+
+let refreshing: Promise<void> | undefined;
+/** An update keeps an existing environment as it is, so bring it up to the current pins before it is used.
+ * Without an environment this does nothing: video_project action:"install" creates one. */
+export async function refreshFilmTools(signal?: AbortSignal, progress?: Progress): Promise<void> {
+	if (!existsSync(filmPython())) return;
+	if (await fs.readFile(installedStamp(), "utf8").catch(() => "") === FILM_PYTHON_PACKAGES.join("\n")) return;
+	refreshing ??= installFilmPackages(signal, progress)
+		// Offline or a refused wheel must not block a render that needs none of the new packages;
+		// the next use tries again and filmStatus reports what is missing.
+		.catch((error) => { progress?.(`Film Python tools could not be updated: ${error instanceof Error ? error.message : error}`); })
+		.finally(() => { refreshing = undefined; });
+	await refreshing;
+}
+
 export async function filmInstall(signal?: AbortSignal, progress?: Progress) {
-	const venv = path.dirname(path.dirname(filmPython()));
-	await fs.mkdir(path.dirname(venv), { recursive: true });
+	await fs.mkdir(path.dirname(filmVenv()), { recursive: true });
 	if (!existsSync(filmPython())) {
 		progress?.("Creating the film Python environment…");
-		await runGuarded("python3", ["-m", "venv", venv], { cwd: path.dirname(venv), signal, timeoutMs: 120_000, guard: false });
+		await runGuarded(process.platform === "win32" ? "python" : "python3", ["-m", "venv", filmVenv()], { cwd: path.dirname(filmVenv()), signal, timeoutMs: 120_000, guard: false });
 	}
-	progress?.(`Installing ${FILM_PYTHON_PACKAGES.join(", ")} (binary wheels only)…`);
-	await runGuarded(filmPython(), ["-m", "pip", "install", "--quiet", "--only-binary=:all:", ...FILM_PYTHON_PACKAGES], { cwd: venv, signal, timeoutMs: 900_000, guard: false });
+	await installFilmPackages(signal, progress);
 	return filmStatus(signal);
 }
 

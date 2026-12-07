@@ -3,7 +3,7 @@
 import fs from 'node:fs/promises';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { FFMPEG_FLAGS, inputArgs, inputFile, number, outputFolder, probe, produced, requireStream, run } from './media-process.ts';
+import { FFMPEG_FLAGS, inputArgs, inputFile, number, namedOutput, outputFolder, probe, produced, requireStream, run } from './media-process.ts';
 import { captionChunks, toSrt, toVtt } from './captions.ts';
 import { acquireCatalogCacheLock } from './catalog-cache-lock.ts';
 
@@ -169,6 +169,13 @@ export function characterWords(alignment: any, text: string): Array<{ w: string;
   return words;
 }
 
+/** A language tag as callers write it (en, EN, en_US, pt-BR, zh-Hant-TW). The provider takes the two-letter language. */
+export const LANGUAGE_PATTERN = '^[A-Za-z]{2}(?:[-_][A-Za-z]{4})?(?:[-_](?:[A-Za-z]{2}|[0-9]{3}))?$';
+export function languageCode(value: unknown): string {
+  if (typeof value !== 'string' || !new RegExp(LANGUAGE_PATTERN).test(value)) throw Error('language must be a two-letter code or a locale such as en, en_US or pt-BR');
+  return value.slice(0, 2).toLowerCase();
+}
+
 export function speechRequest(params: any, text: string, env: Env = process.env) {
   const voiceId = params.voiceId ?? elevenStatus(env).voiceId;
   if (typeof voiceId !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(voiceId)) throw Error('voiceId must be an ElevenLabs voice identifier');
@@ -181,7 +188,7 @@ export function speechRequest(params: any, text: string, env: Env = process.env)
   if (params.style !== undefined && !Object.hasOwn(styles, params.style)) throw Error('style must be documentary, calm, energetic or intimate');
   const style = styles[params.style ?? 'documentary'];
   const voice_settings: any = { stability: number(params.stability, style.stability, 0, 1, 'stability'), similarity_boost: number(params.similarity, 0.75, 0, 1, 'similarity'), style: number(params.expressiveness, style.expressiveness, 0, 1, 'expressiveness'), speed: number(params.speed, 1, 0.7, 1.2, 'speed'), use_speaker_boost: true };
-  return { voiceId, body: { text, model_id: model, voice_settings, ...(params.language ? { language_code: params.language } : {}), ...(params.previousText ? { previous_text: params.previousText } : {}), ...(params.nextText ? { next_text: params.nextText } : {}) } };
+  return { voiceId, body: { text, model_id: model, voice_settings, ...(params.language ? { language_code: languageCode(params.language) } : {}), ...(params.previousText ? { previous_text: params.previousText } : {}), ...(params.nextText ? { next_text: params.nextText } : {}) } };
 }
 
 /** dir is a fresh standalone directory or a caller-owned project cache. A
@@ -346,7 +353,7 @@ export async function audioGenerate(params: any, cwd: string, signal?: AbortSign
   if (music && !['music_v1', 'music_v2', 'music_v2_5'].includes(body.model_id)) throw Error('Unsupported ElevenLabs music model');
   if (!music && !['eleven_text_to_sound_v2'].includes(body.model_id)) throw Error('Unsupported ElevenLabs sound model');
   if (!keyOf(env)) throw Object.assign(new Error('Audio was not submitted: ElevenLabs is not configured. Inspect music_compose for local music or audio_generate with a local selection for procedural sounds; preserve the selected hosted route if required.'), { submissionNotSent: true });
-  const dir = await outputFolder(params.outputDir, cwd), file = path.join(dir, 'generated.mp3');
+  const dir = await outputFolder(await namedOutput(params, cwd), cwd), file = path.join(dir, 'generated.mp3');
   let saved = false;
   let pending: any = { provider: 'elevenlabs', kind: params.kind, model: body.model_id, requestedSeconds: seconds, decodeVerified: false, status: 'submitting', prompt: params.prompt, submittedAt: new Date().toISOString() };
   let submitted = false;

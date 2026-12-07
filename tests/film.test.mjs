@@ -107,3 +107,23 @@ test("a film's own scripts run through bash or bg_run find the film's Python too
   fs.rmSync(venv, { recursive: true });
   assert.equal(film.withFilmTools(render, cwd), undefined, "without the film environment the command runs as written");
 });
+
+test("an existing film environment gets newly pinned packages (brotli for woff2) before it is used", { skip: process.platform === "win32" && "the stand-in interpreter is a shell script" }, async (t) => {
+  const saved = process.env.PI_CODING_AGENT_DIR;
+  const agent = fs.mkdtempSync(path.join(os.tmpdir(), "film-agent-"));
+  t.after(() => { if (saved === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = saved; fs.rmSync(agent, { recursive: true, force: true }); });
+  process.env.PI_CODING_AGENT_DIR = agent;
+  assert.ok(film.FILM_PYTHON_PACKAGES.some((spec) => spec.startsWith("brotli==")));
+  assert.ok(film.filmPython("win32").endsWith(path.join("venv", "Scripts", "python.exe")));
+  assert.ok(film.filmPython("darwin").endsWith(path.join("venv", "bin", "python")));
+  await film.refreshFilmTools();
+  assert.equal(fs.existsSync(path.join(agent, "local-tools")), false, "no environment, nothing to update");
+  const log = path.join(agent, "pip.log");
+  fs.mkdirSync(path.dirname(film.filmPython()), { recursive: true });
+  fs.writeFileSync(film.filmPython(), `#!/bin/sh\necho "$@" >> '${log}'\n`, { mode: 0o755 });
+  await Promise.all([film.refreshFilmTools(), film.refreshFilmTools()]);
+  await film.refreshFilmTools();
+  const runs = fs.readFileSync(log, "utf8").trim().split("\n");
+  assert.equal(runs.length, 1, "installed once");
+  assert.match(runs[0], /^-m pip install .*--only-binary=:all: .*brotli==/);
+});

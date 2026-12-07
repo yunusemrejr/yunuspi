@@ -1,7 +1,7 @@
 /** Data-only FFmpeg timeline construction. No user filters, shell or remote inputs. */
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { FFMPEG_FLAGS, inputArgs, inputFile, number, outputFolder, probe, produced, requireStream, run, mediaMap } from './media-process.ts';
+import { FFMPEG_FLAGS, inputArgs, inputFile, number, namedOutput, outputFolder, probe, produced, requireStream, run, mediaMap } from './media-process.ts';
 import { masterMedia } from './audio-studio.ts';
 
 function fields(value: any, allowed: string[], name: string) {
@@ -127,7 +127,7 @@ export async function prepareAudioMix(params: any, cwd: string, signal?: AbortSi
 
 export async function audioMix(params: any, cwd: string, signal?: AbortSignal, inspect?: MediaInspector) {
   const { duration, tracks, ducking, target } = await prepareAudioMix(params, cwd, signal, inspect);
-  const dir = await outputFolder(params.outputDir, cwd), output = path.join(dir, 'mix.wav');
+  const dir = await outputFolder(await namedOutput(params, cwd), cwd), output = path.join(dir, 'mix.wav');
   try {
     const voiceBus = ducking ? await renderVoiceBus(tracks.filter(track => track.role === 'voice'), duration, dir, signal) : undefined;
     const args = [...FFMPEG_FLAGS, '-v', 'error'];
