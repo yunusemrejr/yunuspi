@@ -1138,12 +1138,12 @@ Tool names come from literal registrations and source-owned factory definitions,
 - `image_generate` — [`agent/extensions/art-direction.ts`](../agent/extensions/art-direction.ts) (line 669; factory)
 - `image_understand` — [`agent/extensions/design-studio.ts`](../agent/extensions/design-studio.ts) (line 29; factory)
 - `media_info` — [`agent/extensions/media-tools.ts`](../agent/extensions/media-tools.ts) (line 159; factory)
-- `memory_forget` — [`agent/extensions/pi-memory/index.ts`](../agent/extensions/pi-memory/index.ts) (line 2548; literal)
-- `memory_read` — [`agent/extensions/pi-memory/index.ts`](../agent/extensions/pi-memory/index.ts) (line 2408; literal)
-- `memory_restore` — [`agent/extensions/pi-memory/index.ts`](../agent/extensions/pi-memory/index.ts) (line 2691; literal)
-- `memory_search` — [`agent/extensions/pi-memory/index.ts`](../agent/extensions/pi-memory/index.ts) (line 2790; literal)
-- `memory_status` — [`agent/extensions/pi-memory/index.ts`](../agent/extensions/pi-memory/index.ts) (line 2945; literal)
-- `memory_write` — [`agent/extensions/pi-memory/index.ts`](../agent/extensions/pi-memory/index.ts) (line 2060; literal)
+- `memory_forget` — [`agent/extensions/pi-memory/tools-forget.ts`](../agent/extensions/pi-memory/tools-forget.ts) (line 26; literal)
+- `memory_read` — [`agent/extensions/pi-memory/tools-read.ts`](../agent/extensions/pi-memory/tools-read.ts) (line 21; literal)
+- `memory_restore` — [`agent/extensions/pi-memory/tools-forget.ts`](../agent/extensions/pi-memory/tools-forget.ts) (line 113; literal)
+- `memory_search` — [`agent/extensions/pi-memory/tools-search.ts`](../agent/extensions/pi-memory/tools-search.ts) (line 87; literal)
+- `memory_status` — [`agent/extensions/pi-memory/tools-search.ts`](../agent/extensions/pi-memory/tools-search.ts) (line 153; literal)
+- `memory_write` — [`agent/extensions/pi-memory/tools-write.ts`](../agent/extensions/pi-memory/tools-write.ts) (line 34; literal)
 - `micro_status` — [`agent/extensions/micro-intelligence.ts`](../agent/extensions/micro-intelligence.ts) (line 415; literal)
 - `music_compose` — [`agent/extensions/media-tools.ts`](../agent/extensions/media-tools.ts) (line 166; factory)
 - `narration_tts` — [`agent/extensions/video-studio.ts`](../agent/extensions/video-studio.ts) (line 101; factory)
@@ -1156,10 +1156,10 @@ Tool names come from literal registrations and source-owned factory definitions,
 - `read_many` — [`agent/extensions/cost-governor.ts`](../agent/extensions/cost-governor.ts) (line 262; literal)
 - `render_see` — [`agent/extensions/render-and-wait.ts`](../agent/extensions/render-and-wait.ts) (line 258; literal)
 - `sandbox_run` — [`agent/extensions/sandbox.ts`](../agent/extensions/sandbox.ts) (line 58; literal)
-- `scratchpad` — [`agent/extensions/pi-memory/index.ts`](../agent/extensions/pi-memory/index.ts) (line 2221; literal)
+- `scratchpad` — [`agent/extensions/pi-memory/tools-write.ts`](../agent/extensions/pi-memory/tools-write.ts) (line 112; literal)
 - `seo_toolkit` — [`agent/extensions/pi-web-access/seo-toolkit.ts`](../agent/extensions/pi-web-access/seo-toolkit.ts) (line 45; literal)
 - `session_coordinate` — [`agent/extensions/siblings.ts`](../agent/extensions/siblings.ts) (line 985; literal)
-- `session_self` — [`agent/extensions/session-signals.ts`](../agent/extensions/session-signals.ts) (line 1863; literal)
+- `session_self` — [`agent/extensions/session-signals.ts`](../agent/extensions/session-signals.ts) (line 1218; literal)
 - `session_stop` — [`agent/extensions/checkpoints.ts`](../agent/extensions/checkpoints.ts) (line 388; literal)
 - `skill_review` — [`agent/extensions/lib/skill-review.ts`](../agent/extensions/lib/skill-review.ts) (line 94; literal)
 - `source_check` — [`agent/extensions/pi-web-access/index.ts`](../agent/extensions/pi-web-access/index.ts) (line 198; configured-default)
@@ -1217,11 +1217,11 @@ Tool names come from literal registrations and source-owned factory definitions,
 - /budget — [`agent/extensions/cost-governor.ts`](../agent/extensions/cost-governor.ts) (line 998)
 - /catalog-status — [`agent/extensions/live-models.ts`](../agent/extensions/live-models.ts) (line 1887)
 - /claude-cache — [`agent/extensions/pi-background-tasks/src/core/anthropic-attribution.ts`](../agent/extensions/pi-background-tasks/src/core/anthropic-attribution.ts) (line 2119)
-- /commands — [`agent/extensions/session-signals.ts`](../agent/extensions/session-signals.ts) (line 1833)
-- /cost — [`agent/extensions/session-signals.ts`](../agent/extensions/session-signals.ts) (line 1377)
+- /commands — [`agent/extensions/session-signals.ts`](../agent/extensions/session-signals.ts) (line 1191)
+- /cost — [`agent/extensions/session-signals.ts`](../agent/extensions/session-signals.ts) (line 1077)
 - /curator — [`agent/extensions/pi-web-access/index.ts`](../agent/extensions/pi-web-access/index.ts) (line 3309)
 - /effort — [`agent/extensions/thinking.ts`](../agent/extensions/thinking.ts) (line 49)
-- /errors — [`agent/extensions/session-signals.ts`](../agent/extensions/session-signals.ts) (line 1797)
+- /errors — [`agent/extensions/session-signals.ts`](../agent/extensions/session-signals.ts) (line 1177)
 - /export-json — [`agent/extensions/session-export-json.ts`](../agent/extensions/session-export-json.ts) (line 72)
 - /goal — [`agent/extensions/goal.ts`](../agent/extensions/goal.ts) (line 497)
 - /google-account — [`agent/extensions/pi-web-access/index.ts`](../agent/extensions/pi-web-access/index.ts) (line 3351)
@@ -1253,7 +1253,7 @@ Tool names come from literal registrations and source-owned factory definitions,
 - /reminder — [`agent/extensions/reminders.ts`](../agent/extensions/reminders.ts) (line 1254)
 - /run — [`agent/extensions/pi-subagents/src/slash/slash-commands.ts`](../agent/extensions/pi-subagents/src/slash/slash-commands.ts) (line 825)
 - /search — [`agent/extensions/pi-web-access/index.ts`](../agent/extensions/pi-web-access/index.ts) (line 3399)
-- /self — [`agent/extensions/session-signals.ts`](../agent/extensions/session-signals.ts) (line 1717)
+- /self — [`agent/extensions/session-signals.ts`](../agent/extensions/session-signals.ts) (line 1119)
 - /subagent-cost — [`agent/extensions/pi-subagents/src/slash/slash-commands.ts`](../agent/extensions/pi-subagents/src/slash/slash-commands.ts) (line 865)
 - /subagents — [`agent/extensions/pi-subagents/src/slash/slash-commands.ts`](../agent/extensions/pi-subagents/src/slash/slash-commands.ts) (line 818)
 - /subagents-detach — [`agent/extensions/pi-subagents/src/slash/slash-commands.ts`](../agent/extensions/pi-subagents/src/slash/slash-commands.ts) (line 943)
@@ -1264,11 +1264,11 @@ Tool names come from literal registrations and source-owned factory definitions,
 - /subagents-steer — [`agent/extensions/pi-subagents/src/slash/slash-commands.ts`](../agent/extensions/pi-subagents/src/slash/slash-commands.ts) (line 1011)
 - /subagents-stop — [`agent/extensions/pi-subagents/src/slash/slash-commands.ts`](../agent/extensions/pi-subagents/src/slash/slash-commands.ts) (line 955)
 - /subagents-watchdog — [`agent/extensions/pi-subagents/src/watchdog/register-main.ts`](../agent/extensions/pi-subagents/src/watchdog/register-main.ts) (line 218)
-- /sys-prompt — [`agent/extensions/session-signals.ts`](../agent/extensions/session-signals.ts) (line 1742)
+- /sys-prompt — [`agent/extensions/session-signals.ts`](../agent/extensions/session-signals.ts) (line 1144)
 - /task-state — [`agent/extensions/task-state.ts`](../agent/extensions/task-state.ts) (line 215)
 - /tasks — [`agent/extensions/pi-background-tasks/src/extension.ts`](../agent/extensions/pi-background-tasks/src/extension.ts) (line 660)
 - /team — [`agent/extensions/team-command.ts`](../agent/extensions/team-command.ts) (line 569)
-- /used — [`agent/extensions/session-signals.ts`](../agent/extensions/session-signals.ts) (line 1761)
+- /used — [`agent/extensions/session-signals.ts`](../agent/extensions/session-signals.ts) (line 1157)
 - /websearch — [`agent/extensions/pi-web-access/index.ts`](../agent/extensions/pi-web-access/index.ts) (line 3050)
 
 ### Dynamic command owners
@@ -1344,7 +1344,6 @@ This section reports source owners with explicit MCP or wrapper/adapter/client e
 - [`agent/extensions/pi-subagents/src/workflows/workflow-receipt.ts`](../agent/extensions/pi-subagents/src/workflows/workflow-receipt.ts) — `MCP`
 - [`agent/extensions/pi-web-access/index.ts`](../agent/extensions/pi-web-access/index.ts) — `wrapper/adapter`
 - [`agent/extensions/pi-web-access/web-probe.ts`](../agent/extensions/pi-web-access/web-probe.ts) — `wrapper/adapter`
-- [`agent/extensions/session-signals.ts`](../agent/extensions/session-signals.ts) — `wrapper/adapter`
 - [`agent/extensions/utility-tools.ts`](../agent/extensions/utility-tools.ts) — `MCP`, `wrapper/adapter`
 - [`agent/extensions/yuncontext.ts`](../agent/extensions/yuncontext.ts) — `MCP`, `wrapper/adapter`
 
@@ -1572,9 +1571,12 @@ The manifest is the source of truth for the shipped extension, library, fork, su
 - [`agent/extensions/lib/session-observability.ts`](../agent/extensions/lib/session-observability.ts)
 - [`agent/extensions/lib/session-observer-impl.ts`](../agent/extensions/lib/session-observer-impl.ts)
 - [`agent/extensions/lib/session-observer.ts`](../agent/extensions/lib/session-observer.ts)
+- [`agent/extensions/lib/session-popup-files.ts`](../agent/extensions/lib/session-popup-files.ts)
+- [`agent/extensions/lib/session-pressure.ts`](../agent/extensions/lib/session-pressure.ts)
 - [`agent/extensions/lib/session-report.ts`](../agent/extensions/lib/session-report.ts)
 - [`agent/extensions/lib/session-signals.ts`](../agent/extensions/lib/session-signals.ts)
 - [`agent/extensions/lib/session-stop.ts`](../agent/extensions/lib/session-stop.ts)
+- [`agent/extensions/lib/session-sys-prompt.ts`](../agent/extensions/lib/session-sys-prompt.ts)
 - [`agent/extensions/lib/session-tail.ts`](../agent/extensions/lib/session-tail.ts)
 - [`agent/extensions/lib/session-telemetry.ts`](../agent/extensions/lib/session-telemetry.ts)
 - [`agent/extensions/lib/sheet-formula.ts`](../agent/extensions/lib/sheet-formula.ts)
@@ -1717,7 +1719,7 @@ The manifest is the source of truth for the shipped extension, library, fork, su
 ### Folded markers
 
 - `extensions/pi-lens/dist/index.js` — pi-lens exact-repeat mark dedup (bundle; per-module copies deleted in fork trim) (marker `PI_LENS_MARK_DEDUP`)
-- `extensions/pi-memory/index.ts` — pi-memory project scope (marker `PROJECT_SCOPE`)
+- `extensions/pi-memory/store.ts` — pi-memory project scope (marker `PROJECT_SCOPE`)
 - `extensions/pi-subagents/src/runs/background/subagent-runner.ts` — subagent background runner inference gate (marker `PI_SUBAGENT_PRESSURE`)
 - `extensions/pi-subagents/src/runs/foreground/execution.ts` — subagent foreground inference gate (marker `PI_SUBAGENT_PRESSURE`)
 

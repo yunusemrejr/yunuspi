@@ -21,32 +21,20 @@ import {
 } from "./pi-subagents/src/runs/shared/child-ledger.ts";
 
 import { collectSessionErrors, toolOwners, type SessionErrorsReport } from "./lib/session-errors.ts";
-import { stableToolOrder } from "./lib/stable-tool-order.ts";
-import { createToolJsonCompactor } from "./lib/compact-tool-json.ts";
 import { StringEnum } from "@yunuspi/ai";
-import fs from "node:fs";
 import { showRpcReport } from "./lib/rpc-report.ts";
-import path from "node:path";
-import { pathToFileURL } from "node:url";
-import { randomUUID } from "node:crypto";
 import { Type } from "typebox";
-import { openExternal } from "./lib/project-intelligence/viewer.mjs";
-import { cacheTone, popupDocument, tokenMixHtml } from "./lib/popup-theme.ts";
-import {
-  SettingsManager,
-  getAgentDir,
-  type ExtensionAPI,
-  type ExtensionContext,
-} from "@yunuspi/coding-agent";
-import {
-  PressureThresholds,
-  pressureFacts,
-  payloadPressureWarning,
-  truncationDiagnostic,
-  type OutputRequest,
-  dateAnchor,
-  sessionFacts,
-} from "./lib/session-signals.ts";
+import { cacheTone, tokenMixHtml } from "./lib/popup-theme.ts";
+import path from "node:path";
+import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@yunuspi/coding-agent";
+import { sessionFacts } from "./lib/session-signals.ts";
+import { popupHandler } from "./lib/session-popup-files.ts";
+import { registerContextSignals } from "./lib/session-pressure.ts";
+import { createSysPromptStore, type SysSnapshot } from "./lib/session-sys-prompt.ts";
+
+export { popupDir, pruneStaleFiles, renderPopupHtml, sanitizeFileSegment, sysPromptDir, writePopupFile } from "./lib/session-popup-files.ts";
+export { extractSysSnapshot, type SysSnapshot } from "./lib/session-sys-prompt.ts";
+
 const MESSAGE_CHARS = 400;
 const MESSAGE_LIMIT = 50;
 const CHILD_ROW_LIMIT = 100;
@@ -60,186 +48,9 @@ export function escapeHtml(text: unknown): string {
   );
 }
 
-
-export function renderPopupHtml(title: string, bodyHtml: string): string {
-  return popupDocument(title, bodyHtml);
-}
-
 // Only the age changes in a saved report. Never imply that the underlying
 // measurements refresh when this file has no connection to the running session.
 const USED_SNAPSHOT_SCRIPT = `<script>(function(){var stamp=document.getElementById('usage-captured-at'),age=document.getElementById('usage-snapshot-age');if(!stamp||!age)return;var captured=Date.parse(stamp.dateTime);function update(){if(!Number.isFinite(captured)){age.textContent='Capture time unavailable';return;}var seconds=Math.floor((Date.now()-captured)/1000);if(seconds<0){age.textContent='Capture clock is ahead of this browser';return;}var n=seconds<60?seconds:seconds<3600?Math.floor(seconds/60):seconds<86400?Math.floor(seconds/3600):Math.floor(seconds/86400);var unit=seconds<60?'second':seconds<3600?'minute':seconds<86400?'hour':'day';age.textContent=n+' '+unit+(n===1?'':'s')+' old';}update();setInterval(update,1000);document.addEventListener('visibilitychange',update);})();</script>`;
-
-export function popupDir(): string {
-  return path.join(path.dirname(getAgentDir()), "popups");
-}
-
-export function sysPromptDir(): string {
-  return path.join(path.dirname(getAgentDir()), "sys-prompts");
-}
-
-export function sanitizeFileSegment(value: unknown): string {
-  const clean = String(value ?? "").replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 80);
-  return clean || "session";
-}
-
-export function writePopupFile(dir: string, fileName: string, html: string): string {
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const file = path.join(dir, fileName);
-  if (path.basename(fileName) !== fileName || fileName === "." || fileName === "..")
-    throw new Error("Popup filename must be a single path segment");
-  const temporary = `${file}.${randomUUID()}.tmp`;
-  try {
-    fs.writeFileSync(temporary, html, { encoding: "utf8", mode: 0o600, flag: "wx" });
-    fs.renameSync(temporary, file);
-  } finally {
-    fs.rmSync(temporary, { force: true });
-  }
-  return file;
-}
-
-/** Temporary popups must not accumulate; never removes the file just written. */
-export function pruneStaleFiles(dir: string, ttlMs: number, keepBasename?: string): number {
-  let removed = 0;
-  let names: string[] = [];
-  try {
-    names = fs.readdirSync(dir);
-  } catch {
-    return 0;
-  }
-  const cutoff = Date.now() - ttlMs;
-  for (const name of names) {
-    if (name === keepBasename) continue;
-    const full = path.join(dir, name);
-    try {
-      if (fs.statSync(full).mtimeMs < cutoff && fs.lstatSync(full).isFile()) {
-        fs.unlinkSync(full);
-        removed++;
-      }
-    } catch {
-      // Retention must never break the popup.
-    }
-  }
-  return removed;
-}
-
-export type SysSnapshot = {
-  at: string;
-  model?: string;
-  system: string;
-  truncated: boolean;
-  tools: string[];
-  toolCount: number;
-};
-
-const SYS_SYSTEM_CAP = 262144;
-
-/** Text from a provider content value: a bare string or an array of text
- * parts (Anthropic, OpenAI and Responses shapes). Anything else yields "". */
-function providerContentText(content: unknown): string {
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return "";
-  const parts: string[] = [];
-  for (const part of content) {
-    if (typeof part === "string") {
-      if (part) parts.push(part);
-    } else if (part && typeof part === "object" && typeof (part as any).text === "string") {
-      if ((part as any).text) parts.push((part as any).text);
-    }
-  }
-  return parts.join("\n");
-}
-
-/** System/developer-role text from a provider message list (OpenAI
- * completions `messages`, Responses `input`). Every other role is skipped —
- * user content stays out of the snapshot. */
-function systemRoleText(list: unknown): string {
-  if (!Array.isArray(list)) return "";
-  const texts: string[] = [];
-  for (const message of list) {
-    if (!message || typeof message !== "object") continue;
-    const role = (message as any).role;
-    if (role !== "system" && role !== "developer") continue;
-    const text = providerContentText((message as any).content);
-    if (text) texts.push(text);
-  }
-  return texts.join("\n\n");
-}
-
-/** Tool names from a wire tool list, expanding Google's nested
- * functionDeclarations wrapper. Returns display names plus the true count. */
-function wireToolNames(rawTools: unknown[]): { tools: string[]; toolCount: number } {
-  const tools: string[] = [];
-  let toolCount = 0;
-  const push = (tool: any): void => {
-    if (!tool || typeof tool !== "object") return;
-    const nested = tool.functionDeclarations ?? tool.function_declarations;
-    if (Array.isArray(nested)) {
-      for (const entry of nested) push(entry);
-      return;
-    }
-    toolCount++;
-    if (tools.length < 300)
-      tools.push(
-        String(
-          tool?.name ?? tool?.function?.name ?? tool?.functionDeclaration?.name ?? "?",
-        ).slice(0, 160),
-      );
-  };
-  for (const tool of rawTools) push(tool);
-  return { tools, toolCount };
-}
-
-/** First-request envelope only: system text, model id and tool names. User,
- * assistant and tool content is never read — only top-level system fields
- * and system/developer-role messages. */
-export function extractSysSnapshot(payload: unknown): SysSnapshot | undefined {
-  if (!payload || typeof payload !== "object") return undefined;
-  const record = payload as Record<string, unknown>;
-  let system: string | undefined;
-  if (typeof record.system === "string") system = record.system;
-  else if (typeof record.systemPrompt === "string") system = record.systemPrompt;
-  else if (typeof record.instructions === "string") system = record.instructions;
-  else if (typeof record.systemInstruction === "string") system = record.systemInstruction;
-  else if (Array.isArray(record.system)) {
-    // Anthropic-style [{ type: "text", text }]: prefer readable text over JSON.
-    system = providerContentText(record.system) || undefined;
-    if (!system) {
-      try {
-        system = JSON.stringify(record.system).slice(0, SYS_SYSTEM_CAP) || undefined;
-      } catch {
-        system = undefined;
-      }
-    }
-  }
-  // OpenAI-compatible chat payloads (OpenAI, DeepSeek, OpenRouter, ...) carry
-  // the system prompt as a system/developer message, not a top-level field.
-  if (!system) system = systemRoleText(record.messages) || undefined;
-  // Responses APIs carry the same list as `input`.
-  if (!system) system = systemRoleText(record.input) || undefined;
-  // Google nests the instruction inside config.
-  if (!system) {
-    const config = record.config as Record<string, unknown> | undefined;
-    if (config && typeof config === "object") {
-      if (typeof config.systemInstruction === "string") system = config.systemInstruction;
-      else if (config.systemInstruction && typeof config.systemInstruction === "object")
-        system = providerContentText((config.systemInstruction as any).parts) || undefined;
-    }
-  }
-  if (!system) return undefined;
-  const truncated = system.length > SYS_SYSTEM_CAP;
-  if (truncated) system = `${system.slice(0, SYS_SYSTEM_CAP)}\n[…truncated; ${system.length} characters total]`;
-  const configTools = (record.config as any)?.tools;
-  const rawTools = Array.isArray(record.tools)
-    ? record.tools
-    : Array.isArray(record.functions)
-      ? record.functions
-      : Array.isArray(configTools)
-        ? configTools
-        : [];
-  const { tools, toolCount } = wireToolNames(rawTools);
-  const model = typeof record.model === "string" ? record.model.slice(0, 200) : undefined;
-  return { at: new Date().toISOString(), model, system, truncated, tools, toolCount };
-}
 
 export type UsedSummary = {
   tools: { name: string; count: number; errors: number }[];
@@ -1227,153 +1038,42 @@ function runtimeFacts(pi: ExtensionAPI, ctx: ExtensionContext) {
   };
 }
 
-export default function (pi: any) {
-  // First-request system snapshots, in memory plus one runtime file per
-  // session so /sys-prompt survives a reload. Runtime state, never exported.
-  const sysSnapshots = new Map<string, SysSnapshot>();
-  const checkedDiskSys = new Set<string>();
-  const sysSnapshotFile = (sid: string) =>
-    path.join(sysPromptDir(), `${sanitizeFileSegment(sid)}.json`);
-  const readSysSnapshot = (ctx: any): SysSnapshot | undefined => {
-    let sid = "";
-    try {
-      sid = ctx?.sessionManager?.getSessionId?.() ?? "";
-    } catch {
-      return undefined;
-    }
-    if (!sid) return undefined;
-    const live = sysSnapshots.get(sid);
-    if (live) return live;
-    if (checkedDiskSys.has(sid)) return undefined;
-    checkedDiskSys.add(sid);
-    try {
-      const raw = JSON.parse(fs.readFileSync(sysSnapshotFile(sid), "utf8"));
-      if (raw && typeof raw.system === "string" && raw.system) {
-        const snapshot: SysSnapshot = {
-          at: typeof raw.at === "string" ? raw.at : "",
-          model: typeof raw.model === "string" ? raw.model : undefined,
-          system: raw.system.slice(0, SYS_SYSTEM_CAP + 256),
-          truncated: raw.truncated === true,
-          tools: Array.isArray(raw.tools) ? raw.tools.filter((tool: unknown) => typeof tool === "string").slice(0, 300) : [],
-          toolCount: Number.isSafeInteger(raw.toolCount) ? raw.toolCount : 0,
-        };
-        sysSnapshots.set(sid, snapshot);
-        return snapshot;
-      }
-    } catch {
-      // No usable snapshot on disk.
-    }
+/** Bounded, newest-first failure read: diagnose without re-running any work. */
+const recentFailures = (ctx: any) =>
+  collectSessionDiagnostics(ctx.sessionManager?.getBranch?.() ?? ctx.sessionManager?.getEntries?.() ?? []);
+
+function contextEfficiency(ctx: any) {
+  const traffic = collectContextTraffic(ctx.sessionManager.getBranch?.() ?? ctx.sessionManager.getEntries());
+  return {
+    ...traffic,
+    tools: traffic.tools.slice(0, 8),
+    omittedTools: Math.max(0, traffic.tools.length - 8),
+    interpretation:
+      "Last 2000 branch entries; raw returned characters before projection, not current occupancy or billed tokens. Exact repeated observations can be legitimate polling. Prefer focused source queries, retained evidence, and completion notifications when appropriate; do not skip necessary verification.",
+  };
+}
+
+function required<T>(unavailable: string, read: () => T): T {
+  try {
+    return read();
+  } catch (error) {
+    throw new Error(`${unavailable}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+function optional<T>(read: () => T): T | undefined {
+  try {
+    return read();
+  } catch {
     return undefined;
-  };
-  const storeSysSnapshot = (sid: string, snapshot: SysSnapshot): void => {
-    sysSnapshots.set(sid, snapshot);
-    checkedDiskSys.add(sid);
-    try {
-      fs.mkdirSync(sysPromptDir(), { recursive: true, mode: 0o700 });
-      fs.writeFileSync(sysSnapshotFile(sid), JSON.stringify(snapshot), { encoding: "utf8", mode: 0o600 });
-      pruneStaleFiles(sysPromptDir(), 30 * 24 * 3600_000, `${sanitizeFileSegment(sid)}.json`);
-    } catch {
-      // The memory snapshot still serves this session.
-    }
-  };
-  // Opening-prompt snapshots captured at before_agent_start are provisional:
-  // the first parseable provider envelope upgrades them to wire truth.
-  const provisionalSys = new Set<string>();
-  const captureSysSnapshot = (payload: unknown, ctx: any): void => {
-    if (process.env.PI_SUBAGENT_CHILD === "1") return;
-    let sid = "";
-    try {
-      sid = ctx?.sessionManager?.getSessionId?.() ?? "";
-    } catch {
-      return;
-    }
-    if (!sid) return;
-    if (sysSnapshots.has(sid) && !provisionalSys.has(sid)) return;
-    if (!sysSnapshots.has(sid) && readSysSnapshot(ctx)) return;
-    const snapshot = extractSysSnapshot(payload);
-    if (!snapshot) return;
-    // Some wire payloads (e.g. Google) carry no model id; the request context
-    // identifies it.
-    if (!snapshot.model && typeof ctx?.model?.id === "string" && ctx.model.id)
-      snapshot.model = ctx.model.id.slice(0, 200);
-    // Some envelopes omit the wire tool list; fall back to the live registry
-    // so the snapshot still names what the session could call.
-    if (!snapshot.toolCount) {
-      try {
-        const active = typeof pi.getActiveTools === "function" ? pi.getActiveTools() : [];
-        if (Array.isArray(active) && active.length) {
-          snapshot.tools = active.map((tool) => String(tool).slice(0, 160)).slice(0, 300);
-          snapshot.toolCount = active.length;
-        }
-      } catch {
-        // Wire truth stands without the fallback.
-      }
-    }
-    storeSysSnapshot(sid, snapshot);
-    provisionalSys.delete(sid);
-  };
-  /** Failsafe capture from the assembled opening prompt. Provider payload
-   * shapes drift per API; this keeps /sys-prompt working even for an
-   * envelope extractSysSnapshot does not understand yet. */
-  const captureSysText = (systemText: unknown, ctx: any): void => {
-    if (process.env.PI_SUBAGENT_CHILD === "1") return;
-    if (typeof systemText !== "string" || !systemText) return;
-    let sid = "";
-    try {
-      sid = ctx?.sessionManager?.getSessionId?.() ?? "";
-    } catch {
-      return;
-    }
-    if (!sid || sysSnapshots.has(sid)) return;
-    if (readSysSnapshot(ctx)) return;
-    const truncated = systemText.length > SYS_SYSTEM_CAP;
-    let tools: string[] = [];
-    try {
-      const active = typeof pi.getActiveTools === "function" ? pi.getActiveTools() : [];
-      if (Array.isArray(active)) tools = active.map((tool) => String(tool).slice(0, 160)).slice(0, 300);
-    } catch {
-      tools = [];
-    }
-    storeSysSnapshot(sid, {
-      at: new Date().toISOString(),
-      model: typeof ctx?.model?.id === "string" ? ctx.model.id.slice(0, 200) : undefined,
-      system: truncated
-        ? `${systemText.slice(0, SYS_SYSTEM_CAP)}\n[…truncated; ${systemText.length} characters total]`
-        : systemText,
-      truncated,
-      tools,
-      toolCount: tools.length,
-    });
-    provisionalSys.add(sid);
-  };
-  const openHtmlPopup = async (kind: string, title: string, bodyHtml: string, ctx: any): Promise<string> => {
-    let sid = "";
-    try {
-      sid = ctx?.sessionManager?.getSessionId?.() ?? "";
-    } catch {
-      sid = "";
-    }
-    const dir = popupDir();
-    // Unique per invocation: reopening the command must open fresh numbers,
-    // never a browser tab cached on the previous snapshot.
-    const file = writePopupFile(dir, `${kind}-${sanitizeFileSegment(sid || "session")}-${Date.now().toString(36)}.html`, renderPopupHtml(title, bodyHtml));
-    pruneStaleFiles(dir, 7 * 24 * 3600_000, path.basename(file));
-    if (ctx.hasUI === false) return file;
-    const error = await openExternal(pathToFileURL(file).href);
-    if (error) throw new Error(`Could not open a browser window: ${error}. Open the popup manually: ${file}`);
-    return file;
-  };
-  const popupError = (command: string, error: unknown, ctx: any) => {
-    const message = error instanceof Error ? error.message : String(error);
-    try {
-      sessionObservability()[Symbol.for("yunus-pi.health.v1")]?.("hook.error", { hook: "command", owner: "session-signals.ts", isError: true });
-    } catch { /* A diagnostic sink cannot hide the original failure. */ }
-    try {
-      ctx.ui?.notify?.(`/${command} failed: ${message.slice(0, 300)}`, "error");
-    } catch {
-      // Notification is best-effort.
-    }
-  };
+  }
+}
+
+const liveMetrics = (ctx: any): unknown =>
+  optional(() => sessionObservability()[Symbol.for("yunus-pi.metrics-view.v1")]?.(ctx?.sessionManager?.getSessionId?.()));
+
+export default function (pi: any) {
+  const sysPrompt = createSysPromptStore(pi);
   pi.registerCommand("cost", {
     description:
       "Session cost by model, child runs and auxiliary usage, with pricing coverage",
@@ -1403,298 +1103,7 @@ export default function (pi: any) {
       await showReport(ctx, "Session cost", lines);
     },
   });
-  const toolJson = createToolJsonCompactor();
-  let riskAnnounced = false;
-  // Pressure notices are derived from the current model/session state. Keep
-  // an internal tag so a notice from before resume, model selection or
-  // compaction cannot be projected as if it described the current window.
-  const pressureInstance = `${Date.now().toString(36)}-${Math.random()
-    .toString(36)
-    .slice(2)}`;
-  const pressureSignalKind = "context-pressure-v1";
-  let pressureGeneration = 0;
-  let anchorText: string | undefined;
-  const resetPressureSignals = () => {
-    pressureGeneration++;
-    anchorText = undefined; // session/model boundary: the prefix is rebuilt anyway
-  };
-  const pressureSignal = (content: string) => ({
-    customType: "runtime-signals",
-    content,
-    display: false,
-    details: {
-      kind: pressureSignalKind,
-      tag: `${pressureInstance}:${pressureGeneration}`,
-    },
-  });
-  let requested: number | undefined;
-  let outputRequest: OutputRequest | undefined;
-  const terminatingTools = new Set<string>();
-  const thresholds = new PressureThresholds(
-    (process.env.PI_CONTEXT_THRESHOLDS ?? "70,85").split(",").map(Number),
-  );
-  const facts = (ctx: any) =>
-    pressureFacts(
-      ctx,
-      ctx.getContextUsage()?.compactionSettings ??
-        SettingsManager.create(ctx.cwd, getAgentDir(), {
-          projectTrusted: ctx.isProjectTrusted?.() ?? false,
-        }).getCompactionSettings(),
-      requested,
-    );
-  const notice = (ctx: any) => {
-    const f = facts(ctx);
-    const contextPercent = f.contextWindowPercent;
-    const risk = riskAnnounced
-      ? undefined
-      : payloadPressureWarning(contextPercent);
-    if (risk) riskAnnounced = true;
-    const lines = [];
-    if (thresholds.observe(contextPercent ?? null) !== null)
-      lines.push(
-        `[context pressure] ${Math.round(contextPercent!)}% of the selected model context window (${f.tokens}/${f.contextWindow}; automatic compaction starts at ${f.compactionTrigger ?? "disabled"} tokens). Output/safety-adjusted usable budget is ${f.usableBudget} tokens (~${f.remaining ?? "unknown"} remaining; estimated). Preserve the goal, decisions, evidence locations and next step, then continue required work. This notice saves nothing and does not interrupt execution.`,
-      );
-    if (risk) lines.push(risk);
-    return lines.join("\n") || undefined;
-  };
-  pi.on("turn_start", () => {
-    outputRequest = undefined;
-    terminatingTools.clear();
-  });
-  pi.on("tool_execution_end", (event: any) => {
-    if (event.result?.terminate === true) terminatingTools.add(event.toolCallId);
-  });
-  // Entering a session (start or switch) begins a new signal window: stale
-  // one-shot warnings, thresholds, and output accounting must not leak
-  // across the boundary.
-  const resetSessionState = () => {
-    resetPressureSignals();
-    toolJson.reset();
-    outputRequest = undefined;
-    requested = undefined;
-    terminatingTools.clear();
-    thresholds.reset();
-    riskAnnounced = false;
-  };
-  pi.on("session_start", resetSessionState);
-  pi.on("session_compact", () => {
-    resetPressureSignals();
-    toolJson.reset();
-    outputRequest = undefined;
-    thresholds.reset();
-    riskAnnounced = false;
-  });
-  // Runtime identity is available on demand via session_self. Remove legacy
-  // conversation signals rather than moving them to the most recent position.
-  pi.on("context", (event: any, ctx: any) => {
-    const currentPressureTag = `${pressureInstance}:${pressureGeneration}`;
-    const isPressureLine = (line: string) =>
-      line.startsWith("[context pressure]") ||
-      line.startsWith("[tool payload risk]");
-    let abortedDropped = 0;
-    const isAbortedEmpty = (m: any) => {
-      if (m?.role !== "assistant") return false;
-      const content = (m as any).content;
-      const hasToolCall = Array.isArray(content) && content.some((p: any) => p?.type === "toolCall");
-      if (hasToolCall) return false;
-      const text = typeof content === "string" ? content : Array.isArray(content)
-        ? content.filter((p: any) => p?.type === "text").map((p: any) => p.text).join("")
-        : "";
-      if (text.trim().length > 0) return false;
-      // Only aborted/errored attempts are safe to withhold: provider
-      // continuity (e.g. thinking blocks) on successful turns is preserved.
-      const stop = (m as any).stopReason;
-      return stop === "aborted" || stop === "error";
-    };
-    const messages = toolJson
-      .transform(event.messages)
-      .flatMap(
-        (m: {
-          role: string;
-          customType?: string;
-          content?: unknown;
-          details?: { kind?: string; tag?: string };
-        }) => {
-          // Aborted/zero-content assistant attempts are telemetry, not
-          // model-visible conversation: drop from projection, count in sink.
-          if (isAbortedEmpty(m)) { abortedDropped++; return []; }
-          if (m.role !== "custom") return [m];
-          if (
-            ["tool-payload-risk", "runtime-awareness"].includes(
-              m.customType ?? "",
-            )
-          )
-            return [];
-          if (
-            m.customType !== "runtime-signals" ||
-            typeof m.content !== "string"
-          )
-            return [m];
-          const lines = m.content.split("\n");
-          const taggedPressure = m.details?.kind === pressureSignalKind;
-          // Tagged pressure messages from a previous generation are owned by
-          // this extension and safe to omit from projected context. Legacy
-          // untagged pressure lines are also removed on every projection,
-          // because context transforms do not rewrite the durable entry.
-          const staleTaggedPressure =
-            taggedPressure && m.details?.tag !== currentPressureTag;
-          const content = lines
-            .filter(
-              (line) =>
-                !line.startsWith("[runtime date]") &&
-                !(
-                  isPressureLine(line) &&
-                  (!taggedPressure || staleTaggedPressure)
-                ),
-            )
-            .join("\n");
-          return content ? [content === m.content ? m : { ...m, content }] : [];
-        },
-      );
-
-    if (abortedDropped > 0) {
-      try {
-        const sink = (globalThis as any)[Symbol.for("yunus-pi.metrics.v1")];
-        if (typeof sink === "function") for (let i = 0; i < abortedDropped; i++) sink("aborted");
-      } catch { /* telemetry loss must not break projection */ }
-    }
-    if (
-      abortedDropped === 0 &&
-      messages.length === event.messages.length &&
-      messages.every((m: any, i: number) => m === event.messages[i])
-    )
-      return;
-    return { messages };
-  });
-  const retainedTokens = (ctx: any): number | null => {
-    try {
-      const raw = ctx?.getContextUsage?.()?.tokens;
-      return Number.isFinite(raw) && raw >= 0 ? raw : null;
-    } catch {
-      return null;
-    }
-  };
-  const compactTokens = (n: number): string =>
-    n >= 1000 ? `${Math.round(n / 1000)}k` : `${Math.round(n)}`;
-  pi.on("model_select", (event: any, ctx: any) => {
-    resetPressureSignals();
-    outputRequest = undefined;
-    requested = undefined;
-    thresholds.reset();
-    riskAnnounced = false;
-    // A mid-session switch to a smaller window can strand the session: when
-    // the retained context already exceeds the new window, even the
-    // compaction summary request cannot fit. Warn immediately with the
-    // numbers instead of letting the next request fail cryptically.
-    try {
-      const next = event?.model;
-      const window = next?.contextWindow;
-      if (!Number.isFinite(window) || window <= 0) return;
-      const prev = event?.previousModel;
-      if (prev && Number.isFinite(prev.contextWindow) && prev.contextWindow <= window) return;
-      const tokens = retainedTokens(ctx);
-      if (tokens === null || tokens <= window) return;
-      ctx.ui?.notify?.(
-        `Model switched to ${next.provider ?? "?"}/${next.id ?? "?"} (${compactTokens(window)} context) with ${compactTokens(tokens)} tokens retained — over the new window. Compact with the previous model first (/compact), or start a fresh session; the next request cannot fit otherwise.`,
-        "warning",
-      );
-    } catch {
-      // A diagnostics notice must never break model selection.
-    }
-  });
-  pi.on("session_compact_failed", (event: any, ctx: any) => {
-    // When automatic compaction fails while retained context still exceeds
-    // the window, the summary itself could not fit. Point at the recovery
-    // that works instead of leaving the raw headroom error unexplained.
-    try {
-      if (event?.aborted) return;
-      if (event?.reason !== "overflow" && event?.reason !== "threshold") return;
-      const window = ctx?.model?.contextWindow;
-      if (!Number.isFinite(window) || window <= 0) return;
-      const tokens = retainedTokens(ctx);
-      if (tokens === null || tokens <= window) return;
-      ctx.ui?.notify?.(
-        `Compaction (${event.reason}) failed with ${compactTokens(tokens)} tokens retained on a ${compactTokens(window)} window: the summary request itself cannot fit. Switch back to a larger-context model and /compact there, or start a fresh session.`,
-        "warning",
-      );
-    } catch {
-      // Notification is best-effort.
-    }
-  });
-  pi.on("before_provider_request", (e: any, ctx: any) => {
-    captureSysSnapshot(e?.payload, ctx);
-    const p = stableToolOrder(e.payload);
-    const changed = p === e.payload ? undefined : p;
-    // Auxiliary requests use the same runner while ctx still identifies the
-    // primary model. A distinct wire model must not replace its cap evidence.
-    if (typeof p?.model === "string" && p.model !== ctx.model?.id)
-      return changed;
-    const n =
-      p?.max_tokens ??
-      p?.max_completion_tokens ??
-      p?.max_output_tokens ??
-      p?.generationConfig?.maxOutputTokens;
-    requested = Number.isSafeInteger(n) && n > 0 ? n : undefined;
-    outputRequest = {
-      provider: ctx.model?.provider,
-      model: ctx.model?.id,
-      cap: requested,
-      configuredCap: ctx.model?.maxTokens,
-    };
-    return changed;
-  });
-  pi.on("message_end", (e: any) => {
-    if (e.message.role !== "assistant") return;
-    const request = outputRequest;
-    outputRequest = undefined;
-    if (e.message.stopReason !== "length") return;
-    const diagnostic = truncationDiagnostic(e.message, request);
-    return {
-      message: {
-        ...e.message,
-        errorMessage: e.message.errorMessage
-          ? `${e.message.errorMessage}\n${diagnostic}`
-          : diagnostic,
-      },
-    };
-  });
-  pi.on("before_agent_start", (_e: any, ctx: any) => {
-    const n = notice(ctx);
-    // Freeze the date for the whole session: re-anchoring (e.g. a midnight
-    // flip) would rewrite the system prompt and with it the entire prompt
-    // prefix the provider caches. Current time stays available on demand
-    // via session_self.
-    if (anchorText === undefined) anchorText = dateAnchor().text;
-    // Stable for the whole run, including tool continuations and compaction.
-    // Unlike custom messages this is metadata, not a fresh conversational turn.
-    const finalSystemPrompt = `${_e.systemPrompt}\n\n${anchorText}`;
-    captureSysText(finalSystemPrompt, ctx);
-    return {
-      systemPrompt: finalSystemPrompt,
-      ...(n
-        ? {
-            message: pressureSignal(n),
-          }
-        : {}),
-    };
-  });
-  pi.on("turn_end", async (e: any, ctx: any) => {
-    // A pressure notice is useful only while normal tool execution continues.
-    // Queuing a steer into a stopped/failed run can revive work the user ended.
-    if (
-      e.message?.role !== "assistant" ||
-      !e.toolResults?.length ||
-      ctx.signal?.aborted ||
-      e.toolResults.every((r: any) => terminatingTools.has(r.toolCallId)) ||
-      (e.message.stopReason && e.message.stopReason !== "toolUse")
-    )
-      return;
-    const lines = [];
-    const n = notice(ctx);
-    if (n) lines.push(n);
-    if (lines.length)
-      await pi.sendMessage(pressureSignal(lines.join("\n")), { deliverAs: "steer" });
-  });
+  const signals = registerContextSignals(pi, sysPrompt);
   const self = (ctx: any) => sessionFacts(ctx.sessionManager.getEntries());
   async function showReport(ctx: any, title: string, lines: string[]) {
     lines = lines.map(reportText);
@@ -1707,13 +1116,6 @@ export default function (pi: any) {
       createMetricsPanel(lines, tui, theme, done, { title, sections: {} }),
       { overlay: true, overlayOptions: { width: "100%", maxHeight: "100%", anchor: "top-left" } });
   }
-  // Bounded, newest-first failure read: diagnose without re-running any work.
-  const recentFailures = (ctx: any) =>
-    collectSessionDiagnostics(
-      ctx.sessionManager?.getBranch?.() ??
-        ctx.sessionManager?.getEntries?.() ??
-        [],
-    );
   pi.registerCommand("self", {
     description: "Current-session token and failure diagnostics",
     handler: async (_a: any, ctx: any) => {
@@ -1742,124 +1144,77 @@ export default function (pi: any) {
   pi.registerCommand("sys-prompt", {
     description:
       "Show this session's captured opening system prompt in a separate window.",
-    handler: (_args: string, ctx: any) => {
-      // Await only the popup operation, never model idleness or a session abort.
-      return (async () => {
-        const snapshot = readSysSnapshot(ctx);
-        if (!snapshot) {
-          ctx.ui?.notify?.(
-            "No system prompt captured yet — it is recorded when this session's first agent run starts.",
-            "info",
-          );
-          return;
-        }
-        const file = await openHtmlPopup("sys-prompt", "Session system prompt", sysPromptHtml(snapshot), ctx);
-        ctx.ui?.notify?.(`System prompt ${ctx.hasUI === false ? "saved" : "opened"}: ${file}`, "info");
-      })().catch((error) => popupError("sys-prompt", error, ctx));
-    },
+    handler: popupHandler("sys-prompt", "Session system prompt", "System prompt", (ctx) => {
+      const snapshot = sysPrompt.read(ctx);
+      if (snapshot) return sysPromptHtml(snapshot);
+      ctx.ui?.notify?.(
+        "No system prompt captured yet — it is recorded when this session's first agent run starts.",
+        "info",
+      );
+      return undefined;
+    }),
   });
   pi.registerCommand("used", {
     description:
       "Open expandable session details for models, tools, skills, child agents and Harness activity.",
-    handler: (_args: string, ctx: any) => {
-      return (async () => {
-        let entries: unknown;
-        try {
-          // Full retained history plus the live telemetry segment, like the
-          // TUI footer and /cost: branch-only reads undercount after forks
-          // and skew from the live numbers.
-          entries = ctx.sessionManager.getAccountingEntries?.() ?? ctx.sessionManager.getEntries?.() ?? ctx.sessionManager.getBranch?.() ?? [];
-        } catch (error) {
-          throw new Error(
-            `Session usage is unavailable: ${error instanceof Error ? error.message : String(error)}`,
-          );
-        }
-        let live: unknown;
-        try {
-          live = sessionObservability()[Symbol.for("yunus-pi.metrics-view.v1")]?.(ctx?.sessionManager?.getSessionId?.());
-        } catch {
-          live = undefined;
-        }
-        const summary = buildUsedSummary(entries, {
-          provider: ctx?.model?.provider,
-          id: ctx?.model?.id,
-          thinking: ctx?.thinkingLevel,
-        }, helperUsageView(ctx.sessionManager.getSessionId()), live);
-        if (ctx.sessionManager.isAccountingIncomplete?.()) {
-          summary.session.cost = "$?";
-          summary.session.costUnknown = true;
-        }
-        const file = await openHtmlPopup("used", "What this session used", usedSummaryHtml(summary), ctx);
-        ctx.ui?.notify?.(`Detailed session usage ${ctx.hasUI === false ? "saved" : "opened"}: ${file}`, "info");
-      })().catch((error) => popupError("used", error, ctx));
-    },
+    handler: popupHandler("used", "What this session used", "Detailed session usage", (ctx) => {
+      // Full retained history plus the live telemetry segment, like the TUI footer and
+      // /cost: branch-only reads undercount after forks and skew from the live numbers.
+      const entries = required("Session usage is unavailable", () =>
+        ctx.sessionManager.getAccountingEntries?.() ?? ctx.sessionManager.getEntries?.() ?? ctx.sessionManager.getBranch?.() ?? []);
+      const summary = buildUsedSummary(entries, {
+        provider: ctx?.model?.provider,
+        id: ctx?.model?.id,
+        thinking: ctx?.thinkingLevel,
+      }, helperUsageView(ctx.sessionManager.getSessionId()), liveMetrics(ctx));
+      if (ctx.sessionManager.isAccountingIncomplete?.()) {
+        summary.session.cost = "$?";
+        summary.session.costUnknown = true;
+      }
+      return usedSummaryHtml(summary);
+    }),
   });
   pi.registerCommand("errors", {
     description:
       "Open a detailed JSON list of this session's errors (payloads, modules, causes) with a copy button.",
-    handler: (_args: string, ctx: any) => {
-      return (async () => {
-        let entries: unknown;
-        try {
-          // Full retained history like the TUI footer: branch-only reads miss
-          // failures outside the current branch.
-          entries = ctx.sessionManager.getEntries?.() ?? ctx.sessionManager.getBranch?.() ?? [];
-        } catch (error) {
-          throw new Error(
-            `Session errors are unavailable: ${error instanceof Error ? error.message : String(error)}`,
-          );
-        }
-        const list = Array.isArray(entries) ? entries : [];
-        let ledgerTasks;
-        try {
-          ledgerTasks = reduceChildEvents(projectTranscriptChildren(list)).tasks;
-        } catch {
-          ledgerTasks = undefined;
-        }
-        let live: unknown;
-        try {
-          live = sessionObservability()[Symbol.for("yunus-pi.metrics-view.v1")]?.(ctx?.sessionManager?.getSessionId?.());
-        } catch {
-          live = undefined;
-        }
-        let owners;
-        try { owners = toolOwners(pi.getAllTools?.()); } catch { owners = undefined; }
-        const report = collectSessionErrors(list, { ledgerTasks, live, toolOwners: owners });
-        const file = await openHtmlPopup("errors", "Session errors", errorsHtml(report), ctx);
-        ctx.ui?.notify?.(`Detailed session errors ${ctx.hasUI === false ? "saved" : "opened"}: ${file}`, "info");
-      })().catch((error) => popupError("errors", error, ctx));
-    },
+    handler: popupHandler("errors", "Session errors", "Detailed session errors", (ctx) => {
+      // Full retained history like the TUI footer: branch-only reads miss failures
+      // outside the current branch.
+      const entries = required("Session errors are unavailable", () =>
+        ctx.sessionManager.getEntries?.() ?? ctx.sessionManager.getBranch?.() ?? []);
+      const list = Array.isArray(entries) ? entries : [];
+      const ledgerTasks = optional(() => reduceChildEvents(projectTranscriptChildren(list)).tasks);
+      const owners = optional(() => toolOwners(pi.getAllTools?.()));
+      return errorsHtml(collectSessionErrors(list, { ledgerTasks, live: liveMetrics(ctx), toolOwners: owners }));
+    }),
   });
   pi.registerCommand("commands", {
     description: "List all registered slash commands in a separate window.",
-    handler: (_args: string, ctx: any) => {
-      return (async () => {
-        let registered: unknown;
-        try {
-          registered = typeof pi.getCommands === "function" ? pi.getCommands() : undefined;
-        } catch (error) {
-          throw new Error(
-            `Command registry is unavailable: ${error instanceof Error ? error.message : String(error)}`,
-          );
-        }
-        if (!Array.isArray(registered)) throw new Error("Command registry is unavailable.");
-        const file = await openHtmlPopup(
-          "commands",
-          "Slash commands",
-          commandsHtml(
-            registered.map((command: any) => ({
-              name: String(command?.name ?? ""),
-              description: typeof command?.description === "string" ? command.description : "",
-              source: typeof command?.source === "string" ? command.source : "",
-              hidden: command?.hidden === true,
-            })),
-          ),
-          ctx,
-        );
-        ctx.ui?.notify?.(`Command list ${ctx.hasUI === false ? "saved" : "opened"}: ${file}`, "info");
-      })().catch((error) => popupError("commands", error, ctx));
-    },
+    handler: popupHandler("commands", "Slash commands", "Command list", () => {
+      const registered = required("Command registry is unavailable", () =>
+        typeof pi.getCommands === "function" ? pi.getCommands() : undefined);
+      if (!Array.isArray(registered)) throw new Error("Command registry is unavailable.");
+      return commandsHtml(
+        registered.map((command: any) => ({
+          name: String(command?.name ?? ""),
+          description: typeof command?.description === "string" ? command.description : "",
+          source: typeof command?.source === "string" ? command.source : "",
+          hidden: command?.hidden === true,
+        })),
+      );
+    }),
   });
+  const views: Record<string, (ctx: any) => unknown> = {
+    context: signals.facts,
+    runtime: (ctx) => runtimeFacts(pi, ctx),
+    failures: recentFailures,
+    efficiency: contextEfficiency,
+    messages: sessionMessages,
+    children: sessionChildren,
+    skills: sessionSkills,
+    report: (ctx) => sessionReport(pi, ctx),
+    shadow: () => shadowReport(),
+  };
   pi.registerTool({
     name: "session_self",
     label: "Session self",
@@ -1882,38 +1237,7 @@ export default function (pi: any) {
       ),
     }),
     async execute(_id: any, p: any, _s: any, _u: any, ctx: any) {
-      const details =
-        p.view === "efficiency"
-          ? (() => {
-              const traffic = collectContextTraffic(
-                ctx.sessionManager.getBranch?.() ??
-                  ctx.sessionManager.getEntries(),
-              );
-              return {
-                ...traffic,
-                tools: traffic.tools.slice(0, 8),
-                omittedTools: Math.max(0, traffic.tools.length - 8),
-                interpretation:
-                  "Last 2000 branch entries; raw returned characters before projection, not current occupancy or billed tokens. Exact repeated observations can be legitimate polling. Prefer focused source queries, retained evidence, and completion notifications when appropriate; do not skip necessary verification.",
-              };
-            })()
-          : p.view === "failures"
-            ? recentFailures(ctx)
-            : p.view === "runtime"
-              ? runtimeFacts(pi, ctx)
-              : p.view === "messages"
-                ? sessionMessages(ctx)
-                : p.view === "children"
-                  ? sessionChildren(ctx)
-                  : p.view === "skills"
-                    ? sessionSkills(ctx)
-                    : p.view === "report"
-                      ? sessionReport(pi, ctx)
-                      : p.view === "shadow"
-                        ? shadowReport()
-                        : p.view === "context"
-                          ? facts(ctx)
-                          : self(ctx);
+      const details = (Object.hasOwn(views, p.view) ? views[p.view] : self)(ctx);
       return {
         content: [{ type: "text", text: JSON.stringify(details) }],
         details,

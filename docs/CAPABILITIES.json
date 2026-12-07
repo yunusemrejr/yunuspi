@@ -2869,12 +2869,12 @@
       {
         "name": "commands",
         "source": "agent/extensions/session-signals.ts",
-        "line": 1833
+        "line": 1191
       },
       {
         "name": "cost",
         "source": "agent/extensions/session-signals.ts",
-        "line": 1377
+        "line": 1077
       },
       {
         "name": "curator",
@@ -2889,7 +2889,7 @@
       {
         "name": "errors",
         "source": "agent/extensions/session-signals.ts",
-        "line": 1797
+        "line": 1177
       },
       {
         "name": "export-json",
@@ -3049,7 +3049,7 @@
       {
         "name": "self",
         "source": "agent/extensions/session-signals.ts",
-        "line": 1717
+        "line": 1119
       },
       {
         "name": "subagent-cost",
@@ -3104,7 +3104,7 @@
       {
         "name": "sys-prompt",
         "source": "agent/extensions/session-signals.ts",
-        "line": 1742
+        "line": 1144
       },
       {
         "name": "task-state",
@@ -3124,7 +3124,7 @@
       {
         "name": "used",
         "source": "agent/extensions/session-signals.ts",
-        "line": 1761
+        "line": 1157
       },
       {
         "name": "websearch",
@@ -3374,38 +3374,38 @@
       },
       {
         "name": "memory_forget",
-        "source": "agent/extensions/pi-memory/index.ts",
-        "line": 2548,
+        "source": "agent/extensions/pi-memory/tools-forget.ts",
+        "line": 26,
         "kind": "literal"
       },
       {
         "name": "memory_read",
-        "source": "agent/extensions/pi-memory/index.ts",
-        "line": 2408,
+        "source": "agent/extensions/pi-memory/tools-read.ts",
+        "line": 21,
         "kind": "literal"
       },
       {
         "name": "memory_restore",
-        "source": "agent/extensions/pi-memory/index.ts",
-        "line": 2691,
+        "source": "agent/extensions/pi-memory/tools-forget.ts",
+        "line": 113,
         "kind": "literal"
       },
       {
         "name": "memory_search",
-        "source": "agent/extensions/pi-memory/index.ts",
-        "line": 2790,
+        "source": "agent/extensions/pi-memory/tools-search.ts",
+        "line": 87,
         "kind": "literal"
       },
       {
         "name": "memory_status",
-        "source": "agent/extensions/pi-memory/index.ts",
-        "line": 2945,
+        "source": "agent/extensions/pi-memory/tools-search.ts",
+        "line": 153,
         "kind": "literal"
       },
       {
         "name": "memory_write",
-        "source": "agent/extensions/pi-memory/index.ts",
-        "line": 2060,
+        "source": "agent/extensions/pi-memory/tools-write.ts",
+        "line": 34,
         "kind": "literal"
       },
       {
@@ -3482,8 +3482,8 @@
       },
       {
         "name": "scratchpad",
-        "source": "agent/extensions/pi-memory/index.ts",
-        "line": 2221,
+        "source": "agent/extensions/pi-memory/tools-write.ts",
+        "line": 112,
         "kind": "literal"
       },
       {
@@ -3501,7 +3501,7 @@
       {
         "name": "session_self",
         "source": "agent/extensions/session-signals.ts",
-        "line": 1863,
+        "line": 1218,
         "kind": "literal"
       },
       {
@@ -3768,38 +3768,38 @@
       },
       {
         "name": "memory_forget",
-        "source": "agent/extensions/pi-memory/index.ts",
-        "line": 2548,
+        "source": "agent/extensions/pi-memory/tools-forget.ts",
+        "line": 26,
         "kind": "literal"
       },
       {
         "name": "memory_read",
-        "source": "agent/extensions/pi-memory/index.ts",
-        "line": 2408,
+        "source": "agent/extensions/pi-memory/tools-read.ts",
+        "line": 21,
         "kind": "literal"
       },
       {
         "name": "memory_restore",
-        "source": "agent/extensions/pi-memory/index.ts",
-        "line": 2691,
+        "source": "agent/extensions/pi-memory/tools-forget.ts",
+        "line": 113,
         "kind": "literal"
       },
       {
         "name": "memory_search",
-        "source": "agent/extensions/pi-memory/index.ts",
-        "line": 2790,
+        "source": "agent/extensions/pi-memory/tools-search.ts",
+        "line": 87,
         "kind": "literal"
       },
       {
         "name": "memory_status",
-        "source": "agent/extensions/pi-memory/index.ts",
-        "line": 2945,
+        "source": "agent/extensions/pi-memory/tools-search.ts",
+        "line": 153,
         "kind": "literal"
       },
       {
         "name": "memory_write",
-        "source": "agent/extensions/pi-memory/index.ts",
-        "line": 2060,
+        "source": "agent/extensions/pi-memory/tools-write.ts",
+        "line": 34,
         "kind": "literal"
       },
       {
@@ -3864,8 +3864,8 @@
       },
       {
         "name": "scratchpad",
-        "source": "agent/extensions/pi-memory/index.ts",
-        "line": 2221,
+        "source": "agent/extensions/pi-memory/tools-write.ts",
+        "line": 112,
         "kind": "literal"
       },
       {
@@ -3883,7 +3883,7 @@
       {
         "name": "session_self",
         "source": "agent/extensions/session-signals.ts",
-        "line": 1863,
+        "line": 1218,
         "kind": "literal"
       },
       {
@@ -4195,7 +4195,7 @@
       }
     ],
     "coverage": {
-      "sourceFiles": 710,
+      "sourceFiles": 726,
       "registrationSites": 68,
       "indirectRegistrationSites": 21,
       "stableRegistrationRows": 84,
@@ -5073,6 +5073,14 @@
         "exists": true
       },
       {
+        "path": "agent/extensions/lib/session-popup-files.ts",
+        "exists": true
+      },
+      {
+        "path": "agent/extensions/lib/session-pressure.ts",
+        "exists": true
+      },
+      {
         "path": "agent/extensions/lib/session-report.ts",
         "exists": true
       },
@@ -5082,6 +5090,10 @@
       },
       {
         "path": "agent/extensions/lib/session-stop.ts",
+        "exists": true
+      },
+      {
+        "path": "agent/extensions/lib/session-sys-prompt.ts",
         "exists": true
       },
       {
@@ -5631,7 +5643,7 @@
         "label": "pi-lens exact-repeat mark dedup (bundle; per-module copies deleted in fork trim)"
       },
       {
-        "file": "extensions/pi-memory/index.ts",
+        "file": "extensions/pi-memory/store.ts",
         "marker": "PROJECT_SCOPE",
         "label": "pi-memory project scope"
       },
@@ -6824,12 +6836,6 @@
       },
       {
         "source": "agent/extensions/pi-web-access/web-probe.ts",
-        "signals": [
-          "wrapper/adapter"
-        ]
-      },
-      {
-        "source": "agent/extensions/session-signals.ts",
         "signals": [
           "wrapper/adapter"
         ]

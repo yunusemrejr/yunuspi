@@ -200,6 +200,9 @@
     "session-observer-impl.ts",
     "session-report.ts",
     "session-signals.ts",
+    "session-popup-files.ts",
+    "session-pressure.ts",
+    "session-sys-prompt.ts",
     "session-stop.ts",
     "self-review.ts",
     "moments.ts",
@@ -275,7 +278,7 @@
   },
   "foldedMarkers": [
     {
-      "file": "extensions/pi-memory/index.ts",
+      "file": "extensions/pi-memory/store.ts",
       "marker": "PROJECT_SCOPE",
       "label": "pi-memory project scope"
     },
