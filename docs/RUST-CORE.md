@@ -46,6 +46,8 @@ These live in the core and move to Rust, each with a test:
 - OpenRouter host failover, provider speeds, rate-limit waits and the model-id aliases
 - dialogs that close on timeout (`extension_ui_closed`) and the approval wait in session metrics
 - messages delivered during a run reaching the next request of that run
+- the transient provider wordings that are retried, and the two that ask for compaction (`tests/provider-error-retry.test.mjs`)
+- searches ignoring the user's ripgrep config (`rg --no-config`)
 
 This list is a start. Before a module is replaced, its git history and tests are read, and every behaviour found there gets a Rust test.
 
