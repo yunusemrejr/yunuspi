@@ -1,5 +1,5 @@
 [workspace]
-members = ["yp-ai", "yp-protocol", "yp-session"]
+members = ["yp-ai", "yp-protocol", "yp-session", "yp-tools"]
 resolver = "3"
 
 [workspace.package]

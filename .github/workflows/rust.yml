@@ -13,6 +13,11 @@ on:
       - 'core/coding-agent/src/utils/session-write-lock.js'
       # The stream parity test checks the Rust providers against these.
       - 'core/ai/src/**'
+      # The tool parity test checks the Rust tools against these.
+      - 'core/agent/src/harness/**'
+      - 'core/coding-agent/src/core/tools/**'
+      - 'core/coding-agent/src/core/guardian/guardian-prose.js'
+      - 'core/coding-agent/src/utils/**'
 permissions:
   contents: read
 concurrency:
@@ -50,5 +55,16 @@ jobs:
         run: |
           npm ci --ignore-scripts
           npm run build:core
+      - name: Install ripgrep and fd
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Linux) sudo apt-get update && sudo apt-get install -y ripgrep fd-find ;;
+            macOS) brew install ripgrep fd ;;
+            Windows) choco install ripgrep fd -y --no-progress ;;
+          esac
       - name: Test against the JavaScript core
-        run: node --test core-rs/tests/interop.test.mjs core-rs/tests/stream-parity.test.mjs
+        env:
+          YP_REQUIRE_SEARCH: '1'
+        # One file at a time: the tool test times commands.
+        run: node --test --test-concurrency=1 core-rs/tests/interop.test.mjs core-rs/tests/stream-parity.test.mjs core-rs/tests/tool-parity.test.mjs

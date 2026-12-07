@@ -15,7 +15,7 @@ let spilledTotalBytes = 0;
 /* PI_SEARCH_OUTPUT_SPILL */
 export function spillToolOutput(prefix, text) {
     const file = join(tmpdir(), `${prefix}-${randomBytes(8).toString("hex")}.log`);
-    writeFileSync(file, text);
+    writeFileSync(file, text, { mode: 0o600, flag: "wx" });
     const bytes = Buffer.byteLength(text);
     spilledFiles.set(file, bytes);
     spilledTotalBytes += bytes;

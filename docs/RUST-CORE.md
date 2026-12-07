@@ -73,6 +73,8 @@ All under `core-rs/`.
 | 4 | `yp-host` and the extension host | the extension tests that go through the core pass, command safety first |
 | 5 | launchers and installer use the Rust binary; the JavaScript core is deleted | clean install and upgrade on all three systems |
 
+Of stage 3, `yp-tools` exists (all eight tools; PowerShell is untested on Windows); the agent loop and the binary do not. Argument validation and coercion belong to the loop.
+
 The remaining providers move between stages 4 and 5. Until then a model on one of them keeps the install on the JavaScript core.
 
 Stage 2 still lacks Anthropic messages (MiniMax uses it), the Codex WebSocket transport and zstd request compression, constrained sampling and grammar tools, hosted-tool metering, and the payload and response callbacks. Retry and overflow classification, host failover, provider speeds, model aliases and the shared cooldown belong to the layers above and come with stage 3.
