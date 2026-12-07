@@ -224,6 +224,7 @@ export class AgentSession {
         this._unsubscribeAgent = this.agent.subscribe(this._handleAgentEvent);
         this._installAgentToolHooks();
         this._installAgentNextTurnRefresh();
+        this.agent.flushDeferredMessages = () => this._flushPendingCustomMessages();
         this._buildRuntime({
             activeToolNames: this._initialActiveToolNames,
             includeAllExtensionTools: true,
@@ -1539,7 +1540,7 @@ export class AgentSession {
     }
     _appendCustomMessage(appMessage) {
         if (!this._canDeliverCustomMessage(this._customMessageDeliveryChecks.get(appMessage)) || !this._commitCustomMessageDelivery(appMessage)) return;
-        this.agent.state.messages.push(appMessage);
+        this.agent.appendMessage(appMessage);
         this._persistCustomMessage(appMessage);
         this._emit({ type: "message_start", message: appMessage });
         this._emit({ type: "message_end", message: appMessage });

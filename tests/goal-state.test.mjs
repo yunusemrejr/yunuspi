@@ -160,6 +160,8 @@ test('the anchor and kickoff are compact and the discovery marker stages the goa
  const goal=gs.createGoal('Rebuild the pricing page so it loads in under a second');
  assert.equal(gs.goalAnchor({...goal,status:'paused'}),undefined);
  const anchor=gs.goalAnchor(goal);
+ assert.match(anchor,/automatic harness reminder, not a new user message/);
+ assert.equal(gs.goalAnchor(goal),anchor,'unchanged goals produce byte-stable reminders');
  assert.match(anchor,/\[ \] C1/);assert.ok(anchor.length<1_200);
  assert.deepEqual(intentBundleTools(gs.goalKickoff(goal)),['goal']);
  assert.deepEqual(intentBundleTools('Please explain the goal of this module'),[],'ordinary prompts never stage it');

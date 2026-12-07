@@ -29,6 +29,8 @@ export function createCompletionNotifier(
     ? Math.max(0, Math.min(1000, options.graceMs!)) : 200;
   let blocked = false, compactionBlocked = false, active = true,
     pending = 0, pendingStalls = 0, generation = 0, drainRequested = false;
+  // Receipts accepted before the request now being answered, so that request carried them.
+  let carried = 0, carriedStalls = 0;
   let inFlight: object | undefined;
   let graceDeadline: number | undefined;
   let wakeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -51,6 +53,12 @@ export function createCompletionNotifier(
   const clearCompact = () => { if (compactTimer) clearTimeout(compactTimer); compactTimer = undefined; };
   const pause = () => { blocked = true; clearWake(); clearCompact(); };
   const onRunAbort = () => pause();
+  const settleCarried = () => {
+    pending = Math.max(0, pending - carried);
+    pendingStalls = Math.max(0, pendingStalls - carriedStalls);
+    carried = 0; carriedStalls = 0;
+    if (!pending) { graceDeadline = undefined; clearWake(); }
+  };
   const clearRunSignal = () => {
     runSignal?.removeEventListener("abort", onRunAbort);
     runSignal = undefined;
@@ -126,7 +134,7 @@ export function createCompletionNotifier(
   pi.on("session_start", (_event, ctx) => {
     clearReceiptRetries();
     clearRunSignal();
-    generation++; clearWake(); clearCompact(); graceDeadline = undefined; inFlight = undefined; drainRequested = false; active = true; compactionBlocked = false; pending = 0; pendingStalls = 0;
+    generation++; clearWake(); clearCompact(); graceDeadline = undefined; inFlight = undefined; drainRequested = false; active = true; compactionBlocked = false; pending = 0; pendingStalls = 0; carried = 0; carriedStalls = 0;
     const last = [...ctx.sessionManager.getBranch()]
       .reverse()
       .find(
@@ -142,20 +150,22 @@ export function createCompletionNotifier(
     if (runSignal?.aborted) onRunAbort();
     else runSignal?.addEventListener("abort", onRunAbort, { once: true });
   });
+  // A receipt is saved before the next request is built; once that request is answered, a wake would repeat it.
+  pi.on("context", () => { carried = pending; carriedStalls = pendingStalls; });
   pi.on("message_end", (event) => {
-    if (pausesCompletionWake(event.message)) pause();
-    else if (
-      event.message.role === "assistant" &&
-      !runSignal?.aborted &&
-      !["error", "aborted"].includes(event.message.stopReason)
-    )
+    if (pausesCompletionWake(event.message)) {
+      carried = 0; carriedStalls = 0;
+      pause();
+    } else if (event.message.role === "assistant" && !runSignal?.aborted) {
       blocked = false;
+      settleCarried();
+    }
   });
   pi.on("agent_end", (event) => { if (event.aborted) pause(); });
   pi.on("input", (event) => {
     if (event.source !== "extension") {
       generation++; clearWake(); clearCompact(); graceDeadline = undefined; inFlight = undefined; drainRequested = false; blocked = false; compactionBlocked = false;
-      pending = 0; pendingStalls = 0;
+      pending = 0; pendingStalls = 0; carried = 0; carriedStalls = 0;
     }
   });
   pi.on("session_compact_failed", () => {
@@ -179,7 +189,7 @@ export function createCompletionNotifier(
   pi.on("session_shutdown", () => {
     clearReceiptRetries();
     clearRunSignal();
-    generation++; clearWake(); clearCompact(); graceDeadline = undefined; inFlight = undefined; drainRequested = false; active = false; pending = 0; pendingStalls = 0;
+    generation++; clearWake(); clearCompact(); graceDeadline = undefined; inFlight = undefined; drainRequested = false; active = false; pending = 0; pendingStalls = 0; carried = 0; carriedStalls = 0;
   });
   return (message: any, options: { triggerTurn: boolean }) => {
     if (!active) return;

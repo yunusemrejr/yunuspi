@@ -89,6 +89,10 @@ export declare class Agent {
     steer(message: AgentMessage, options?: { interrupt?: boolean; canDeliver?: () => boolean }): void;
     /** Queue a message to run only after the agent would otherwise stop. */
     followUp(message: AgentMessage, options?: { canDeliver?: () => boolean }): void;
+    /** Add a transcript message from outside the loop. A run in progress sends it with its next request. */
+    appendMessage(message: AgentMessage): void;
+    /** Called at turn boundaries so an owner holding messages back can append them before the next request. */
+    flushDeferredMessages?: () => void;
     /** Remove all queued steering messages. */
     clearSteeringQueue(): void;
     /** Remove all queued follow-up messages. */

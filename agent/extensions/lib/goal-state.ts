@@ -318,7 +318,7 @@ export function goalAnchor(goal: GoalState | undefined): string | undefined {
 	if (!goal || goal.status !== "active") return undefined;
 	const rows = goal.criteria.map((criterion) => `${criterion.status === "open" ? "[ ]" : criterion.status === "met" ? "[x]" : "[~]"} ${criterion.id} ${criterion.text}`);
 	const standards = goal.boosts?.length ? `\nStandards in force: ${goal.boosts.join(", ")} (goal adopt with a name returns it again).` : "";
-	return `[Goal ${goal.id} — set by the user; the session continues until every criterion has evidence]\n${clip(goal.text, 400)}\n${rows.join("\n")}${standards}\nWork directly on the request. When finished, record all criterion evidence and close in one goal({action:"complete", results:[{id,evidence},…]}) call. check is optional diagnostics; do not add a check/status turn just to finish.`;
+	return `[Goal ${goal.id} — automatic harness reminder, not a new user message; the session continues until every criterion has evidence]\n${clip(goal.text, 400)}\n${rows.join("\n")}${standards}\nWork directly on the request. When finished, record all criterion evidence and close in one goal({action:"complete", results:[{id,evidence},…]}) call. check is optional diagnostics; do not add a check/status turn just to finish.`;
 }
 
 /** The message that starts work on a freshly set goal; the marker stages the goal tool. */

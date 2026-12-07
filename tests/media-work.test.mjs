@@ -31,6 +31,17 @@ test('requests that name an interface surface keep it, even with video in them',
   assert.equal(mediaWork('fix the race condition in the job queue'), false);
 });
 
+test('a website that a film advertises is its subject, not interface work', () => {
+  const ad = 'create a new 20 second video purely made in code and save it as mp4. concept: an ad for fixmint.cc website. very SOTA and good quality ad. has english speech, motion animations etc. not ai slop. must be tiktok sized';
+  for (const prompt of [ad, 'make a promo video for our landing page', 'make a video about the new dashboard']) {
+    assert.equal(mediaWork(prompt), true, prompt);
+    assert.equal(uiPromptCue(prompt).strength, 'none', prompt);
+  }
+  for (const prompt of ['add a video of our product to the landing page', 'build a landing page with an ad for our app', 'make an ad for our app and update the website']) {
+    assert.equal(mediaWork(prompt), false, prompt);
+  }
+});
+
 test('video project files are film frames, not interface files', () => {
   assert.equal(mediaFile('films/launch/src/acts/Act2.tsx'), true);
   assert.equal(mediaFile('src/Scene.tsx', "import {AbsoluteFill} from 'remotion';"), true);

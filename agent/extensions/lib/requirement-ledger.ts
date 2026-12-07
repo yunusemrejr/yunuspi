@@ -37,8 +37,10 @@ const SENTENCE_MINING_MAX_CHARS = 1_500;
 
 const LIST_ITEM = /^\s*(?:[-*•]|\d{1,2}[.)]|[a-z][.)])\s+(.+)$/i;
 const DIRECTIVE = /\b(?:must|should|needs? to|make|add|remove|delete|use|don'?t|do not|never|always|ensure|keep|replace|fix|change|write|create|build|implement|put|move|rename|show|hide|include|exclude|avoid|update|deploy|test|verify)\b/i;
+/** A request also states demands without a command verb: "concept: …", "has english speech, motion". */
+const SPECIFICATION = /^\s*(?:(?:concept|idea|theme|topic|style|tone|format|audience|language|length|duration|size|platform|aspect ratio|resolution|music|voice-?over|script|konsept|tema|tarz|dil|süre)\s*:\s*\S|(?:has|with|includes?|including|featuring|features|contains)\s+(?!(?:been|that|this|regards?|respect)\b)\S)[^?]*$/i;
 const QUESTION_ONLY = /^\s*(?:what|why|how|who|when|where|which|is|are|can|could|does|do)\b[^.!]*\?\s*$/i;
-const SUBJECTIVE = /\b(?:no slop|slop|more visual|visually? (?:rich|stunning|appealing)|premium|elegant|beautiful|polished|modern|clean(?:er)?|professional|high[- ]quality|world[- ]class|perfect|satisf(?:ied|ying)|impressive|delightful|stunning)\b/gi;
+const SUBJECTIVE = /\b(?:no slop|slop|sota|state[- ]of[- ]the[- ]art|good[- ]quality|more visual|visually? (?:rich|stunning|appealing)|premium|elegant|beautiful|polished|modern|clean(?:er)?|professional|high[- ]quality|world[- ]class|perfect|satisf(?:ied|ying)|impressive|delightful|stunning)\b/gi;
 const UNBOUNDED = /\b(?:do(?:n'?t| not) stop until|keep going until|until (?:it(?:'?s| is) )?(?:done|finished|perfect|satisf(?:ied|ying))|never stop|until you are satisfied|until i(?:'?m| am) satisfied)\b/i;
 
 const clip = (text: string) => {
@@ -46,9 +48,19 @@ const clip = (text: string) => {
 	return flat.length > MAX_ITEM_CHARS ? `${flat.slice(0, MAX_ITEM_CHARS - 1)}…` : flat;
 };
 
+/** How the blocks the harness appends to a child's task begin (pi-subagents acceptance.ts writes them with these). */
+export const ACCEPTANCE_CONTRACT_HEAD = "## Acceptance Contract\nAcceptance level: ";
+export const FILE_CHECKS_LEAD = "Independent file checks (exact cwd-relative paths): ";
+
+/** The harness's acceptance wording is not the user's demand. */
+const withoutHarnessContract = (prompt: string): string => {
+	const cuts = [ACCEPTANCE_CONTRACT_HEAD, FILE_CHECKS_LEAD].map((head) => prompt.indexOf(`\n${head}`)).filter((at) => at >= 0);
+	return cuts.length ? prompt.slice(0, Math.min(...cuts)) : prompt;
+};
+
 /** Requirements stated in one user prompt (ids are assigned by the ledger). */
 export function extractRequirements(prompt: string): { items: string[]; subjective: string[]; unbounded: boolean } {
-	const focus = promptRequestFocus(String(prompt ?? ""))
+	const focus = promptRequestFocus(withoutHarnessContract(String(prompt ?? "")))
 		.replace(/<pasted_content\b[^>]*>[\s\S]*?<\/pasted_content\s*>/gi, " ");
 	const items: string[] = [];
 	const seen = new Set<string>();
@@ -66,8 +78,11 @@ export function extractRequirements(prompt: string): { items: string[]; subjecti
 	}
 	if (focus.length <= SENTENCE_MINING_MAX_CHARS) {
 		const prose = lines.filter((line) => !LIST_ITEM.test(line)).join(" ");
-		for (const sentence of prose.split(/(?<=[.!?;])\s+|\s+(?:and then|also|plus)\s+/i)) {
-			if (DIRECTIVE.test(sentence)) add(sentence);
+		const sentences = prose.split(/(?<=[.!?;])\s+|\s+(?:and then|also|plus)\s+/i);
+		// A specification counts only beside a command; alone it is description.
+		const commanded = sentences.some((sentence) => DIRECTIVE.test(sentence));
+		for (const sentence of sentences) {
+			if (DIRECTIVE.test(sentence) || (commanded && SPECIFICATION.test(sentence))) add(sentence);
 		}
 	}
 	const subjective = [...new Set([...focus.matchAll(SUBJECTIVE)].map((match) => match[0].toLowerCase()))].slice(0, 6);
@@ -110,6 +125,13 @@ export function renderRequirementLedger(ledger: RequirementLedger): string | und
 }
 
 const R_MENTION = /\bR(\d{1,3})\b/g;
+/** "R1–R3", "R1 to R3" and the tight "R1-3". */
+const R_RANGE = /\bR(\d{1,3})(?:\s*(?:[-–—]|\.{2,3}|…|\bto\b|\bthrough\b)\s*R|[-–—])(\d{1,3})\b/g;
+/** A range names every id between its ends. */
+const expandRanges = (line: string): string => line.replace(R_RANGE, (range, first, last) => {
+	const from = Number(first), to = Number(last);
+	return to > from ? Array.from({ length: to - from + 1 }, (_, i) => `R${from + i}`).join(", ") : range;
+});
 /** Words that only join two ids ("R6 and R7", "R1, R2", "R1-R3"): they share the outcome that follows. */
 const ID_JOINER = /^[\s,/+&–—-]*(?:(?:and|ve|ile|to|through)[\s,/+&–—-]*)?$/i;
 /** A box or tick written right before an id belongs to that id, not to the one before it. */
@@ -145,7 +167,7 @@ function outcomeOf(text: string): Reported | undefined {
  * the wording after them; a not-done line outranks a met one, and a bare mention reports nothing. */
 function reportedOutcomes(answer: string): Map<string, Reported> {
 	const reported = new Map<string, Reported>();
-	for (const line of answer.split(/\r?\n/)) {
+	for (const line of answer.split(/\r?\n/).map(expandRanges)) {
 		const marks = [...line.matchAll(R_MENTION)].map((match) => ({ id: `R${Number(match[1])}`, at: match.index!, end: match.index! + match[0].length }));
 		if (!marks.length) continue;
 		// A box or tick just before an id moves that id's segment start back to it.

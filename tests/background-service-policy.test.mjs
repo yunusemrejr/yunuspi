@@ -158,7 +158,7 @@ test('a transient background receipt write is retried before waking the model', 
     },
   };
   const session = Object.assign(Object.create(AgentSession.prototype), {
-    sessionManager, agent: { state: { messages: [] } }, _customMessageAcceptances: new WeakMap(),
+    sessionManager, agent: { state: { messages: [] }, appendMessage(message) { this.state.messages.push(message); } }, _customMessageAcceptances: new WeakMap(),
     _customMessageDeliveryChecks: new WeakMap(), _pendingNextTurnMessages: new Set(), _emit() {},
   });
   const ctx = { isIdle: () => true, sessionManager };

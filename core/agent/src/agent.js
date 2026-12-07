@@ -317,6 +317,11 @@ export class Agent {
             await runAgentLoopContinue(this.createContextSnapshot(), this.createLoopConfig({ providerRequest }), (event) => this.processEvents(event), signal, this.streamFunction);
         });
     }
+    /** Add a transcript message from outside the loop. A run in progress sends it with its next request. */
+    appendMessage(message) {
+        this._state.messages.push(message);
+        this.activeRun?.appended.push(message);
+    }
     createContextSnapshot() {
         return {
             systemPrompt: this._state.systemPrompt,
@@ -362,6 +367,11 @@ export class Agent {
             canDeliverMessage: this.canDeliverMessage,
             convertToLlm: this.convertToLlm,
             transformContext: this.transformContext,
+            takeAppendedMessages: () => {
+                this.flushDeferredMessages?.();
+                // A message rolled back, or rebuilt by compaction, has left the transcript under this identity.
+                return this.activeRun?.appended.splice(0).filter((message) => this._state.messages.includes(message)) ?? [];
+            },
             getApiKey: this.getApiKey,
             hasInterruptingSteering: () => this.steeringQueue.hasInterrupt(),
             getSteeringMessages: async () => {
@@ -388,7 +398,7 @@ export class Agent {
         const promise = new Promise((resolve) => {
             resolvePromise = resolve;
         });
-        this.activeRun = { promise, resolve: resolvePromise, abortController };
+        this.activeRun = { promise, resolve: resolvePromise, abortController, appended: [] };
         this._state.isStreaming = true;
         this._state.streamingMessage = undefined;
         this._state.errorMessage = undefined;

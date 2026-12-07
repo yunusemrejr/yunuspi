@@ -208,6 +208,11 @@ export interface AgentLoopConfig extends SimpleStreamOptions {
      */
     prepareNextTurn?: (context: PrepareNextTurnContext) => AgentLoopTurnUpdate | undefined | Promise<AgentLoopTurnUpdate | undefined>;
     /**
+     * Returns messages added to the transcript outside the loop since the last call. They are appended to the
+     * context after the preceding tool results. They never start a request of their own.
+     */
+    takeAppendedMessages?: () => AgentMessage[];
+    /**
      * Returns steering messages to inject into the conversation mid-run.
      *
      * Called at turn boundaries, unless `shouldStopAfterTurn` exits first.

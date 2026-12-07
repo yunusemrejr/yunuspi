@@ -177,3 +177,37 @@ test('the footer lists at most eight open requirements and counts the rest', asy
   assert.equal(footer.match(/^- R\d+:/gm).length, 8);
   assert.match(footer, /\n\+4 more open\n/);
 });
+
+const adBrief = 'create a new 20 second video purely made in code and save it as mp4. concept: an ad for fixmint.cc website. very SOTA and good quality ad. has english speech, motion animations etc. not ai slop. must be tiktok sized';
+
+test('a specification stated without a command verb is a demand; quality words stay subjective', () => {
+  const found = extractRequirements(adBrief);
+  assert.deepEqual(found.items, [
+    'create a new 20 second video purely made in code and save it as mp4.',
+    'concept: an ad for fixmint.cc website.',
+    'has english speech, motion animations etc.',
+    'must be tiktok sized',
+  ]);
+  assert.deepEqual(found.subjective.sort(), ['good quality', 'slop', 'sota']);
+  assert.deepEqual(extractRequirements('Concept: caching. Has been slow since Monday.').items, [], 'description alone is not a demand');
+});
+
+test('a range of ids reports every requirement in it', () => {
+  const ledger = foldRequirements(emptyRequirementLedger(), 'Fix the header. Add a footer. Remove the banner. Update the docs. Test the form.').ledger;
+  assert.equal(ledger.items.length, 5);
+  for (const answer of ['R1–R3 done.', 'R1-R3: fixed', 'R1 to R3 are done', 'R1-3 done']) {
+    assert.deepEqual(settleRequirements(ledger, answer).open.map(item => item.id), ['R4', 'R5'], answer);
+  }
+  const skipped = settleRequirements(ledger, 'R2–R4 not done: the server was unreachable');
+  assert.deepEqual(skipped.notDone.map(item => item.id), ['R2', 'R3', 'R4']);
+});
+
+test("the harness's acceptance contract in a child task is not folded in as demands", async () => {
+  const { formatAcceptancePrompt, resolveEffectiveAcceptance } = await import(pathToFileURL(path.join(agent, 'extensions/pi-subagents/src/runs/shared/acceptance.ts')));
+  const task = 'Fix the date parser. Add a regression test.';
+  const acceptance = resolveEffectiveAcceptance({ agentName: 'worker', task });
+  for (const contract of [formatAcceptancePrompt(acceptance), formatAcceptancePrompt({ ...acceptance, files: [{ path: 'a.html' }] })]) {
+    assert.match(contract, /criterion-1: /);
+    assert.deepEqual(extractRequirements(`${task}\n${contract}`).items, ['Fix the date parser.', 'Add a regression test.']);
+  }
+});

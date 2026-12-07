@@ -92,6 +92,12 @@ function createAgentStream() {
  */
 async function runLoop(initialContext, newMessages, initialConfig, signal, emit, streamFunction, hasInitialRequest = true) {
     let currentContext = initialContext;
+    // Context added outside the loop goes to the end, where it cannot split a tool call from its result.
+    const takeAppendedMessages = () => {
+        for (const message of config.takeAppendedMessages?.() ?? []) {
+            if (!currentContext.messages.includes(message)) currentContext.messages.push(message);
+        }
+    };
     let config = initialConfig;
     let lastCompletedTurn;
     // Check for steering messages at start (user may have typed while waiting)
@@ -158,6 +164,8 @@ async function runLoop(initialContext, newMessages, initialConfig, signal, emit,
             if (!hasMoreToolCalls && delivered === 0) break;
             // Stream assistant response
             if (signal?.aborted) break;
+            // Again for anything that arrived while this request was being prepared.
+            takeAppendedMessages();
             const message = await streamAssistantResponse(currentContext, config, signal, emit, streamFunction);
             newMessages.push(message);
             if (message.stopReason === "error" || message.stopReason === "aborted") {
@@ -191,6 +199,8 @@ async function runLoop(initialContext, newMessages, initialConfig, signal, emit,
                 }
             }
             await emit({ type: "turn_end", message, toolResults });
+            // Taken here so they precede later steering and are visible to next-turn compaction.
+            takeAppendedMessages();
             if (signal?.aborted) break;
             lastCompletedTurn = {
                 message,

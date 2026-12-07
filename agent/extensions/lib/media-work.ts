@@ -12,6 +12,8 @@
  */
 const MEDIA_PROMPT = /\b(?:videos?|films?|movies?|trailers?|teasers?|stings?|reels?|footage|mp4|webm|storyboard\w*|narrat\w*|voice-?overs?|soundtracks?|motion[- ]graphics?|motion[- ]design|kinetic (?:type|typography)|title sequences?|remotion|hyperframes|blender|renders?|rendering|3d (?:scenes?|models?|animations?|figures?)|cutaways?|exploded[- ]views?|turntables?|(?:motion|video) ads?|logo (?:reveals?|stings?|intros?|animations?)|intro (?:animations?|sequences?))\b/i;
 const UI_SURFACE = /\b(?:ui|ux|gui|user interfaces?|front-?end|web ?sites?|web ?pages?|landing ?pages?|home ?pages?|web ?apps?|dashboards?|screens?|forms?|nav ?bars?|side ?bars?|modals?|buttons?|storefronts?|portfolio sites?|settings (?:pages?|panels?)|(?:video|media|audio) players?|css|tailwind)\b/i;
+/** The site a film advertises or is about is its subject, not an interface to work on: "an ad for fixmint.cc website". */
+const MEDIA_SUBJECT = /\b(?:(?:ads?|adverts?|advertisements?|commercials?|promos?|trailers?|teasers?|explainers?)(?:\s+(?:videos?|films?))?\s+(?:for|about|of|promoting|advertising)|(?:videos?|films?|reels?|clips?)\s+(?:about|promoting|advertising))\s+(?:(?!(?:to|on|in|into|onto|from|at|and|with)\b)[\w.'’-]+\s+){0,4}?(?:web ?sites?|web ?apps?|web ?pages?|landing ?pages?|home ?pages?|dashboards?|storefronts?)\b/gi;
 /** Video project folders: cinetic acts, video_project HTML scenes, shot renders and film workspaces. */
 const MEDIA_PATH = /(?:^|\/)(?:films?|videos?|remotion|hyperframes|shots|public\/html|src\/acts)\//i;
 /** Remotion and HyperFrames sources, and HtmlScene pages fed by the video timeline. */
@@ -35,7 +37,7 @@ export function goalRequestText(prompt: string): string {
 /** The request is film, video or render work and names no interface surface. */
 export function mediaWork(prompt: string): boolean {
 	const text = typeof prompt === "string" ? goalRequestText(prompt.slice(0, 20000)).slice(0, 6000) : "";
-	return MEDIA_PROMPT.test(text) && !UI_SURFACE.test(text);
+	return MEDIA_PROMPT.test(text) && !UI_SURFACE.test(text.replace(MEDIA_SUBJECT, " "));
 }
 
 /** The file belongs to a video project by its folder or its content. */

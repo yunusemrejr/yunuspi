@@ -2,6 +2,7 @@ import { getShellConfig } from "@yunuspi/coding-agent";
 import { forceWindowsProcessTree } from "../../../../pi-background-tasks/src/core/windows-taskkill.ts";
 import { validateFileContract, verifyFileContract, verifyObservedWriteScope, type FileVerificationBaseline } from "./file-verification.ts";
 import { guardedCommand, SELF_MUTATION_ALLOWED } from "../../../../lib/self-mutation-guard.ts";
+import { ACCEPTANCE_CONTRACT_HEAD, FILE_CHECKS_LEAD } from "../../../../lib/requirement-ledger.ts";
 import { spawn } from "node:child_process";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -472,14 +473,13 @@ function acceptanceRequiresChildReport(acceptance: ResolvedAcceptanceConfig): bo
 }
 
 export function formatAcceptancePrompt(acceptance: ResolvedAcceptanceConfig, options: { reportOptional?: boolean; structuredOutput?: boolean } = {}): string {
-	const filesPrompt = acceptance.files ? `\nIndependent file checks (exact cwd-relative paths): ${JSON.stringify(acceptance.files)}. Keep declared unchanged file/script bytes intact; HTML scope must retain existing h1 count and avoid new static container-balance errors. These checks do not establish rendered behavior.\n` : "";
+	const filesPrompt = acceptance.files ? `\n${FILE_CHECKS_LEAD}${JSON.stringify(acceptance.files)}. Keep declared unchanged file/script bytes intact; HTML scope must retain existing h1 count and avoid new static container-balance errors. These checks do not establish rendered behavior.\n` : "";
 	if (acceptance.level === "none") return filesPrompt;
 	if (options.reportOptional && !acceptanceRequiresChildReport(acceptance)) return filesPrompt;
 	const lines = [
 		"",
 		filesPrompt,
-		"## Acceptance Contract",
-		`Acceptance level: ${acceptance.level}`,
+		`${ACCEPTANCE_CONTRACT_HEAD}${acceptance.level}`,
 		"Completion is not accepted from prose alone. End with a structured acceptance report.",
 		"",
 		"Criteria:",
