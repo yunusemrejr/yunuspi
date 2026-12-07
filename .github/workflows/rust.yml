@@ -1,6 +1,7 @@
 name: Rust core
-# The toolchain comes from core-rs/rust-toolchain.toml. The interoperability test drives the
-# JavaScript SessionManager against the Rust store, so it needs the built JavaScript core.
+# The toolchain comes from core-rs/rust-toolchain.toml. The tests under core-rs/tests run the
+# JavaScript core beside the Rust crates, so they need its dependencies and build. The stream
+# parity test replays synthetic provider streams from a local server; it needs no key.
 on:
   push:
     branches: [main, 'ci/**']
@@ -10,6 +11,8 @@ on:
       # The interoperability test checks the Rust store against these.
       - 'core/coding-agent/src/core/session-manager.js'
       - 'core/coding-agent/src/utils/session-write-lock.js'
+      # The stream parity test checks the Rust providers against these.
+      - 'core/ai/src/**'
 permissions:
   contents: read
 concurrency:
@@ -48,4 +51,4 @@ jobs:
           npm ci --ignore-scripts
           npm run build:core
       - name: Test against the JavaScript core
-        run: node --test core-rs/tests/interop.test.mjs
+        run: node --test core-rs/tests/interop.test.mjs core-rs/tests/stream-parity.test.mjs

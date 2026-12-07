@@ -75,6 +75,8 @@ All under `core-rs/`.
 
 The remaining providers move between stages 4 and 5. Until then a model on one of them keeps the install on the JavaScript core.
 
+Stage 2 still lacks Anthropic messages (MiniMax uses it), the Codex WebSocket transport and zstd request compression, constrained sampling and grammar tools, hosted-tool metering, and the payload and response callbacks. Retry and overflow classification, host failover, provider speeds, model aliases and the shared cooldown belong to the layers above and come with stage 3.
+
 ## Building
 
 Installs are made from source, so from stage 5 an install needs a Rust toolchain.

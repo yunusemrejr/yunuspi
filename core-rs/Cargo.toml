@@ -1,5 +1,5 @@
 [workspace]
-members = ["yp-protocol", "yp-session"]
+members = ["yp-ai", "yp-protocol", "yp-session"]
 resolver = "3"
 
 [workspace.package]
@@ -19,3 +19,8 @@ thiserror = "2.0"
 uuid = { version = "1", features = ["v4", "v7"] }
 libc = "0.2"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
+# The system certificate store, and no default features: no native TLS, cookies or redirects to configure.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "http2"] }
+base64 = "0.22"
+httpdate = "1"
