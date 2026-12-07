@@ -146,11 +146,17 @@ export function whereLine(cwd: string, home = homedir()): string {
 			kind = repos.length ? `a folder holding ${repos.length} repositories (${repos.slice(0, 4).join(", ")})` : "a plain folder with no repository";
 		}
 	}
+	let shown = shortFolder;
 	const build = () => {
 		const names = layers.length < 2 ? layers[0] : `${layers.slice(0, -1).join(", ")} and ${layers.at(-1)}`;
 		const suffix = layers.length ? `; behind ${names}, so a deployed change can stay hidden until that cache is cleared.` : '.';
-		return `Where: ${shortFolder} is ${kind}.` + (signs.length ? ` Live system in reach: ${signs.slice(0, 3).join(", ")}; a push or deploy from here changes it${suffix}` : '');
+		return `Where: ${shown} is ${kind}.` + (signs.length ? ` Live system in reach: ${signs.slice(0, 3).join(", ")}; a push or deploy from here changes it${suffix}` : '');
 	};
+	// A deep folder must not cost the warnings: the session knows its folder, so the middle of the path goes first.
+	if (build().length > WHERE_MAX_CHARS) {
+		const tail = `…/${shortFolder.split(/[\\/]/).slice(-2).join("/")}`;
+		if (tail.length < shown.length) shown = tail;
+	}
 	while (layers.length && build().length > WHERE_MAX_CHARS) layers.pop();
 	const line = build();
 	return line.length <= WHERE_MAX_CHARS ? line : `${line.slice(0, WHERE_MAX_CHARS - 1)}…`;
