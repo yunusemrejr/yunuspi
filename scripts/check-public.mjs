@@ -97,9 +97,11 @@ const REVIEWED_HISTORICAL_BINARY = Object.freeze({
   // The terminal-era ASCII rat, removed with the 2026-12 mark redraw.
   "docs/assets/rat.gif":
     "5509522c162182f1d42e3cdc705f0cd5da93cf894bda8651dae0e550cb6bc1c6",
-  // The first Architecture screenshot, taken while the map still drew a terminal interface.
-  "docs/assets/architecture.png":
+  // Architecture screenshots: the map with a terminal interface, then the map with the JavaScript core.
+  "docs/assets/architecture.png": [
     "0ef2622ea5719b50593d4c2569fc5fa46d4e5f7609fcbfc5edd90f11ece3e39f",
+    "c57a19db2000f91a7b3069c88e24b26014c0e5da9c4511c092bdf1a9bb70dfc7",
+  ],
   // Earlier launcher icons before the 0.51, 0.60, pie-rat and rat-head redraws.
   "desktop/renderer/assets/app-icon.png": [
     "9047748efc5d51f0ae26f35e16e9bc9ced32d3e9dfd76d595b5d3932e5895ff9",
