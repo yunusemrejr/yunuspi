@@ -54,7 +54,6 @@ export interface AttemptShared {
 	systemPrompt: string;
 	resolvedSkillNames?: string[];
 	modelCandidates?: string[];
-	modelRouteCandidates?: ModelRouteCandidate[];
 	modelRouteCandidate?: ModelRouteCandidate;
 	skillsWarning?: string;
 	jsonlPath?: string;
@@ -141,7 +140,6 @@ export function prepareAttemptLaunch(runtimeCwd: string, agent: AgentConfig, tas
 		structuredOutput: options.structuredOutput,
 		fast: options.fast ?? agent.fast,
 		modelCandidates: shared.modelCandidates,
-		modelRouteCandidates: shared.modelRouteCandidates,
 		modelRouteCandidate: shared.modelRouteCandidate,
 		toolBudget: options.toolBudget,
 		tokenBudget: options.usageBudget?.tokens?.hard,
