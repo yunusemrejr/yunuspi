@@ -2,7 +2,8 @@
 //!
 //! A new session reaches disk with its first user or assistant message: the whole
 //! history is written to a new file at once. After that each entry is one appended
-//! line, and a failed append is cut off again.
+//! line, and a failed append is cut off again. A file removed or emptied in the
+//! meantime gets the whole history again.
 
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -287,15 +288,21 @@ impl SessionStore {
         };
         let line = line_of(entry)?;
         let _lock = WriteLock::acquire(&self.path)?;
-        let file = platform::private_file()
-            .append(true)
-            .create(true)
-            .open(&self.path)
-            .map_err(Error::io("open", &self.path))?;
-        let size = file
-            .metadata()
-            .map_err(Error::io("inspect", &self.path))?
-            .len();
+        // Never created here: one appended line would be a file without a header.
+        let existing = match platform::private_file().append(true).open(&self.path) {
+            Ok(file) => {
+                let size = file
+                    .metadata()
+                    .map_err(Error::io("inspect", &self.path))?
+                    .len();
+                Some((file, size))
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(Error::io("open", &self.path)(error)),
+        };
+        let Some((file, size)) = existing.filter(|(_, size)| *size > 0) else {
+            return replace_file(&self.path, &self.entries);
+        };
         let mut file = SessionFile {
             file,
             path: &self.path,

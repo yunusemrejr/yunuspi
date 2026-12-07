@@ -176,6 +176,24 @@ fn a_lock_of_a_dead_process_is_taken_over() {
 }
 
 #[test]
+fn a_file_removed_or_emptied_while_open_comes_back_whole() {
+    let scratch = Scratch::new();
+    let mut store = create(&scratch);
+    store.append(message("user")).unwrap();
+    for (lose, expected) in [(true, 3), (false, 4)] {
+        if lose {
+            fs::remove_file(store.path()).unwrap();
+        } else {
+            fs::write(store.path(), "").unwrap();
+        }
+        store.append(message("assistant")).unwrap();
+        let written = lines(store.path());
+        assert_eq!(written.len(), expected);
+        assert_eq!(written[0]["id"], store.session_id());
+    }
+}
+
+#[test]
 fn a_partial_last_line_is_set_aside() {
     let scratch = Scratch::new();
     let content = format!("{HEADER}\n{}\n{{\"type\":\"mess", entry("a", "null"));

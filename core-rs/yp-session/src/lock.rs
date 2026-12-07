@@ -38,38 +38,40 @@ enum Holder {
 impl WriteLock {
     pub(crate) fn acquire(file: &Path) -> Result<Self, Error> {
         let directory = lock_directory(file)?;
+        let pid = std::process::id();
+        let owner = directory.join(format!("owner-{pid}-{}", Uuid::new_v4()));
         let deadline = Instant::now() + WAIT;
         loop {
-            match platform::create_private_dir(&directory) {
-                Ok(()) => break,
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            let created = match platform::create_private_dir(&directory) {
+                Ok(()) => true,
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => false,
                 Err(error) => return Err(Error::io("lock", &directory)(error)),
-            }
+            };
             let in_time = Instant::now() < deadline;
-            match inspect(&directory) {
-                Holder::Process {
-                    pid,
-                    start,
-                    file: owner,
-                } if is_dead(pid, start.as_deref()) => {
-                    release(&directory, &owner)?;
-                    continue;
+            if created {
+                if claim(&directory, &owner, pid).map_err(Error::io("lock", &owner))? {
+                    return Ok(Self { directory, owner });
                 }
-                Holder::Orphan if !in_time && reclaim_orphan(&directory) => continue,
-                _ if !in_time => return Err(Error::Busy(directory)),
-                _ => {}
+                if !in_time {
+                    return Err(Error::Busy(directory));
+                }
+            } else {
+                match inspect(&directory) {
+                    Holder::Process {
+                        pid,
+                        start,
+                        file: holder,
+                    } if is_dead(pid, start.as_deref()) => {
+                        release(&directory, &holder)?;
+                        continue;
+                    }
+                    Holder::Orphan if !in_time && reclaim_orphan(&directory) => continue,
+                    _ if !in_time => return Err(Error::Busy(directory)),
+                    _ => {}
+                }
             }
             thread::sleep(RETRY);
         }
-        let pid = std::process::id();
-        let owner = directory.join(format!("owner-{pid}-{}", Uuid::new_v4()));
-        if let Err(error) = publish(&owner, pid) {
-            // Publication may have failed before or after creating the file.
-            let _ = fs::remove_file(&owner);
-            let _ = fs::remove_dir(&directory);
-            return Err(Error::io("lock", &owner)(error));
-        }
-        Ok(Self { directory, owner })
     }
 }
 
@@ -113,6 +115,23 @@ fn publish(owner: &Path, pid: u32) -> io::Result<()> {
         .create_new(true)
         .open(owner)?;
     file.write_all(Value::Object(record).to_string().as_bytes())
+}
+
+/// Publishes the owner file in a directory this writer just created. The directory
+/// alone grants nothing: a late reclaimer may remove it while it is empty and
+/// another writer create it anew. Only the sole published owner holds the lock.
+fn claim(directory: &Path, owner: &Path, pid: u32) -> io::Result<bool> {
+    let sole = publish(owner, pid).and_then(|()| Ok(fs::read_dir(directory)?.count() == 1));
+    if matches!(sole, Ok(true)) {
+        return Ok(true);
+    }
+    // Publication may have failed before or after creating the file.
+    let _ = fs::remove_file(owner);
+    let _ = fs::remove_dir(directory);
+    match sole {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(false),
+    }
 }
 
 fn is_owner_name(name: &str) -> bool {
@@ -169,34 +188,94 @@ fn is_dead(pid: u32, start: Option<&str>) -> bool {
 }
 
 /// Only whoever removes the unique owner file removes the directory, so two
-/// reclaimers cannot take down a newer lock. A vanished lock counts as released.
+/// reclaimers cannot take down a newer lock. A vanished lock counts as released,
+/// and a writer that is backing off removes a directory that still holds its file.
 fn release(directory: &Path, owner: &Path) -> Result<(), Error> {
-    let ignore_missing = |result: io::Result<()>, path: &Path| match result {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => {
-            Err(Error::io("unlock", path)(error))
+    match fs::remove_file(owner) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(Error::io("unlock", owner)(error)),
+    }
+    match fs::remove_dir(directory) {
+        Err(error)
+            if !matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::DirectoryNotEmpty
+            ) =>
+        {
+            Err(Error::io("unlock", directory)(error))
         }
         _ => Ok(()),
-    };
-    match fs::remove_file(owner) {
-        Ok(()) => ignore_missing(fs::remove_dir(directory), directory),
-        result => ignore_missing(result, owner),
     }
 }
 
+/// The content of a lock directory old enough to be a crash leftover. Listed
+/// before the age check: if another reclaimer wins in between, the new owner is
+/// not in the list.
+fn stale_entries(directory: &Path) -> io::Result<Option<Vec<PathBuf>>> {
+    let entries = fs::read_dir(directory)?
+        .map(|entry| Ok(entry?.path()))
+        .collect::<io::Result<Vec<_>>>()?;
+    let modified = fs::metadata(directory)?.modified()?;
+    let age = SystemTime::now()
+        .duration_since(modified)
+        .unwrap_or_default();
+    Ok((age >= ORPHAN_GRACE).then_some(entries))
+}
+
+/// Removes exactly what was listed, so a directory holding anything newer stays.
+fn remove_orphan(directory: &Path, entries: &[PathBuf]) -> io::Result<()> {
+    entries.iter().try_for_each(fs::remove_file)?;
+    fs::remove_dir(directory)
+}
+
 fn reclaim_orphan(directory: &Path) -> bool {
-    let reclaim = || -> io::Result<bool> {
-        let modified = fs::metadata(directory)?.modified()?;
-        let age = SystemTime::now()
-            .duration_since(modified)
-            .unwrap_or_default();
-        if age < ORPHAN_GRACE {
-            return Ok(false);
-        }
-        for entry in fs::read_dir(directory)? {
-            fs::remove_file(entry?.path())?;
-        }
-        fs::remove_dir(directory)?;
-        Ok(true)
-    };
-    reclaim().unwrap_or(false)
+    matches!(stale_entries(directory), Ok(Some(entries)) if remove_orphan(directory, &entries).is_ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch() -> (PathBuf, PathBuf) {
+        let root = std::env::temp_dir().join(format!("yp-lock-{}", Uuid::new_v4()));
+        let lock = root.join("s.jsonl.write-lock");
+        fs::create_dir_all(&lock).unwrap();
+        (root, lock)
+    }
+
+    fn other_writer(lock: &Path) -> PathBuf {
+        let owner = lock.join(format!("owner-1-{}", Uuid::new_v4()));
+        fs::write(&owner, r#"{"pid":1}"#).unwrap();
+        owner
+    }
+
+    #[test]
+    fn a_late_reclaimer_cannot_remove_a_newer_lock() {
+        let (root, lock) = scratch();
+        // This reclaimer saw an empty leftover; another one won and a writer moved in.
+        let seen = Vec::new();
+        let newer = other_writer(&lock);
+        assert!(remove_orphan(&lock, &seen).is_err());
+        assert!(newer.exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn only_the_sole_owner_holds_the_lock() {
+        let (root, lock) = scratch();
+        let mine = lock.join(format!("owner-2-{}", Uuid::new_v4()));
+        let other = other_writer(&lock);
+        assert!(!claim(&lock, &mine, 2).unwrap());
+        assert!(other.exists() && !mine.exists());
+
+        fs::remove_dir_all(&lock).unwrap();
+        assert!(
+            !claim(&lock, &mine, 2).unwrap(),
+            "a removed directory is retried"
+        );
+        fs::create_dir(&lock).unwrap();
+        assert!(claim(&lock, &mine, 2).unwrap());
+        fs::remove_dir_all(root).unwrap();
+    }
 }

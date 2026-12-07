@@ -7,6 +7,9 @@ on:
     paths:
       - 'core-rs/**'
       - '.github/workflows/rust.yml'
+      # The interoperability test checks the Rust store against these.
+      - 'core/coding-agent/src/core/session-manager.js'
+      - 'core/coding-agent/src/utils/session-write-lock.js'
 permissions:
   contents: read
 concurrency:

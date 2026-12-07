@@ -37,7 +37,9 @@ function releaseOwner(lock, file) {
     // Only the actor that removed this unique owner file may remove the
     // directory. A competing stale reclaimer cannot remove a newer lock.
     unlinkSync(file);
-    rmdirSync(lock);
+    try { rmdirSync(lock); }
+    // A writer that is backing off may still have its file here; it removes the directory.
+    catch (error) { if (error.code !== "ENOTEMPTY") throw error; }
 }
 /** A live writer publishes its owner file within one syscall of mkdir, so an
  *  ownerless lock directory this old cannot belong to a running writer: it is a
@@ -47,12 +49,36 @@ function releaseOwner(lock, file) {
 const ORPHAN_GRACE_MS = 2_000;
 function reclaimOrphan(lock) {
     try {
+        // List before the age check: if another reclaimer wins in between, the new
+        // owner is not in this list, and rmdir refuses a directory that holds it.
+        const entries = readdirSync(lock);
         if (Date.now() - statSync(lock).mtimeMs < ORPHAN_GRACE_MS) return false;
-        for (const entry of readdirSync(lock)) unlinkSync(join(lock, entry));
+        for (const entry of entries) unlinkSync(join(lock, entry));
         rmdirSync(lock);
         return true;
     }
     catch { return false; }
+}
+function discardClaim(lock, ownerFile) {
+    try { unlinkSync(ownerFile); } catch { /* Publication may have failed before creation. */ }
+    try { rmdirSync(lock); } catch { /* Another owner is inside, or the directory is gone. */ }
+}
+/** The directory alone grants nothing: a late reclaimer may remove it while it is
+ *  empty and another writer create it anew. Only the sole published owner holds
+ *  the lock. */
+function publishOwner(lock, ownerFile) {
+    try {
+        writeFileSync(ownerFile, JSON.stringify({ pid: process.pid, start: startIdentity(process.pid) }), { flag: "wx", mode: 0o600 });
+        if (readdirSync(lock).length === 1) return true;
+    }
+    catch (error) {
+        if (error.code !== "ENOENT") {
+            discardClaim(lock, ownerFile);
+            throw error;
+        }
+    }
+    discardClaim(lock, ownerFile);
+    return false;
 }
 /** Short synchronous transactions; no live owner can lose its lock by age. */
 export function withSessionWriteLock(file, transaction, { wait = true } = {}) {
@@ -65,35 +91,39 @@ export function withSessionWriteLock(file, transaction, { wait = true } = {}) {
     const lock = `${canonical}.write-lock`;
     const ownerFile = join(lock, `owner-${process.pid}-${randomUUID()}`);
     const deadline = performance.now() + (wait ? 250 : 0);
+    const busy = () => Object.assign(new Error(`Session write is locked: ${lock}. Retry after the active writer finishes; an unknown owner requires manual inspection.`), { code: "ESESSIONBUSY" });
     for (;;) {
-        try { mkdirSync(lock, { mode: 0o700 }); break; }
+        let created = false;
+        try {
+            mkdirSync(lock, { mode: 0o700 });
+            created = true;
+        }
         catch (error) {
             if (error.code !== "EEXIST") throw error;
+        }
+        if (created) {
+            if (publishOwner(lock, ownerFile)) break;
+            if (performance.now() >= deadline) throw busy();
+        }
+        else {
             const owner = inspectOwner(lock);
-            if (owner?.orphan) {
+            if (owner.orphan) {
                 // Wait out the acquisition deadline first: a live writer may be
                 // inside its one-syscall publish window. Only an ownerless lock
                 // older than the grace is reclaimed; a fresh one stays busy.
-                if (performance.now() < deadline) { Atomics.wait(sleepWord, 0, 0, 10); continue; }
-                if (reclaimOrphan(lock)) continue;
-                throw Object.assign(new Error(`Session write is locked: ${lock}. Retry after the active writer finishes; an unknown owner requires manual inspection.`), { code: "ESESSIONBUSY" });
+                if (performance.now() >= deadline) {
+                    if (reclaimOrphan(lock)) continue;
+                    throw busy();
+                }
             }
-            else if (owner && ownerIsDead(owner)) {
+            else if (ownerIsDead(owner)) {
                 try { releaseOwner(lock, owner.file); }
                 catch (cleanup) { if (cleanup.code !== "ENOENT") throw cleanup; }
                 continue;
             }
-            else if (owner?.pid === process.pid || performance.now() >= deadline) {
-                throw Object.assign(new Error(`Session write is locked: ${lock}. Retry after the active writer finishes; an unknown owner requires manual inspection.`), { code: "ESESSIONBUSY" });
-            }
-            Atomics.wait(sleepWord, 0, 0, 10);
+            else if (owner.pid === process.pid || performance.now() >= deadline) throw busy();
         }
-    }
-    try { writeFileSync(ownerFile, JSON.stringify({ pid: process.pid, start: startIdentity(process.pid) }), { flag: "wx", mode: 0o600 }); }
-    catch (error) {
-        try { unlinkSync(ownerFile); } catch { /* Publication may have failed before creation. */ }
-        try { rmdirSync(lock); } catch { /* Unknown state stays closed. */ }
-        throw error;
+        Atomics.wait(sleepWord, 0, 0, 10);
     }
     try { return transaction(); }
     finally {

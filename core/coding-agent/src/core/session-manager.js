@@ -1,14 +1,13 @@
 import { uuidv7 } from "@yunuspi/ai/utils/uuid";
 import { randomUUID } from "crypto";
-import { appendFileSync, closeSync, constants, createReadStream, existsSync, fstatSync, fsyncSync, ftruncateSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, statSync, unlinkSync, watch, writeFileSync, writeSync, } from "fs";
+import { closeSync, constants, createReadStream, existsSync, fstatSync, fsyncSync, ftruncateSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, rmSync, statSync, unlinkSync, watch, writeFileSync, writeSync, } from "fs";
 import { lstat, open, readdir, stat } from "fs/promises";
 import { basename, dirname, join, resolve } from "path";
-import { createInterface } from "readline";
 import { StringDecoder } from "string_decoder";
 import { APP_NAME, getAgentDir as getDefaultAgentDir, getSessionsDir } from "../config.js";
 import { normalizePath, resolvePath } from "../utils/paths.js";
 import { withSessionWriteLock } from "../utils/session-write-lock.js";
-import { syncDirectory } from "../utils/platform-fs.js";
+import { renameReplacing, syncDirectory } from "../utils/platform-fs.js";
 import { createBranchSummaryMessage, createCompactionSummaryMessage, createCustomMessage, } from "./messages.js";
 export const CURRENT_SESSION_VERSION = 3;
 function createSessionId() {
@@ -39,6 +38,7 @@ function migrateV1ToV2(entries) {
             continue;
         }
         entry.id = generateId(ids);
+        ids.add(entry.id);
         entry.parentId = prevId;
         prevId = entry.id;
         // Convert firstKeptEntryIndex to firstKeptEntryId for compaction
@@ -414,6 +414,54 @@ function createSessionLineReader(acceptLine) {
     };
 }
 
+/** The file's lines, split on LF only like every other reader: U+2028 is valid inside a record. */
+async function* readSessionLines(filePath) {
+    const lines = [];
+    const reader = createSessionLineReader(line => lines.push(line));
+    for await (const chunk of createReadStream(filePath)) {
+        reader.append(chunk);
+        yield* lines.splice(0);
+    }
+    yield reader.finish();
+}
+
+/** Write a whole session file beside its path, then rename it there: a crash or a
+ * full disk leaves the old content. Returns the stat of the new file. */
+function replaceSessionFile(filePath, entries) {
+    const temporary = `${filePath}.rewrite-${randomUUID()}`;
+    try {
+        const fd = openSync(temporary, "wx", 0o600);
+        let written;
+        try {
+            for (const entry of entries) writeFileSync(fd, `${JSON.stringify(entry)}\n`);
+            fsyncSync(fd);
+            written = fstatSync(fd, { bigint: true });
+        }
+        finally { closeSync(fd); }
+        renameReplacing(temporary, filePath);
+        syncDirectory(dirname(filePath));
+        return written;
+    }
+    catch (error) {
+        rmSync(temporary, { force: true });
+        throw error;
+    }
+}
+
+/** Cut a failed append off again. Windows gives an append handle no right to
+ * truncate, so a second handle on the same file does it there. */
+function cutAppend(fd, filePath, before) {
+    try { ftruncateSync(fd, Number(before.size)); }
+    catch (error) {
+        const writable = openSync(filePath, "r+");
+        try {
+            if (!matchesAccountingOwner(fstatSync(writable, { bigint: true }), before)) throw error;
+            ftruncateSync(writable, Number(before.size));
+        }
+        finally { closeSync(writable); }
+    }
+}
+
 /** An unaccounted revision may replace bytes in the same inode. Recheck the
  * complete disk order off the render path instead of assuming a prefix. */
 async function readAccountingLedger(filePath, sessionId, expected) {
@@ -653,15 +701,17 @@ export function findMostRecentSession(sessionDir, cwd) {
     }
 }
 function isMessageWithContent(message) {
-    return typeof message.role === "string" && "content" in message;
+    return typeof message?.role === "string" && "content" in message;
 }
 function extractTextContent(message) {
     const content = message.content;
     if (typeof content === "string") {
         return content;
     }
+    if (!Array.isArray(content))
+        return "";
     return content
-        .filter((block) => block.type === "text")
+        .filter((block) => block?.type === "text")
         .map((block) => block.text)
         .join(" ");
 }
@@ -687,11 +737,7 @@ async function buildSessionInfo(filePath) {
         const allMessages = [];
         let name;
         let lastActivityTime;
-        const rl = createInterface({
-            input: createReadStream(filePath, { encoding: "utf8" }),
-            crlfDelay: Infinity,
-        });
-        for await (const line of rl) {
+        for await (const line of readSessionLines(filePath)) {
             const entry = parseSessionEntryLine(line);
             if (!entry)
                 continue;
@@ -884,9 +930,9 @@ export class SessionManager {
                     if (written && identity?.isFile()) this._trackWrittenAccountingView(written);
                     return;
                 }
-                this._loadEntries(entries, undefined, true);
+                const migrated = this._loadEntries(entries);
                 this.flushed = true;
-                if (identity?.isFile()) this._trackWrittenAccountingView(identity);
+                if (identity?.isFile()) this._trackWrittenAccountingView(migrated ?? identity);
                 if (incomplete && this.accountingView) this._setAccountingIncomplete(this.accountingView);
             }
             else {
@@ -924,22 +970,22 @@ export class SessionManager {
         }
         return this.sessionFile;
     }
-    _loadEntries(entries, options, writeLocked = false) {
+    /** Returns the new file's stat when an old format was rewritten. A caller with a session file holds its lock. */
+    _loadEntries(entries, options) {
         this.persistenceError = undefined;
+        let migrated;
         const header = entries.find((e) => e.type === "session");
         if (header) {
             this._replaceEntries(entries);
             this.sessionId = header.id;
-            if (migrateToCurrentVersion(this.fileEntries)) {
-                if (writeLocked) this._rewriteFileUnlocked();
-                else this._rewriteFile();
-            }
+            if (migrateToCurrentVersion(this.fileEntries)) migrated = this._rewriteFileUnlocked();
         }
         else {
             this.newSession(options);
             this._replaceEntries(this.fileEntries.concat(entries));
         }
         this._buildIndex();
+        return migrated;
     }
     _replaceEntries(entries) {
         this.fileEntries = entries;
@@ -1117,20 +1163,16 @@ export class SessionManager {
     _rewriteFile() {
         if (!this.persist || !this.sessionFile)
             return;
-        return withSessionWriteLock(this.sessionFile, () => this._rewriteFileUnlocked());
+        return withSessionWriteLock(this.sessionFile, () => {
+            // A flushed file already holds every entry, perhaps more from another writer,
+            // and replacing it would orphan receipts bound to that file.
+            if (this.flushed && statSync(this.sessionFile, { throwIfNoEntry: false })?.size) return;
+            return this._rewriteFileUnlocked();
+        });
     }
     _rewriteFileUnlocked() {
         if (!this.persist || !this.sessionFile) return;
-        const fd = openSync(this.sessionFile, "w", 0o600);
-        try {
-            for (const entry of this.fileEntries) {
-                writeFileSync(fd, `${JSON.stringify(entry)}\n`);
-            }
-            try { return fstatSync(fd, { bigint: true }); } catch { return undefined; }
-        }
-        finally {
-            closeSync(fd);
-        }
+        return replaceSessionFile(this.sessionFile, this.fileEntries);
     }
     isPersisted() {
         return this.persist;
@@ -1172,7 +1214,16 @@ export class SessionManager {
                         throw error;
                     }
                 }
-                else fd = openSync(this.sessionFile, "a", 0o600);
+                else if (statSync(this.sessionFile, { throwIfNoEntry: false })?.size) {
+                    // No O_CREAT: a file removed just now fails the append instead of starting without a header.
+                    fd = openSync(this.sessionFile, constants.O_WRONLY | constants.O_APPEND);
+                }
+                else {
+                    // Removed or emptied underneath us: write the whole history, this entry included.
+                    this._releaseAccountingView();
+                    this._trackWrittenAccountingView(this._rewriteFileUnlocked());
+                    return;
+                }
                 let before, after, line, bytes;
                 try {
                     before = fstatSync(fd, { bigint: true });
@@ -1189,7 +1240,7 @@ export class SessionManager {
                 catch (error) {
                     // A failed/partial append is not an accepted history entry.
                     // Refuse further writes if restoring the prior tail also fails.
-                    try { if (before && line !== undefined) { ftruncateSync(fd, Number(before.size)); if (durable) fsyncSync(fd); } }
+                    try { if (before && line !== undefined) { cutAppend(fd, this.sessionFile, before); if (durable) fsyncSync(fd); } }
                     catch (rollback) { this.persistenceError = new Error(`Session persistence rollback failed: ${rollback.message}`, { cause: error }); }
                     throw this.persistenceError ?? error;
                 }
@@ -1747,14 +1798,9 @@ export class SessionManager {
             this.sessionFile = newSessionFile;
             this._buildIndex();
             const hasConversation = this.fileEntries.some((e) => e.type === "message" && (e.message.role === "user" || e.message.role === "assistant"));
-            if (hasConversation || accountingEntries.length > 0) {
-                const written = this._rewriteFile();
-                this.flushed = true;
-                if (written) this._trackWrittenAccountingView(written);
-            }
-            else {
-                this.flushed = false;
-            }
+            // flush() marks the file written only once it is; after a failure the next append retries.
+            this.flushed = false;
+            if (hasConversation || accountingEntries.length > 0) this.flush();
             return newSessionFile;
         }
         // In-memory mode: replace current session with the path + labels
@@ -1855,6 +1901,8 @@ export class SessionManager {
         if (!existsSync(dir)) {
             mkdirSync(dir, { recursive: true, mode: 0o700 });
         }
+        // The new header declares the current format, so old entries are converted first.
+        migrateToCurrentVersion(sourceEntries);
         // Create new session file with new ID but forked content
         if (options?.id !== undefined) {
             assertValidSessionId(options.id);
@@ -1872,13 +1920,7 @@ export class SessionManager {
             cwd: resolvedTargetCwd,
             parentSession: resolvedSourcePath,
         };
-        writeFileSync(newSessionFile, `${JSON.stringify(newHeader)}\n`, { flag: "wx", mode: 0o600 });
-        // Copy all non-header entries from source
-        for (const entry of sourceEntries) {
-            if (entry.type !== "session") {
-                appendFileSync(newSessionFile, `${JSON.stringify(entry)}\n`);
-            }
-        }
+        replaceSessionFile(newSessionFile, [newHeader, ...sourceEntries.filter((entry) => entry.type !== "session")]);
         return new SessionManager(resolvedTargetCwd, dir, newSessionFile, true);
     }
     /**
