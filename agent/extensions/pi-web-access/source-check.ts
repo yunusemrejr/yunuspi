@@ -57,16 +57,6 @@ export interface ResearchArtifact {
 
 export const SOURCE_CHECK_LIMITS = Object.freeze({ sources: 20, query: 8192, title: 240, url: 2048, snippet: 800, summary: 8192, pageScan: 200_000 });
 
-export interface ResearchSearchRequest {
-	query: string;
-	numResults: number;
-	recencyFilter?: RecencyFilter;
-	domainFilter?: string[];
-}
-export interface ResearchSearchResult { url: string; title: string; snippet: string; rank: number }
-export interface ResearchSearchResponse { provider: string; results: ResearchSearchResult[]; summary?: string }
-export interface ResearchProvider { name: string; search(req: ResearchSearchRequest): Promise<ResearchSearchResponse> }
-
 const OFFICIAL_DOCS_HOSTS = /^(developers\.|docs\.|learn\.|reference\.)|\.github\.io$/i;
 const OFFICIAL_DOCS_PATHS = /\/(docs?|reference)(\/|\b)/i;
 const VENDOR_DOCS_PATHS = /\/(documentation|docs?)\//i;

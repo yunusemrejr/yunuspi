@@ -122,7 +122,7 @@ export function registerHarnessActivity(pi: { on: (name: any, handler: any) => v
     if (sessionOf(ctx) === session && typeof event.toolCallId === 'string') finish('tool:' + event.toolCallId, event.isError || event.result?.isError ? 'error' : 'ok');
   });
   for (const event of ['session_before_switch', 'session_before_fork', 'session_before_tree']) pi.on(event, cancel);
-  for (const event of ['session_start', 'session_switch', 'session_fork', 'session_tree']) pi.on(event, (_event: unknown, ctx: Context) => {
+  for (const event of ['session_start', 'session_tree']) pi.on(event, (_event: unknown, ctx: Context) => {
     clear(); context = ctx; session = sessionOf(ctx); blocked = false;
     const epoch = ++generation;
     scopedService = (request, context) => epoch === generation ? service(request, context) : undefined;

@@ -18,6 +18,7 @@ import { intersectThinkingCeilings, parseThinkingLevel, type ThinkingLevel } fro
 import { assertWorkflowGraphHostSteps } from "../shared/host-step-status.ts";
 import { writePrivateAtomicJson } from "../../shared/atomic-json.ts";
 import type { RunnerSubagentStep } from "../shared/parallel-utils.ts";
+import { errorText } from "../../../../lib/basics.ts";
 
 export interface AsyncResumeParams {
 	id?: string;
@@ -88,10 +89,6 @@ export interface AsyncRunLocation {
 	resolvedId?: string;
 }
 
-function getErrorMessage(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
-}
-
 function ensureObject(value: unknown, source: string): Record<string, unknown> {
 	if (!value || typeof value !== "object" || Array.isArray(value)) {
 		throw new Error(`Async result file '${source}' must contain a JSON object.`);
@@ -152,7 +149,7 @@ function readResultFile(resultPath: string): AsyncResultFile {
 	try {
 		raw = fs.readFileSync(resultPath, "utf-8");
 	} catch (error) {
-		throw new Error(`Failed to read async result file '${resultPath}': ${getErrorMessage(error)}`, {
+		throw new Error(`Failed to read async result file '${resultPath}': ${errorText(error)}`, {
 			cause: error instanceof Error ? error : undefined,
 		});
 	}
@@ -160,7 +157,7 @@ function readResultFile(resultPath: string): AsyncResultFile {
 		return validateResultFile(JSON.parse(raw), resultPath);
 	} catch (error) {
 		if (error instanceof SyntaxError) {
-			throw new Error(`Failed to parse async result file '${resultPath}': ${getErrorMessage(error)}`, {
+			throw new Error(`Failed to parse async result file '${resultPath}': ${errorText(error)}`, {
 				cause: error,
 			});
 		}
@@ -347,7 +344,7 @@ export function readAsyncRecoveryDescriptor(asyncDir: string | undefined, index?
 	try {
 		value = JSON.parse(fs.readFileSync(descriptorPath, "utf-8"));
 	} catch (error) {
-		throw new Error(`Failed to parse async recovery descriptor '${descriptorPath}': ${getErrorMessage(error)}`, { cause: error instanceof Error ? error : undefined });
+		throw new Error(`Failed to parse async recovery descriptor '${descriptorPath}': ${errorText(error)}`, { cause: error instanceof Error ? error : undefined });
 	}
 	if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`Invalid async recovery descriptor '${descriptorPath}': expected an object.`);
 	const parsed = value as Record<string, unknown>;

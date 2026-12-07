@@ -39,6 +39,7 @@ import { tierOptions, type TierOption } from "./lib/model-tiers.ts";
 import { paidRouteRefusal, type PolicyModel } from "./lib/vendor-policy.ts";
 import { getProjectAgentSettingsPath, getUserAgentSettingsPath } from "./pi-subagents/src/agents/agents.ts";
 import { THINKING_LEVELS } from "./pi-subagents/src/shared/model-info.ts";
+import { errorText } from "./lib/basics.ts";
 
 export const USAGE = "Usage: /team [show]";
 
@@ -380,10 +381,6 @@ export function patchSetsPath(patch: TeamPatch, key: string): boolean {
 	if (value === undefined) return false;
 	if (nested === undefined) return true;
 	return typeof value === "object" && value !== null && nested in (value as Record<string, unknown>);
-}
-
-function errorText(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
 }
 
 async function chooseChange(

@@ -108,12 +108,6 @@ interface WorktreeSetupHookOutput {
 	syntheticPaths?: string[];
 }
 
-interface GitResult {
-	stdout: string;
-	stderr: string;
-	status: number | null;
-}
-
 interface RepoState {
 	toplevel: string;
 	cwdRelative: string;

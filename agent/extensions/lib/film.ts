@@ -12,10 +12,10 @@ import { runGuarded, type Progress } from "./guarded-process.ts";
 import { canonicalMutationPath, containsPath, selfMutationDenial } from "./self-mutation-guard.ts";
 import { FFMPEG_FLAGS, probe, produced, run } from "./media-process.ts";
 import { contactSheetFilter } from "./video-studio.ts";
+import { agentDir } from "./basics.ts";
 
 const AGENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 export const CINETIC = path.join(AGENT_ROOT, "skills/cinetic");
-const agentDir = () => process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), ".pi", "agent");
 /** Python for cinetic's render gates, blur and QA scripts; Remotion and three.js install per film. */
 const filmVenv = () => path.join(agentDir(), "local-tools", "film", "venv");
 export const venvPython = (venv: string, platform = process.platform) => path.join(venv, ...(platform === "win32" ? ["Scripts", "python.exe"] : ["bin", "python"]));

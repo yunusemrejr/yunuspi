@@ -28,7 +28,6 @@ export default function utilityTools(pi: any) {
     catch { failed(); }
   };
   pi.on('session_start', start);
-  pi.on('session_switch', start);
   pi.on('session_shutdown', () => { client?.close(); client = undefined; });
   for (const spec of TOOLS) pi.registerTool({
     name: spec.name,

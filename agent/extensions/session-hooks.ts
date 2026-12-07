@@ -98,9 +98,7 @@ export default function (pi: any) {
 		} catch { /* Missing history leaves ordinary first-use guidance intact. */ }
 	};
 	pi.on("session_start", restore);
-	pi.on("session_switch", restore);
 	pi.on("session_tree", restore);
-	pi.on("session_fork", restore);
 	pi.on("session_shutdown", reset);
 	pi.on("agent_end", () => { pending.clear(); deployCalls.clear(); });
 	// A summary may drop earlier instruction text, so the next touch offers it again.

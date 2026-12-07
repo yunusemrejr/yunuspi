@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { isRecord } from "../../../lib/basics.ts";
 
 export const CLAUDE_CODE_SESSION_HEADER = "X-Claude-Code-Session-Id";
 
@@ -106,7 +107,7 @@ function parseJsonValue(text: string, label: string): unknown {
 
 function parseJsonObject(text: string, label: string): JsonObject {
   const parsed = parseJsonValue(text, label);
-  if (!isPlainObject(parsed)) throw new Error(`${label} must be a JSON object`);
+  if (!isRecord(parsed)) throw new Error(`${label} must be a JSON object`);
   return parsed;
 }
 
@@ -591,10 +592,6 @@ function createAssistantMessageEventStream(): AssistantMessageEventStreamLike {
   return new LocalAssistantMessageEventStream();
 }
 
-function isPlainObject(value: unknown): value is JsonObject {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 function providerEnvValue(name: string, env?: ProviderEnv): string | undefined {
   return env?.[name] ?? process.env[name];
 }
@@ -633,11 +630,11 @@ export function restoreAnthropicSessionCacheRetention(
 ): Exclude<CacheRetention, "none"> | undefined {
   let restored: Exclude<CacheRetention, "none"> | undefined;
   for (const entry of entries) {
-    if (!isPlainObject(entry) || entry["type"] !== "custom") continue;
+    if (!isRecord(entry) || entry["type"] !== "custom") continue;
     if (entry["customType"] !== ANTHROPIC_CACHE_RETENTION_ENTRY) continue;
     const data = entry["data"];
     if (
-      !isPlainObject(data) ||
+      !isRecord(data) ||
       data["schema_version"] !== ANTHROPIC_CACHE_RETENTION_SCHEMA ||
       (data["retention"] !== "default" &&
         data["retention"] !== "short" &&
@@ -672,7 +669,7 @@ function cloneAnthropicCacheControl(
   value: unknown,
 ): AnthropicCacheControl | undefined {
   if (value === undefined) return undefined;
-  if (!isPlainObject(value)) {
+  if (!isRecord(value)) {
     throw new Error(
       "Anthropic attribution cannot safely process malformed cache_control; expected an object",
     );
@@ -733,7 +730,7 @@ function inspectCacheControls(payload: JsonObject): CacheControlInspection {
   let count = 0;
   let hasLong = false;
   const inspectBlock = (block: unknown): void => {
-    if (!isPlainObject(block) || block["cache_control"] === undefined) return;
+    if (!isRecord(block) || block["cache_control"] === undefined) return;
     const cacheControl = cloneAnthropicCacheControl(block["cache_control"]);
     count += 1;
     if (cacheControl?.ttl === "1h") hasLong = true;
@@ -752,7 +749,7 @@ function inspectCacheControls(payload: JsonObject): CacheControlInspection {
   const messages = payload["messages"];
   if (Array.isArray(messages)) {
     for (const message of messages) {
-      if (!isPlainObject(message)) continue;
+      if (!isRecord(message)) continue;
       const content = message["content"];
       if (Array.isArray(content)) {
         for (const block of content) inspectBlock(block);
@@ -796,13 +793,13 @@ export function extractClaudeAttributionAccount(
   parsedConfig: unknown,
   configPath: string,
 ): ClaudeAttributionAccount {
-  if (!isPlainObject(parsedConfig)) {
+  if (!isRecord(parsedConfig)) {
     throw new Error(
       `Anthropic attribution config ${configPath} is not a JSON object`,
     );
   }
   const oauthAccount = parsedConfig["oauthAccount"];
-  if (!isPlainObject(oauthAccount)) {
+  if (!isRecord(oauthAccount)) {
     throw new Error(
       `Anthropic attribution config ${configPath} missing/malformed required field oauthAccount.accountUuid`,
     );
@@ -895,17 +892,17 @@ function firstUserMessageTextFromPayload(payload: JsonObject): string {
   const messages = payload["messages"];
   if (!Array.isArray(messages)) return "";
   for (const message of messages) {
-    if (!isPlainObject(message) || message["role"] !== "user") continue;
+    if (!isRecord(message) || message["role"] !== "user") continue;
     const content = message["content"];
     if (typeof content === "string") return content;
     if (Array.isArray(content)) {
       const textBlock = content.find(
         (block) =>
-          isPlainObject(block) &&
+          isRecord(block) &&
           block["type"] === "text" &&
           typeof block["text"] === "string",
       );
-      if (isPlainObject(textBlock) && typeof textBlock["text"] === "string")
+      if (isRecord(textBlock) && typeof textBlock["text"] === "string")
         return textBlock["text"];
     }
   }
@@ -917,45 +914,6 @@ export function buildClaudeCodeBillingSystemText(
 ): string {
   const fingerprint = computeClaudeCodeFingerprint(firstUserMessageText);
   return `x-anthropic-billing-header: cc_version=${CLAUDE_CODE_VERSION}.${fingerprint}; cc_entrypoint=${CLAUDE_CODE_ENTRYPOINT}; cch=${NATIVE_ATTESTATION_PLACEHOLDER};`;
-}
-
-export function buildAnthropicAttributionHeaders(
-  sessionId: string,
-  model?: PiModelLike,
-): Record<string, string> {
-  const beta =
-    model === undefined
-      ? CLAUDE_CODE_BETA
-      : resolveClaudeCodeModelPolicy(model).beta;
-  return {
-    [CLAUDE_CODE_SESSION_HEADER]: sessionId,
-    "anthropic-beta": beta,
-    "anthropic-version": "2023-06-01",
-    "User-Agent": CLAUDE_CODE_USER_AGENT,
-    "x-app": "cli",
-    "anthropic-dangerous-direct-browser-access": "true",
-  };
-}
-
-export function registerAnthropicAttributionProvider(
-  pi: PiProviderRegistrationHost,
-  ctx: PiContextLike,
-  getSessionOverride: () => Exclude<CacheRetention, "none"> | undefined = () =>
-    undefined,
-): void {
-  if (!isAnthropicContext(ctx)) return;
-  pi.registerProvider("anthropic", {
-    api: "anthropic-messages",
-    headers: buildAnthropicAttributionHeaders(getSessionId(ctx), ctx.model),
-    streamSimple: (model, context, options) =>
-      streamAnthropicViaBetaMessages(model, context, {
-        ...(options ?? {}),
-        cacheRetention: resolveCacheRetentionPreference(
-          options,
-          getSessionOverride(),
-        ),
-      }),
-  });
 }
 
 function assertPositiveInteger(value: unknown, fieldName: string): number {
@@ -973,7 +931,7 @@ function rewriteThinking(
 ): { readonly thinking: unknown; readonly budgetTokens: number | undefined } {
   if (payload["thinking"] === undefined)
     return { thinking: undefined, budgetTokens: undefined };
-  if (!isPlainObject(payload["thinking"])) {
+  if (!isRecord(payload["thinking"])) {
     throw new Error(
       "Anthropic attribution cannot safely process malformed thinking; expected an object",
     );
@@ -1012,7 +970,7 @@ function isClaudeCodeIdentityText(text: string): boolean {
 }
 
 function normalizeSystemBlock(block: unknown): unknown {
-  if (!isPlainObject(block)) return block;
+  if (!isRecord(block)) return block;
   const next = { ...block };
   if (typeof next["text"] === "string")
     next["text"] = stripAnthropicSystemPromptBadLines(next["text"]);
@@ -1022,11 +980,11 @@ function normalizeSystemBlock(block: unknown): unknown {
 }
 
 function hasCacheControl(block: unknown): block is JsonObject {
-  return isPlainObject(block) && block["cache_control"] !== undefined;
+  return isRecord(block) && block["cache_control"] !== undefined;
 }
 
 function isSystemCacheSurface(block: unknown): block is JsonObject {
-  return isPlainObject(block) && typeof block["text"] === "string";
+  return isRecord(block) && typeof block["text"] === "string";
 }
 
 function markSystemCacheSurface(
@@ -1034,7 +992,7 @@ function markSystemCacheSurface(
   desired: AnthropicCacheControl | undefined,
 ): unknown[] {
   const output = blocks.map((block) =>
-    isPlainObject(block) ? { ...block } : block,
+    isRecord(block) ? { ...block } : block,
   );
   if (desired === undefined) return output;
 
@@ -1074,7 +1032,7 @@ function withClaudeCodeSystemIdentity(
   if (Array.isArray(system)) {
     const withoutPriorIdentity = system
       .filter((entry) => {
-        if (!isPlainObject(entry) || typeof entry["text"] !== "string")
+        if (!isRecord(entry) || typeof entry["text"] !== "string")
           return true;
         return !isClaudeCodeIdentityText(entry["text"]);
       })
@@ -1141,7 +1099,7 @@ export function rewriteAnthropicRequestPayload(args: {
   readonly env?: ProviderEnv;
 }): unknown {
   if (!isAnthropicContext(args.ctx)) return undefined;
-  if (!isPlainObject(args.payload)) {
+  if (!isRecord(args.payload)) {
     throw new Error(
       "Anthropic attribution expected provider payload to be a JSON object",
     );
@@ -1150,7 +1108,7 @@ export function rewriteAnthropicRequestPayload(args: {
   const sessionId = getSessionId(args.ctx);
   const metadata =
     args.payload["metadata"] === undefined ? {} : args.payload["metadata"];
-  if (!isPlainObject(metadata)) {
+  if (!isRecord(metadata)) {
     throw new Error(
       "Anthropic attribution expected payload.metadata to be an object when present",
     );
@@ -1246,7 +1204,7 @@ function cloneMessageForCacheControl(message: JsonObject): JsonObject {
     ...(Array.isArray(content)
       ? {
           content: content.map((block) =>
-            isPlainObject(block) ? { ...block } : block,
+            isRecord(block) ? { ...block } : block,
           ),
         }
       : {}),
@@ -1282,7 +1240,7 @@ function markMessageContentCacheSurface(
   if (!Array.isArray(content)) return false;
   for (let index = content.length - 1; index >= 0; index -= 1) {
     const block = content[index];
-    if (!isPlainObject(block) || !isCacheableConversationBlock(role, block))
+    if (!isRecord(block) || !isCacheableConversationBlock(role, block))
       continue;
     content[index] = cloneBlockWithCacheControl(block, cacheControl);
     return true;
@@ -1427,13 +1385,13 @@ function convertTools(
 ): JsonObject[] {
   if (!tools || tools.length === 0) return [];
   return tools.map((tool, index) => {
-    const parameters = isPlainObject(tool.parameters) ? tool.parameters : {};
+    const parameters = isRecord(tool.parameters) ? tool.parameters : {};
     const converted: JsonObject = {
       name: tool.name,
       description: tool.description ?? "",
       input_schema: {
         type: "object",
-        properties: isPlainObject(parameters["properties"])
+        properties: isRecord(parameters["properties"])
           ? parameters["properties"]
           : {},
         required: Array.isArray(parameters["required"])
@@ -1657,7 +1615,7 @@ export function updateAnthropicUsage(
     output.usage.cacheRead = usage["cache_read_input_tokens"];
   const cacheCreation = usage["cache_creation"];
   const reportedLongCacheWrite =
-    isPlainObject(cacheCreation) &&
+    isRecord(cacheCreation) &&
     typeof cacheCreation["ephemeral_1h_input_tokens"] === "number"
       ? cacheCreation["ephemeral_1h_input_tokens"]
       : undefined;
@@ -1841,13 +1799,13 @@ export function streamAnthropicViaBetaMessages(
       let params = buildAnthropicRequestParams(model, context, options);
       const nextParams = await options?.onPayload?.(params, model);
       if (nextParams !== undefined) {
-        if (!isPlainObject(nextParams))
+        if (!isRecord(nextParams))
           throw new Error(
             "Anthropic attribution onPayload returned a non-object payload",
           );
         params = nextParams;
       }
-      const metadataUserId = isPlainObject(params["metadata"])
+      const metadataUserId = isRecord(params["metadata"])
         ? params["metadata"]["user_id"]
         : undefined;
       let sessionId: string | undefined;
@@ -1899,13 +1857,13 @@ export function streamAnthropicViaBetaMessages(
       for await (const event of iterateSseEvents(response, options?.signal)) {
         if (
           event["type"] === "message_start" &&
-          isPlainObject(event["message"])
+          isRecord(event["message"])
         ) {
           if (typeof event["message"]["id"] === "string")
             output.responseId = event["message"]["id"];
           updateAnthropicUsage(
             output,
-            isPlainObject(event["message"]["usage"])
+            isRecord(event["message"]["usage"])
               ? event["message"]["usage"]
               : undefined,
             model,
@@ -1913,7 +1871,7 @@ export function streamAnthropicViaBetaMessages(
         } else if (
           event["type"] === "content_block_start" &&
           typeof event["index"] === "number" &&
-          isPlainObject(event["content_block"])
+          isRecord(event["content_block"])
         ) {
           const contentBlock = event["content_block"];
           if (contentBlock["type"] === "text") {
@@ -1970,7 +1928,7 @@ export function streamAnthropicViaBetaMessages(
         } else if (
           event["type"] === "content_block_delta" &&
           typeof event["index"] === "number" &&
-          isPlainObject(event["delta"])
+          isRecord(event["delta"])
         ) {
           const blockIndex = blocks.findIndex(
             (block) => block.index === event["index"],
@@ -2061,11 +2019,11 @@ export function streamAnthropicViaBetaMessages(
             });
           }
         } else if (event["type"] === "message_delta") {
-          if (isPlainObject(event["delta"]) && event["delta"]["stop_reason"])
+          if (isRecord(event["delta"]) && event["delta"]["stop_reason"])
             output.stopReason = mapStopReason(event["delta"]["stop_reason"]);
           updateAnthropicUsage(
             output,
-            isPlainObject(event["usage"]) ? event["usage"] : undefined,
+            isRecord(event["usage"]) ? event["usage"] : undefined,
             model,
           );
         }
@@ -2114,7 +2072,7 @@ function isAnthropicAttributionClaimProbe(
   value: unknown,
 ): value is AnthropicAttributionClaimProbe {
   return (
-    isPlainObject(value) &&
+    isRecord(value) &&
     value["schema_version"] === ANTHROPIC_ATTRIBUTION_CLAIM_SCHEMA &&
     typeof value["acknowledge"] === "function"
   );

@@ -2,7 +2,6 @@
 export const UTILITY_CONCURRENCY = 2;
 const str = (description) => ({ type: 'string', minLength: 1, maxLength: 4096, description });
 const choice = (...values) => ({ type: 'string', enum: values });
-const paths = { type: 'array', minItems: 1, maxItems: 100, items: str('Explicit workspace-relative file path; no globs or directory walks.') };
 const page = { limit: { type: 'integer', minimum: 1, maximum: 200 }, offset: { type: 'integer', minimum: 0, maximum: 100000 } };
 function tool(name, description, properties, required) {
   return { name, description, inputSchema: { type: 'object', properties, required, additionalProperties: false },

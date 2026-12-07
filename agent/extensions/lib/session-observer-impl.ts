@@ -565,7 +565,7 @@ export default function sessionObserver(pi: any, testing: any = {}) {
   });
   pi.on('session_start', (_event: any, context: any) => { closed = false; reset(context); });
   pi.on('model_select', () => cancelHelpers());
-  for (const event of ['session_switch', 'session_tree', 'session_fork']) pi.on(event, (_: any, context: any) => reset(context));
+  pi.on('session_tree', (_: any, context: any) => reset(context));
   pi.on('input', (event: any, context: any) => {
     if (!['interactive', 'rpc'].includes(event.source) || typeof event.requestId !== 'string') return;
     if (!owns(context)) reset(context);

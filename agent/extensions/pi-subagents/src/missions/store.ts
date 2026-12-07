@@ -31,6 +31,7 @@ import {
 	type MissionUpdateInput,
 	type MissionWorkflowChild,
 } from "./types.ts";
+import { processIsAlive } from "../../../lib/basics.ts";
 
 const MISSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const MISSION_RUN_MODES = new Set<MissionRunMode>(["single", "parallel", "chain", "workflow", "scheduled", "external"]);
@@ -342,18 +343,6 @@ function parseIndexEntry(value: unknown, source: string): MissionIndexEntry {
 function indexPath(location: MissionStoreLocation, record: MissionRecord): string {
 	const key = createHash("sha256").update(`${location.projectRoot}\0${record.id}`).digest("hex");
 	return path.join(location.globalIndexDir, `${key}.json`);
-}
-
-function processIsAlive(pid: number): boolean | undefined {
-	try {
-		process.kill(pid, 0);
-		return true;
-	} catch (error) {
-		const code = (error as NodeJS.ErrnoException).code;
-		if (code === "ESRCH") return false;
-		if (code === "EPERM") return true;
-		return undefined;
-	}
 }
 
 function linuxProcessStartKey(pid: number): string | undefined {

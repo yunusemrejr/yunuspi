@@ -730,6 +730,3 @@ export function redactRemote(value) {
   return { value: valueOut, host, transport: protocol, path: pathname ? '/' + pathname : '' };
 }
 
-export function basenameSet() {
-  return { docs: new Set(DOC_BASENAMES), manifests: new Set(MANIFEST_BASENAMES) };
-}

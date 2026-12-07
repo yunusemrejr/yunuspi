@@ -17,20 +17,6 @@ export function routeOf(candidate: string | ModelRouteCandidate | undefined): st
 	return typeof candidate === "string" ? candidate : candidate?.route;
 }
 
-export function stableProviderRouting(value: Record<string, unknown> | undefined): string {
-	const stable = (item: unknown): string => {
-		if (Array.isArray(item)) return `[${item.map(stable).join(",")}]`;
-		if (item && typeof item === "object") return `{${Object.entries(item as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)).map(([key, child]) => `${JSON.stringify(key)}:${stable(child)}`).join(",")}}`;
-		return JSON.stringify(item) ?? "null";
-	};
-	return stable(value ?? null);
-}
-
-export function modelRouteCandidateKey(candidate: ModelRouteCandidate): string {
-	const route = candidate.route.trim();
-	return `${route.toLowerCase()}\u0000${stableProviderRouting(candidate.providerRouting)}`;
-}
-
 export function normalizeModelRouteCandidate(candidate: string | ModelRouteCandidate): ModelRouteCandidate {
 	return typeof candidate === "string" ? { route: candidate } : candidate;
 }

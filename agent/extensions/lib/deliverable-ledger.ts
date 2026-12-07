@@ -60,7 +60,6 @@ export function createDeliverableLedger() {
     snapshot: () => ({ produced: produced.size, checked: checked.size }),
   };
 }
-export type DeliverableLedger = ReturnType<typeof createDeliverableLedger>;
 
 const READ_ONLY_COMMANDS = new Set(["cd", "ls", "cat", "head", "tail", "grep", "wc", "stat", "file", "pwd", "which", "echo", "date", "diff", "du", "df", "ps", "jq", "pdfinfo"]);
 const READ_ONLY_GIT = new Set(["log", "status", "diff", "show", "rev-parse", "ls-files", "blame"]);

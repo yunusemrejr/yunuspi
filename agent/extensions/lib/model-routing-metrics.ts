@@ -14,7 +14,6 @@ interface RoutingMetricsState {
 }
 
 const GLOBAL_KEY = Symbol.for("yunus-pi.model-routing-metrics.v1");
-const SAMPLE_LIMIT = 64;
 
 function metricsState(): RoutingMetricsState {
 	const root = sessionObservability() as any;
@@ -59,14 +58,6 @@ function upstreamOf(routing: unknown): string | undefined {
 	}
 	if (!slugs.length) return undefined;
 	return shortText([...new Set(slugs)].join(", "));
-}
-
-export function recordModelRoutingLatency(kind: ModelRoutingLatencyKind, durationMs: number): void {
-	if (!Number.isFinite(durationMs) || durationMs < 0) return;
-	const series = metricsState().latency[kind];
-	series.count++;
-	series.samples.push(Math.min(durationMs, 60_000));
-	if (series.samples.length > SAMPLE_LIMIT) series.samples.shift();
 }
 
 export function recordModelRoutingAttempt(input: {

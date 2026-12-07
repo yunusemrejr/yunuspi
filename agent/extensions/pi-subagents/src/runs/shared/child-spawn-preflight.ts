@@ -17,7 +17,6 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { ChildTelemetry } from "./group-reliability.ts";
 import { checkToolWire } from "../../../../lib/request-compat.ts";
 
 export type PreflightCheckState = "pass" | "warn" | "fail" | "unknown";
@@ -367,23 +366,3 @@ export function buildChildRouteProvenance(source: ProvenanceSource): ChildRouteP
 	} as ChildRouteProvenance & { error?: string };
 }
 
-/** One-line provenance for UI/metrics: "req X → ran Y (fallback, timeout)". */
-export function formatChildRouteProvenance(provenance: ChildRouteProvenance): string {
-	const requested = provenance.requestedModel ?? "default";
-	const actual = provenance.actual?.model ?? provenance.selectedRoute?.model ?? requested;
-	const parts = [actual === requested ? actual : `${requested} → ${actual}`];
-	if (provenance.fallbackUsed) parts.push("fallback");
-	if (provenance.retryUsed) parts.push("retried");
-	if (provenance.terminalCause && provenance.terminalCause !== "completed") parts.push(provenance.terminalCause);
-	return parts.join(", ");
-}
-
-/** Attach as-run provider/model to a telemetry row from provenance. */
-export function provenanceForTelemetry(provenance: ChildRouteProvenance, telemetry: ChildTelemetry): ChildTelemetry {
-	return {
-		...telemetry,
-		...(provenance.actual?.provider ? { provider: provenance.actual.provider } : {}),
-		...(provenance.actual?.model ? { model: provenance.actual.model } : {}),
-		...(provenance.requestedModel ? { requestedModel: provenance.requestedModel } : {}),
-	};
-}

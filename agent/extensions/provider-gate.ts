@@ -411,7 +411,7 @@ export default function providerGateExtension(pi: ExtensionAPI): void {
 	if (process.env.PI_PROVIDER_GATE === "off") return;
 
 	const pending = new Map<string, PendingAttempt[]>();
-	for (const event of ["session_start", "session_switch", "session_tree", "session_shutdown", "agent_end"] as const) {
+	for (const event of ["session_start", "session_tree", "session_shutdown", "agent_end"] as const) {
 		pi.on(event, () => resetPendingAttempts(pending));
 	}
 

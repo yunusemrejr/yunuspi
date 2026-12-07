@@ -142,7 +142,7 @@ test('saved SVG gets automatic structural review and session switches cannot con
   assert.ok((await f.run('visual_review', { action: 'status' })).details.gaps.some(line => line.includes('SVG geometry')));
   await f.fire('tool_call', { toolCallId: 'late', toolName: 'write', input: { path: 'index.html', content: good } });
   const other = { ...f.ctx, sessionManager: { getSessionId: () => 'different-session' } };
-  await f.fire('session_switch', {}, other);
+  await f.fire('session_start', {}, other);
   await f.fire('tool_result', { toolCallId: 'late', toolName: 'write', content: [], isError: false }, other);
   assert.deepEqual(collectVerificationReceipts(10, other.sessionManager), []);
 });
@@ -153,7 +153,7 @@ test('an in-flight capture cannot reinstall an old session continuation after a 
   const pending = f.tools.get('visual_review').execute('late-capture', { action: 'run', source: f.url }, undefined, undefined, f.ctx);
   const rejected = assert.rejects(pending, /session changed/);
   const other = { ...f.ctx, sessionManager: { getSessionId: () => 'new-session' } };
-  await f.fire('session_switch', {}, other);
+  await f.fire('session_start', {}, other);
   await rejected;
   assert.deepEqual(collectVerificationReceipts(10, other.sessionManager), []);
   const status = await f.tools.get('visual_review').execute('new-status', { action: 'status' }, undefined, undefined, other);

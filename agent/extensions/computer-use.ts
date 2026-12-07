@@ -7,7 +7,6 @@ export default function computerUse(pi: any) {
     session = createComputerUseSession();
   };
   pi.on('session_start', reset);
-  pi.on('session_switch', reset);
   pi.on('session_shutdown', () => session.close());
   pi.registerTool({
     name: 'computer_use',

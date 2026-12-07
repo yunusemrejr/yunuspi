@@ -1484,7 +1484,6 @@ export default function (pi: any) {
     thresholds.reset();
     riskAnnounced = false;
   });
-  pi.on("session_switch", resetSessionState);
   // Runtime identity is available on demand via session_self. Remove legacy
   // conversation signals rather than moving them to the most recent position.
   pi.on("context", (event: any, ctx: any) => {

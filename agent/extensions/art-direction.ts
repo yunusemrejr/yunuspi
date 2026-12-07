@@ -288,7 +288,7 @@ export default function artDirection(pi: any) {
   // Standing caveats of the review tools already in this conversation; another conversation, or a
   // compaction that dropped the replies carrying them, starts over.
   const standing = new Set<string>();
-  for (const name of ['session_start', 'session_switch', 'session_tree', 'session_fork']) pi.on?.(name, (_event: any, ctx: any) => {
+  for (const name of ['session_start', 'session_tree']) pi.on?.(name, (_event: any, ctx: any) => {
     epoch++; calls.clear(); standing.clear(); observationTail = Promise.resolve();
     if (ctx?.cwd) sessionOf(ctx).state.fileDigests = new Map();
   });

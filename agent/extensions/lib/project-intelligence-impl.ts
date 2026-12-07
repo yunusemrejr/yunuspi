@@ -423,9 +423,6 @@ export default function projectIntelligence(pi: any) {
   pi.on("session_start", (_event: any, ctx: any) => {
     if (enabled()) void ensure(ctx).catch((e) => reportError(e, ctx));
   });
-  pi.on("session_switch", (_event: any, ctx: any) => {
-    if (enabled()) void ensure(ctx).catch((e) => reportError(e, ctx));
-  });
   pi.on("before_agent_start", async (event: any, ctx: any) => {
     if (!enabled()) return;
     const execution = currentExecutionProfile(ctx) ?? classifyExecution({ task: event.prompt ?? '' });

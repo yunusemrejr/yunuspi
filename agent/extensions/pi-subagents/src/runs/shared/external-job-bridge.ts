@@ -14,6 +14,7 @@ import {
 	type ExternalJobFollowUpInput,
 	type ExternalJobStartInput,
 } from "../../api/external-job-provider.ts";
+import { isNotFoundError, processIsAlive } from "../../../../lib/basics.ts";
 
 export const EXTERNAL_JOB_BRIDGE_REQUEST_DIR = "external-job-requests";
 const EXTERNAL_JOB_BRIDGE_RESPONSE_DIR = "external-job-responses";
@@ -142,18 +143,6 @@ function processStartIdentity(pid: number): string | undefined {
 	return undefined;
 }
 
-function processIsAlive(pid: number): boolean | undefined {
-	try {
-		process.kill(pid, 0);
-		return true;
-	} catch (error) {
-		const code = (error as NodeJS.ErrnoException).code;
-		if (code === "ESRCH") return false;
-		if (code === "EPERM") return true;
-		return undefined;
-	}
-}
-
 function currentClaimOwner(): ExternalJobClaimOwner {
 	const startIdentity = processStartIdentity(process.pid);
 	return {
@@ -169,10 +158,6 @@ function isClaimConflictError(error: unknown): boolean {
 	if (typeof error !== "object" || error === null || !("code" in error)) return false;
 	const code = (error as NodeJS.ErrnoException).code;
 	return code === "EEXIST" || code === "ENOTEMPTY" || code === "EPERM";
-}
-
-function isNotFoundError(error: unknown): boolean {
-	return typeof error === "object" && error !== null && "code" in error && (error as NodeJS.ErrnoException).code === "ENOENT";
 }
 
 function bridgeError(error: unknown): { code: string; message: string; blockingJobId?: string } {

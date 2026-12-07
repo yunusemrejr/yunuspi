@@ -97,7 +97,6 @@ export interface RepoSearchParams {
 
 const QUALIFIER = /(?:^|\s)[a-z-]+:\S+/gi;
 const TOKEN = /^[A-Za-z0-9+#._-]{1,40}$/;
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** GitHub search query text: the free-text angle plus validated qualifiers. */
 export function buildRepoQuery(params: RepoSearchParams): string {

@@ -14,6 +14,7 @@ import type { ResolvedSubagentCapabilityCeiling } from "../shared/capability-cei
 import { previewSimpleWorkflowRun } from "../../workflows/scripted-workflow.ts";
 import { resolveGitRepositoryIdentity } from "../../workflows/chat-progress.ts";
 import { getConfigDirName } from "../../shared/utils.ts";
+import { pathWithin } from "../../../../lib/basics.ts";
 
 export const SCHEDULED_RUN_ACTIONS = [
 	"schedule.create",
@@ -160,11 +161,6 @@ function normalizedComparisonPath(value: string): string {
 	normalized = path.win32.normalize(normalized).toLowerCase();
 	if (normalized.length > 3) normalized = normalized.replace(/[\\]+$/, "");
 	return normalized;
-}
-
-function pathWithin(root: string, candidate: string): boolean {
-	const relative = path.relative(normalizedComparisonPath(root), normalizedComparisonPath(candidate));
-	return relative === "" || (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
 }
 
 function resolveGitCommonDirForCheckout(checkoutRoot: string): string | undefined {

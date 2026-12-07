@@ -209,7 +209,6 @@ export default function goalExtension(pi: ExtensionAPI): void {
 		if (notice) ctx.ui?.notify?.(notice, goal?.status === "blocked" ? "warning" : "info");
 	};
 	pi.on("session_start", (_event, ctx) => restore(ctx));
-	pi.on("session_switch", (_event, ctx) => restore(ctx));
 	pi.on("session_tree", (_event, ctx) => restore(ctx));
 	pi.on("context", (event) => {
 		const messages = event.messages.filter((message: any) => message.customType !== CONTEXT);

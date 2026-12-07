@@ -11,6 +11,7 @@ import {
 	planMcpDirectToolGrant,
 } from "./mcp-direct-tool-grant.ts";
 import type { McpToolPrefix, ResolvedMcpDirectToolSelection } from "./mcp-direct-tool-grant.ts";
+import { isRecord } from "../../../../lib/basics.ts";
 
 export { formatUnresolvedMcpDirectToolSelectors } from "./mcp-direct-tool-grant.ts";
 export type { ResolvedMcpDirectToolSelection } from "./mcp-direct-tool-grant.ts";
@@ -135,14 +136,6 @@ export function resolveMcpDirectToolResolution(
 			? { mcpConfig: resolvedConfig, runtimeServerNames: Object.keys(runtimeServers) }
 			: {}),
 	};
-}
-
-export function resolveMcpDirectToolSelections(
-	mcpDirectTools: string[] | undefined,
-	cwd = process.cwd(),
-	runtimeSnapshotHost?: McpRuntimeSnapshotHost,
-): ResolvedMcpDirectToolSelection[] {
-	return resolveMcpDirectToolResolution(mcpDirectTools, cwd, runtimeSnapshotHost).selections;
 }
 
 function loadMetadataCache(): MetadataCache | null {
@@ -361,10 +354,6 @@ function extractServers(config: unknown, kind: ImportKind): Record<string, Serve
 	return parseServerEntries(servers);
 }
 
-export function resolveMcpDirectToolNames(mcpDirectTools: string[] | undefined, cwd = process.cwd()): string[] {
-	return resolveMcpDirectToolSelections(mcpDirectTools, cwd).map((selection) => selection.name);
-}
-
 function validateSelectedServerDefinitions(config: McpConfig, selectors: string[]): void {
 	const { servers, tools } = parseMcpDirectToolSelectors(selectors);
 	for (const serverName of new Set([...servers, ...tools.keys()])) {
@@ -409,10 +398,6 @@ export function computeMcpServerHash(definition: ServerEntry): string {
 
 function isImportKind(value: unknown): value is ImportKind {
 	return typeof value === "string" && Object.hasOwn(IMPORT_PATHS, value);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 function interpolateEnvRecord(values: Record<string, string> | undefined): Record<string, string> | undefined {

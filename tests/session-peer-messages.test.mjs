@@ -87,7 +87,7 @@ test('queue receipt waits for native persistence and a session switch invalidate
     await a.fire('session_start');
     assert.equal((await receipt()).status,'accepted','the same sender session can look up its receipt after restart');
     assert.equal(b.events.filter(row=>row.name==='session-peer-message').length,1);
-    await b.fire('session_switch');
+    await b.fire('session_start');
     const replacement=await address(a,b);assert.notEqual(replacement.recipientEpoch,target.recipientEpoch);
     assert.equal((await a.invoke({action:'send',...target,message:'stale epoch'})).isError,true);
     assert.equal((await a.invoke({action:'send',...replacement,message:'current epoch'})).details.queued,true);

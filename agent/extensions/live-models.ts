@@ -55,6 +55,7 @@ import { readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { renameReplacing } from "@yunuspi/coding-agent/platform-fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { isRecord } from "./lib/basics.ts";
 
 const AGENT_DIR: string =
 	process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
@@ -164,9 +165,6 @@ interface CacheFile {
 let cacheWriteChain: Promise<void> = Promise.resolve();
 
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 function tokenLimit(value: unknown): value is number {
 	return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 }

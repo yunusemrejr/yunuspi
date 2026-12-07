@@ -203,7 +203,7 @@ export default function registerSourceCheck(pi: any) {
   // its neighbours and bounded cross-directory candidates. The explicit duplicates tool covers the full requested source scope.
   const edited: string[] = [];
   const reset = () => {generation++; checks = 0; seen.clear(); announced.clear(); edited.length = 0;};
-  for (const event of ['session_start','session_switch','session_tree','session_shutdown']) pi.on(event,reset);
+  for (const event of ['session_start','session_tree','session_shutdown']) pi.on(event,reset);
   pi.on('before_agent_start',() => {checks = 0;});
   pi.on('tool_result',async (event: any,ctx: any) => {
     // A local WASM parse costs ~20ms; the cap only bounds a runaway turn.

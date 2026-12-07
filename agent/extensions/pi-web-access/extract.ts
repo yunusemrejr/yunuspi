@@ -21,6 +21,7 @@ import { assertAuthFetchUrl, authFetchRedirectGuard, type AuthFetchProfile } fro
 import { getBrowserCookiesForHosts, getLastBrowserCookieDiagnostic } from "./chrome-cookies.ts";
 import { sanitizeInlineDataUris } from "./data-uri-sanitize.ts";
 import type { WebUsageOptions } from "./web-usage.ts";
+import { errorText } from "../lib/basics.ts";
 
 const DEFAULT_TIMEOUT_MS = 30000;
 const MAX_CONFIGURED_TIMEOUT_MS = 2_147_483_647;
@@ -104,27 +105,19 @@ async function extractWithDefuddle(text: string, url: string): Promise<{ title: 
 
 	const result = await resultPromise;
 	if (processingError !== undefined) {
-		throw new Error(`Defuddle failed to process document: ${errorMessage(processingError)}`);
+		throw new Error(`Defuddle failed to process document: ${errorText(processingError)}`);
 	}
 	return typeof result.content === "string" ? { title: result.title, content: result.content } : null;
 }
 
 export { loadSsrfConfig } from "./ssrf-protection.ts";
 
-export function loadSsrfAllowRanges(): string[] {
-	return loadSsrfConfig().allowRanges;
-}
-
-function errorMessage(err: unknown): string {
-	return err instanceof Error ? err.message : String(err);
-}
-
 function isConfigParseError(err: unknown): boolean {
-	return errorMessage(err).startsWith("Failed to parse ");
+	return errorText(err).startsWith("Failed to parse ");
 }
 
 function isAbortError(err: unknown): boolean {
-	return errorMessage(err).toLowerCase().includes("abort");
+	return errorText(err).toLowerCase().includes("abort");
 }
 
 function isRedirectPolicyError(message: string): boolean {
@@ -143,7 +136,7 @@ function imageGateError(): string | null {
 	try {
 		return isImageEnabled() ? null : "Image fetching is disabled by image.enabled";
 	} catch (err) {
-		return errorMessage(err);
+		return errorText(err);
 	}
 }
 
@@ -488,7 +481,7 @@ function safeVideoInfo(url: string): LocalVideoInfoResult {
 		const info = isVideoFile(url);
 		return info ? { status: "video", info } : { status: "not-video" };
 	} catch (err) {
-		return { status: "invalid", error: errorMessage(err) };
+		return { status: "invalid", error: errorText(err) };
 	}
 }
 
@@ -518,7 +511,7 @@ export async function extractContent(
 				...(options?.lookup ? { lookup: options.lookup } : {}),
 			});
 		} catch (err) {
-			return { url, title: "", content: "", error: errorMessage(err) };
+			return { url, title: "", content: "", error: errorText(err) };
 		}
 	}
 
@@ -526,7 +519,7 @@ export async function extractContent(
 		try {
 			return await extractViaHttp(url, resolveFetchTimeoutMs(options), signal, options);
 		} catch (err) {
-			return { url, title: "", content: "", error: errorMessage(err) };
+			return { url, title: "", content: "", error: errorText(err) };
 		}
 	}
 
@@ -680,14 +673,14 @@ export async function extractContent(
 			return result ?? { url, title: "", content: "", error: `Video analysis requires Gemini access. Either:\n  1. Sign into gemini.google.com in Chrome (free, uses cookies)\n  2. Set GEMINI_API_KEY in ${WEB_SEARCH_CONFIG_PATH}` };
 		} catch (err) {
 			if (isAbortError(err)) return abortedResult(url);
-			return { url, title: "", content: "", error: errorMessage(err) };
+			return { url, title: "", content: "", error: errorText(err) };
 		}
 	}
 
 	try {
 		if (!remoteUrl) new URL(url);
 	} catch (err) {
-		return { url, title: "", content: "", error: errorMessage(err) };
+		return { url, title: "", content: "", error: errorText(err) };
 	}
 
 	try {
@@ -695,7 +688,7 @@ export async function extractContent(
 		if (ghIssuePrResult) return ghIssuePrResult;
 		if (signal?.aborted) return abortedResult(url);
 	} catch (err) {
-		const message = errorMessage(err);
+		const message = errorText(err);
 		if (isAbortError(err)) return abortedResult(url);
 		if (isConfigParseError(err)) {
 			return { url, title: "", content: "", error: message };
@@ -707,7 +700,7 @@ export async function extractContent(
 		if (ghResult) return ghResult;
 		if (signal?.aborted) return abortedResult(url);
 	} catch (err) {
-		const message = errorMessage(err);
+		const message = errorText(err);
 		if (isAbortError(err)) return abortedResult(url);
 		if (isConfigParseError(err)) {
 			return { url, title: "", content: "", error: message };
@@ -719,7 +712,7 @@ export async function extractContent(
 	try {
 		youtubeEnabled = isYouTubeEnabled();
 	} catch (err) {
-		return { url, title: "", content: "", error: errorMessage(err) };
+		return { url, title: "", content: "", error: errorText(err) };
 	}
 	if (ytInfo.isYouTube && youtubeEnabled) {
 		try {
@@ -727,7 +720,7 @@ export async function extractContent(
 			if (ytResult) return ytResult;
 			if (signal?.aborted) return abortedResult(url);
 		} catch (err) {
-			const message = errorMessage(err);
+			const message = errorText(err);
 			if (isAbortError(err)) return abortedResult(url);
 			return { url, title: "", content: "", error: message };
 		}
@@ -745,14 +738,14 @@ export async function extractContent(
 	try {
 		fetchTimeoutMs = resolveFetchTimeoutMs(options);
 	} catch (err) {
-		return { url, title: "", content: "", error: errorMessage(err) };
+		return { url, title: "", content: "", error: errorText(err) };
 	}
 
 	let fetchRouting: FetchRouting;
 	try {
 		fetchRouting = loadFetchRouting();
 	} catch (err) {
-		return { url, title: "", content: "", error: errorMessage(err) };
+		return { url, title: "", content: "", error: errorText(err) };
 	}
 	const providerOrder = remoteUrl && !fetchRouting.allowRemoteHostedProviders
 		? fetchRouting.providers.filter(provider => !REMOTE_HOSTED_FETCH_PROVIDERS.has(provider))
@@ -787,7 +780,6 @@ export async function extractContent(
 		return null;
 	};
 
-
 	if (remoteUrl && providerOrder[0] !== "http") {
 		const httpGateResult = await runHttpProvider();
 		if (httpGateResult) return httpGateResult;
@@ -816,7 +808,7 @@ export async function extractContent(
 			} catch (err) {
 				if (isAbortError(err)) return abortedResult(url);
 				if (err instanceof CredentialResolutionError || isConfigParseError(err)) {
-					return parseErrorResult(errorMessage(err));
+					return parseErrorResult(errorText(err));
 				}
 			}
 			if (geminiResult) return withDeclaredLinks(geminiResult);
@@ -1060,7 +1052,7 @@ async function extractViaHttp(
 					status: response.status,
 				};
 			} catch (err) {
-				const message = errorMessage(err);
+				const message = errorText(err);
 				activityMonitor.logError(activityId, message);
 				return { url, title: "", content: "", error: message, mimeType, status: response.status };
 			}

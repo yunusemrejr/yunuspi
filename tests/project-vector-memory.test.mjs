@@ -764,7 +764,7 @@ test('a session switch drains the old queue into the old project, not the void',
   pi.handlers.get('tool_result')({ toolCallId: 'e1', toolName: 'bash', isError: true, content: [{ type: 'text', text: 'nebula calibration failed: 3 tests red' }] }, ctxA);
   // Switch before any flush: the old code void-flushed and then cleared the
   // queue, destroying both events.
-  pi.handlers.get('session_switch')({}, ctxB);
+  pi.handlers.get('session_start')({}, ctxB);
   const search = (ctx, query) => pi.tools.get('project_memory').execute('x', { action: 'search', query, limit: 10 }, undefined, undefined, ctx);
   await waitFor(async () => (await search(ctxA, 'nebula calibration drift')).content[0].text.includes('drift'));
   const hitsA = (await search(ctxA, 'nebula')).details.hits;

@@ -23,6 +23,7 @@ import {
 	type WatchdogSeverity,
 	type WatchdogSyncBacklog,
 } from "./types.ts";
+import { isRecord } from "../../../lib/basics.ts";
 
 type WatchdogAutoFollowPatch = Partial<WatchdogAutoFollowConfig>;
 type WatchdogGuidancePatch = Partial<WatchdogGuidanceConfig>;
@@ -152,10 +153,6 @@ function cloneDefaultConfig(): ResolvedWatchdogConfig {
 	};
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function sourceName(meta: ParseMeta): string {
 	return meta.path ? `'${meta.path}'` : "session override";
 }
@@ -175,7 +172,7 @@ function assertKnownFields(input: Record<string, unknown>, allowed: Set<string>,
 }
 
 function parseObject(value: unknown, field: string, meta: ParseMeta): Record<string, unknown> {
-	if (isPlainObject(value)) return value;
+	if (isRecord(value)) return value;
 	throw invalid(meta, field, "an object");
 }
 
@@ -376,7 +373,7 @@ function readSettingsFileStrict(filePath: string): Record<string, unknown> {
 		const message = error instanceof Error ? error.message : String(error);
 		throw new Error(`Failed to parse settings file '${filePath}': ${message}`, { cause: error });
 	}
-	if (!isPlainObject(parsed)) {
+	if (!isRecord(parsed)) {
 		throw new Error(`Settings file '${filePath}' must contain a JSON object.`);
 	}
 	return parsed;
@@ -414,7 +411,7 @@ function deepMerge<T extends Record<string, unknown>>(base: T, patch: Record<str
 	const next: Record<string, unknown> = { ...base };
 	for (const [key, value] of Object.entries(patch)) {
 		const current = next[key];
-		next[key] = isPlainObject(current) && isPlainObject(value) ? deepMerge(current, value) : value;
+		next[key] = isRecord(current) && isRecord(value) ? deepMerge(current, value) : value;
 	}
 	return next as T;
 }
@@ -435,22 +432,9 @@ function parseSessionOverride(value: Record<string, unknown>): WatchdogConfigPat
 	return parseWatchdogPatch(value, "subagents.watchdog", { scope: "session" });
 }
 
-export function resolveWatchdogConfigStrict(cwd: string, options: { session?: Record<string, unknown> } = {}): ResolvedWatchdogConfig {
-	let patch: WatchdogConfigPatch = {};
-	patch = deepMerge(patch as Record<string, unknown>, parseSourceFile(getUserSettingsPath(), "user") as Record<string, unknown>) as WatchdogConfigPatch;
-	const projectSettingsPath = getProjectSettingsPath(cwd);
-	if (projectSettingsPath) {
-		patch = deepMerge(patch as Record<string, unknown>, parseSourceFile(projectSettingsPath, "project") as Record<string, unknown>) as WatchdogConfigPatch;
-	}
-	if (options.session) {
-		patch = deepMerge(patch as Record<string, unknown>, parseSessionOverride(options.session) as Record<string, unknown>) as WatchdogConfigPatch;
-	}
-	return resolvePatch(patch);
-}
-
 function ensureObjectField(parent: Record<string, unknown>, key: string, field: string, meta: ParseMeta): Record<string, unknown> {
 	if (!(key in parent)) parent[key] = {};
-	if (!isPlainObject(parent[key])) throw invalid(meta, field, "an object");
+	if (!isRecord(parent[key])) throw invalid(meta, field, "an object");
 	return parent[key];
 }
 

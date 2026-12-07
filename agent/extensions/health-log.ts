@@ -85,7 +85,7 @@ export default function healthLog(pi:any) {
   // on the existing health cadence without depending on another model turn.
   emit('session.start');timer=setInterval(()=>{if(generation===epoch){flushHelperUsage();void flush();}},5000);timer.unref();
  };
- pi.on('session_start',start);pi.on('session_switch',start);
+ pi.on('session_start',start);
  for(const hook of ['agent_start','agent_end','turn_start','turn_end','session_compact','model_select'])pi.on(hook,()=>{emit('hook',{hook});if(hook==='agent_end')void flush();if(hook==='agent_end'||hook==='turn_end')flushHelperUsage();});
  pi.on('session_before_switch',flushHelperUsage);pi.on('session_before_compact',flushHelperUsage);
  pi.on('tool_call',(e:any)=>{if(calls.size<1024)calls.set(e.toolCallId,Date.now());emit('tool.call',{tool:e.toolName});});

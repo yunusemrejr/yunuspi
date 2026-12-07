@@ -691,7 +691,7 @@ test('observer receives role-specific project history once per accepted task and
     await h.advance(30000); assert.equal(roles.length, 1, 'periodic reviews reuse the same historical evidence');
     let finish; globalThis[key] = async () => new Promise(resolve => { finish = resolve; });
     h.input('Inspect a different parsing approach'); await flush();
-    h.ctx.sessionManager = h.newManager(); h.emit('session_switch');
+    h.ctx.sessionManager = h.newManager(); h.emit('session_start');
     finish('STALE_HISTORICAL_REPLY'); await flush();
     h.input('Review current parsing code after switching'); await flush(); finish('Current history'); await flush(); await h.advance(30000);
     assert.ok(h.packets.every(p => !p.text.includes('STALE_HISTORICAL_REPLY')));

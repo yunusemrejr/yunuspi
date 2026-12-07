@@ -25,10 +25,6 @@
 import { extractTaskIntent, type TaskIntent } from "./task-intent-model.ts";
 
 export type { TaskIntent };
-/** Structured task intent for new consumers (routing, budgets, tool subsets). */
-export function classifyTaskIntent(task: string, agent?: string): TaskIntent {
-	return extractTaskIntent(task, agent === undefined ? {} : { agent });
-}
 
 const REVIEW_ONLY_PATTERNS = [
 	/\breview only\b/i,

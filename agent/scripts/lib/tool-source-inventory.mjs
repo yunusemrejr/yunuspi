@@ -444,15 +444,6 @@ function extractNamedConstant(source, constant) {
 	return match ? { name: match[2], offset: match.index } : undefined;
 }
 
-function extractNamedObjectProperty(source, objectVariable, property = "name") {
-	const declaration = new RegExp(`\\b(?:const|let|var)\\s+${objectVariable}\\b[^=]*=\\s*\\{`).exec(source);
-	if (!declaration) return undefined;
-	const objectStart = source.indexOf("{", declaration.index);
-	const objectEnd = skipBalanced(source, objectStart, "{", "}");
-	const object = literalObjectName(source.slice(objectStart, objectEnd + 1), 0);
-	return object ? { name: object.name, offset: objectStart + object.offset } : undefined;
-}
-
 function addTargetedNames({ file, source, relativePath, stable, owners }) {
 	const canonicalSource = `agent/${relativePath}`;
 	const addRows = (rows, kind, extra = {}) => {

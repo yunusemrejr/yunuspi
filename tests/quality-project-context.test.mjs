@@ -90,7 +90,7 @@ test('switches during initialization, graph reads and history writes cannot publ
       const rejected = assert.rejects(pending, /session changed|session closed/i);
       await held.began;
       const next = ctxFor('replacement-' + operation, other);
-      session.hooks.get('session_switch')({}, next);
+      session.hooks.get('session_start')({}, next);
       held.release(); await rejected;
       assert.deepEqual((await session.service(read, next)).history, []);
     } finally { held.restore(); }

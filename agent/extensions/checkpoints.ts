@@ -219,7 +219,6 @@ function registerHistory(
 	const extensionInputs = new Set<string>();
 	const resetExtensionInputs = () => extensionInputs.clear();
 	pi.on("session_start", resetExtensionInputs);
-	pi.on("session_switch", resetExtensionInputs);
 	pi.on("session_tree", resetExtensionInputs);
 	pi.on("input", (event: any) => {
 		if (event.source !== "extension" || typeof event.text !== "string") return;
@@ -819,7 +818,6 @@ export default function checkpointsExtension(pi: ExtensionAPI) {
 		// A branch rewrite is a new work context; a stop for the old one ends here.
 		unlockSessionStop(ctx);
 	});
-	pi.on("session_switch", async (_event, ctx) => { resetHeuristicWindow(ctx); quality.restore(ctx); await projectTests.restore(ctx); });
 	pi.on("session_start", async (_event, ctx) => {
 		try {
 			quality.restore(ctx); await projectTests.restore(ctx);
@@ -1068,7 +1066,6 @@ function registerRequirementLedger(pi: ExtensionAPI): void {
 		}
 	};
 	pi.on("session_start", (_event, ctx) => restore(ctx));
-	pi.on("session_switch", (_event, ctx) => restore(ctx));
 	pi.on("session_tree", (_event, ctx) => restore(ctx));
 	pi.on("input", (event: any) => {
 		if (event.source === "extension" || typeof event.text !== "string") return;

@@ -3,6 +3,7 @@ import type { Stats } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, extname, isAbsolute, join, relative, sep, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { errorText } from "../../../lib/basics.ts";
 
 export interface PiLaunchSpec {
   readonly executable: string;
@@ -29,26 +30,8 @@ export class PiLaunchResolutionError extends Error {
   }
 }
 
-export class PiCommandLineLimitError extends Error {
-  readonly code = 'pi_command_line_too_long';
-  readonly stage: string;
-  readonly measuredLength: number;
-  readonly limit: number;
-
-  constructor(stage: string, measuredLength: number, limit: number) {
-    super(
-      `pi_command_line_too_long: ${stage} measured UTF-16 command line length ${String(measuredLength)} exceeds limit ${String(limit)}`,
-    );
-    this.name = 'PiCommandLineLimitError';
-    this.stage = stage;
-    this.measuredLength = measuredLength;
-    this.limit = limit;
-  }
-}
-
 const PI_PACKAGE_NAME = '@yunuspi/coding-agent';
 const PI_PACKAGE_MANIFEST = `${PI_PACKAGE_NAME}/package.json`;
-const WINDOWS_COMMAND_LINE_LIMIT = 32767;
 
 interface JsonRecord {
   readonly [key: string]: unknown;
@@ -65,7 +48,7 @@ function defaultResolvePackageJson(specifier: string): string {
       packageEntry = fileURLToPath(import.meta.resolve(PI_PACKAGE_NAME));
     } catch (entryError) {
       throw new Error(
-        `${errorMessage(manifestError)}; package entry resolve failed: ${errorMessage(entryError)}`,
+        `${errorText(manifestError)}; package entry resolve failed: ${errorText(entryError)}`,
       );
     }
     const diagnostics: string[] = [];
@@ -76,12 +59,12 @@ function defaultResolvePackageJson(specifier: string): string {
         if (statSync(candidate).isFile()) return candidate;
         diagnostics.push(`${candidate} is not a regular file`);
       } catch (statError) {
-        diagnostics.push(`${candidate}: ${errorMessage(statError)}`);
+        diagnostics.push(`${candidate}: ${errorText(statError)}`);
       }
       const parent = dirname(dir);
       if (parent === dir) {
         throw new Error(
-          `${errorMessage(manifestError)}; package entry search failed: ${diagnostics.join('; ')}`,
+          `${errorText(manifestError)}; package entry search failed: ${diagnostics.join('; ')}`,
         );
       }
       dir = parent;
@@ -93,15 +76,11 @@ function failResolution(message: string): never {
   throw new PiLaunchResolutionError(message);
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 function readPath<T>(label: string, path: string, action: () => T): T {
   try {
     return action();
   } catch (error) {
-    failResolution(`${label} failed for ${path}: ${errorMessage(error)}`);
+    failResolution(`${label} failed for ${path}: ${errorText(error)}`);
   }
 }
 
@@ -114,7 +93,7 @@ function parseManifest(raw: string | Buffer, manifestPath: string): JsonRecord {
   try {
     parsed = JSON.parse(Buffer.isBuffer(raw) ? raw.toString('utf8') : raw);
   } catch (error) {
-    failResolution(`manifest JSON is invalid at ${manifestPath}: ${errorMessage(error)}`);
+    failResolution(`manifest JSON is invalid at ${manifestPath}: ${errorText(error)}`);
   }
   if (!isJsonRecord(parsed)) failResolution(`manifest is not an object at ${manifestPath}`);
   return parsed;
@@ -169,7 +148,7 @@ export function resolvePiLaunch(deps: PiLaunchDependencies = {}): PiLaunchSpec {
   try {
     manifestPath = resolvePackageJson(PI_PACKAGE_MANIFEST);
   } catch (error) {
-    failResolution(`package manifest resolve failed for ${PI_PACKAGE_MANIFEST}: ${errorMessage(error)}`);
+    failResolution(`package manifest resolve failed for ${PI_PACKAGE_MANIFEST}: ${errorText(error)}`);
   }
 
   const packageRoot = dirname(manifestPath);
@@ -202,46 +181,3 @@ export function piLaunchArgv(launch: PiLaunchSpec, piArgs: readonly string[]): s
   return [...launch.argvPrefix, ...piArgs];
 }
 
-function renderWindowsArgument(value: string): string {
-  if (value.length > 0 && !/[ \t"]/.test(value)) return value;
-  let rendered = '"';
-  let backslashes = 0;
-  for (const char of value) {
-    if (char === '\\') {
-      backslashes += 1;
-      continue;
-    }
-    if (char === '"') {
-      rendered += '\\'.repeat(backslashes * 2 + 1);
-      rendered += '"';
-      backslashes = 0;
-      continue;
-    }
-    if (backslashes > 0) {
-      rendered += '\\'.repeat(backslashes);
-      backslashes = 0;
-    }
-    rendered += char;
-  }
-  if (backslashes > 0) rendered += '\\'.repeat(backslashes * 2);
-  rendered += '"';
-  return rendered;
-}
-
-function renderWindowsCommandLine(parts: readonly string[]): string {
-  return parts.map(renderWindowsArgument).join(' ');
-}
-
-export function assertWindowsCommandLineWithinLimit(
-  launch: PiLaunchSpec,
-  piArgs: readonly string[],
-  platform: NodeJS.Platform,
-  stage: string,
-): void {
-  if (platform !== 'win32') return;
-  const measuredLength =
-    renderWindowsCommandLine([launch.executable, ...launch.argvPrefix, ...piArgs]).length + 1;
-  if (measuredLength > WINDOWS_COMMAND_LINE_LIMIT) {
-    throw new PiCommandLineLimitError(stage, measuredLength, WINDOWS_COMMAND_LINE_LIMIT);
-  }
-}

@@ -4,6 +4,7 @@ import { getLanguageFromPath, highlightCode, type ExtensionContext } from "@yunu
 import { Markdown, truncateToWidth, visibleWidth, wrapTextWithAnsi, type MarkdownTheme } from "@yunuspi/tui";
 import { safeTerminalText as safeDisplayText } from "../shared/display-text.ts";
 import { isTrustedRecordedSessionFile } from "../shared/session-file-trust.ts";
+import { errorText, pathWithin } from "../../../lib/basics.ts";
 
 const DEFAULT_MAX_RECORDS = 240;
 const DEFAULT_MAX_BYTES = 2 * 1024 * 1024;
@@ -98,16 +99,6 @@ function numberValue(value: unknown): number | undefined {
 	return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
-function pathWithin(base: string, candidate: string): boolean {
-	const resolvedBase = path.resolve(base);
-	const resolvedCandidate = path.resolve(candidate);
-	return resolvedCandidate === resolvedBase || resolvedCandidate.startsWith(`${resolvedBase}${path.sep}`);
-}
-
-function errorMessage(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
-}
-
 function isNotFoundError(error: unknown): boolean {
 	return Boolean(objectValue(error)?.code === "ENOENT");
 }
@@ -126,7 +117,7 @@ function validateTranscriptPath(filePath: string, trustedRoots: string[], truste
 		stat = fs.lstatSync(resolvedPath);
 	} catch (error) {
 		if (isNotFoundError(error)) return {};
-		return { warning: `Transcript could not be inspected: ${errorMessage(error)}` };
+		return { warning: `Transcript could not be inspected: ${errorText(error)}` };
 	}
 	if (stat.isSymbolicLink()) return { warning: `Transcript preview refused a symlink: ${filePath}` };
 	if (!stat.isFile()) return { warning: `Transcript path is not a file: ${filePath}` };
@@ -140,7 +131,7 @@ function validateTranscriptPath(filePath: string, trustedRoots: string[], truste
 		}
 		return { resolvedPath: realPath };
 	} catch (error) {
-		return { warning: `Transcript path could not be resolved: ${errorMessage(error)}` };
+		return { warning: `Transcript path could not be resolved: ${errorText(error)}` };
 	}
 }
 
@@ -173,7 +164,7 @@ function readTailLines(filePath: string, maxBytes: number): { lines: string[]; t
 		else if (!endsWithNewline && !isCompleteRecord(lines.at(-1))) lines = lines.slice(0, -1);
 		return { lines, truncated: start > 0 };
 	} catch (error) {
-		return { lines: [], truncated: false, warning: `Transcript could not be read: ${errorMessage(error)}` };
+		return { lines: [], truncated: false, warning: `Transcript could not be read: ${errorText(error)}` };
 	} finally {
 		if (fd !== undefined) fs.closeSync(fd);
 	}

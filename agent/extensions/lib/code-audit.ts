@@ -44,7 +44,6 @@ interface Rule {
 const TEST_PATH = /(?:^|\/)(?:tests?|__tests__|spec|specs|fixtures?|__fixtures__|examples?|samples?|docs?|benchmarks?|e2e|mocks?|scripts?|bin)\/|[._-](?:test|spec|bench|stories|fixture|example|sample)\.[a-z]+$/i;
 const VENDORED = /(?:^|\/)(?:node_modules|vendor|dist|build|coverage|\.git|\.next|target)\/|\.(?:min|generated|bundle)\.[a-z]+$/i;
 const PLACEHOLDER = /example|dummy|fake|placeholder|changeme|change[-_]me|your[-_ ]|xxxx|<[^>]+>|\$\{|\{\{|process\.env|os\.environ|getenv|\.\.\.|redacted|sample|test/i;
-const DB_RECEIVER = "(?:db|database|prisma|pool|conn|connection|client|knex|sequelize|repo|repository|model|collection|orm|em|supabase|mongo|redis|cursor|cur|session|tx|trx)";
 const SQL_WORDS = "\\b(?:select\\s[^;]*?\\sfrom|insert\\s+into|update\\s+\\w+\\s+set|delete\\s+from|drop\\s+table)\\b";
 const SECRET_NAMES = "(?:password|passwd|secret|api[_-]?key|authorization|access[_-]?token|refresh[_-]?token|private[_-]?key|cookie|bearer)";
 const USER_INPUT_JS = "(?:req|request)\\.(?:params|query|body|headers|cookies)";

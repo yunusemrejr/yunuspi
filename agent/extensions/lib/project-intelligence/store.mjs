@@ -38,7 +38,6 @@ const MAX_ACTIVITY_FILES = 512;
 const MAX_ACTIVITY_FILE_BYTES = 1024;
 const MAX_ACTIVITY_STATE_BYTES = 32 * 1024;
 const MAX_LEASE_TTL_MS = 60 * 60 * 1000;
-const MAX_SOURCE_TTL_MS = 366 * 24 * 60 * 60 * 1000;
 
 const STATUS_RANK = Object.freeze({
   verified: 5,
@@ -49,12 +48,6 @@ const STATUS_RANK = Object.freeze({
 });
 
 const SOURCE_KINDS = new Set(['file', 'git', 'session', 'user', 'agent', 'deployment']);
-const KNOWN_TYPES = new Set([
-  'project', 'repository', 'branch', 'component', 'feature', 'file', 'directory',
-  'api', 'database', 'table', 'dependency', 'configuration', 'pipeline',
-  'environment', 'infrastructure', 'decision', 'change', 'issue', 'constraint',
-  'session', 'external',
-]);
 
 function errorWithCode(code, message, details = undefined) {
   const error = new Error(message);

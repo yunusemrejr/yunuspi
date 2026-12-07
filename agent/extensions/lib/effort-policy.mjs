@@ -393,9 +393,6 @@ export const effortLevelForTier = (tier, ceiling, { shortPlain = false } = {}) =
 	return levelAt(Math.max(floor, Math.min(ceilingRank, wantedRank)));
 };
 
-/** True when the candidate level is below the current level (a cache-costing step). */
-export const effortStepDown = (target, current) => levelRank(target) >= 0 && levelRank(current) >= 0 && levelRank(target) < levelRank(current);
-
 /**
  * Cache gate for an automatic level change. Raising is always allowed
  * (quality outranks cache); lowering is allowed only when the context tokens

@@ -3,12 +3,6 @@
  * classification / bounded extraction). It never establishes truth,
  * authorization, completion, test success or permission. */
 
-export type NeedleOp = "embed" | "rank" | "classify" | "extract";
-
-export interface NeedleEmbedInput {
-  texts: string[];
-}
-
 export interface NeedleEmbedResult {
   dim: number;
   /** One vector per input text, in order. Plain arrays (structured-clone safe). */
@@ -120,20 +114,6 @@ export interface NeedleStats {
   latencies: number[];
   queueWaits: number[];
   skipReasons: Record<string, number>;
-}
-
-/** Backend interface: WASM today, native engine or another deployment later
- * without changing callers. All methods are synchronous engine calls run
- * inside the worker thread; the main thread never blocks on inference. */
-export interface NeedleBackend {
-  readonly name: string;
-  /** Load weights/engine. Resolves to the embedding dimension. */
-  init(assets: NeedleAssetPaths): Promise<number>;
-  embed(texts: string[]): NeedleEmbedResult;
-  /** Optional: backends without grammar decoding omit complete(). */
-  complete?(input: string, toolsJson: string, system: string, maxTokens: number): { json: string; confidence: number | null };
-  reset(): void;
-  dispose(): void;
 }
 
 export interface NeedleAssetPaths {

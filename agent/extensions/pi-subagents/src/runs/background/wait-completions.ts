@@ -8,6 +8,7 @@ import { readCompletionReplay, writeCompletionReplay } from "./completion-replay
 import { fallbackResultPayloadPathForSessionRun, resultFilePath, resultPayloadPathForSessionRun } from "./result-files.ts";
 import { parseWorkflowChildSummary } from "../../workflows/workflow-child-summary.ts";
 import { projectTimeoutRecovery } from "../shared/mutation-evidence.ts";
+import { errorText } from "../../../../lib/basics.ts";
 
 function asNonEmptyString(value: unknown): string | undefined {
 	return typeof value === "string" && value ? value : undefined;
@@ -39,10 +40,6 @@ function errorCode(error: unknown): string | undefined {
 function isAccessDenied(error: unknown): boolean {
 	const code = errorCode(error);
 	return code === "EPERM" || code === "EACCES";
-}
-
-function errorMessage(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
 }
 
 /**
@@ -177,7 +174,7 @@ export function collectWaitCompletions(terminal: AsyncRunSummary[], state: Subag
 			try {
 				resultPath = fallbackResultPayloadPathForSessionRun(resultsDir, run.sessionId, run.id) ?? publicResultPath;
 			} catch (fallbackError) {
-				throw new Error(`Failed to read subagent result '${publicResultPath}': ${errorMessage(fallbackError)}`, {
+				throw new Error(`Failed to read subagent result '${publicResultPath}': ${errorText(fallbackError)}`, {
 					cause: fallbackError instanceof Error ? fallbackError : undefined,
 				});
 			}
@@ -187,7 +184,7 @@ export function collectWaitCompletions(terminal: AsyncRunSummary[], state: Subag
 			completions.push(toWaitCompletion(raw, run.id));
 		} catch (error) {
 			if (errorCode(error) !== "ENOENT") {
-				throw new Error(`Failed to read subagent result '${resultPath}': ${errorMessage(error)}`, {
+				throw new Error(`Failed to read subagent result '${resultPath}': ${errorText(error)}`, {
 					cause: error instanceof Error ? error : undefined,
 				});
 			}
@@ -203,7 +200,7 @@ export function collectWaitCompletions(terminal: AsyncRunSummary[], state: Subag
 				const replay = readCompletionReplay(resultsDir, run.id, { sessionId: run.sessionId });
 				if (replay) completions.push(replay.completion);
 			} catch (replayError) {
-				throw new Error(`Failed to read completion replay for '${run.id}': ${errorMessage(replayError)}`, {
+				throw new Error(`Failed to read completion replay for '${run.id}': ${errorText(replayError)}`, {
 					cause: replayError instanceof Error ? replayError : undefined,
 				});
 			}

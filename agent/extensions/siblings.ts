@@ -911,7 +911,7 @@ export default function siblingsExtension(pi: ExtensionAPI, options: {directory?
 			/* ignore */
 		}
 	};
-	for (const name of ['session_start','session_switch','session_fork','session_tree'] as const) pi.on(name,startSession);
+	for (const name of ['session_start','session_tree'] as const) pi.on(name,startSession);
 
 	pi.on("before_agent_start", async (_event, ctx) => {
 		try {

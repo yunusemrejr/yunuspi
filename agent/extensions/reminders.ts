@@ -190,7 +190,6 @@ export function isMutatingToolResult(
 	return false;
 }
 
-
 export type { ManualReminder, ReminderState } from "./lib/reminders-state.ts";
 
 // ------------------------------------------------------------- pure logic
@@ -268,12 +267,6 @@ export function dueManualReminders(
 		length += size;
 	}
 	return selected;
-}
-
-/** Normal fire: advance exactly one interval (`MANUAL_INTERVAL_MS`; grid anchored
- * at createdAt; never `now + interval`). */
-export function advanceOne(r: ManualReminder): void {
-	r.nextFireAt += MANUAL_INTERVAL_MS;
 }
 
 /** Coalesce missed ticks on the original grid, including long live tools. */
@@ -797,25 +790,6 @@ export default function remindersExtension(pi: ExtensionAPI) {
 			writeState(sid, st);
 		} catch (err) {
 			logReminderErr("session_start", err);
-		}
-	});
-	pi.on("session_switch", (_event, ctx) => {
-		try {
-			const nextSid = sidOf(ctx);
-			for (const [sid, cwd] of workspaceLeaseCwds) {
-				if (sid === nextSid) continue;
-				releaseWorkspaceWriterLease(cwd, sid);
-				workspaceBaselines.delete(sid);
-				workspaceLeaseCwds.delete(sid);
-			}
-			if (nextSid && ctx?.cwd) {
-				load(nextSid, ctx);
-				const { state } = acquireWorkspaceWriterLease(ctx.cwd, nextSid);
-				workspaceBaselines.set(nextSid, state);
-				workspaceLeaseCwds.set(nextSid, ctx.cwd);
-			}
-		} catch (err) {
-			logReminderErr("session_switch", err);
 		}
 	});
 

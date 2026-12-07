@@ -13,6 +13,7 @@ import type { SearchResult, SearchResponse, SearchOptions } from "./perplexity.t
 import { isDuckDuckGoAvailable, searchWithDuckDuckGo } from "./duckduckgo.ts";
 import { isKimiSearchAvailable, searchWithKimi } from "./kimi-search.ts";
 import { getWebSearchConfigPath } from "./utils.ts";
+import { errorText } from "../lib/basics.ts";
 
 // WHY: fork pruned all keyed 3rd-party SaaS search providers and gemini (user request: search
 // should use the session's default LLM). Kept: openai (session-model hosted search),
@@ -207,20 +208,12 @@ export interface FullSearchOptions extends SearchOptions {
 	extensionContext?: ExtensionContext;
 }
 
-function errorMessage(err: unknown): string {
-	return err instanceof Error ? err.message : String(err);
-}
-
 function isAbortError(err: unknown): boolean {
-	return errorMessage(err).toLowerCase().includes("abort");
+	return errorText(err).toLowerCase().includes("abort");
 }
 
 function isTimeoutError(err: unknown): boolean {
-	return /timeout|timed out|aborted due to timeout/i.test(errorMessage(err));
-}
-
-function isOpenAICodexSelected(ctx?: ExtensionContext): boolean {
-	return ctx?.model?.provider === "openai-codex";
+	return /timeout|timed out|aborted due to timeout/i.test(errorText(err));
 }
 
 async function tryOpenAIInAuto(query: string, options: FullSearchOptions, fallbackErrors: ProviderSearchFailure[]): Promise<AttributedSearchResponse | null> {
@@ -244,7 +237,7 @@ function providerErrorStatus(message: string): number | undefined {
 
 function classifyProviderError(provider: ResolvedSearchProvider, err: unknown): SearchProviderError {
 	if (err instanceof SearchProviderError) return err;
-	const message = errorMessage(err);
+	const message = errorText(err);
 	const lower = message.toLowerCase();
 	const status = providerErrorStatus(message);
 	let kind: SearchProviderErrorKind = "unknown";

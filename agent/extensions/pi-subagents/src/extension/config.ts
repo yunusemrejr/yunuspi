@@ -168,14 +168,6 @@ export function saveConfig(config: ExtensionConfig, configPath = getConfigPath()
 	fs.writeFileSync(configPath, `${JSON.stringify(config, null, "\t")}\n`, "utf-8");
 }
 
-export function updateConfig(updater: (config: ExtensionConfig) => ExtensionConfig): ExtensionConfig {
-	const configPath = getConfigPath();
-	const next = updater(readConfigForUpdate(configPath));
-	validateConfig(next as Record<string, unknown>);
-	saveConfig(next, configPath);
-	return next;
-}
-
 export function resolveAsyncByDefault(config: Pick<ExtensionConfig, "asyncByDefault">): boolean {
 	return config.asyncByDefault !== false;
 }

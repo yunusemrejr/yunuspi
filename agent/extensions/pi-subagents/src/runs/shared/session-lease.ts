@@ -4,6 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { createAtomicJsonWriter } from "../../shared/atomic-json.ts";
 import { TEMP_ROOT_DIR } from "../../shared/types.ts";
+import { processIsAlive } from "../../../../lib/basics.ts";
 
 export const SESSION_LEASES_DIR = path.join(TEMP_ROOT_DIR, "session-leases");
 
@@ -79,18 +80,6 @@ function getProcessStartIdentity(pid: number): string | undefined {
 		}
 	}
 	return undefined;
-}
-
-function processIsAlive(pid: number): boolean | undefined {
-	try {
-		process.kill(pid, 0);
-		return true;
-	} catch (error) {
-		const code = (error as NodeJS.ErrnoException).code;
-		if (code === "ESRCH") return false;
-		if (code === "EPERM") return true;
-		return undefined;
-	}
 }
 
 export function canonicalSessionFilePath(sessionFile: string): string {

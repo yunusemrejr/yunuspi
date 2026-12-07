@@ -56,7 +56,7 @@ export default function deliverables(pi: any) {
   };
 
   const reset = () => { ledger.reset(); started.clear(); delivered.clear(); followups = 0; disposeSource?.(); disposeSource = undefined; sessionKey = undefined; };
-  for (const event of ["session_start", "session_switch", "session_tree", "session_fork", "session_shutdown"]) pi.on(event, reset);
+  for (const event of ["session_start", "session_tree", "session_shutdown"]) pi.on(event, reset);
 
   const lines = (cwd?: string) => ledger.pending().slice(0, 3).map(item => `${relative(item.path, cwd)} was produced but never opened or checked`);
   const receipts = (cwd?: string) => ledger.pending().slice(0, 3).map((item: Observed) => ({

@@ -41,7 +41,3 @@ export function shadowReport(): { at: number; sources: Record<string, ShadowAudi
   return { at: Date.now(), sources: out };
 }
 
-/** Test isolation only: production code never clears the registry. */
-export function clearShadowSources(): void {
-  sources().clear();
-}

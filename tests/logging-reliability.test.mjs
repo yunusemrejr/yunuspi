@@ -132,7 +132,7 @@ test('old telemetry views and sinks stop counting and shutdown only releases its
   const flushed = oldView.revision('one');
   one.hooks.get('agent_end')();
   assert.equal(oldView.revision('one'), flushed);
-  one.hooks.get('session_switch')({}, { sessionManager: { getSessionId: () => 'two' } });
+  one.hooks.get('session_start')({}, { sessionManager: { getSessionId: () => 'two' } });
   assert.equal(oldView.revision('one'), undefined);
   assert.equal(oldView('two'), undefined);
   const ledger = globalThis[telemetry.HOOK_LEDGER_VIEW];

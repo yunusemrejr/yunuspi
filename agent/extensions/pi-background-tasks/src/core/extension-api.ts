@@ -11,6 +11,7 @@ import type {
   BackgroundTaskContext,
   BackgroundTaskRegistry,
 } from "./registry.js";
+import { errorText, isRecord } from "../../../lib/basics.ts";
 
 export const BG_REQUEST_CHANNEL = "pi-background-tasks:request:v1";
 export const BG_RESPONSE_CHANNEL = "pi-background-tasks:response:v1";
@@ -142,10 +143,6 @@ interface ParsedRequest {
 interface TerminalPublicationGate {
   promise: Promise<void>;
   releaseAfterResponse(): Promise<void>;
-}
-
-function isRecord(value: unknown): value is JsonRecord {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function hasOwn(record: JsonRecord, key: string): boolean {
@@ -386,10 +383,6 @@ function combineTerminalPublicationGates(
   if (existing === undefined) return next;
   if (next === undefined) return existing;
   return Promise.all([existing, next]).then(() => undefined);
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 export function boundedBackgroundTaskError(error: unknown): string {

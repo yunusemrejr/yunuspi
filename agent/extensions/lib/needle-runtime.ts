@@ -35,8 +35,6 @@ function noteHealth(kind: string, data: Record<string, unknown>): void {
   try { sessionObservability()[HEALTH_SINK]?.(kind, data); } catch { /* telemetry is optional */ }
 }
 
-export const NEEDLE_ASSET_FILES = ["needle.js", "needle.wasm", "needle3.cact"] as const;
-
 export function needleAgentDir(): string {
   return process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
 }
@@ -712,10 +710,6 @@ export async function needleRank(input: NeedleRankInput): Promise<NeedleResult<N
 
 export async function needleClassify(input: NeedleClassifyInput): Promise<NeedleResult<NeedleClassifyResult>> {
   return needleHandle().classify(input);
-}
-
-export async function needleExtract(input: NeedleExtractInput): Promise<NeedleResult<NeedleExtractResult>> {
-  return needleHandle().extract(input);
 }
 
 export function needleHealth(): NeedleHealth {

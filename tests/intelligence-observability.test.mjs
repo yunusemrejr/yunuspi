@@ -82,7 +82,7 @@ test('late old-session work cannot log into a replacement session or reset anoth
     const pending = f.emit('tool_call', { toolCallId: 'old', toolName: 'probe', wait: new Promise(resolve => { release = resolve; }) });
     await new Promise(resolve => setImmediate(resolve)); // the old hook is now awaiting its result
     f.switchTo('new-session');
-    await f.emit('session_switch');
+    await f.emit('session_start');
     withSessionObservability(f.ctx, () => resetMicroMetrics());
     release(); await pending;
     assert.equal(f.messages.filter(m => m.details?.label === 'JEV').length, 0);

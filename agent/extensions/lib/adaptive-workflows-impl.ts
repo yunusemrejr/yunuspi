@@ -102,7 +102,7 @@ export default function adaptiveWorkflows(pi: any) {
       }
     }
   };
-  for (const event of ['session_start', 'session_switch', 'session_tree', 'session_fork']) pi.on(event, reset);
+  for (const event of ['session_start', 'session_tree']) pi.on(event, reset);
   pi.on('session_shutdown', () => reset());
   pi.on('thinking_level_select', (event: any, ctx: any) => thinking.onSelection(event, ctx));
   pi.on('agent_settled', (_event: any, ctx: any) => { thinking.restore(ctx); flushCompetence(); });

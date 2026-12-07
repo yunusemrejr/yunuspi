@@ -4,6 +4,7 @@ import {
 	SUBAGENT_CONTROL_EVENT,
 } from "../shared/types.ts";
 import { previewDisplayText, sanitizeDisplayText } from "../shared/display-text.ts";
+import { isRecord } from "../../../lib/basics.ts";
 
 const DEFAULT_SOURCE = "pi-subagents:herdr";
 const DEFAULT_TTL_MS = 120_000;
@@ -63,10 +64,6 @@ export interface HerdrStatusBridge {
 	agentStarted(): void;
 	flush(): Promise<void>;
 	dispose(): void;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function boundedTaskLabel(value: unknown, maxChars = MAX_TASK_LABEL_CHARS): string | undefined {

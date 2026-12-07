@@ -8,6 +8,7 @@ import { isPerplexityAvailable, searchWithPerplexity } from "./perplexity.ts";
 import { extractHeadingTitle, type ExtractedContent, type FrameResult, type VideoFrame } from "./extract.ts";
 import { formatSeconds, readExecError, isTimeoutError, trimErrorText, mapFfmpegError, getWebSearchConfigPath, installHint } from "./utils.ts";
 import type { WebUsageOptions } from "./web-usage.ts";
+import { errorText } from "../lib/basics.ts";
 
 const CONFIG_PATH = getWebSearchConfigPath();
 
@@ -22,16 +23,12 @@ Format as markdown.`;
 const YOUTUBE_REGEX =
 	/(?:(?:www\.|m\.)?youtube\.com\/(?:watch\?.*v=|shorts\/|live\/|embed\/|v\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/;
 
-function errorMessage(err: unknown): string {
-	return err instanceof Error ? err.message : String(err);
-}
-
 function shouldRethrow(err: unknown): boolean {
-	return errorMessage(err).startsWith("Failed to parse ");
+	return errorText(err).startsWith("Failed to parse ");
 }
 
 function addAttemptError(errors: string[], label: string, err: unknown): void {
-	const message = errorMessage(err).replace(/\s+/g, " ").trim();
+	const message = errorText(err).replace(/\s+/g, " ").trim();
 	if (message) errors.push(`${label}: ${message}`);
 }
 

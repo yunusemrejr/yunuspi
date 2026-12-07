@@ -1,16 +1,13 @@
 import { forceWindowsProcessTree } from "../../../../pi-background-tasks/src/core/windows-taskkill.ts";
 import { spawnSync } from "node:child_process";
 import type { ProcessTreeTerminalV1 } from "../../shared/types.ts";
+import { errorText as diagnostic } from "../../../../lib/basics.ts";
 
 const DEFAULT_TERM_GRACE_MS = 3000;
 const DEFAULT_KILL_VERIFY_MS = 1000;
 const VERIFY_INTERVAL_MS = 25;
 
 type SignalResult = "sent" | "absent" | { diagnostic: string };
-
-function diagnostic(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
-}
 
 function signalProcess(id: number, signal: NodeJS.Signals): SignalResult {
 	try {

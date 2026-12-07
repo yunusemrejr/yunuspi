@@ -10,6 +10,7 @@ import { MISSION_BINDING_FILE } from "../../missions/lifecycle.ts";
 import { ACTIVE_RUN_INDEX_DIR } from "./active-run-index.ts";
 import { encodeIndexSegment } from "./index-segment.ts";
 import { reconcileAsyncRun } from "./stale-run-reconciler.ts";
+import { isNotFoundError, isRecord, processIsAlive } from "../../../../lib/basics.ts";
 
 export const ASYNC_RETENTION_DAYS = 30;
 export const ASYNC_RETENTION_BATCH_SIZE = 100;
@@ -118,10 +119,6 @@ export interface AsyncRetentionResult {
 	durationMs: number;
 }
 
-function isNotFound(error: unknown): boolean {
-	return typeof error === "object" && error !== null && "code" in error && (error as NodeJS.ErrnoException).code === "ENOENT";
-}
-
 function compactError(error: unknown): string {
 	const message = error instanceof Error ? error.message : String(error);
 	return message.replace(/\s+/g, " ").slice(0, 240);
@@ -131,7 +128,7 @@ function listDir(dir: string): fs.Dirent[] {
 	try {
 		return fs.readdirSync(dir, { withFileTypes: true });
 	} catch (error) {
-		if (isNotFound(error)) return [];
+		if (isNotFoundError(error)) return [];
 		throw error;
 	}
 }
@@ -163,7 +160,7 @@ function existingRegularFile(filePath: string | undefined): boolean {
 		const stat = fs.lstatSync(filePath);
 		return stat.isFile() && !stat.isSymbolicLink();
 	} catch (error) {
-		return !isNotFound(error);
+		return !isNotFoundError(error);
 	}
 }
 
@@ -230,7 +227,7 @@ function readRunTombstoneMarker(maintenanceRoot: string, runId: string): { runId
 		const stat = fs.lstatSync(markerPath);
 		if (!stat.isFile() || stat.isSymbolicLink()) return "unreadable";
 	} catch (error) {
-		return isNotFound(error) ? undefined : "unreadable";
+		return isNotFoundError(error) ? undefined : "unreadable";
 	}
 	const marker = readJson(markerPath);
 	if (marker?.version !== 1 || marker.runId !== runId || typeof marker.tombstonePath !== "string" || !marker.tombstonePath) return "unreadable";
@@ -338,18 +335,6 @@ function processStartIdentity(pid: number): string | undefined {
 		return started ? `win:${started}` : undefined;
 	}
 	return undefined;
-}
-
-function processIsAlive(pid: number): boolean | undefined {
-	try {
-		process.kill(pid, 0);
-		return true;
-	} catch (error) {
-		const code = (error as NodeJS.ErrnoException).code;
-		if (code === "ESRCH") return false;
-		if (code === "EPERM") return true;
-		return undefined;
-	}
 }
 
 function parseLockOwner(lockDir: string): RetentionLockOwner | undefined {
@@ -530,10 +515,6 @@ function increment(record: Record<string, number>, key: string): void {
 
 
 class RetentionCancelledError extends Error {}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 
 function safeRelative(relative: string): boolean {
 	return relative.length > 0 && !path.isAbsolute(relative) && !relative.split(path.sep).includes("..");
@@ -824,7 +805,7 @@ export async function cleanupAsyncRetention(options: AsyncRetentionOptions): Pro
 				deletedIds.push(`run:${status!.runId}`);
 			} catch (error) {
 				if (mutationStateChanged) cursorCommitUnsafe = true;
-				if (!isNotFound(error)) result.errors.push(compactError(error));
+				if (!isNotFoundError(error)) result.errors.push(compactError(error));
 			}
 		}
 		for (const discoveredCandidate of discovery.resultCandidates) {
@@ -882,7 +863,7 @@ export async function cleanupAsyncRetention(options: AsyncRetentionOptions): Pro
 				deletedIds.push(`result:${resultRunId(candidate, data!)}`);
 			} catch (error) {
 				if (mutationStateChanged) cursorCommitUnsafe = true;
-				if (!isNotFound(error)) result.errors.push(compactError(error));
+				if (!isNotFoundError(error)) result.errors.push(compactError(error));
 			}
 		}
 		if (cursorCommitUnsafe) {

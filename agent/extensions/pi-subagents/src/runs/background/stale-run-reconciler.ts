@@ -11,6 +11,7 @@ import { resolveEffectiveThinking } from "../../shared/model-info.ts";
 import { normalizeParallelGroups } from "./parallel-groups.ts";
 import { nestedSummaryFromAsyncStatus, projectNestedEvents, resolveNestedAsyncDir, writeNestedEvent, type NestedRoute } from "../shared/nested-events.ts";
 import { assertWorkflowGraphHostSteps } from "../shared/host-step-status.ts";
+import { errorText, isNotFoundError } from "../../../../lib/basics.ts";
 
 export type PidLiveness = "alive" | "dead" | "unknown";
 
@@ -48,10 +49,6 @@ interface ReconcileAsyncRunResult {
 	message?: string;
 }
 
-function getErrorMessage(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
-}
-
 function readRunnerStartupDiagnostics(asyncDir: string): string | undefined {
 	const stderrPath = path.join(asyncDir, "runner.stderr.log");
 	const maxBytes = 64 * 1024;
@@ -75,13 +72,6 @@ function readRunnerStartupDiagnostics(asyncDir: string): string | undefined {
 	if (!content) return undefined;
 	const lines = content.split(/\r?\n/).slice(-30).join("\n");
 	return lines.length > 4000 ? `${lines.slice(-4000)}\n[stderr tail truncated]` : lines;
-}
-
-function isNotFoundError(error: unknown): boolean {
-	return typeof error === "object"
-		&& error !== null
-		&& "code" in error
-		&& (error as NodeJS.ErrnoException).code === "ENOENT";
 }
 
 function appendJsonlBestEffort(filePath: string, payload: object): void {
@@ -142,7 +132,7 @@ function readResultRepairData(resultPath: string): ResultRepairData | undefined 
 		return parseResultRepairData(JSON.parse(fs.readFileSync(resultPath, "utf-8")), resultPath);
 	} catch (error) {
 		if (isNotFoundError(error)) return undefined;
-		throw new Error(`Failed to read async result file '${resultPath}': ${getErrorMessage(error)}`, {
+		throw new Error(`Failed to read async result file '${resultPath}': ${errorText(error)}`, {
 			cause: error instanceof Error ? error : undefined,
 		});
 	}

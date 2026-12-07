@@ -21,12 +21,6 @@ type WorkflowTraceLike = {
 	warning?: string;
 };
 
-export interface WorkflowPreflightValidationResult {
-	ok: boolean;
-	preflight?: WorkflowPreflightV1;
-	error?: string;
-}
-
 function isPlainObject(value: unknown): value is Record<string, unknown> {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
 	const prototype = Object.getPrototypeOf(value);
@@ -121,15 +115,6 @@ export function normalizeWorkflowPreflight(input: unknown): WorkflowPreflightV1 
 	const bytes = Buffer.byteLength(JSON.stringify(normalized), "utf8");
 	if (bytes > WORKFLOW_PREFLIGHT_MAX_BYTES) throw new Error(`preflight canonical JSON is ${bytes} bytes; maximum is ${WORKFLOW_PREFLIGHT_MAX_BYTES}.`);
 	return normalized;
-}
-
-export function validateWorkflowPreflight(input: unknown): WorkflowPreflightValidationResult {
-	try {
-		const preflight = normalizeWorkflowPreflight(input);
-		return { ok: true, ...(preflight ? { preflight } : {}) };
-	} catch (error) {
-		return { ok: false, error: error instanceof Error ? error.message : String(error) };
-	}
 }
 
 function warningLimit(messages: string[]): string[] {

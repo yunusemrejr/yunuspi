@@ -16,7 +16,6 @@ import { sessionObservability } from './session-observability.ts';
  */
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { microMetrics } from './micro-intelligence/metrics.ts';
 import { beginHarnessActivity } from './harness-activity.ts';
@@ -55,6 +54,7 @@ async function boundedBody(response: Response, maxBytes = JEV_MAX_BODY_BYTES): P
 }
 
 import { uncertainChoice, fuseAnswers } from "./jev-fusion.ts";
+import { agentDir } from "./basics.ts";
 
 export const JEV_DECISIONS_URL = "https://openrouter.ai/api/alpha/decisions";
 export const JEV_MODELS_URL = "https://openrouter.ai/api/v1/models";
@@ -96,9 +96,6 @@ export function jevEnabled(env: Record<string, string | undefined> = process.env
   return !['1', 'true', 'yes'].includes((env.PI_OFFLINE ?? '').toLowerCase())
     && !['off', '0'].includes((env.PI_JEV ?? 'on').toLowerCase());
 }
-
-const agentDir = (): string =>
-  process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
 
 /** OpenRouter key: models.json provider entry ($VAR expanded), else env. */
 export function openRouterKey(): string | undefined {
@@ -1145,7 +1142,6 @@ export function tooShort(text: unknown, minChars: number): boolean {
   return typeof text !== "string" || text.trim().length < minChars;
 }
 
-
 // One Jev client per process, not one per module copy. The extension loader
 // evaluates this module once for each of the ~12 extensions that ask Jev
 // (moduleCache: false), so each copy kept its own breaker, 30-minute answer
@@ -1165,5 +1161,4 @@ export function configureJevClient(partial: Partial<Deps>): void { shared.config
 /** Test seam: reset every module singleton. */
 export function resetJevClient(): void { shared.reset(); }
 export function jevHealth(): ReturnType<typeof jevHealthLocal> { return shared.health(); }
-export function jevCascadeSlugs(): Promise<string[]> { return shared.cascade(); }
 export function askJev(...args: Parameters<typeof askJevLocal>): Promise<JevAskResult> { return shared.ask(...args); }

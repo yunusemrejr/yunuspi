@@ -23,6 +23,7 @@ import {
 	type WatchdogWarningDetails,
 } from "./types.ts";
 import { normalizeWatchdogWarningDetails } from "./warning-format.ts";
+import { errorText } from "../../../lib/basics.ts";
 
 type ReviewStopReason = "stop" | "error" | "aborted" | "length";
 
@@ -94,10 +95,6 @@ type ReviewDeltaOutcome = "completed" | "timeout" | "stale";
 const DEFAULT_REVIEW: WatchdogReviewFunction = () => ({ warnings: [] });
 const MAX_REVIEW_INPUT_CHARS = 24_000;
 const REVIEW_DELTA_SEPARATOR = "\n\n---\n\n";
-
-function errorMessage(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
-}
 
 function promptFromBeforeAgentStart(event: unknown): string | undefined {
 	if (!event || typeof event !== "object") return undefined;
@@ -310,7 +307,7 @@ export class MainWatchdogRuntime {
 			this.includeUserPromptInNextDelta = false;
 			this.enqueueDelta(delta);
 		} catch (error) {
-			this.fail(`Failed to format watchdog turn delta: ${errorMessage(error)}`);
+			this.fail(`Failed to format watchdog turn delta: ${errorText(error)}`);
 		}
 	}
 
@@ -587,7 +584,7 @@ export class MainWatchdogRuntime {
 			return "completed";
 		} catch (error) {
 			if (this.isCurrent(reviewEpoch, reviewId)) {
-				this.fail(`Watchdog review failed: ${errorMessage(error)}`);
+				this.fail(`Watchdog review failed: ${errorText(error)}`);
 				return "completed";
 			}
 			return "stale";
@@ -654,7 +651,7 @@ export class MainWatchdogRuntime {
 			this.autoFollowQueued = false;
 			const index = this.pendingAutoFollowPrompts.indexOf(prompt);
 			if (index >= 0) this.pendingAutoFollowPrompts.splice(index, 1);
-			this.lastError = `Watchdog auto-follow failed: ${errorMessage(error)}`;
+			this.lastError = `Watchdog auto-follow failed: ${errorText(error)}`;
 		};
 		try {
 			void Promise.resolve(this.sendUserMessage(prompt)).catch(failed);
@@ -735,7 +732,7 @@ export class MainWatchdogRuntime {
 				diagnostics: [],
 				diagnosticCount: 0,
 				freshDiagnosticCount: 0,
-				message: `LSP diagnostics failed: ${errorMessage(error)}`,
+				message: `LSP diagnostics failed: ${errorText(error)}`,
 				updatedAt: new Date().toISOString(),
 			};
 			return "";

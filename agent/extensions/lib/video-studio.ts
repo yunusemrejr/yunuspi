@@ -18,12 +18,12 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { agentDir } from "./basics.ts";
 const AGENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 export const VIDEO_PATHS = {
   synth: path.join(AGENT_ROOT, "skills/audio/scripts/synth.py"),
   narrate: path.join(AGENT_ROOT, "scripts/narrate.py"),
 };
-const agentDir = () => process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), ".pi", "agent");
 const piperHome = () => path.join(agentDir(), "local-models", "piper");
 /** Render workers for one project: half the cores (Remotion's own rule), but never more Chrome tabs than the
  * memory budget holds. A worker costs roughly 300 MB plus 200 MB per output megapixel (software GL), so 4K

@@ -40,6 +40,7 @@ import { previewDisplayText } from "../shared/display-text.ts";
 import { capabilityCeilingAgentRestrictionSources, isAgentAllowedByCapabilityCeiling, resolveCurrentSubagentCapabilityCeiling } from "../runs/shared/capability-ceiling.ts";
 import { mergeRuntimeAgents, type RuntimeAgentOwner } from "./runtime-agent-registry.ts";
 import { listExternalJobProviders } from "../api/external-job-provider.ts";
+import { errorText } from "../../../lib/basics.ts";
 
 type ManagementAction = "list" | "get" | "create" | "update" | "delete" | "eject" | "disable" | "enable" | "reset";
 type ManagementScope = "user" | "project";
@@ -624,15 +625,11 @@ type ExternalJobProviderStatus =
 	| { ok: true; names: Set<string> }
 	| { ok: false; error: string };
 
-function errorMessage(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
-}
-
 function registeredExternalJobProviderStatus(): ExternalJobProviderStatus {
 	try {
 		return { ok: true, names: new Set(listExternalJobProviders().map((provider) => provider.name)) };
 	} catch (error) {
-		return { ok: false, error: errorMessage(error) };
+		return { ok: false, error: errorText(error) };
 	}
 }
 

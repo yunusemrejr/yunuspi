@@ -91,21 +91,3 @@ export function formatPath(filePath: string): string {
 	return filePath;
 }
 
-export function formatScrollInfo(above: number, below: number): string {
-	let info = "";
-	if (above > 0) info += `↑ ${above} more`;
-	if (below > 0) info += `${info ? "  " : ""}↓ ${below} more`;
-	return info;
-}
-
-export function renderFooter(text: string, width: number, theme: Theme): string {
-	const innerW = width - 2;
-	const padLen = Math.max(0, innerW - visibleWidth(text));
-	const padLeft = Math.floor(padLen / 2);
-	const padRight = padLen - padLeft;
-	return (
-		theme.fg("border", "╰" + "─".repeat(padLeft)) +
-		theme.fg("dim", text) +
-		theme.fg("border", "─".repeat(padRight) + "╯")
-	);
-}

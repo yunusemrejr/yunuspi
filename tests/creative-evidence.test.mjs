@@ -332,12 +332,12 @@ test('creative context reuses unchanged source digests and invalidates evidence 
   await fs.unlink(file);
   await fs.rename(displaced, file);
 
-  await update('session_switch', {}, second);
+  await update('session_start', {}, second);
   assert.equal(await render(second), undefined, 'the other workspace does not inherit verification state');
   await observe(second, other);
   assert.equal(reads.at(-1), other);
   await put(file, 'f');
-  await update('session_switch', {}, first);
+  await update('session_start', {}, first);
   await render(first);
   const returned = revision(first);
   assert.notEqual(returned, refreshed);

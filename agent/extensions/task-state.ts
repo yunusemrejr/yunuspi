@@ -246,14 +246,6 @@ export default function taskStateExtension(pi: ExtensionAPI): void {
 			/* degraded mode covers this */
 		}
 	});
-	pi.on("session_switch", (_event, ctx) => {
-		pendingInput = undefined;
-		try {
-			if (sidOf(ctx)) getTaskStateService(sidOf(ctx));
-		} catch {
-			/* ignore */
-		}
-	});
 	const checkpoint = (_event: unknown, ctx: ExtensionContext): void => {
 		try {
 			serviceFor(ctx)?.checkpoint();

@@ -41,7 +41,7 @@ export function compactSeoResult(result: any, offset = 0) {
 
 export function registerSeoToolkit(pi: any) {
   const snapshots = new Map<string, { scope: unknown; result: any }>();
-  for (const event of ['session_start', 'session_switch', 'session_tree', 'session_fork', 'session_shutdown']) pi.on?.(event, () => snapshots.clear());
+  for (const event of ['session_start', 'session_tree', 'session_shutdown']) pi.on?.(event, () => snapshots.clear());
   pi.registerTool({ name: 'seo_toolkit', label: 'Site SEO',
     description: 'Public-site SEO workflow: plan route purpose/content/evidence, inspect explicit built HTML, audit a bounded same-origin crawl with robots/sitemap/llms/canonical/status/link graph/duplicate/hreflang/schema/media/cache checks, or generate synchronized sitemap/index, llms.txt, feed and truthful site graph from a reviewed public page inventory. No scripts, credentials, submissions, rankings or private-site optimization. Audit defaults to 12 pages, max40/100 requests/45s; page1MiB, robots/llms256KiB. Compact paginated findings with full details; no writes.',
     promptGuidelines: ['Use proactively when building/changing public websites, pages, blogs/docs, routes or discoverability; establish public scope first and preserve private applications. Use plan, inspect/audit, fix owners, discovery, then rendered/mobile/performance and production checks. Never invent demand, authors, reviews, citations or freshness.'],

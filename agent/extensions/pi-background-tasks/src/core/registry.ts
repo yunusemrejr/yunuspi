@@ -43,14 +43,7 @@ import {
   type TaskTokenUsage,
   type TaskToolUsage,
 } from "./common.js";
-// WHY: these three helpers (writeJsonAtomic/closeAndFsyncOutputStream from the
-// attested-pi-run module, resolvePiLaunch/PiLaunchSpec from pi-launch) were
-// lost in the 2026-08-30 fork copy — every bg start threw
-// "writeJsonAtomic is not defined" / "closeAndFsyncOutputStream is not defined"
-// / "resolvePiLaunch is not defined" at runtime (metadata write + final status
-// + agent launches). Restored verbatim from pi-background-tasks@2.4.2 upstream
-// on 2026-08-31 together with their durable-fs.ts dependency.
-import { closeAndFsyncOutputStream, writeJsonAtomic } from "./attested-pi-run.js";
+import { closeAndFsyncOutputStream, writeJsonAtomic } from "./durable-fs.js";
 import { resolvePiLaunch, type PiLaunchSpec } from "./pi-launch.js";
 import { backgroundCostControlSource, createBackgroundCostCapture, unknownBackgroundCost } from "./bg-cost.ts";
 import {
@@ -207,11 +200,6 @@ interface ModelWindowIndex {
 
 function defaultTaskId(): string {
   return `b${randomBytes(4).toString("hex")}`;
-}
-
-function dirNameFromDisplay(path: string): string {
-  const parts = path.split(/[\\/]/);
-  return parts.length >= 2 ? (parts.at(-2) ?? "") : "";
 }
 
 export function commandMayLaunchPiAgent(

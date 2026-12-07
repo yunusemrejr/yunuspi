@@ -17,6 +17,7 @@ import { FFMPEG_FLAGS, inputArgs, inputFile, number, probe, run } from "./media-
 import { runGuarded, throttled, type Progress } from "./guarded-process.ts";
 import { fileDigest } from "./video-segments.ts";
 import { parseQaLog } from "./video-studio.ts";
+import { agentDir } from "./basics.ts";
 
 export const LISTEN_FORMAT = "yunuspi-listen-v1";
 export const ASR_MODELS = ["small.en", "base.en", "medium", "large-v3-turbo"] as const;
@@ -271,9 +272,6 @@ export async function frameMeanSquare(file: string, signal?: AbortSignal, timeou
 
 // Python resolution: an explicit interpreter, then the local ASR venv, created on first use.
 const probeCache = new Map<string, Promise<boolean>>();
-/** Forget cached import probes (tests, or after installing faster-whisper in a running session). */
-export function resetListenProbeCache() { probeCache.clear(); }
-const agentDir = () => process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), ".pi", "agent");
 const asrVenvDir = () => path.join(agentDir(), "local-models", "asr", "venv");
 const asrVenvPython = () => venvPython(asrVenvDir());
 

@@ -329,6 +329,5 @@ export default function advisorExtension(pi: any) {
 	pi.on("input", (event: any) => {
 		if (event?.source !== "extension") for (const target of TARGETS) runUsed[target] = 0;
 	});
-	pi.on("session_switch", reseed);
 	pi.on("session_tree", reseed);
 }

@@ -12,6 +12,7 @@ import {
 } from "../../shared/types.ts";
 import { canonicalSessionId, inspectSessionLease } from "../shared/session-lease.ts";
 import { releaseActiveRunIndex } from "./active-run-index.ts";
+import { errorText, isRecord } from "../../../../lib/basics.ts";
 
 export interface ProcessTerminalCandidate {
 	version: 1;
@@ -29,10 +30,6 @@ export interface RunnerCloseObservation {
 	closeObservedAt: number;
 	exitCode: number | null;
 	signal: string | null;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
 function validProcessInstance(value: unknown, kind?: "runner" | "pi-writer"): value is ProcessInstanceExitV1 {
@@ -66,10 +63,6 @@ export function processTerminalCandidatePath(asyncDir: string): string {
 
 export function processTerminalPath(asyncDir: string): string {
 	return path.join(asyncDir, "process-terminal.json");
-}
-
-function errorMessage(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
 }
 
 export function readProcessTerminalCandidate(asyncDir: string): ProcessTerminalCandidate | undefined {
@@ -183,7 +176,7 @@ export function sanitizeProcessTerminal(value: unknown, fallback: { runId?: stri
 		validateProof(value, label, fallback);
 		return value as ProcessTerminalV1;
 	} catch (error) {
-		return unknownProof(fallback.runId ?? label, fallback.runnerProcessInstanceId ?? "unknown", "proof-write-failed", errorMessage(error));
+		return unknownProof(fallback.runId ?? label, fallback.runnerProcessInstanceId ?? "unknown", "proof-write-failed", errorText(error));
 	}
 }
 
@@ -194,7 +187,7 @@ export function readProcessTerminal(asyncDir: string, fallback?: { runId?: strin
 		return raw as ProcessTerminalV1;
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-		return unknownProof(fallback?.runId ?? path.basename(asyncDir), fallback?.runnerProcessInstanceId ?? "unknown", "proof-write-failed", errorMessage(error));
+		return unknownProof(fallback?.runId ?? path.basename(asyncDir), fallback?.runnerProcessInstanceId ?? "unknown", "proof-write-failed", errorText(error));
 	}
 }
 
@@ -299,7 +292,7 @@ export function finalizeProcessTerminal(
 			}
 		}
 	} catch (error) {
-		proof = unknownProof(runId, runnerClose.processInstanceId, "proof-write-failed", errorMessage(error));
+		proof = unknownProof(runId, runnerClose.processInstanceId, "proof-write-failed", errorText(error));
 	}
 	let durable = false;
 	try {

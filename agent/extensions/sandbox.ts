@@ -19,7 +19,6 @@ export default function sandbox(pi: any) {
     for (const [key, receipt] of admissions) if (!receipt.pending()) admissions.delete(key);
   };
   pi.on("session_start", nextGeneration);
-  pi.on("session_switch", nextGeneration);
   pi.on("session_shutdown", () => { generation++; admissions.clear(); for (const cleanup of [...cleanups]) cleanup(); });
   const request = (operation: string, payload: unknown, id: string, signal?: AbortSignal, late?: (response: any) => void, released?: () => void): Promise<any> => {
     if (!pi.events?.on || !pi.events?.emit) return Promise.resolve({ ok: false, error: "Background task service is unavailable; use foreground sandbox_run here or ask the parent to own background work" });

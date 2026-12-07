@@ -15,96 +15,6 @@ export function getWebSearchConfigPath(): string {
 	return join(getWebSearchConfigDir(), "web-search.json");
 }
 
-interface ApiBaseUrlOptions {
-	configKey: string;
-	configuredValue: unknown;
-	defaultValue: string;
-	environmentKey: string;
-	environmentValue: string | undefined;
-}
-
-export function resolveApiBaseUrl(options: ApiBaseUrlOptions): string {
-	const fromEnvironment = options.environmentValue !== undefined;
-	const value = fromEnvironment ? options.environmentValue : options.configuredValue;
-	if (value === undefined) return options.defaultValue;
-
-	const source = fromEnvironment
-		? options.environmentKey
-		: `${options.configKey} in ${getWebSearchConfigPath()}`;
-	if (typeof value !== "string" || value.trim().length === 0) {
-		throw new Error(`${source} must be an absolute HTTP(S) URL`);
-	}
-
-	let url: URL;
-	try {
-		url = new URL(value.trim());
-	} catch {
-		throw new Error(`${source} must be an absolute HTTP(S) URL`);
-	}
-	if (url.protocol !== "https:") {
-		throw new Error(`${source} must be an absolute HTTPS URL`);
-	}
-	if (url.username || url.password) {
-		throw new Error(`${source} must not include credentials`);
-	}
-	if (url.search || url.hash) {
-		throw new Error(`${source} must not include query parameters or fragments`);
-	}
-
-	url.search = "";
-	url.hash = "";
-	url.pathname = url.pathname.replace(/\/+$/, "");
-	return url.toString().replace(/\/+$/, "");
-}
-
-const API_REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
-const API_REQUEST_BODY_HEADERS = ["Content-Encoding", "Content-Language", "Content-Location", "Content-Type"];
-const MAX_API_REDIRECTS = 5;
-
-export async function fetchWithCredentialRedirects(
-	url: string,
-	init: RequestInit,
-	credentialHeaders: readonly string[],
-): Promise<Response> {
-	let current = new URL(url);
-	let requestInit = init;
-
-	for (let redirects = 0; ; redirects++) {
-		const response = await fetch(current, { ...requestInit, redirect: "manual" });
-		if (!API_REDIRECT_STATUSES.has(response.status)) return response;
-
-		const location = response.headers.get("location");
-		if (!location) return response;
-		// The redirect body is not exposed to callers. Release it before following
-		// the hop so repeated redirects cannot retain response streams/sockets.
-		await response.body?.cancel().catch(() => {});
-		if (redirects === MAX_API_REDIRECTS) {
-			throw new Error(`Too many API redirects from ${url}`);
-		}
-
-		const next = new URL(location, current);
-		if (next.protocol !== "http:" && next.protocol !== "https:") {
-			throw new Error(`API redirect from ${current.origin} must use HTTP(S)`);
-		}
-		const method = requestInit.method?.toUpperCase() ?? "GET";
-		if (
-			((response.status === 301 || response.status === 302) && method === "POST")
-			|| (response.status === 303 && method !== "GET" && method !== "HEAD")
-		) {
-			const headers = new Headers(requestInit.headers);
-			for (const name of API_REQUEST_BODY_HEADERS) headers.delete(name);
-			const { body: _body, ...withoutBody } = requestInit;
-			requestInit = { ...withoutBody, method: "GET", headers };
-		}
-		if (next.origin !== current.origin) {
-			const headers = new Headers(requestInit.headers);
-			for (const name of credentialHeaders) headers.delete(name);
-			requestInit = { ...requestInit, headers };
-		}
-		current = next;
-	}
-}
-
 export interface CuratorNetworkConfig {
 	/** Whether remote access was opted into via curatorRemote. */
 	enabled: boolean;
@@ -506,4 +416,20 @@ async function fetchViaCurlOnce(url: URL, init: RequestInit, proxyUrl: string): 
 	Object.defineProperty(response, "url", { value: finalUrl, configurable: true });
 	Object.defineProperty(response, "redirected", { value: redirected, configurable: true });
 	return response;
+}
+
+/** The bare host of a domain filter such as `-https://Example.com/path`, or null when it is not a domain. */
+export function normalizeDomain(value: string): string | null {
+	let input = value.trim().toLowerCase();
+	if (!input) return null;
+	if (input.startsWith("-")) input = input.slice(1).trim();
+	if (!input) return null;
+	try {
+		const parsed = input.includes("://") ? new URL(input) : new URL(`https://${input}`);
+		input = parsed.hostname;
+	} catch {
+		input = input.split("/")[0]?.split(":")[0] ?? "";
+	}
+	input = input.replace(/^\.+|\.+$/g, "");
+	return /^[a-z0-9][a-z0-9.-]*\.[a-z]{2,}$/i.test(input) ? input : null;
 }

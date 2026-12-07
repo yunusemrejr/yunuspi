@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { Message } from "@yunuspi/ai";
 import { extractTextFromContent, extractToolArgsPreview } from "./utils.ts";
+import { errorText as errorMessage } from "../../../lib/basics.ts";
 
 const MAX_TOOL_PAYLOAD_BYTES = 32 * 1024;
 const TOOL_PAYLOAD_TRUNCATION_MARKER = "\n\n… payload truncated";
@@ -67,10 +68,6 @@ export interface ChildTranscriptWriter {
 	writeStderrLine(line: string): void;
 	writeStderrText(text: string): void;
 	getError(): string | undefined;
-}
-
-function errorMessage(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
 }
 
 function finiteNumber(value: unknown): number | undefined {

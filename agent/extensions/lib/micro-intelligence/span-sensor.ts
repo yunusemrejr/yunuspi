@@ -40,8 +40,6 @@ export const SPAN_CACHE_TTL_MS = 10 * 60 * 1000;
 const SPAN_MAX_IN_FLIGHT = 32;
 /** Minimum P(present) before a signal is even eligible for advisory use. */
 export const SPAN_ADVISE_THRESHOLD = 0.8;
-/** Below this P(present) the signal is recorded as not detected. */
-export const SPAN_ABSENT_THRESHOLD = 0.5;
 
 export interface SpanSignal {
   id: string;

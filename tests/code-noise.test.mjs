@@ -72,7 +72,7 @@ test('successful edit hook emits one bounded advisory per source revision and re
     assert.equal(await hooks.get('tool_result')(event,ctx),undefined);
     assert.equal(activity.length,1,'deduplicated source did not execute or report another parser run');
     assert.equal(await hooks.get('tool_result')({...event,isError:true},ctx),undefined);
-    hooks.get('session_switch')();
+    hooks.get('session_start')();
     assert.ok(await hooks.get('tool_result')(event,{...ctx,sessionManager:{getSessionId:()=> 'second'}}));
     hooks.get('session_start')();
     for(let index=0;index<25;index++) {
@@ -91,7 +91,7 @@ test('successful edit hook emits one bounded advisory per source revision and re
     assert.match(batched?.content?.[1]?.text ?? '',/advisory/,'a batched edit is checked in its changed spans');
     hooks.get('session_start')();
     const pending=hooks.get('tool_result')(event,ctx);
-    hooks.get('session_switch')();
+    hooks.get('session_start')();
     assert.equal(await pending,undefined,'an old session cannot post a late inspection');
   } finally {if(previousSink===undefined)delete globalThis[sink];else globalThis[sink]=previousSink;fs.rmSync(directory,{recursive:true,force:true});}
 });

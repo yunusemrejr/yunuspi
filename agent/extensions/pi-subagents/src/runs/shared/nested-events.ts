@@ -30,6 +30,7 @@ import {
 import { writeAtomicJson } from "../../shared/atomic-json.ts";
 import { sanitizeProcessTerminal } from "../background/process-terminal.ts";
 import { THINKING_LEVELS } from "../../shared/model-info.ts";
+import { pathWithin } from "../../../../lib/basics.ts";
 
 export const NESTED_EVENTS_DIR = path.join(TEMP_ROOT_DIR, "nested-subagent-events");
 const ROUTE_FILE = "route.json";
@@ -96,12 +97,6 @@ function assertSafeId(label: string, value: string): void {
 	assertSafeNestedId(label, value);
 }
 
-function containedPath(base: string, candidate: string): boolean {
-	const resolvedBase = path.resolve(base);
-	const resolvedCandidate = path.resolve(candidate);
-	return resolvedCandidate === resolvedBase || resolvedCandidate.startsWith(`${resolvedBase}${path.sep}`);
-}
-
 function commonRouteRoot(route: Pick<NestedRoute, "eventSink" | "controlInbox">): string {
 	return path.dirname(path.resolve(route.eventSink));
 }
@@ -121,8 +116,8 @@ function routeIndexPath(rootRunId: string, capabilityToken: string): string {
 function validateRouteShape(route: NestedRoute): void {
 	assertSafeId("rootRunId", route.rootRunId);
 	assertSafeId("capabilityToken", route.capabilityToken);
-	if (!containedPath(NESTED_EVENTS_DIR, route.eventSink)) throw new Error("Nested event sink is outside the subagent nested event root.");
-	if (!containedPath(NESTED_EVENTS_DIR, route.controlInbox)) throw new Error("Nested control inbox is outside the subagent nested event root.");
+	if (!pathWithin(NESTED_EVENTS_DIR, route.eventSink)) throw new Error("Nested event sink is outside the subagent nested event root.");
+	if (!pathWithin(NESTED_EVENTS_DIR, route.controlInbox)) throw new Error("Nested control inbox is outside the subagent nested event root.");
 	if (commonRouteRoot(route) !== path.dirname(path.resolve(route.controlInbox))) throw new Error("Nested event sink and control inbox must share one route root.");
 }
 
@@ -595,16 +590,6 @@ export function projectNestedRegistryForRoot(rootRunId: string): NestedRegistry 
 	return route ? projectNestedEvents(route) : undefined;
 }
 
-export function findNestedRun(children: NestedRunSummary[] | undefined, id: string): NestedRunSummary | undefined {
-	if (!children?.length) return undefined;
-	for (const child of children) {
-		if (child.id === id) return child;
-		const nested = findNestedRun(child.children, id) ?? findNestedRun(child.steps?.flatMap((step) => step.children ?? []), id);
-		if (nested) return nested;
-	}
-	return undefined;
-}
-
 export interface NestedRunMatch {
 	rootRunId: string;
 	route: NestedRoute;
@@ -682,11 +667,6 @@ export function findNestedRunMatchesById(id: string, options: { prefix?: boolean
 	return matches;
 }
 
-export function findNestedRunById(id: string): { rootRunId: string; run: NestedRunSummary } | undefined {
-	const match = findNestedRunMatchesById(id)[0];
-	return match ? { rootRunId: match.rootRunId, run: match.run } : undefined;
-}
-
 export function readNestedRegistry(route: NestedRoute): NestedRegistry {
 	validateRouteShape(route);
 	try {
@@ -717,7 +697,7 @@ export function projectNestedEvents(route: NestedRoute): NestedRegistry {
 	for (const entry of entries) {
 		if (seen.has(entry)) continue;
 		const eventPath = path.join(route.eventSink, entry);
-		if (!containedPath(route.eventSink, eventPath)) continue;
+		if (!pathWithin(route.eventSink, eventPath)) continue;
 		let content: string;
 		try {
 			const stat = fs.statSync(eventPath);
@@ -750,7 +730,7 @@ export function projectNestedEvents(route: NestedRoute): NestedRegistry {
 		// filename is rediscovered on the next projection and replayed forever.
 		for (const entry of evictedEvents) {
 			const eventPath = path.join(route.eventSink, entry);
-			if (!containedPath(route.eventSink, eventPath)) continue;
+			if (!pathWithin(route.eventSink, eventPath)) continue;
 			try {
 				const stat = fs.statSync(eventPath);
 				if (!stat.isFile() || stat.size > MAX_EVENT_BYTES) continue;
@@ -873,7 +853,7 @@ export function readNestedControlRequests(route: NestedRoute): Array<NestedContr
 	const requests: Array<NestedControlRequestRecord & { filePath: string }> = [];
 	for (const entry of entries) {
 		const filePath = path.join(route.controlInbox, entry);
-		if (!containedPath(route.controlInbox, filePath)) continue;
+		if (!pathWithin(route.controlInbox, filePath)) continue;
 		try {
 			const stat = fs.statSync(filePath);
 			if (!stat.isFile() || stat.size > MAX_EVENT_BYTES) continue;
@@ -902,7 +882,7 @@ export function writeNestedControlResult(route: NestedRoute, result: Omit<Nested
 }
 
 function readControlResultsFromFile(route: NestedRoute, eventPath: string): NestedControlResultRecord[] {
-	if (!containedPath(route.eventSink, eventPath)) return [];
+	if (!pathWithin(route.eventSink, eventPath)) return [];
 	try {
 		const stat = fs.statSync(eventPath);
 		if (!stat.isFile() || stat.size > MAX_EVENT_BYTES) return [];
@@ -939,21 +919,6 @@ export function findNestedControlResult(route: NestedRoute, requestId: string, t
 		if (result) return result;
 	}
 	return undefined;
-}
-
-export function readNestedControlResults(route: NestedRoute): NestedControlResultRecord[] {
-	return listNestedEventFiles(route)
-		.sort()
-		.flatMap((entry) => readControlResultsFromFile(route, path.join(route.eventSink, entry)));
-}
-
-export function nestedRouteEnv(route: NestedRoute): Record<string, string> {
-	return {
-		[SUBAGENT_PARENT_EVENT_SINK_ENV]: route.eventSink,
-		[SUBAGENT_PARENT_CONTROL_INBOX_ENV]: route.controlInbox,
-		[SUBAGENT_PARENT_ROOT_RUN_ID_ENV]: route.rootRunId,
-		[SUBAGENT_PARENT_CAPABILITY_TOKEN_ENV]: route.capabilityToken,
-	};
 }
 
 export function attachRootChildrenToSteps<T extends { children?: NestedRunSummary[]; index?: number }>(rootRunId: string, steps: T[] | undefined, children: NestedRunSummary[] | undefined): void {
@@ -1065,18 +1030,6 @@ export function nestedSummaryFromAsyncStatus(status: AsyncStatus, asyncDir: stri
 			...(step.capabilityAudit ? { capabilityAudit: step.capabilityAudit } : {}),
 		})).slice(0, MAX_STEPS) } : {}),
 	};
-}
-
-export function nestedArtifactEnv(rootRunId: string, parentRunId: string): Record<string, string> {
-	return {
-		PI_SUBAGENT_NESTED_ROOT_RUN_ID: rootRunId,
-		PI_SUBAGENT_NESTED_PARENT_RUN_ID: parentRunId,
-	};
-}
-
-export function isTopLevelAsyncDir(asyncDir: string): boolean {
-	const resolved = path.resolve(asyncDir);
-	return containedPath(DIRS.async, resolved) && !containedPath(path.join(TEMP_ROOT_DIR, "nested-subagent-runs"), resolved);
 }
 
 export function nestedResultsPath(rootRunId: string, id: string): string {

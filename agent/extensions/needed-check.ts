@@ -60,7 +60,6 @@ export default function neededCheck(pi: ExtensionAPI): void {
 		brief = undefined;
 	};
 	pi.on("session_start", reset);
-	pi.on("session_switch", reset);
 	pi.on("session_tree", reset);
 	pi.on("session_compact", () => { brief = undefined; });
 	pi.on("session_shutdown", reset);

@@ -1,11 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-
-function pathWithin(base: string, candidate: string): boolean {
-	const resolvedBase = path.resolve(base);
-	const resolvedCandidate = path.resolve(candidate);
-	return resolvedCandidate === resolvedBase || resolvedCandidate.startsWith(`${resolvedBase}${path.sep}`);
-}
+import { pathWithin } from "../../../lib/basics.ts";
 
 export function isTrustedRecordedSessionFile(realPath: string, recordedFiles: string[], sessionsBase: string | undefined): boolean {
 	if (!sessionsBase || recordedFiles.length === 0) return false;

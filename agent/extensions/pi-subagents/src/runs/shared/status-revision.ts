@@ -251,7 +251,3 @@ export function updateGuardedStatus(
 	});
 }
 
-/** Bump a payload's revision for the next guarded write (caller keeps ordering). */
-export function withStatusRevision<T extends RevisionedStatus>(status: T, revision: number): T {
-	return { ...status, revision };
-}

@@ -24,6 +24,7 @@ import { validateAsyncStatusLaneMetadata } from "../shared/lane-metadata.ts";
 import { formatWorkflowPreflightPlanSummary, formatWorkflowPreflightWarningSummary } from "../../workflows/workflow-preflight.ts";
 import { workflowGraphStageNodes } from "../shared/workflow-graph.ts";
 import { formatTimeoutRecoveryLines, projectTimeoutRecovery } from "../shared/mutation-evidence.ts";
+import { errorText, isNotFoundError } from "../../../../lib/basics.ts";
 
 interface AsyncRunStepSummary {
 	index: number;
@@ -162,13 +163,9 @@ interface AsyncRunListOptions {
 	repairScan?: boolean;
 }
 
-function getErrorMessage(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
-}
-
 function isAsyncStatusIsolationError(asyncDir: string, error: unknown): boolean {
 	const statusPath = path.join(asyncDir, "status.json");
-	const message = getErrorMessage(error);
+	const message = errorText(error);
 	return /^(?:Failed to (?:inspect|read|parse|validate) async status file|Invalid async status file) '/.test(message)
 		|| message.startsWith(`Invalid async status '${statusPath}'`)
 		|| message.startsWith(`Invalid host step '${statusPath}`)
@@ -194,17 +191,10 @@ function isolateCorruptActiveRun(asyncDir: string, runId: string, error: unknown
 				? "active marker released after observed process-terminal proof"
 				: "stale active marker released";
 		} catch (releaseError) {
-			markerAction = `failed to release active marker: ${getErrorMessage(releaseError)}`;
+			markerAction = `failed to release active marker: ${errorText(releaseError)}`;
 		}
 	}
-	console.error(`[pi-subagents] Skipping corrupt active async run '${runId}' at '${statusPath}': ${getErrorMessage(error)}; ${markerAction}.`);
-}
-
-function isNotFoundError(error: unknown): boolean {
-	return typeof error === "object"
-		&& error !== null
-		&& "code" in error
-		&& (error as NodeJS.ErrnoException).code === "ENOENT";
+	console.error(`[pi-subagents] Skipping corrupt active async run '${runId}' at '${statusPath}': ${errorText(error)}; ${markerAction}.`);
 }
 
 function isAsyncRunDir(root: string, entry: string): boolean {
@@ -213,7 +203,7 @@ function isAsyncRunDir(root: string, entry: string): boolean {
 		return fs.statSync(entryPath).isDirectory();
 	} catch (error) {
 		if (isNotFoundError(error)) return false;
-		throw new Error(`Failed to inspect async run path '${entryPath}': ${getErrorMessage(error)}`, {
+		throw new Error(`Failed to inspect async run path '${entryPath}': ${errorText(error)}`, {
 			cause: error instanceof Error ? error : undefined,
 		});
 	}
@@ -236,7 +226,7 @@ export function resolveTargetedAsyncRun(asyncDirRoot: string, id: string, sessio
 		entryStat = fs.lstatSync(asyncDir);
 	} catch (error) {
 		if (isNotFoundError(error)) return canScanAsyncRunPrefix(id) ? { kind: "prefix" } : { kind: "reject" };
-		throw new Error(`Failed to inspect async run path '${asyncDir}': ${getErrorMessage(error)}`, {
+		throw new Error(`Failed to inspect async run path '${asyncDir}': ${errorText(error)}`, {
 			cause: error instanceof Error ? error : undefined,
 		});
 	}
@@ -247,7 +237,7 @@ export function resolveTargetedAsyncRun(asyncDirRoot: string, id: string, sessio
 		if (canonicalDir !== canonicalRoot && !canonicalDir.startsWith(`${canonicalRoot}${path.sep}`)) return { kind: "reject" };
 	} catch (error) {
 		if (isNotFoundError(error)) return { kind: "reject" };
-		throw new Error(`Failed to resolve async run path '${asyncDir}': ${getErrorMessage(error)}`, {
+		throw new Error(`Failed to resolve async run path '${asyncDir}': ${errorText(error)}`, {
 			cause: error instanceof Error ? error : undefined,
 		});
 	}
@@ -264,7 +254,7 @@ function outputFileMtime(outputFile: string | undefined): number | undefined {
 		return fs.statSync(outputFile).mtimeMs;
 	} catch (error) {
 		if (isNotFoundError(error)) return undefined;
-		throw new Error(`Failed to inspect async output file '${outputFile}': ${getErrorMessage(error)}`, {
+		throw new Error(`Failed to inspect async output file '${outputFile}': ${errorText(error)}`, {
 			cause: error instanceof Error ? error : undefined,
 		});
 	}
@@ -305,7 +295,7 @@ function statusToSummary(asyncDir: string, status: AsyncStatus & { cwd?: string 
 		const runFanoutBudgetDescriptor = readRunFanoutBudgetDescriptor(asyncDir);
 		if (runFanoutBudgetDescriptor) runFanoutBudget = getRunFanoutBudgetSnapshot(runFanoutBudgetDescriptor);
 	} catch (error) {
-		nestedWarnings.push(`Run fan-out status unavailable: ${getErrorMessage(error)}`);
+		nestedWarnings.push(`Run fan-out status unavailable: ${errorText(error)}`);
 	}
 	const steps = status.steps ?? [];
 	const chainStepCount = status.chainStepCount ?? steps.length;
@@ -317,7 +307,7 @@ function statusToSummary(asyncDir: string, status: AsyncStatus & { cwd?: string 
 			// avoids a fresh scan of the nested-events directory per run.
 			nestedChildren = projectNestedEvents(nestedRoute)?.children ?? [];
 		} catch (error) {
-			nestedWarnings.push(`Nested status unavailable: ${getErrorMessage(error)}`);
+			nestedWarnings.push(`Nested status unavailable: ${errorText(error)}`);
 		}
 	}
 	const summarizedSteps = steps.map((step, index) => {
@@ -450,10 +440,6 @@ function statusToSummary(asyncDir: string, status: AsyncStatus & { cwd?: string 
 	};
 }
 
-export function summarizeAsyncStatus(asyncDir: string, status: AsyncStatus & { cwd?: string }): AsyncRunSummary {
-	return statusToSummary(asyncDir, status);
-}
-
 function sortRuns(runs: AsyncRunSummary[]): AsyncRunSummary[] {
 	const rank = (state: AsyncRunSummary["state"]): number => {
 		switch (state) {
@@ -514,7 +500,7 @@ export function listAsyncRuns(asyncDirRoot: string, options: AsyncRunListOptions
 		}
 	} catch (error) {
 		if (isNotFoundError(error)) return [];
-		throw new Error(`Failed to list async runs in '${asyncDirRoot}': ${getErrorMessage(error)}`, {
+		throw new Error(`Failed to list async runs in '${asyncDirRoot}': ${errorText(error)}`, {
 			cause: error instanceof Error ? error : undefined,
 		});
 	}
@@ -568,7 +554,7 @@ export function listAsyncRuns(asyncDirRoot: string, options: AsyncRunListOptions
 				nestedRoute = resolveNestedRoute(status.runId || path.basename(asyncDir));
 				if (nestedRoute) reconcileNestedAsyncDescendants(nestedRoute, { resultsDir: options.resultsDir, kill: options.kill, now: options.now });
 			} catch (error) {
-				nestedWarnings.push(`Nested status unavailable: ${getErrorMessage(error)}`);
+				nestedWarnings.push(`Nested status unavailable: ${errorText(error)}`);
 			}
 		}
 		let summary: AsyncRunSummary;

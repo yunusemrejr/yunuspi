@@ -32,10 +32,6 @@ export interface ModelScopeCheckRule extends ModelScopeRule {
 	origin?: string;
 }
 
-export interface ResolvedModelScope extends ModelScopeCheckRule {
-	origin: string;
-}
-
 /** Where a resolved model originated, deciding enforcement severity. */
 export type ModelSource = "explicit" | "inherited";
 
@@ -97,10 +93,6 @@ export function checkModelScope(
 	};
 }
 
-function expandInheritPattern(pattern: string, parentModel: { provider: string; id: string } | undefined): string {
-	return pattern === "inherit" && parentModel ? `${parentModel.provider}/${parentModel.id}` : pattern;
-}
-
 function assertRecord(value: unknown, field: string, meta: { filePath: string }, expected = "an object"): Record<string, unknown> {
 	if (!value || typeof value !== "object" || Array.isArray(value)) {
 		throw new Error(`Subagent settings in '${meta.filePath}' have invalid '${field}'; expected ${expected}.`);
@@ -138,34 +130,6 @@ function parseScopeRule(input: Record<string, unknown>, field: string, meta: { f
 	}
 	if ("allow" in input) rule.allow = parseAllowList(input.allow, `${field}.allow`, meta);
 	return rule;
-}
-
-/** Resolve the global and matching agent policies into independent launch-time checks. */
-export function resolveModelScopesForAgent(
-	config: ModelScopeConfig | undefined,
-	agentName: string,
-	parentModel: { provider: string; id: string } | undefined,
-): ResolvedModelScope[] {
-	if (!config) return [];
-	const scopes: ResolvedModelScope[] = [];
-	if (config.allow) {
-		scopes.push({
-			...(config.enforce !== undefined ? { enforce: config.enforce } : {}),
-			...(config.strict !== undefined ? { strict: config.strict } : {}),
-			allow: config.allow.map((pattern) => expandInheritPattern(pattern, parentModel)),
-			origin: "modelScope",
-		});
-	}
-	const agentScope = config.agents?.[agentName];
-	if (agentScope?.allow) {
-		scopes.push({
-			enforce: agentScope.enforce ?? config.enforce,
-			strict: agentScope.strict ?? config.strict,
-			allow: agentScope.allow.map((pattern) => expandInheritPattern(pattern, parentModel)),
-			origin: `modelScope.agents.${agentName}`,
-		});
-	}
-	return scopes;
 }
 
 /**

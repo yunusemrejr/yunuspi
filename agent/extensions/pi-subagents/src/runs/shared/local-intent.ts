@@ -36,11 +36,3 @@ export function localIntent(prompt:string): {name:string;similarity:number;overl
 
 const parallel=terms('independent perspectives alternatives compare tradeoffs crosscheck competing approaches separate investigations');
 const narrow=terms('single cosmetic typo rename formatting spelling trivial small localized');
-/** Only sizes an already-authorized bounded advisory group; cannot launch or price routes. */
-export function localReviewBreadth(prompt:string): 1|2 {
- const input=terms(prompt.slice(0,8192));
- let positive=0,negative=0;
- for(const t of input.keys()){if(parallel.has(t))positive++;if(narrow.has(t))negative++;}
- const similarity=positive/Math.sqrt(Math.max(1,input.size)*parallel.size);
- return positive>=3 && negative===0 && similarity>=0.25 ? 2 : 1;
-}

@@ -126,7 +126,7 @@ test('background request bounds and pre-abort fail before dispatch; session swit
   f.bus.on(api.BG_REQUEST_CHANNEL, request => {
     if (request.operation === 'run') runs++;
     if (request.operation === 'capabilities') {
-      for (const handler of f.hooks.get('session_switch') ?? []) handler({}, f.ctx);
+      for (const handler of f.hooks.get('session_start') ?? []) handler({}, f.ctx);
       f.bus.emit(api.BG_RESPONSE_CHANNEL, { schema_version: api.BG_RESPONSE_SCHEMA, request_id: request.request_id, operation: 'capabilities', ok: true, result: api.BG_EXTENSION_CAPABILITIES });
     }
   });
@@ -200,7 +200,7 @@ test('duplicate observer cancellation leaves original admission owned, and sessi
   f.bus.emit(api.BG_RESPONSE_CHANNEL, { ...pending, result: { id: 'owned-original', status: 'running', outputPath: 'owned.output' } });
   assert.equal((await original).isError, false); assert.equal(kills, 0);
   const firstId = pending.request_id;
-  await f.lifecycle('session_switch');
+  await f.lifecycle('session_start');
   const replay = await f.run('same-observer', params);
   assert.equal(replay.isError, true); assert.equal(replay.details.started, null); assert.match(replay.details.error, /already dispatched/);
   assert.equal(seen.size, 1, 'same persisted session/tool identity cannot relaunch after a switch');

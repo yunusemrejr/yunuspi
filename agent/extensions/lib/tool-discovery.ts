@@ -475,7 +475,6 @@ export function registerToolDiscovery(pi: any) {
     applyActive(expected);
   };
   pi.on('session_start', initialize);
-  pi.on('session_switch', initialize);
   pi.on('session_tree', (_event: any, ctx: any) => {
     if (owner && identity(ctx) === owner) recordedSelections = recordedToolNames(ctx.sessionManager?.getBranch?.() ?? [], allowed);
   });

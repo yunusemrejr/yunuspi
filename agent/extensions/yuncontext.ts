@@ -109,7 +109,6 @@ export default function registerYuncontext(pi: any, deps: { fetchBrief?: typeof 
   let briefSent = false;
   const resetBrief = () => { briefSent = false; };
   pi.on?.("session_start", resetBrief);
-  pi.on?.("session_switch", resetBrief);
   pi.on?.("session_shutdown", resetBrief);
   pi.on?.("before_agent_start", async (_event: any, ctx: any) => {
     // A child works from its caller's brief and can ask the tool itself; a fetch per child only adds wait and tokens.

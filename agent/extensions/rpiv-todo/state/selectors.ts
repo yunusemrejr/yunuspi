@@ -1,4 +1,4 @@
-import type { Task, TaskStatus } from "../tool/types.js";
+import type { Task } from "../tool/types.js";
 import type { TaskState } from "./state.js";
 
 /** Tasks excluding deleted tombstones — the canonical "what's visible". */
@@ -119,7 +119,3 @@ export function selectHasActive(state: TaskState): boolean {
 	);
 }
 
-export const ACTIVE_STATUSES: ReadonlySet<TaskStatus> = new Set([
-	"pending",
-	"in_progress",
-]);

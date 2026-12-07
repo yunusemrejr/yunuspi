@@ -109,12 +109,6 @@ const blockText = (block: unknown): string => {
 	return "";
 };
 
-const blockThinking = (block: unknown): string => {
-	if (!block || typeof block !== "object") return "";
-	const row = block as Record<string, unknown>;
-	return row.type === "thinking" && typeof row.thinking === "string" ? row.thinking : "";
-};
-
 /** Text a model would see from one message, excluding reasoning/tool args. */
 export function visibleText(message: GovernedMessage | undefined): string {
 	if (!message) return "";
@@ -492,8 +486,3 @@ export function capText(text: string, maxChars: number, marker: string): TextCap
 	return { text: capped, capped: true, originalChars: text.length, keptChars: capped.length };
 }
 
-/** The last line of a tool result that reports a test/build summary, if any. */
-export function summarizeToolOutput(text: string): string | undefined {
-	if (!text || text.length > 500_000) return undefined;
-	return testSummary(text);
-}

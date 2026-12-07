@@ -9,7 +9,6 @@ const agent = [path.join(root,"agent"),path.resolve(root,"..")]
   .find(dir=>fs.existsSync(path.join(dir,"extensions/lib/session-diagnostics.ts")));
 const {collectSessionDiagnostics} = await import(pathToFileURL(path.join(agent,"extensions/lib/session-diagnostics.ts")));
 const {default:sessionHooks} = await import(pathToFileURL(path.join(agent,"extensions/session-hooks.ts")));
-const {runPool,parseSelection} = await import(pathToFileURL(path.join(agent,"scripts/lib/test-runner.mjs")));
 const {buildSkillIndex,rankSkills} = await import(pathToFileURL(path.join(agent,"extensions/lib/skill-relevance.ts")));
 const {SemanticIndex} = await import(pathToFileURL(path.join(agent,"extensions/pi-lens/semantic-radar/index.mjs")));
 const {assertNoStaleCheckoutPaths,distributionBuildStep,releaseCompletion} = await import(pathToFileURL(path.join(agent,"scripts/publish-public.mjs")));
@@ -54,7 +53,7 @@ test("concurrent hook results emit once and optional telemetry cannot break tool
   try {
     assert.match(fire("tool_result",{toolCallId:"b",...call,isError:true,content:[]}).content[0].text,/reported stage and nextStep/);
     assert.equal(fire("tool_result",{toolCallId:"a",...call,isError:true,content:[]}),undefined);
-    fire("tool_call",{toolCallId:"late",...call});fire("session_switch",{});
+    fire("tool_call",{toolCallId:"late",...call});fire("session_start",{});
     assert.equal(fire("tool_result",{toolCallId:"late",...call,isError:true,content:[]}),undefined);
   }finally{if(before===undefined)delete globalThis[sink];else globalThis[sink]=before;}
 });
@@ -78,20 +77,6 @@ test("hook ledger eviction preserves duplicate counts inside retained dispatches
   const snapshot=ledger.snapshot();
   assert.equal(snapshot.duplicated[0]?.eventId,"kept");
   assert.equal(snapshot.duplicated[0]?.count,2);
-});
-
-test("offline scheduler keeps explicit bounds and input ordering",async()=>{
-  let active=0,peak=0;
-  const results=await runPool([3,1,2],2,async value=>{active++;peak=Math.max(peak,active);await new Promise(r=>setTimeout(r,value*5));active--;return value;});
-  assert.equal(peak,2);assert.deepEqual(results,[3,1,2]);
-  assert.equal(parseSelection([], ["one"]).jobs,1);
-  assert.throws(()=>parseSelection(["--jobs","99"],["one"]));
-  const suites=["bench/quality-review.mjs","tests/quality-review.test.mjs","bench/provider.mjs"];
-  const listing=parseSelection(["--match","quality","--test",suites[0],"--list"],suites);
-  assert.equal(listing.list,true);
-  assert.deepEqual(listing.selected,suites.slice(0,2));
-  assert.deepEqual(parseSelection([], ["one","one"]).selected,["one"]);
-  for(const query of ["absent",".*",""]) assert.throws(()=>parseSelection(["--match",query],suites));
 });
 
 test("fuzzy skill retrieval needs two distinct concepts",()=>{

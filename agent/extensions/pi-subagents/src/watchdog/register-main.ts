@@ -12,6 +12,7 @@ import {
 	type WatchdogWarningDetails,
 } from "./types.ts";
 import { createWatchdogWarningMessage } from "./warning-format.ts";
+import { errorText } from "../../../lib/basics.ts";
 
 interface RegisterMainWatchdogOptions {
 	runtime?: MainWatchdogRuntime;
@@ -20,10 +21,6 @@ interface RegisterMainWatchdogOptions {
 
 function sendSlashText(pi: ExtensionAPI, text: string): void {
 	pi.sendMessage({ customType: SLASH_TEXT_RESULT_TYPE, content: text, display: true });
-}
-
-function messageFromError(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
 }
 
 function boolLabel(value: boolean): string {
@@ -147,7 +144,7 @@ async function handleWatchdogCommand(
 		try {
 			sendSlashText(pi, buildCheckText(runtime, ctx));
 		} catch (error) {
-			sendSlashText(pi, `Subagent watchdog config check\n\n${messageFromError(error)}`);
+			sendSlashText(pi, `Subagent watchdog config check\n\n${errorText(error)}`);
 		}
 		return;
 	}
@@ -162,7 +159,7 @@ async function handleWatchdogCommand(
 				`Main now: ${boolLabel(snapshot.enabled)}${snapshot.sessionOverride !== undefined ? ` (session override ${boolLabel(snapshot.sessionOverride)})` : ""}`,
 			].join("\n"));
 		} catch (error) {
-			sendSlashText(pi, `Subagent watchdog\n\nCould not update ${getWatchdogUserSettingsPath()}: ${messageFromError(error)}`);
+			sendSlashText(pi, `Subagent watchdog\n\nCould not update ${getWatchdogUserSettingsPath()}: ${errorText(error)}`);
 		}
 		return;
 	}

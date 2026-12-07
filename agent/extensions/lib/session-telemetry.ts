@@ -50,7 +50,7 @@ export function registerSessionTelemetry(pi:any) {
   sessionObservability()[METRICS_VIEW]=view;
   sessionObservability()[HOOK_LEDGER_VIEW]=ledgerView=()=>hookLedger.snapshot();
  };
- pi.on('session_start',start);pi.on('session_switch',start);
+ pi.on('session_start',start);
  for(const hook of ['agent_end','session_before_compact','session_before_switch'])pi.on(hook,flush);
  pi.on('session_shutdown',()=>{
   try{flush();}finally{

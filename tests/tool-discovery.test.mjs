@@ -206,7 +206,7 @@ test("activation receipts restore on resume and separate session switches retain
   ...f.ctx,
   sessionManager: { getSessionId: () => "session-b", getBranch: () => [] },
  };
- f.hooks.session_switch({}, other);
+ f.hooks.session_start({}, other);
  assert.ok(!f.active().includes("http_request"));
  const result = await f.defs
   .get("tool_search")

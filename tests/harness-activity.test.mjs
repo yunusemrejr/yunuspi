@@ -47,7 +47,7 @@ test('switch, abort and run end clear status and stale closures cannot finish re
     f.emit('session_before_switch');
     assert.equal(f.writes.at(-1).text, undefined);
     const next = f.ctx('session-b');
-    f.emit('session_switch', {}, next);
+    f.emit('session_start', {}, next);
     f.service({ action: 'start', id: 'same', label: 'review' }, next);
     replacement();
     assert.match(f.writes.at(-1).text, /^◌ Review/);

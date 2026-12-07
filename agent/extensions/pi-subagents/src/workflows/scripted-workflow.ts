@@ -10,6 +10,7 @@ import { fuseChildOutputs, fuseFragments, planChildRespawn } from "./recovery-se
 import type { MergeConfig, RecoveryConfig } from "../runs/shared/fanout.ts";
 import type { AcceptanceRecoveryMetadata, HostStepNodeV1, SingleResult } from "../shared/types.ts";
 import { normalizeWorkflowHostCommandParams, type WorkflowHostCommandParams, type WorkflowHostCommandResult } from "./host-command.ts";
+import { isRecord } from "../../../lib/basics.ts";
 
 const KEY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const requireFromPackage = createRequire(import.meta.url);
@@ -1159,10 +1160,6 @@ export function combinedAbortSignal(signals: AbortSignal[]): { signal: AbortSign
 			listeners.clear();
 		},
 	};
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
 function isAcceptanceMetadataRecovery(result: WorkflowScriptChildResult): boolean {

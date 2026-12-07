@@ -5,6 +5,7 @@ import { extname, isAbsolute, join, win32 } from "node:path";
 import { DEFAULT_MAX_BYTES } from "@yunuspi/coding-agent";
 import type { BackgroundTaskChildProcess } from "./registry.js";
 import type { BackgroundCostEvidence } from "./bg-cost.ts";
+import { errorText } from "../../../lib/basics.ts";
 
 export const TASK_STATUS_VALUES = [
   "running",
@@ -12,14 +13,8 @@ export const TASK_STATUS_VALUES = [
   "failed",
   "killed",
 ] as const;
-export const TERMINAL_TASK_STATUS_VALUES = [
-  "completed",
-  "failed",
-  "killed",
-] as const;
 
 export type TaskStatus = (typeof TASK_STATUS_VALUES)[number];
-export type TerminalTaskStatus = (typeof TERMINAL_TASK_STATUS_VALUES)[number];
 export type KillKind = "user" | "timeout" | "output_cap" | "disk_guard" | "shutdown";
 
 export type JsonObject = Readonly<Record<PropertyKey, unknown>>;
@@ -597,10 +592,6 @@ function failShellInvocation(message: string): never {
   throw new ShellInvocationError(message);
 }
 
-function shellErrorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 function isWindowsExecutablePath(path: string): boolean {
   const extension = extname(path).toLowerCase();
   return extension === ".exe" || extension === ".com";
@@ -618,7 +609,7 @@ function validateWindowsShellPath(path: string, label: string): string {
   try {
     stats = statSync(path);
   } catch (error) {
-    failShellInvocation(`${label} stat failed: ${shellErrorMessage(error)}`);
+    failShellInvocation(`${label} stat failed: ${errorText(error)}`);
   }
   if (!stats.isFile())
     failShellInvocation(`${label} must point to a regular file`);
@@ -634,7 +625,7 @@ function inspectWindowsShellCandidate(path: string): ShellCandidateResult {
     if (stats.isFile()) return { found: true };
     return { found: false, diagnostic: `${path} is not a regular file` };
   } catch (error) {
-    return { found: false, diagnostic: `${path}: ${shellErrorMessage(error)}` };
+    return { found: false, diagnostic: `${path}: ${errorText(error)}` };
   }
 }
 

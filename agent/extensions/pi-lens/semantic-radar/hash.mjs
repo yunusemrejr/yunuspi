@@ -6,7 +6,6 @@
 const SIG_LEN = 64;
 const BANDS = 16;
 const ROWS = 4; // BANDS*ROWS === SIG_LEN
-const MASK = 0xffffffff;
 const PRIME = 0x01000193; // 104729
 
 export function fnv1a(str, seed = 0) {

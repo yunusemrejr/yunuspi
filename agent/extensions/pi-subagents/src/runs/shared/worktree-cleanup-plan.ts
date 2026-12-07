@@ -14,6 +14,7 @@ import type {
 	ParallelHandoffManifest,
 } from "../../shared/types.ts";
 import { isTerminalParallelHandoffChildStatus } from "./parallel-handoff.ts";
+import { isRecord } from "../../../../lib/basics.ts";
 
 export const WORKTREE_CLEANUP_PLAN_VERSION = 1 as const;
 export const WORKTREE_CLEANUP_PLAN_TTL_MS = 30 * 60 * 1000;
@@ -153,9 +154,6 @@ function realpathExisting(
 	}
 }
 
-/** Internal test seam; this is not part of the public subagent tool API. */
-export const __testables = { realpathExisting };
-
 function comparablePath(candidate: string): string {
 	let current = path.resolve(candidate);
 	const missingSegments: string[] = [];
@@ -270,10 +268,6 @@ function listGitWorktrees(repoRoot: string): GitWorktreeRecord[] {
 
 function readJsonFile(filePath: string): unknown {
 	return JSON.parse(fs.readFileSync(filePath, "utf-8")) as unknown;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
 function readManifest(manifestPath: string): ManifestReadResult {

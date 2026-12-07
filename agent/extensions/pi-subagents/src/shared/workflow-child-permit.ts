@@ -1,17 +1,6 @@
 import { stableJsonDigest } from "./launch-contract.ts";
 import type { WorkflowResourceProvenanceV1 } from "./types.ts";
 
-export interface WorkflowChildPermitInput {
-	issuerPackage: string;
-	workflowRunId: string;
-	childKey: string;
-	agent: string;
-	launchContractDigest: string;
-	context: "fresh" | "fork";
-	/** Exact parent-admitted routes for continuation inside this one native child. */
-	allowedRoutes?: readonly string[];
-}
-
 export interface WorkflowChildPermitLaunch {
 	workflowRunId: string;
 	childKey: string;
@@ -72,29 +61,6 @@ function required(value: string, label: string): string {
 	return value;
 }
 
-/** Package-internal first-slice permit. It is opaque, in-memory, and not serializable. */
-export function createWorkflowChildPermit(input: WorkflowChildPermitInput): WorkflowChildPermit {
-	const permit = Object.freeze(Object.create(null)) as WorkflowChildPermit;
-	const record: WorkflowChildPermitRecord = {
-		issuerPackage: required(input.issuerPackage, "issuerPackage"),
-		workflowRunId: required(input.workflowRunId, "workflowRunId"),
-		childKey: required(input.childKey, "childKey"),
-		agent: required(input.agent, "agent"),
-		allowedRoutes: normalizeAllowedRoutes(input.allowedRoutes),
-		expectedProjectionDigest: projectionDigest({
-			childKey: input.childKey,
-			agent: input.agent,
-			launchContractDigest: required(input.launchContractDigest, "launchContractDigest"),
-			context: input.context,
-			runner: "pi",
-			allowedRoutes: input.allowedRoutes,
-		}),
-		state: "available",
-	};
-	records.set(permit as object, record);
-	return permit;
-}
-
 export function validateWorkflowChildPermitRoot(permit: WorkflowChildPermit, workflowRunId: string): string | undefined {
 	const record = records.get(permit as object);
 	if (!record) return "Workflow child permit is invalid.";
@@ -127,11 +93,6 @@ export function consumeWorkflowChildPermit(permit: WorkflowChildPermit, launch: 
 	if (launch.runner !== "pi") return "Workflow child permit supports native Pi children only.";
 	if (record.expectedProjectionDigest !== projectionDigest(launch)) return "Workflow child permit does not match the final launch projection.";
 	return undefined;
-}
-
-export function workflowChildPermitConsumed(permit: WorkflowChildPermit): boolean {
-	const state = records.get(permit as object)?.state;
-	return state === "claimed" || state === "consumed";
 }
 
 export interface WorkflowResourceHostAuthority {

@@ -43,10 +43,6 @@ import { endpointHealthKey, evaluateRoute, readHealth, recoveryPerformance } fro
 export function endpointMatches(tag: string, slug: string): boolean {
  return tag.toLowerCase()===slug.toLowerCase() || tag.toLowerCase().startsWith(slug.toLowerCase()+"/");
 }
-export function endpointRecoveryRouting(endpoint: Endpoint, original: Record<string, any>, caps: {prompt:number;completion:number}): Record<string,any> {
- return {...original,only:[endpoint.tag],order:[endpoint.tag],allow_fallbacks:false,require_parameters:true,
-  max_price:{...original.max_price,prompt:caps.prompt,completion:caps.completion}};
-}
 /** Preserve hard allowlists, ignores, privacy and price controls. Live parameter
  * support and capacity are mandatory. Unknown price is never a cheap endpoint. */
 export function rankRecoveryEndpoints(endpoints: Endpoint[], input: {

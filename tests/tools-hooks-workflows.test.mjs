@@ -98,7 +98,7 @@ test('hook result ownership prevents an unrelated result from consuming queued g
   assert.ok(owned?.content.some(row => row.text?.startsWith('[session-hooks]')));
   assert.equal(result({ toolCallId: 'same-id', toolName: 'bash', input: deploy, content: [], isError: false }, {}), undefined);
   call({ toolCallId: 'late', toolName: 'bash', input: deploy });
-  handlers.get('session_switch')();
+  handlers.get('session_start')();
   assert.equal(result({ toolCallId: 'late', toolName: 'bash', input: deploy, content: [], isError: false }, {}), undefined);
 });
 
@@ -119,7 +119,7 @@ test('resumed workers restore delivered guidance from the active native branch o
   const resumed = worker(); resumed.handlers.get('session_start')({}, ctx);
   assert.equal(resumed.run('resumed'), undefined, 'reopening a session does not append the same instruction');
   assert.ok(resumed.run('other', 'browser_session', { action: 'open' }, true), 'unseen recovery guidance remains available');
-  resumed.handlers.get('session_fork')({}, ctx);
+  resumed.handlers.get('session_start')({}, ctx);
   assert.equal(resumed.run('fork'), undefined, 'forks retain guidance in their shared branch prefix');
   entries.length = 0;
   resumed.handlers.get('session_tree')({}, ctx);
@@ -127,7 +127,7 @@ test('resumed workers restore delivered guidance from the active native branch o
   entries.push({ type: 'message', message: { role: 'assistant', content: delivered.content } });
   entries.push({ type: 'message', message: { role: 'toolResult', toolName: 'read', content: delivered.content } });
   entries.push({ type: 'message', message: { role: 'toolResult', toolName: 'bash', content: [{ type: 'text', text: delivered.content.at(-1).text + ' outdated' }] } });
-  resumed.handlers.get('session_switch')({}, ctx);
+  resumed.handlers.get('session_start')({}, ctx);
   assert.ok(resumed.run('untrusted'), 'assistant claims, other tools and stale lines do not suppress native guidance');
 });
 

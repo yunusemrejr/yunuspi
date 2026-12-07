@@ -1,6 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { CHAIN_RUNS_DIR, TEMP_ARTIFACTS_DIR, type ArtifactPaths, type ArtifactDirPreference } from "./types.ts";
+import { TEMP_ARTIFACTS_DIR, type ArtifactPaths, type ArtifactDirPreference } from "./types.ts";
 import { getAgentDir } from "./utils.ts";
 const CLEANUP_MARKER_FILE = ".last-cleanup";
 export const PROJECT_SUBAGENTS_RELATIVE_DIR = ".pi/subagents";
@@ -132,25 +132,6 @@ export function getProjectSubagentsDir(cwd: string): string {
 
 export function getProjectArtifactsDir(cwd: string): string {
 	return path.join(getProjectSubagentsDir(cwd), "artifacts");
-}
-
-export function getProjectChainRunsDir(cwd: string): string {
-	return path.join(getProjectSubagentsDir(cwd), "chain-runs");
-}
-
-export function getChainRunsDir(
-	projectCwd: string,
-	dirPreference: ArtifactDirPreference = "session",
-): string {
-	switch (dirPreference) {
-		case "project":
-			return getProjectChainRunsDir(projectCwd);
-		case "session":
-		case "temp":
-			return CHAIN_RUNS_DIR;
-		default:
-			throw new Error(`Unsupported artifactDir ${JSON.stringify(dirPreference)}; expected "project", "session", or "temp".`);
-	}
 }
 
 export function getArtifactsDir(

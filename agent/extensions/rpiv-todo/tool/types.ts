@@ -185,4 +185,3 @@ export const TodoParamsSchema = Type.Object({
 	operations: Type.Optional(Type.Array(Type.Object({ ...listed(UNLISTED_IN_BATCH, undescribed), action: StringEnum(["create", "update", "delete"] as const) }), { maxItems: 32, minItems: 1, description: "Create, update or delete items with the fields above. A create may take a unique negative id as an alias that later items use. Any error rolls back the whole batch." })),
 });
 
-export type TodoParams = Static<typeof TodoParamsSchema>;

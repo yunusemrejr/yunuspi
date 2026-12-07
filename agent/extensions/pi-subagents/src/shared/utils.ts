@@ -8,6 +8,7 @@ import { previewDisplayText, sanitizeDisplayText, truncateDisplayText } from "./
 import { formatToolCall } from "./formatters.ts";
 import type { AgentProgress, AsyncStatus, Details, DisplayItem, ErrorInfo, NestedRunSummary, SingleResult, ToolCallSummary, Usage } from "./types.ts";
 import { validateAsyncStatusLaneMetadata } from "../runs/shared/lane-metadata.ts";
+import { errorText, isNotFoundError } from "../../../lib/basics.ts";
 
 const DEFAULT_CONFIG_DIR_NAME = ".pi";
 const PI_CODING_AGENT_PACKAGE_NAME = "@yunuspi/coding-agent";
@@ -100,37 +101,9 @@ export function getAgentDir(): string {
 const statusCache = new Map<string, { mtime: number; ctime: number; size: number; ino: number; status: AsyncStatus }>();
 const MAX_STATUS_CACHE_ENTRIES = 512;
 
-export function pruneStatusCacheForAsyncRoot(asyncDirRoot: string, runIds: Iterable<string>): number {
-	const root = path.resolve(asyncDirRoot);
-	const currentStatusPaths = new Set(
-		Array.from(runIds, (runId) => path.resolve(root, runId, "status.json")),
-	);
-	let removed = 0;
-	for (const statusPath of statusCache.keys()) {
-		const resolved = path.resolve(statusPath);
-		const relative = path.relative(root, resolved);
-		if (relative && !relative.startsWith("..") && !path.isAbsolute(relative) && !currentStatusPaths.has(resolved)) {
-			statusCache.delete(statusPath);
-			removed++;
-		}
-	}
-	return removed;
-}
-
-function getErrorMessage(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
-}
-
 export function resolveChildCwd(baseCwd: string, childCwd: string | undefined): string {
 	if (!childCwd) return baseCwd;
 	return path.isAbsolute(childCwd) ? childCwd : path.resolve(baseCwd, childCwd);
-}
-
-function isNotFoundError(error: unknown): boolean {
-	return typeof error === "object"
-		&& error !== null
-		&& "code" in error
-		&& (error as NodeJS.ErrnoException).code === "ENOENT";
 }
 
 /**
@@ -147,7 +120,7 @@ export function readStatus(asyncDir: string): AsyncStatus | null {
 			statusCache.delete(statusPath);
 			return null;
 		}
-		throw new Error(`Failed to inspect async status file '${statusPath}': ${getErrorMessage(error)}`, {
+		throw new Error(`Failed to inspect async status file '${statusPath}': ${errorText(error)}`, {
 			cause: error instanceof Error ? error : undefined,
 		});
 	}
@@ -173,7 +146,7 @@ export function readStatus(asyncDir: string): AsyncStatus | null {
 			statusCache.delete(statusPath);
 			return null;
 		}
-		throw new Error(`Failed to read async status file '${statusPath}': ${getErrorMessage(error)}`, {
+		throw new Error(`Failed to read async status file '${statusPath}': ${errorText(error)}`, {
 			cause: error instanceof Error ? error : undefined,
 		});
 	}
@@ -182,14 +155,14 @@ export function readStatus(asyncDir: string): AsyncStatus | null {
 	try {
 		status = JSON.parse(content) as AsyncStatus;
 	} catch (error) {
-		throw new Error(`Failed to parse async status file '${statusPath}': ${getErrorMessage(error)}`, {
+		throw new Error(`Failed to parse async status file '${statusPath}': ${errorText(error)}`, {
 			cause: error instanceof Error ? error : undefined,
 		});
 	}
 	try {
 		validateAsyncStatusLaneMetadata(status, `Invalid async status '${statusPath}'`);
 	} catch (error) {
-		throw new Error(`Failed to validate async status file '${statusPath}': ${getErrorMessage(error)}`, {
+		throw new Error(`Failed to validate async status file '${statusPath}': ${errorText(error)}`, {
 			cause: error instanceof Error ? error : undefined,
 		});
 	}
@@ -207,20 +180,6 @@ export function readStatus(asyncDir: string): AsyncStatus | null {
 		statusCache.delete(oldest);
 	}
 	return status;
-}
-
-export function getLastActivity(outputFile: string | undefined): string {
-	if (!outputFile) return "";
-	try {
-		const stat = fs.statSync(outputFile);
-		const ago = Date.now() - stat.mtimeMs;
-		if (ago < 1000) return "active now";
-		if (ago < 60000) return `active ${Math.floor(ago / 1000)}s ago`;
-		return `active ${Math.floor(ago / 60000)}m ago`;
-	} catch {
-		// Last-activity text is best effort; missing files should omit the hint.
-		return "";
-	}
 }
 
 export function findLatestSessionFile(sessionDir: string): string | null {

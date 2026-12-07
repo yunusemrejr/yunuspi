@@ -13,6 +13,7 @@
  * default. Facts are taken only from the matched provider's entry: the same
  * model has different limits and prices on different hosts.
  */
+import { isRecord } from "./basics.ts";
 
 export const DIRECTORY_URL = "https://models.dev/api.json";
 export const DIRECTORY_TTL_MS: number = 24 * 60 * 60 * 1000;
@@ -44,7 +45,6 @@ const addressKey = ([id, baseUrl]: ProviderAddress): string => `${id} ${addressB
 /** Provider ids that differ between the harness and the directory. */
 const DIRECTORY_IDS: Record<string, string> = { together: "togetherai" };
 
-const isRecord = (value: unknown): value is Record<string, any> => value !== null && typeof value === "object" && !Array.isArray(value);
 const limit = (value: unknown): number | undefined => typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
 const price = (value: unknown): number | undefined => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
 const cleanId = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= 256 && !/[\u0000-\u001f\u007f-\u009f]/u.test(value);

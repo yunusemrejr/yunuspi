@@ -1228,9 +1228,6 @@ export default function registerSubagentExtension(pi: ExtensionAPI): void {
 
 	// Step 21: session boundaries always open a fresh shared-control cycle
 	// (never window-join): marked-flow budgets must not leak across sessions.
-	pi.on("session_switch", () => {
-		try { noteSessionTurnover("session-switch"); } catch { /* turnover never breaks the switch */ }
-	});
 
 	pi.on("session_start", (event, ctx) => {
 		try { noteSessionTurnover("session-start"); } catch { /* turnover never breaks startup */ }

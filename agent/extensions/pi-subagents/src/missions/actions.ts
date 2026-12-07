@@ -50,24 +50,6 @@ export interface MissionLaunchInput {
 	labels?: string[];
 }
 
-export interface MissionUpdateToolInput {
-	title?: string;
-	objective?: string;
-	goal?: boolean | { paused: boolean };
-	budget?: MissionTokenBudget;
-	status?: MissionStatus;
-	summary?: string;
-	labels?: string[];
-	artifacts?: MissionArtifact[];
-	receipts?: Array<Omit<MissionReceipt, "createdAt">>;
-	decisions?: Array<{
-		title: string;
-		prompt?: string;
-		options?: string[];
-		recommendation?: string;
-	}>;
-}
-
 export interface MissionActionParams {
 	missionId?: string;
 	mission?: unknown;
@@ -234,7 +216,6 @@ function validateMissionUpdate(value: unknown): MissionUpdateInput {
 	if (Object.keys(update).length === 0) throw new Error("missionUpdate must include at least one supported field");
 	return update;
 }
-
 
 function formatMission(record: MissionRecord): string {
 	const lines = [

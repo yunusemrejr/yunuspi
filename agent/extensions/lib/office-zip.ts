@@ -131,10 +131,6 @@ export function openZip(buffer: Buffer): ZipReader {
   };
 }
 
-export function readZipFile(file: string): ZipReader {
-  return withZipFile(file, (_bytes, read) => openZip(read()));
-}
-
 /** Keep synchronous Office readers bounded and tied to the verified input. */
 export function withZipFile<T>(file: string, use: (bytes: number, read: () => Buffer) => T): T {
   const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0));

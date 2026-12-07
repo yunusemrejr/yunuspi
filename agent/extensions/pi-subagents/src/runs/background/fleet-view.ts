@@ -20,6 +20,7 @@ import { formatNestedRunStatusLines } from "../shared/nested-render.ts";
 import { contextModeLabel, summarizeContextModes } from "../shared/context-mode.ts";
 import { formatAsyncRunOutputPath, formatAsyncRunProgressLabel, listAsyncRuns, type AsyncRunSummary } from "./async-status.ts";
 import { isTrustedRecordedSessionFile } from "../../shared/session-file-trust.ts";
+import { errorText, isNotFoundError, pathWithin } from "../../../../lib/basics.ts";
 
 const DEFAULT_TRANSCRIPT_LINES = 80;
 const MAX_TRANSCRIPT_LINES = 500;
@@ -86,30 +87,13 @@ function resolveMaybeRelative(asyncDir: string, filePath: string | undefined): s
 	return path.resolve(asyncDir, filePath);
 }
 
-function pathWithin(base: string, candidate: string): boolean {
-	const resolvedBase = path.resolve(base);
-	const resolvedCandidate = path.resolve(candidate);
-	return resolvedCandidate === resolvedBase || resolvedCandidate.startsWith(`${resolvedBase}${path.sep}`);
-}
-
-function getErrorMessage(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
-}
-
-function isNotFoundError(error: unknown): boolean {
-	return typeof error === "object"
-		&& error !== null
-		&& "code" in error
-		&& (error as NodeJS.ErrnoException).code === "ENOENT";
-}
-
 function readTextTail(filePath: string, maxLines: number): TextTailResult {
 	let stat: fs.Stats;
 	try {
 		stat = fs.statSync(filePath);
 	} catch (error) {
 		if (isNotFoundError(error)) return { path: filePath, lines: [], truncated: false };
-		return { path: filePath, lines: [], truncated: false, error: getErrorMessage(error) };
+		return { path: filePath, lines: [], truncated: false, error: errorText(error) };
 	}
 	if (stat.size === 0) return { path: filePath, lines: [], truncated: false };
 
@@ -126,7 +110,7 @@ function readTextTail(filePath: string, maxLines: number): TextTailResult {
 		if (lines.at(-1) === "") lines = lines.slice(0, -1);
 		return { path: filePath, lines: lines.slice(-maxLines), truncated: start > 0 || lines.length > maxLines };
 	} catch (error) {
-		return { path: filePath, lines: [], truncated: false, error: getErrorMessage(error) };
+		return { path: filePath, lines: [], truncated: false, error: errorText(error) };
 	} finally {
 		if (fd !== undefined) fs.closeSync(fd);
 	}
@@ -146,7 +130,7 @@ function readContainedTextTail(filePath: string, maxLines: number, trustedRoots:
 		lstat = fs.lstatSync(resolvedPath);
 	} catch (error) {
 		if (isNotFoundError(error)) return { path: filePath, lines: [], truncated: false };
-		return { path: filePath, lines: [], truncated: false, error: getErrorMessage(error) };
+		return { path: filePath, lines: [], truncated: false, error: errorText(error) };
 	}
 	if (lstat.isSymbolicLink()) return { path: filePath, lines: [], truncated: false, error: `Refusing to read symlink ${label} transcript path: ${filePath}` };
 	if (!lstat.isFile()) return { path: filePath, lines: [], truncated: false, error: `Refusing to read non-file ${label} transcript path: ${filePath}` };
@@ -156,7 +140,7 @@ function readContainedTextTail(filePath: string, maxLines: number, trustedRoots:
 		realPath = fs.realpathSync(resolvedPath);
 		realRoots = trustedRoots.filter((root) => fs.existsSync(root)).map((root) => fs.realpathSync(root));
 	} catch (error) {
-		return { path: filePath, lines: [], truncated: false, error: getErrorMessage(error) };
+		return { path: filePath, lines: [], truncated: false, error: errorText(error) };
 	}
 	if (!realRoots.some((root) => pathWithin(root, realPath)) && !isTrustedRecordedSessionFile(realPath, trustedFiles, trustedFileRoot)) {
 		return { path: filePath, lines: [], truncated: false, error: `Refusing to read ${label} transcript path outside trusted roots: ${filePath}` };

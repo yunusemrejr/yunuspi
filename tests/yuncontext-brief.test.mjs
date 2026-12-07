@@ -47,7 +47,7 @@ test('the first prompt of a session gets the brief once; a failure stays quiet',
   assert.equal(first.message.display, false);
   assert.equal(first.message.content, 'BRIEF');
   assert.equal(await brief()({}, { cwd: '/work/p' }), undefined, 'only the first prompt');
-  handlers.session_switch[0]();
+  handlers.session_start[0]();
   assert.ok(await brief()({}, { cwd: '/work/p' }), 'a new session gets its own first brief');
 
   const failing = fakePi();
@@ -59,7 +59,7 @@ test('a resumed session that already carries a brief gets no second copy', async
   const { pi, handlers, brief } = fakePi();
   let fetched = 0;
   registerYuncontext(pi, { fetchBrief: async () => { fetched++; return 'BRIEF'; } });
-  handlers.session_switch[0]();
+  handlers.session_start[0]();
   const resumed = { cwd: '/work/p', sessionManager: { getBranch: () => [{ type: 'custom_message', customType: 'yuncontext-brief', content: 'OLD' }] } };
   assert.equal(await brief()({}, resumed), undefined);
   assert.equal(fetched, 0, 'no fetch for a brief the history already holds');

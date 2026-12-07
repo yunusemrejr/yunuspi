@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import * as path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { processIsAlive } from "./basics.ts";
 
 const WAIT_MS = 5_000;
 const POLL_MS = 25;
@@ -45,17 +46,6 @@ function readOwner(lockPath: string): Owner | undefined {
 		throw error;
 	} finally {
 		if (fd !== undefined) fs.closeSync(fd);
-	}
-}
-
-function processIsAlive(ownerPid: number): boolean {
-	try {
-		process.kill(ownerPid, 0);
-		return true;
-	} catch (error) {
-		// EPERM and unknown errors are treated as alive.  Reclaiming a live
-		// writer is worse than leaving an uninspectable lock for manual recovery.
-		return code(error) !== "ESRCH";
 	}
 }
 

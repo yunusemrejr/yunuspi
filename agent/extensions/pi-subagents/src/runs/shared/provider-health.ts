@@ -54,7 +54,7 @@ import { isLocalModelResolutionFailure } from "./local-model-failure.ts";
  *     success-clock reset, same semantics as the retry patch).
  *
  * Cross-process consistency: every mutation takes an exclusive mkdir lock
- * (stale takeover, same pattern as notify-broker.mjs). Reads are lock-free
+ * (with stale takeover). Reads are lock-free
  * best-effort — a torn/missing read degrades to "no state", which fails OPEN
  * for attribution (the gate never blocks a request it cannot classify) and
  * the next mutation re-anchors the file. Gate decisions RE-READ state every
@@ -445,7 +445,7 @@ function readAdmissionSnapshot(): ProviderHealthState {
 
 /**
  * One non-blocking acquisition attempt for the exclusive mkdir lock (same
- * stale-takeover discipline as notify-broker.mjs). Returns the release
+ * stale-takeover discipline as the other state locks). Returns the release
  * function, or undefined while a live owner holds it. A lock older than
  * STALE_LOCK_MS is dead: the critical section is a read-modify-write of a
  * small JSON file, never a long operation.
@@ -586,12 +586,6 @@ function pushRequest(state: ProviderHealthState, input: RecordRequestInput, now:
 export function recordRequest(input: RecordRequestInput): void {
 	const now = input.now ?? Date.now();
 	mutateHealth((state) => pushRequest(state, input, now));
-}
-
-/** Request-path variant: waits for the state lock without blocking the event loop. */
-export async function recordRequestAsync(input: RecordRequestInput, signal?: AbortSignal): Promise<void> {
-	const now = input.now ?? Date.now();
-	await mutateHealthAsync((state) => pushRequest(state, input, now), signal);
 }
 
 export interface RecordFailureInput {

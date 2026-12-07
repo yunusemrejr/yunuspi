@@ -101,25 +101,6 @@ const clean = (value: unknown, max = 80): string =>
     .trim()
     .slice(0, max);
 
-/** Legacy component classification for successful internal results. This is
- * not a provider-delivery receipt: the stage-aware projection below separates
- * inference completion from context delivery. Labels never carry source text. */
-export function intelligenceUseForEvent(kind: string, data: Record<string, unknown>): string | undefined {
-  if (data.isError === true || data.disabled === true || data.shadow === true) return undefined;
-  switch (kind) {
-    case "ml.jev.used": return "JEV";
-    case "ml.span.used": return "Span sensor";
-    case "ml.rerank.used": return "Remote rerank";
-    case "ml.needle.call": return data.count === undefined || (typeof data.count === "number" && data.count > 0) ? "Needle3" : undefined;
-    case "ml.mini.used": return "Kompress";
-    case "ml.intent": return "Intent classifier";
-    case "ml.fuzzy.used": return "Fuzzy matching";
-    case "ml.retrieval.used": return "Retrieval intelligence";
-    case "ml.radar.rank": return data.decision === "on" && typeof data.count === "number" && data.count > 0 ? "Neural ranker" : undefined;
-    default: return undefined;
-  }
-}
-
 /** Fixed labels and bounded numeric evidence only: no prompt, selected text,
  * model output, file path or arbitrary payload enters the transcript. A
  * completed call is not proof that its result reached the main model. */

@@ -1,4 +1,5 @@
 import { sanitizeDisplayText, truncateDisplayText } from "../shared/display-text.ts";
+import { errorText } from "../../../lib/basics.ts";
 
 export const EXTERNAL_RUN_REGISTRY_VERSION = 2;
 export const EXTERNAL_RUN_REGISTRY_KEY = "pi-subagents.external-runs.v2";
@@ -243,10 +244,6 @@ function snapshotBytes(runs: readonly ExternalRun[]): number {
 	return Buffer.byteLength(JSON.stringify(runs), "utf8");
 }
 
-function getErrorMessage(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
-}
-
 /** Read a bounded cached snapshot for one Pi session. This never invokes third-party code. */
 export function snapshotExternalRuns(sessionId: string, options: ExternalRunSnapshotOptions = {}): readonly ExternalRun[] {
 	const safeSessionId = identity(sessionId, "External-run snapshot sessionId", EXTERNAL_RUN_LIMITS.maxSessionIdLength);
@@ -260,7 +257,7 @@ export function snapshotExternalRuns(sessionId: string, options: ExternalRunSnap
 			const run = trustedRecordValue(value, trusted.get(cacheKey)) ?? normalizeCachedRecord(current, cacheKey, value);
 			if (run.sessionId === safeSessionId) runs.push(run);
 		} catch (error) {
-			const message = `Malformed cached external run '${cacheKey}': ${getErrorMessage(error)}`;
+			const message = `Malformed cached external run '${cacheKey}': ${errorText(error)}`;
 			if (!options.ignoreMalformed) throw new Error(message, { cause: error instanceof Error ? error : undefined });
 			current.runs.delete(cacheKey);
 			trusted.delete(cacheKey);

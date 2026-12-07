@@ -18,6 +18,7 @@ import {
 	type WaitCompletion,
 	type WaitSubscriptionRecord,
 } from "../../shared/types.ts";
+import { isNotFoundError } from "../../../../lib/basics.ts";
 
 const SUBSCRIPTION_VERSION = 1;
 const RECONCILE_INTERVAL_MS = 1_000;
@@ -60,10 +61,6 @@ interface WaitSubscriptionManagerOptions {
 	kill?: (pid: number, signal?: NodeJS.Signals | 0) => boolean;
 	/** Tokens already persisted in this session; used to finish interrupted cleanup without replaying inference. */
 	acceptedTokens?: () => ReadonlySet<string>;
-}
-
-function isNotFound(error: unknown): boolean {
-	return typeof error === "object" && error !== null && "code" in error && (error as NodeJS.ErrnoException).code === "ENOENT";
 }
 
 function parseRecord(value: unknown): WaitSubscriptionRecord | undefined {
@@ -147,7 +144,7 @@ export function createWaitSubscriptionManager(
 		try {
 			files = fs.readdirSync(subscriptionsDir).filter((file) => file.endsWith(".json"));
 		} catch (error) {
-			if (!isNotFound(error)) console.error(`Failed to scan wait subscriptions in '${subscriptionsDir}':`, error);
+			if (!isNotFoundError(error)) console.error(`Failed to scan wait subscriptions in '${subscriptionsDir}':`, error);
 			return;
 		}
 		for (const file of files) {
@@ -170,7 +167,7 @@ export function createWaitSubscriptionManager(
 				// Losing this race is harmless: another session may have swept the
 				// same expired record. Anything else is reported and retried on the
 				// next sweep rather than interrupting the caller.
-				if (!isNotFound(error)) console.error(`Failed to remove expired wait subscription '${filePath}':`, error);
+				if (!isNotFoundError(error)) console.error(`Failed to remove expired wait subscription '${filePath}':`, error);
 			}
 		}
 	};
@@ -179,7 +176,7 @@ export function createWaitSubscriptionManager(
 		try {
 			fs.unlinkSync(subscriptionFile(subscriptionsDir, record.token));
 		} catch (error) {
-			if (!isNotFound(error)) throw error;
+			if (!isNotFoundError(error)) throw error;
 		}
 		subscriptions.delete(record.token);
 		unresolvedRestoredForegroundTokens.delete(record.token);
@@ -362,7 +359,7 @@ export function createWaitSubscriptionManager(
 			try {
 				files = fs.readdirSync(subscriptionsDir).filter((file) => file.endsWith(".json"));
 			} catch (error) {
-				if (isNotFound(error)) return;
+				if (isNotFoundError(error)) return;
 				throw error;
 			}
 			for (const file of files) {

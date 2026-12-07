@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { ExternalJobProviderError, type ExternalJobHandle, type ExternalJobResult, type ExternalJobState } from "../../api/external-job-provider.ts";
 import type { ExternalJobStatus } from "../../shared/types.ts";
 import { requestExternalJobOperation } from "./external-job-bridge.ts";
+import { isNotFoundError, isRecord } from "../../../../lib/basics.ts";
 
 const STATUS_POLL_INTERVAL_MS = 1_000;
 
@@ -56,14 +57,6 @@ function terminal(state: ExternalJobState): boolean {
 function formatError(error: ExternalJobProviderError, provider: string): string {
 	const blocking = error.blockingJobId ? ` Blocking provider job: ${error.blockingJobId}.` : "";
 	return `External-job provider '${provider}' failed closed (${error.code}): ${error.message}.${blocking}`;
-}
-
-function isNotFound(error: unknown): boolean {
-	return typeof error === "object" && error !== null && "code" in error && (error as NodeJS.ErrnoException).code === "ENOENT";
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function malformedStatus(statusPath: string): ExternalJobProviderError {
@@ -138,7 +131,7 @@ function readExistingExternalJob(asyncDir: string, stepIndex: number): ExternalJ
 	try {
 		raw = fs.readFileSync(statusPath, "utf-8");
 	} catch (error) {
-		if (isNotFound(error)) return undefined;
+		if (isNotFoundError(error)) return undefined;
 		throw new ExternalJobProviderError(`Unreadable external-job status '${statusPath}'. Refusing to redispatch the prompt.`, { code: "status-unreadable", cause: error });
 	}
 	let parsed: unknown;

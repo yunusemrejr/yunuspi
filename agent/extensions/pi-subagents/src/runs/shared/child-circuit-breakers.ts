@@ -26,16 +26,6 @@ export type ChildBreakerReason =
 /** How often a running group evaluates its children's breakers. */
 export const CHILD_BREAKER_EVAL_INTERVAL_MS = 15_000;
 
-export const CHILD_BREAKER_REASONS: readonly ChildBreakerReason[] = [
-	"provider_failure_streak",
-	"tool_failure_streak",
-	"no_useful_progress",
-	"excessive_tool_calls",
-	"excessive_turns",
-	"stale_activity",
-	"runaway_cost",
-];
-
 export interface ChildBreakerPolicy {
 	/** Consecutive provider/transport failures before tripping. */
 	maxConsecutiveProviderFailures: number;

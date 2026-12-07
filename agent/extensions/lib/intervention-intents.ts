@@ -16,12 +16,6 @@ function contentHash(text: string): string {
   return createHash("sha256").update(text).digest("hex").slice(0, 64);
 }
 
-function clampPriority(priority: unknown): number {
-  return typeof priority === "number" && Number.isFinite(priority)
-    ? Math.max(0, Math.min(100, priority))
-    : 0;
-}
-
 /** Project-intelligence system-prompt guidance (before_agent_start). */
 export function intelSystemGuidanceIntent(guidance: unknown): ShadowIntentInput {
   const text = typeof guidance === "string" ? guidance : "";

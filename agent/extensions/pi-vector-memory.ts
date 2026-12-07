@@ -684,19 +684,6 @@ export default function piVectorMemory(pi: any, testing: TestingSeams = {}) {
 
   // -- event-driven indexing (main session only) -------------------------------
 
-  pi.on("session_switch", (_event: any, ctx: any) => {
-    try {
-      // Serialize a bounded drain of the old owner's captured queue into its
-      // own store before closing it: the old void-flush-then-clear raced and
-      // destroyed queued old-project events on every switch.
-      const detached = detachCurrent();
-      ensureStore(ctx?.cwd ?? "");
-      if (detached) void drainOwner(detached, sidOf(ctx));
-    } catch {
-      /* best effort */
-    }
-  });
-
   pi.on("session_shutdown", async (_event: any, ctx: any) => {
     try {
       if (sessionObservability()[PROJECT_MEMORY_RECALL] === recall) delete sessionObservability()[PROJECT_MEMORY_RECALL];

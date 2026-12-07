@@ -53,6 +53,7 @@
     "yuncontext.ts"
   ],
   "lib": [
+    "basics.ts",
     "bearings.ts",
     "slow-commands.ts",
     "taste-directions.ts",
@@ -1103,7 +1104,6 @@
     "scripts/browser-markers.mjs",
     "scripts/browser-page-tools.mjs",
     "scripts/workspace-facts.mjs",
-    "scripts/wait-condition.mjs",
     "extensions/pi-memory/priming.ts",
     "extensions/rpiv-todo/state/plan.ts",
     "extensions/pi-memory/project-identity.ts",
@@ -1168,7 +1168,6 @@
     "extensions/lib/micro-intelligence/intent.ts",
     "extensions/lib/micro-intelligence/span-sensor.ts",
     "extensions/lib/micro-intelligence/jev-decisions.ts",
-    "extensions/lib/micro-intelligence/route-privacy.ts",
     "extensions/lib/micro-intelligence/rerank.ts",
     "scripts/render-design-state.mjs",
     "scripts/video-render.mjs",

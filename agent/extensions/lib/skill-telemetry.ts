@@ -119,8 +119,6 @@ export function precisionRankSkill(input: SkillPrecisionInput): SkillPrecision {
 	};
 }
 
-export type MicroIntelHelper = "needle" | "jev" | "kompress" | string;
-
 export type MicroIntelOutcome = "eligible" | "invoked" | "accepted" | "rejected" | "fallback" | "skipped-correctly";
 
 export type KompressIneligibility =

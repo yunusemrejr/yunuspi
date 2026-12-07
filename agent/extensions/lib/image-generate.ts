@@ -30,13 +30,6 @@ import { ASSET_ROLES, registerAsset, roleConstraints, type AssetRole } from "./a
 import { containsPath, realRoot, relativeOrAbsolute } from "./path-safety.ts";
 import { directionSummary, type CreativeDirection } from "./creative-direction.ts";
 
-export interface ImageBackend {
-  name: string;
-  apiUrl: string;
-  model: string;
-  keySource: string;
-}
-
 export interface BackendStatus {
   configured: boolean;
   name: string;

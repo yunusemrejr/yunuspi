@@ -294,7 +294,7 @@ test("signal terminate tracking tolerates missing results and resets on switch",
     ctx,
   );
   assert.equal(pi.sent.length, 0, "terminating-only turn stays silent");
-  await pi.emit("session_switch", {});
+  await pi.emit("session_start", {});
   await pi.emit(
     "turn_end",
     { message: { role: "assistant", stopReason: "toolUse" }, toolResults: [{ toolCallId: "t9" }] },
@@ -380,7 +380,7 @@ test("session switch starts a fresh heuristic window", async () => {
   });
   await pi.emit("session_start", {}, mkctx("edge-win-a"));
   checkpoints.writeState({ ...checkpoints.defaultState("edge-win-a"), verifyStrikes: 5 });
-  await pi.emit("session_switch", {}, mkctx("edge-win-b"));
+  await pi.emit("session_start", {}, mkctx("edge-win-b"));
   const fileB = path.join(process.env.HOME, ".pi", "checkpoints", "state-edge-win-b.json");
   assert.ok(fs.existsSync(fileB), "switch persists a fresh window for the new session");
   assert.deepEqual(JSON.parse(fs.readFileSync(fileB, "utf8")), checkpoints.defaultState("edge-win-b"));

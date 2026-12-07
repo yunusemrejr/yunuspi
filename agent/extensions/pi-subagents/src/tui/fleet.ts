@@ -21,6 +21,7 @@ import { readFleetTranscript, renderFleetTranscript, type FleetTranscript } from
 import { handleHerdrInspectorAction } from "../inspectors/herdr/actions.ts";
 import type { HerdrClient } from "../inspectors/herdr/client.ts";
 import { getLivePromptAudit, type LivePromptAudit, type PromptAuditView } from "../runs/foreground/prompt-audit.ts";
+import { pathWithin } from "../../../lib/basics.ts";
 
 const REFRESH_MS = 750;
 const MIN_REFRESH_MS = 250;
@@ -431,12 +432,6 @@ function foregroundActiveDetail(item: Extract<FleetItem, { kind: "foreground-act
 		"Live foreground output remains in the expanded subagent tool result. Persisted output and session paths appear here after the child settles.",
 	];
 	return lines.filter((line): line is string => line !== undefined);
-}
-
-function pathWithin(base: string, candidate: string): boolean {
-	const resolvedBase = path.resolve(base);
-	const resolvedCandidate = path.resolve(candidate);
-	return resolvedCandidate === resolvedBase || resolvedCandidate.startsWith(`${resolvedBase}${path.sep}`);
 }
 
 function trustedFileTail(filePath: string, trustedRoots: string[]): { text?: string; warning?: string; unavailable?: string } {

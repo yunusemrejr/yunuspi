@@ -464,7 +464,7 @@ test('project memory keeps late billing with the submitting session after owner 
     const networkSignal = await sent.promise;
     assert.deepEqual(saved.old.map(row=>row.status),['pending']);
     active = 'new';
-    hooks.get('session_switch')({},ctx(b));
+    hooks.get('session_start')({},ctx(b));
     assert.equal(networkSignal.aborted,true);
     release.resolve();
     await terminal.promise;
@@ -504,7 +504,7 @@ test('session switches fence remote indexing and discard queued records from the
   hooks.get('input')({ source:'user', text:'Another queued project A request' },ctx(a));
   hooks.get('agent_settled')({},ctx(a));
   for(let i=0;i<30&&!release;i++) await new Promise(r=>setImmediate(r));
-  hooks.get('session_switch')({},ctx(b)); release(); await new Promise(r=>setTimeout(r,5));
+  hooks.get('session_start')({},ctx(b)); release(); await new Promise(r=>setTimeout(r,5));
   const status = await tools.get('project_memory').execute('t',{action:'status'},undefined,undefined,ctx(b));
   assert.equal(status.details.counts.chunks,0); assert.equal(status.details.queue,0);
   hooks.get('session_shutdown')({},ctx(b)); await new Promise(r=>setImmediate(r));
@@ -604,7 +604,7 @@ test('a replacement session identity cannot supply admission to an old in-flight
  await new Promise(resolve=>setImmediate(resolve));
  assert.equal(f.requests.length,0,'new complex admission cannot leak into the previous writer');
  const store=await f.saved();try{assert.equal(store.listRecent(1)[0].session_id,'adaptive-session');}finally{store.close();}
- f.hooks.get('session_switch')({},f.ctx);
+ f.hooks.get('session_start')({},f.ctx);
  await f.settled();
  assert.equal(f.requests.length,1,'the actual replacement owner may resume bounded semantic backlog');
 });
@@ -763,7 +763,7 @@ test('project switches cancel in-flight semantic recall and never return the pre
  await waitFor(async()=>(await tools.get('project_memory').execute('s',{action:'status'},undefined,undefined,ctx(a))).details.counts.embedded===1);
  await new Promise(r=>setTimeout(r,20));
  const pending=recallProjectContext(a,'Recall the orchard transaction boundary','main');await started;
- hooks.get('session_switch')({},ctx(b));
+ hooks.get('session_start')({},ctx(b));
  assert.equal(await pending,'');assert.equal(querySignal.aborted,true);
  assert.equal(await recallProjectContext(b,'Recall the orchard transaction boundary','main'),'');
  await hooks.get('session_shutdown')({},ctx(b));

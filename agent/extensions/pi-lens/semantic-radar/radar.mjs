@@ -40,7 +40,6 @@ export async function loadIndex(dataDir) { return SemanticIndex.load(dataDir); }
 // file is newer than our load (a sibling session's save). Turn-end diffs then
 // cost parse-of-changed-files + query, not parse-of-whole-index.
 const _indexCache = new Map();
-export function resetIndexCache() { _indexCache.clear(); }
 async function cachedIndex(dataDir) {
   const p = path.join(dataDir, "semantic-radar-index.json");
   let st = null;

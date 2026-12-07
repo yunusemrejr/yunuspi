@@ -239,10 +239,6 @@ export function writeSteerCapabilityAt(filePath: string, capability: Omit<SteerC
 	return filePath;
 }
 
-export function writeSteerCapability(asyncDir: string, capability: Omit<SteerCapability, "type" | "protocolVersion">): string {
-	return writeSteerCapabilityAt(steerCapabilityPath(asyncDir, capability.index), capability);
-}
-
 function steerAckWritePath(filePath: string, ack: Omit<SteerAck, "type" | "protocolVersion">): string {
 	const parsed = path.parse(filePath);
 	const stateOrder = ack.state === "queued" ? "0" : ack.state === "delivered" ? "1" : "2";
@@ -263,10 +259,6 @@ export function writeSteerAckAt(filePath: string, ack: Omit<SteerAck, "type" | "
 	const ackPath = steerAckWritePath(filePath, ack);
 	writeAtomicJson(ackPath, record);
 	return ackPath;
-}
-
-export function writeSteerAck(asyncDir: string, ack: Omit<SteerAck, "type" | "protocolVersion">): string {
-	return writeSteerAckAt(path.join(steerAcksDir(asyncDir, ack.index), steerAckFileName(ack.requestId)), ack);
 }
 
 /**
@@ -544,13 +536,6 @@ export function consumeTimeoutRequest(
 	return true;
 }
 
-export function consumeStopRequest(
-	asyncDir: string,
-	fsImpl: Pick<typeof fs, "existsSync" | "rmSync" | "readdirSync" | "readFileSync"> = fs,
-): boolean {
-	return consumeStopRequestPayload(asyncDir, fsImpl) !== undefined;
-}
-
 function parseStopRequest(raw: unknown): StopRequest | undefined {
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
 	const parsed = raw as Partial<StopRequest>;
@@ -611,13 +596,6 @@ export function consumeStopRequestPayloads(
 		if (request) requests.push(request);
 	}
 	return requests.sort((left, right) => (left.ts ?? 0) - (right.ts ?? 0));
-}
-
-export function consumeStopRequestPayload(
-	asyncDir: string,
-	fsImpl: Pick<typeof fs, "existsSync" | "rmSync" | "readdirSync" | "readFileSync"> = fs,
-): StopRequest | undefined {
-	return consumeStopRequestPayloads(asyncDir, fsImpl)[0];
 }
 
 /** Parent side: write the authoritative portable interrupt request. */

@@ -391,10 +391,37 @@ export function createDurableFileWriter(operations: DurableFileOperations): Dura
   };
 }
 
-export async function writeFileDurable(path: string, data: DurableData): Promise<void> {
-  await defaultWriter.write(path, data);
-}
-
 export async function replaceFileDurable(path: string, data: DurableData): Promise<void> {
   await defaultWriter.replace(path, data);
+}
+
+export async function writeJsonAtomic(path: string, value: unknown): Promise<void> {
+  await replaceFileDurable(path, `${JSON.stringify(value, null, 2)}\n`);
+}
+
+export async function closeAndFsyncOutputStream(
+  stream: NodeJS.WritableStream | undefined,
+): Promise<void> {
+  if (!stream) return;
+  await new Promise<void>((resolvePromise, reject) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      stream.off('error', fail);
+      stream.off('close', finish);
+      stream.off('finish', finish);
+      resolvePromise();
+    };
+    const fail = (error: Error) => {
+      if (settled) return;
+      settled = true;
+      stream.off('close', finish);
+      reject(error);
+    };
+    stream.once('close', finish);
+    stream.once('finish', finish);
+    stream.once('error', fail);
+    stream.end();
+  });
 }

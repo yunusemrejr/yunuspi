@@ -1198,11 +1198,6 @@ export function resolveQmdJsPath(
 	return null;
 }
 
-/** Clear the resolved qmd.js cache (for testing). */
-export function _resetQmdJsResolutionForTest() {
-	cachedQmdJsPath = undefined;
-}
-
 // qmd is usually a global npm or bun install, and a desktop launch or a Node
 // version switch (nvm, volta, fnm) often leaves that bin directory off PATH.
 // Look in the usual user install places before concluding it is missing.
@@ -1337,30 +1332,6 @@ export function _resetExecFileForTest() {
 export function _setQmdAvailable(value: boolean) {
 	qmdAvailable = value;
 	qmdAvailabilityCheckedAt = Date.now();
-}
-
-/** Get current qmd availability flag (for testing). */
-export function _getQmdAvailable(): boolean {
-	return qmdAvailable;
-}
-
-/** Get current update timer (for testing). */
-export function _getUpdateTimer(): ReturnType<typeof setTimeout> | null {
-	return updateTimer;
-}
-
-/** Clear the update timer (for testing). */
-export function _clearUpdateTimer() {
-	if (updateTimer) {
-		clearTimeout(updateTimer);
-		updateTimer = null;
-	}
-}
-
-/** Clear qmd status caches (for testing). */
-export function _clearQmdStatusCaches() {
-	qmdAvailabilityCheckedAt = 0;
-	qmdCollectionStatusCache.clear();
 }
 
 const QMD_REPO_URL = "https://github.com/tobi/qmd";
@@ -1515,15 +1486,6 @@ export function ensureQmdEmbed(): boolean {
 		}
 	});
 	return true;
-}
-
-/** Get/clear the embed-in-flight flag (for testing). */
-export function _getEmbedInFlight(): boolean {
-	return embedInFlight;
-}
-export function _clearEmbedInFlight() {
-	embedInFlight = false;
-	embedPending = false;
 }
 
 export function scheduleQmdUpdate() {
@@ -1842,15 +1804,6 @@ function refreshMemorySnapshot(reason: string) {
 function getSnapshotMode(): "stable" | "per-turn" {
 	const mode = (process.env.PI_MEMORY_SNAPSHOT ?? "stable").toLowerCase();
 	return mode === "per-turn" ? "per-turn" : "stable";
-}
-
-/** Reset snapshot state (for testing). */
-export function _resetMemorySnapshot() {
-	memorySnapshot = null;
-	snapshotTakenAt = null;
-	snapshotTakenOnDate = null;
-	snapshotReason = null;
-	snapshotDirty = false;
 }
 
 // ---------------------------------------------------------------------------

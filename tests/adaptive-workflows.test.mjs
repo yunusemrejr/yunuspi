@@ -918,7 +918,7 @@ test('responsive indexing requires the native consistent complete narrow and des
 
 test('branch restoration preserves authored routing purpose while requiring fresh evidence', async t => {
   const f=await prepared(t,'Fix responsive UI scroll animation without Blender');
-  const before=await f.status(); await f.emit('session_switch');
+  const before=await f.status(); await f.emit('session_start');
   const restored=await f.status(); assert.ok(restored.pipelines.includes('ui-scroll'));
   assert.notEqual(restored.revision,before.revision); assert.equal(restored.evidence.length,0);
   const context=(await f.emit('context',{messages:[]}))[0].messages.at(-1).content;

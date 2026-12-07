@@ -109,21 +109,6 @@ export function formatOverlayTaskLine(
 	return line;
 }
 
-/**
- * Format a single task line for the `/todos` slash command (no glyph color,
- * indented bullet prefix). Pre-refactor `todo.ts:670-674`.
- */
-export function formatCommandTaskLine(t: Task, glyph: string): string {
-	const form =
-		t.status === "in_progress" && t.activeForm
-			? ` (${sanitizeTerminalText(t.activeForm)})`
-			: "";
-	const block = t.blockedBy?.length
-		? `    ⛓ ${t.blockedBy.map((id) => `#${id}`).join(",")}`
-		: "";
-	return `  ${glyph} #${t.id} ${sanitizeTerminalText(t.subject)}${form}${block}`;
-}
-
 // ---------------------------------------------------------------------------
 // Tool render hooks — wrapped so `todo.ts` becomes a thin call-site.
 // ---------------------------------------------------------------------------

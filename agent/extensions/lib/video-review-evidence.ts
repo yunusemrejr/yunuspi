@@ -80,7 +80,7 @@ export function installVideoReviewEvidence(pi: any) {
       rows.set(row.path, { ...row, ...current });
     }
   }
-  for (const event of ['session_start', 'session_switch', 'session_tree']) pi.on?.(event, async (_e: any, ctx: any) => { sid = undefined; session(ctx); await refresh(ctx); });
+  for (const event of ['session_start', 'session_tree']) pi.on?.(event, async (_e: any, ctx: any) => { sid = undefined; session(ctx); await refresh(ctx); });
   pi.on?.('session_shutdown', () => { epoch++; dispose?.(); dispose = undefined; owner = undefined; rows.clear(); });
   pi.on?.('tool_result', (event:any,ctx:any) => {
     if (owner !== ctx?.sessionManager || sid !== ctx?.sessionManager?.getSessionId?.() || event.isError) return;

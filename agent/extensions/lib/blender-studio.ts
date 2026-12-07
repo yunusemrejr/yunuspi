@@ -17,10 +17,10 @@ import { FFMPEG_FLAGS, produced, run, inputArgs, probe, integer, number } from "
 import { contactSheetFilter } from "./video-studio.ts";
 import { inspectGltf } from './gltf-inspect.ts';
 import { fileURLToPath } from "node:url";
+import { agentDir } from "./basics.ts";
 
 const AGENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 export const BLENDER_WORKER = path.join(AGENT_ROOT, "scripts/blender-studio.py");
-const agentDir = () => process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), ".pi", "agent");
 export const blenderHome = () => path.join(agentDir(), "local-tools", "blender");
 
 /** Pinned portable Linux build (LTS). Verified by sha256 from blender.org's release checksum file. */

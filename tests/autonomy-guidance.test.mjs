@@ -24,8 +24,8 @@ test('first-use hooks distinguish operations and failures without repeating on e
   assert.equal(call('bash',deploy,true),undefined,'failed attempt does not consume successful first use');
   const first=call('bash',deploy);assert.equal(first.content.length,2);assert.match(first.content[1].text,/session-hooks/);
   assert.equal(call('bash',deploy),undefined,'exactly once per hook key');
-  handlers.get('session_switch')();assert.ok(call('bash',deploy),'new session gets its own receipt');
-  handlers.get('session_switch')();process.env.PI_SESSION_HOOKS='off';assert.equal(call('bash',deploy),undefined);
+  handlers.get('session_start')();assert.ok(call('bash',deploy),'new session gets its own receipt');
+  handlers.get('session_start')();process.env.PI_SESSION_HOOKS='off';assert.equal(call('bash',deploy),undefined);
 });
 
 test('browser recovery follows the observed dispatch outcome without inventing a possible submission',()=>{

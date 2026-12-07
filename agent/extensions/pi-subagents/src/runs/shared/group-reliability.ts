@@ -26,8 +26,6 @@ export type ChildTerminalState = "succeeded" | "failed" | "cancelled" | "timed_o
 /** Lifecycle view: requested (not yet dispatched) or running (dispatched, not ended). */
 export type ChildLifecycleState = "requested" | "running" | ChildTerminalState;
 
-export const CHILD_TERMINAL_STATES: readonly ChildTerminalState[] = ["succeeded", "failed", "cancelled", "timed_out"];
-
 export type ChildTerminalCause =
 	| "completed"
 	| "provider_failure"
@@ -257,25 +255,6 @@ export function groupLifecycleState(counters: GroupCounters): GroupLifecycleStat
 	if (counters.requested <= 0) return "PENDING";
 	if (!groupComplete(counters)) return counters.degraded ? "RUNNING_DEGRADED" : "RUNNING";
 	return counters.succeeded === counters.requested ? "FINISHED" : "FINISHED_DEGRADED";
-}
-
-/**
- * Children the group is still waiting for: only non-terminal ones. Failed,
- * cancelled and timed-out children are excluded by construction — they remain
- * visible in the counters but never hold the group open.
- */
-export function groupStillWaiting(children: readonly (ChildTerminalFacts | undefined)[]): number[] {
-	const waiting: number[] = [];
-	(Array.isArray(children) ? children : []).forEach((child, index) => {
-		if (classifyChildTerminal(child) === undefined) waiting.push(index);
-	});
-	return waiting;
-}
-
-/** True when no child of the group is still running/queued. */
-export function groupSettled(children: readonly (ChildTerminalFacts | undefined)[], options: GroupCompletionOptions = {}): boolean {
-	const counters = groupCounters(children, options);
-	return counters.requested > 0 && groupComplete(counters);
 }
 
 /**
