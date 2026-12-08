@@ -30,9 +30,18 @@ export interface HookRule {
 	onError?: boolean;
 }
 
-/** Pushes to production-like remotes and hosted deploy commands. */
+/**
+ * Pushes to production-like remotes and hosted deploy commands, tested against one shell segment.
+ * A copy onto a host counts only when the host:path is the destination (the last operand, options and
+ * redirections stripped): pulling files from a host deploys nothing. `vercel` alone deploys; its read-only verbs do not.
+ */
 const DEPLOY =
-	/^(?:(?:[a-zA-Z_]\w*=\S*|sudo(?:\s+(?:-[ughpCRTD]\s+\S+|-\S+))*|env(?:\s+-\S+)*|(?:npx|bunx|pnpm\s+(?:dlx|exec)|npm\s+exec)(?:\s+(?:-y|--yes|--no-install|--))*|npm\s+run|yarn(?:\s+run)?)\s+)*(?:git\s+push\s+(?:-\S+\s+)*(?:prod\w*|live|deploy\w*|namecheap|heroku|dokku|server|origin\s+(?:prod\w*|live|deploy\w*))\b|rsync\s+[^\n]*?\b[\w.-]+@?[\w.-]+:[^\s]|scp\s+[^\n]*?\b[\w.-]+@?[\w.-]+:|vercel(?=$|[\s<>])|(?:netlify\s+deploy|fly\s+deploy|wrangler\s+(?:deploy|publish)|firebase\s+deploy|gcloud\s+app\s+deploy|kubectl\s+apply|helm\s+upgrade|docker\s+push)\b)/;
+	/^(?:(?:[a-zA-Z_]\w*=\S*|sudo(?:\s+(?:-[ughpCRTD]\s+\S+|-\S+))*|env(?:\s+-\S+)*|(?:npx|bunx|pnpm\s+(?:dlx|exec)|npm\s+exec)(?:\s+(?:-y|--yes|--no-install|--))*|npm\s+run|yarn(?:\s+run)?)\s+)*(?:git\s+push\s+(?:-\S+\s+)*(?:prod\w*|live|deploy\w*|namecheap|heroku|dokku|server|origin\s+(?:prod\w*|live|deploy\w*))\b|rsync\s+[^\n]*?\s[\w.-]+@?[\w.-]+:\S*(?:\s+-\S+)*\s*$|scp\s+[^\n]*?\s[\w.-]+@?[\w.-]+:\S*(?:\s+-\S+)*\s*$|vercel(?!\s+(?:-\S+\s+)*(?:(?:dev|ls|list|logs|env|whoami|login|logout|link|pull|build|inspect|help|domains|dns|certs|teams|project|projects|git|init|open|switch|bisect)\b|--version\b|-v\b|--help\b|-h\b))(?=$|[\s<>])|(?:netlify\s+deploy|fly\s+deploy|wrangler\s+(?:deploy|publish)|firebase\s+deploy|gcloud\s+app\s+deploy|kubectl\s+apply|helm\s+upgrade|docker\s+push)\b)/;
+
+/** A dry run changes nothing live. `-n` means dry run for git push and rsync only (kubectl uses it for a namespace). */
+const DRY_RUN = /\s--dry(?:-run)?(?:=\S*)?(?=\s|$)|\b(?:git\s+push|rsync)(?=\s)[^\n]*\s-[a-zA-Z]*n[a-zA-Z]*(?=\s|$)/;
+/** Redirections are not operands: `rsync -az dist/ host:/www 2>&1` still ends at its destination. */
+const REDIRECTION = /\s\d*[<>]{1,2}&?\s*\S*/g;
 
 const bashCommand = (args: HookArgs): string =>
 	typeof args.command === "string" ? args.command : "";
@@ -44,7 +53,10 @@ function hasDeploySegment(args: HookArgs): boolean {
 		/'[^']*(?:'|$)|"(?:\\[\s\S]|[^"\\])*(?:"|$)|`(?:\\[\s\S]|[^`\\])*(?:`|$)|\\[\s\S]|>\||(?<![^\s;|&()])#[^\n]*/g,
 		"_",
 	);
-	return command.split(/&&|\|\||[;|()\n]/).some((segment) => DEPLOY.test(segment.trimStart()));
+	return command.split(/&&|\|\||[;|()\n]/).some((raw) => {
+		const segment = raw.trimStart().replace(REDIRECTION, "");
+		return DEPLOY.test(segment) && !DRY_RUN.test(segment);
+	});
 }
 
 /** A command handed to another shell (ssh host 'cmd', sh -c "cmd") is a command, not an argument: look inside it once. */
