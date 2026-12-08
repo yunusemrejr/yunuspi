@@ -527,6 +527,121 @@ test("closing a desktop session saves its queued messages in the files the JavaS
 	);
 });
 
+test("a queued desktop message is saved the moment it is queued, settled when it is delivered, and kept by its id when queued again", async () => {
+	const { getRecoveredInput, listRecoveredInput } = await import(pathToFileURL(join(workspace, "../desktop/recovered-input.mjs")));
+	const png = { type: "image", mimeType: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0dUAAAAASUVORK5CYII=" };
+	const closeId = "cccccccc-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+	const isId = (name) => /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(name);
+	const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+	const seen = {};
+	for (const kind of ["js", "rust"]) {
+		const flags = (box, session) => ["--mode", "rpc", "--session-id", session, "--session-dir", join(box.dir, "transcripts"), "--no-approve", "--provider", "fake", "--model", "m1"];
+		const env = { PI_DESKTOP_SESSION: "1" };
+		// A turn that stays open while messages queue; its request is never answered.
+		const hold = async (run) => {
+			const from = requests.length;
+			script = (request, index) => (index === from ? undefined : say("resent"));
+			await run.ask({ id: `hold${from}`, type: "prompt", message: "hold this turn" });
+			for (let wait = 0; requests.length === from; wait++) {
+				assert.ok(wait < 200, "the held turn never reached the model");
+				await pause(50);
+			}
+		};
+
+		// 1. Two messages queue, the core is killed: both are already saved, as one batch each.
+		const box = sandbox();
+		const sessions = join(box.dir, "transcripts");
+		const root = join(sessions, ".queue-recovery");
+		let run = start(kind, box, flags(box, "desk-3"), env);
+		await hold(run);
+		await run.ask({ id: "later", type: "prompt", message: "after it", streamingBehavior: "followUp" });
+		await run.ask({ id: "image", type: "prompt", message: "", images: [png], streamingBehavior: "steer" });
+		await run.ask({ id: "plain", type: "steer", message: "sent without the app's numbering" });
+		run.child.kill("SIGKILL");
+		await run.exit;
+		const batches = readdirSync(root)
+			.filter(isId)
+			.map((id) => ({ id, manifest: JSON.parse(readFileSync(join(root, id, "manifest.json"), "utf8")) }))
+			.sort((a, b) => a.manifest.entries[0].kind.localeCompare(b.manifest.entries[0].kind));
+		const ids = batches.map((batch) => batch.id);
+		const anonymous = (text) => [...ids.map((id, at) => [id, `<message ${at}>`]), [closeId, "<close>"]].reduce((result, [id, name]) => result.replaceAll(id, name), text);
+		assert.equal(batches.length, 2, `${kind}: the plain steer is not saved, the two numbered messages are`);
+		const killed = {
+			root: readdirSync(root).map(anonymous).sort(),
+			batches: batches.map((batch) => ({
+				files: readdirSync(join(root, batch.id)).map(anonymous).sort(),
+				manifest: JSON.parse(anonymous(JSON.stringify(batch.manifest))),
+				message: JSON.parse(anonymous(readFileSync(join(root, batch.id, `${batch.manifest.entries[0].id}.json`), "utf8"))),
+				modes: [join(root, batch.id), join(root, batch.id, "manifest.json"), join(root, batch.id, `${batch.id}.json`)].map((path) => statSync(path).mode & 0o777),
+			})),
+			modes: statSync(root).mode & 0o777,
+		};
+		for (const batch of batches) assert.equal(batch.manifest.id, batch.manifest.entries[0].id, `${kind}: a message is saved as a batch of its own id`);
+
+		// 2. The app finds both after the crash.
+		const listed = await listRecoveredInput(sessions, "desk-3");
+		assert.deepEqual(listed.map((entry) => entry.id).sort(), [...ids].sort(), `${kind}: the app finds what the killed core had queued`);
+		const [followUp, steer] = ids;
+		assert.deepEqual((await getRecoveredInput(sessions, "desk-3", steer, steer)).images, [png]);
+		const item = await getRecoveredInput(sessions, "desk-3", followUp, followUp);
+
+		// 3. A restarted core takes one of them again; it keeps its id, so the close does not list it twice.
+		run = start(kind, box, flags(box, "desk-3"), env);
+		await hold(run);
+		const resent = await run.ask({ id: "resend", type: "prompt", message: item.text, images: item.images, streamingBehavior: item.kind, recoveryMessageId: followUp });
+		const closed = await run.ask({ id: "close", type: "clear_queue", abortPendingInput: true, recoveryId: closeId });
+		await run.close();
+		const closeManifest = JSON.parse(readFileSync(join(root, closeId, "manifest.json"), "utf8"));
+		assert.deepEqual(closeManifest.entries.map((entry) => entry.id), [followUp], `${kind}: the message queued again keeps its id`);
+		const relisted = await listRecoveredInput(sessions, "desk-3");
+		assert.deepEqual(relisted.map((entry) => entry.id).sort(), [...ids].sort(), `${kind}: no saved message is listed twice`);
+		const again = {
+			resend: [resent.success, anonymous(JSON.stringify(resent.data ?? resent.error))],
+			closed: anonymous(JSON.stringify(closed.data ?? closed.error)),
+			closeManifest: JSON.parse(anonymous(JSON.stringify(closeManifest))),
+			root: readdirSync(root).map(anonymous).sort(),
+			listed: relisted.map((entry) => [anonymous(entry.id), entry.kind]).sort(),
+		};
+
+		// 4. A queued message that is delivered leaves nothing to recover, and the app is told.
+		const quiet = sandbox();
+		const quietSessions = join(quiet.dir, "transcripts");
+		const quietRoot = join(quietSessions, ".queue-recovery");
+		run = start(kind, quiet, flags(quiet, "desk-4"), env);
+		const first = requests.length;
+		let release;
+		const gate = new Promise((done) => (release = done));
+		script = async (request, index) => (index === first ? (await gate, say("first")) : say("second"));
+		await run.ask({ id: "hold", type: "prompt", message: "hold this turn" });
+		for (let wait = 0; requests.length === first; wait++) {
+			assert.ok(wait < 200, "the held turn never reached the model");
+			await pause(50);
+		}
+		await run.ask({ id: "queued", type: "prompt", message: "after it", streamingBehavior: "followUp" });
+		const [queuedId] = readdirSync(quietRoot).filter(isId);
+		const queuedBatch = existsSync(join(quietRoot, queuedId, "manifest.json"));
+		release();
+		await run.until((r) => r.type === "desktop_input_delivered");
+		await run.until((r) => r.type === "agent_settled");
+		await run.close();
+		const name = (text) => text.replaceAll(queuedId, "<queued>");
+		const transcript = entries(join(quietSessions, readdirSync(quietSessions).find((file) => file.endsWith("_desk-4.jsonl"))));
+		const delivered = {
+			queuedBatch,
+			left: readdirSync(quietRoot).map(name).sort(),
+			events: run.records.filter((r) => r.type === "desktop_input_delivered").map((r) => name(r.recoveryMessageId)),
+			transcript: transcript.filter((e) => e.message?.desktopInputId).map((e) => [e.message.role, name(e.message.desktopInputId)]),
+			listed: (await listRecoveredInput(quietSessions, "desk-4")).length,
+		};
+		assert.deepEqual(delivered.events, ["<queued>"], `${kind}: the app is told the queued message was delivered`);
+		assert.equal(delivered.queuedBatch, true);
+		assert.equal(delivered.listed, 0, `${kind}: a delivered message is not offered again`);
+
+		seen[kind] = { killed, again, delivered };
+	}
+	assert.deepEqual(seen.rust, seen.js);
+});
+
 test("a good reply restarts the retry budget", async () => {
 	const settings = { retry: { baseDelayMs: 5, maxRetries: 1 } };
 	const failure = { status: 500, message: "internal server error" };

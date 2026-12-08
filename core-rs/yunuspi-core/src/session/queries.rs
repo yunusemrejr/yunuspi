@@ -47,11 +47,16 @@ impl Session {
         .await
     }
 
-    pub fn clear_queue(&self) -> Value {
+    pub fn clear_queue(&self) -> Result<Value, String> {
+        self.forget_waiting()?;
+        Ok(self.empty_queue())
+    }
+
+    /// Empties both queues and returns what they held.
+    pub(super) fn empty_queue(&self) -> Value {
         self.agent.clear_steering_queue();
         self.agent.clear_follow_up_queue();
         let (steering, follow_up) = self.recorder.clear_queued();
-        self.forget_waiting();
         json!({ "steering": steering, "followUp": follow_up })
     }
 

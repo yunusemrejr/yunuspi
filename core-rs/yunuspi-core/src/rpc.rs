@@ -410,7 +410,7 @@ impl Server {
     /// session; the queue is emptied only once they are.
     fn clear_queue(&self, command: &Value) -> Result<Value, String> {
         let Some(recovery) = command.get("recoveryId") else {
-            return Ok(self.session.clear_queue());
+            return self.session.clear_queue();
         };
         if !self.session.for_desktop() || command["abortPendingInput"] != true {
             return Err("Desktop queue recovery requires a desktop close request.".to_owned());

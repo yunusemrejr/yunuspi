@@ -129,6 +129,8 @@ fn metadata_if_present(path: &Path) -> Result<Option<fs::Metadata>, String> {
 fn private_directory(path: &Path, create: bool) -> Result<Option<PathBuf>, String> {
     let mut meta = metadata_if_present(path)?;
     if meta.is_none() && create {
+        // Only a Unix directory has a mode to set, so `mut` is unused elsewhere.
+        #[allow(unused_mut)]
         let mut builder = DirBuilder::new();
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
@@ -354,6 +356,33 @@ impl Recovery {
         }
     }
 
+    /// A message that went out, or was taken back, no longer needs saving: a message the app
+    /// sent again from an earlier batch is marked, one saved only for this queue has its batch
+    /// removed.
+    pub fn settle(&self, id: &str, from_earlier_batch: bool) -> Result<(), String> {
+        if from_earlier_batch {
+            self.mark_delivered(id)
+        } else {
+            self.remove_batch(id)
+        }
+    }
+
+    /// Removes the batch `id`. It is renamed away first, so a crash never leaves a batch whose
+    /// manifest outlives its messages.
+    fn remove_batch(&self, id: &str) -> Result<(), String> {
+        check_id(id)?;
+        let Some(root) = self.root(true)? else {
+            return Err("Unsafe desktop input recovery directory.".to_owned());
+        };
+        let Some(batch) = private_directory(&root.join(id), false)? else {
+            return Ok(());
+        };
+        let retired = root.join(format!(".delivered-{id}"));
+        fs::rename(&batch, &retired).map_err(|error| failed("retire", &batch, &error))?;
+        sync_directory(&root).map_err(|error| failed("save", &root, &error))?;
+        fs::remove_dir_all(&retired).map_err(|error| failed("remove", &retired, &error))
+    }
+
     pub fn mark_delivered(&self, id: &str) -> Result<(), String> {
         check_id(id)?;
         let Some(root) = self.root(true)? else {
@@ -466,6 +495,25 @@ mod tests {
         recovery.mark_delivered(ID).unwrap();
         assert!(recovery.delivered(ID).unwrap());
         assert!(recovery.delivered("nope").is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn settling_removes_a_batch_of_its_own_and_marks_one_from_an_earlier_batch() {
+        let dir = folder();
+        let recovery = Recovery::new(&dir, "session", true).unwrap();
+        recovery.write(ID, &[saved(ID, false, "now")]).unwrap();
+        recovery.settle(ID, false).unwrap();
+        assert_eq!(recovery.existing(ID).unwrap(), None);
+        assert!(!recovery.delivered(ID).unwrap());
+        let left: Vec<_> = fs::read_dir(dir.join(".queue-recovery")).unwrap().collect();
+        assert!(left.is_empty(), "{left:?}");
+        // A batch that is gone already is settled.
+        recovery.settle(ID, false).unwrap();
+        recovery.write(OTHER, &[saved(ID, false, "kept")]).unwrap();
+        recovery.settle(ID, true).unwrap();
+        assert!(recovery.delivered(ID).unwrap());
+        assert_eq!(recovery.existing(OTHER).unwrap(), Some(1));
         fs::remove_dir_all(dir).unwrap();
     }
 
