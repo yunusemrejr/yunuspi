@@ -60,9 +60,12 @@ async fn serve(args: args::Args) -> Result<ExitCode, String> {
         current.get().begin_host().await?;
     }
     let code = match args.mode {
-        Mode::Rpc => rpc::serve(current).await,
+        Mode::Rpc => rpc::serve(Rc::clone(&current)).await,
         Mode::Text | Mode::Json => print::run(&current, args.mode, args.messages).await,
     };
+    // Before the host goes: a catalog request it never answers must not hold anything up.
+    current.get().stop_catalog_refresh();
+    drop(current);
     if let Some(link) = link {
         link.shutdown(&port).await;
     }

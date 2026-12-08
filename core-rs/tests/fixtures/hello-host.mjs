@@ -9,8 +9,10 @@
 // `$tool_prepare` and `$tool_execute` script those requests: `answer`, `updates` (partial results sent as
 // `tool_update` notices before the answer), `echoArgs` (a tool answers with the arguments it got), `exit`.
 // `$input` scripts the `input` request: `answer` (default: continue with the same text), `exit`.
-// `$models` (`answer`), `$auth` (`answer`) and `$stream` script the model requests; without them `models` lists the
-// models of the agent directory's models.json (all with credentials) and `auth` answers with that provider's `apiKey`.
+// `$models` (`answer`, or `answers`: a list for the first, second ... request, the last serving any later one; an entry
+// `{ never: true }` leaves its request unanswered, `{ late: { after: N, answer } }` holds its answer until a beat after the Nth request is answered), `$auth` (`answer`)
+// and `$stream` script the model requests; without them `models` lists the models of the agent directory's models.json (all
+// with credentials) and `auth` answers with that provider's `apiKey`.
 // `$auths` is a list of auth answers for the first, second ... request (the last serves any later request).
 // `$stream` is `{ events: [...], answer }`, or a list of them for the first, second ... request: each event goes out as a
 // `stream_event` notice for the request, then the answer (the last entry serves any later request); `hang` leaves the request unanswered.
@@ -41,6 +43,8 @@ const catalog = () => {
 let nextId = 0;
 let streamed = 0;
 let authenticated = 0;
+let listed = 0;
+const held = [];
 const waiting = new Map();
 const ask = (m, p) =>
 	new Promise((done) => {
@@ -105,7 +109,18 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
 	if (frame.m === "models") {
 		const models = catalog();
 		const available = models.map((model) => ({ provider: model.provider, id: model.id }));
-		return send({ t: "res", id: frame.id, ok: true, v: script.$models?.answer ?? { models, available, errors: [] } });
+		const answers = script.$models?.answers;
+		const scripted = answers && answers[Math.min(listed, answers.length - 1)];
+		const ordinal = ++listed;
+		if (scripted?.never) return;
+		if (scripted?.late) return held.push({ id: frame.id, ...scripted.late });
+		send({ t: "res", id: frame.id, ok: true, v: scripted ?? script.$models?.answer ?? { models, available, errors: [] } });
+		for (const late of held.filter((entry) => entry.after <= ordinal)) {
+			held.splice(held.indexOf(late), 1);
+			// A beat later, so the core has taken the newer answer in before this one arrives.
+			setTimeout(() => send({ t: "res", id: late.id, ok: true, v: late.answer }), 150);
+		}
+		return;
 	}
 	if (frame.m === "auth") {
 		const config = JSON.parse(readFileSync(`${agentDir}/models.json`, "utf8")).providers?.[frame.p.provider];

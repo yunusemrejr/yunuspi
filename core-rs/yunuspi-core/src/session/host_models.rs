@@ -5,6 +5,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use serde_json::{Map, Value, json};
 use tokio::sync::mpsc::{self, UnboundedSender};
@@ -14,6 +15,7 @@ use yp_ai::ApiKey;
 use yp_protocol::NewEntry;
 
 use super::{Runtime, Session, lock, text, thinking_for};
+use crate::args::{Mode, offline_env};
 use crate::config::{Config, SUPPORTED_APIS, matching, not_found};
 use crate::port::HostPort;
 
@@ -59,6 +61,27 @@ impl Catalog {
     }
 }
 
+/// How far the host goes to list the models.
+#[derive(Clone, Copy)]
+pub enum Refresh {
+    /// What it has.
+    Cached,
+    /// The lists another process saved, read again; no network.
+    Stored,
+    /// From the network, each provider by its own freshness rules.
+    Stale,
+    /// From the network, every provider asked again: the user's "Refresh catalogs".
+    Forced,
+}
+
+/// What a network refresh left: the providers that failed, as `{ provider, message }`, and whether
+/// the host gave up waiting.
+#[derive(Default)]
+pub struct RefreshPass {
+    pub failures: Vec<Value>,
+    pub aborted: bool,
+}
+
 /// Stands in for the model until the host's catalog has been read: it keeps the provider and
 /// id that were asked for and offers every thinking level, so the wanted level survives.
 fn pending_model(provider: Option<&str>, id: Option<&str>) -> Value {
@@ -78,6 +101,40 @@ pub fn is_pending(model: &Value) -> bool {
 }
 
 impl Runtime {
+    /// Asks the host for the model catalog and keeps it; `refresh` says whether the host fetches first.
+    async fn load_catalog(&self, refresh: Refresh) -> Result<RefreshPass, String> {
+        if !self.port.is_attached() {
+            return Ok(RefreshPass::default());
+        }
+        let params = match refresh {
+            Refresh::Cached => json!({ "refresh": false }),
+            Refresh::Stored => json!({ "refresh": false, "reread": true }),
+            Refresh::Stale => json!({ "refresh": true }),
+            Refresh::Forced => json!({ "refresh": true, "force": true }),
+        };
+        let generation = self.catalog_requests.fetch_add(1, Ordering::SeqCst) + 1;
+        let answer = self
+            .port
+            .request("models", params)
+            .await
+            .map_err(|error| format!("The extension host could not list models: {error}"))?;
+        for error in answer["errors"].as_array().into_iter().flatten() {
+            eprintln!("Models: {}", error.as_str().unwrap_or_default());
+        }
+        let catalog = Catalog::from_answer(&answer)?;
+        // A reply that comes after a newer request's reply is older news and must not replace it.
+        let mut held = lock(&self.catalog);
+        if generation > self.catalog_generation.load(Ordering::SeqCst) {
+            self.catalog_generation.store(generation, Ordering::SeqCst);
+            *held = Some(catalog);
+        }
+        drop(held);
+        Ok(RefreshPass {
+            failures: answer["failures"].as_array().cloned().unwrap_or_default(),
+            aborted: answer["aborted"] == true,
+        })
+    }
+
     /// The model of the host's catalog once it is loaded, else of `models.json`.
     pub(super) fn find_model(
         &self,
@@ -303,27 +360,43 @@ impl Session {
     }
 
     /// Asks the host for the model catalog and keeps it.
-    pub async fn refresh_catalog(&self, refresh: bool) -> Result<(), String> {
-        if !self.runtime.port.is_attached() {
-            return Ok(());
+    pub async fn refresh_catalog(&self, refresh: Refresh) -> Result<RefreshPass, String> {
+        self.runtime.load_catalog(refresh).await
+    }
+
+    /// `--offline` or `PI_OFFLINE`: model catalogs are not fetched from the network.
+    pub fn offline(&self) -> bool {
+        self.runtime.args.host.offline || offline_env()
+    }
+
+    /// One network refresh behind the catalog read at start, for a front end that stays open: the
+    /// providers decide from their own freshness rules whether to fetch (as the JavaScript core's
+    /// rpc mode does), and what the host then lists replaces the catalog. Nothing waits for it, and
+    /// a failure is only logged.
+    pub(super) fn refresh_catalog_in_background(&self) {
+        if self.runtime.args.mode != Mode::Rpc || self.offline() {
+            return;
         }
-        let answer = self
-            .runtime
-            .port
-            .request("models", json!({ "refresh": refresh }))
-            .await
-            .map_err(|error| format!("The extension host could not list models: {error}"))?;
-        for error in answer["errors"].as_array().into_iter().flatten() {
-            eprintln!("Models: {}", error.as_str().unwrap_or_default());
+        let runtime = Arc::clone(&self.runtime);
+        let task = tokio::task::spawn_local(async move {
+            if let Err(error) = runtime.load_catalog(Refresh::Stale).await {
+                eprintln!("{error}");
+            }
+        });
+        *lock(&self.runtime.catalog_task) = Some(task.abort_handle());
+    }
+
+    /// Ends the background refresh, which a host that never answers would keep waiting for.
+    pub fn stop_catalog_refresh(&self) {
+        if let Some(task) = lock(&self.runtime.catalog_task).take() {
+            task.abort();
         }
-        *lock(&self.runtime.catalog) = Some(Catalog::from_answer(&answer)?);
-        Ok(())
     }
 
     /// Reads the catalog at start and settles the model the session began with against it: a
     /// model only the host knows replaces the pending one, and a new session records it.
     pub(super) async fn start_catalog(&self) -> Result<(), String> {
-        self.refresh_catalog(false).await?;
+        self.refresh_catalog(Refresh::Cached).await?;
         let current = lock(&self.state.model).clone();
         let (provider, id) = (text(&current, "provider"), text(&current, "id"));
         fn named(name: &str) -> Option<&str> {

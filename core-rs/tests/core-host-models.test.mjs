@@ -6,8 +6,10 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { ModelService } from "../host/models.mjs";
 
 const workspace = fileURLToPath(new URL("..", import.meta.url));
 const rustCli = join(process.env.CARGO_TARGET_DIR ?? join(workspace, "target"), "debug", "yunuspi-core");
@@ -355,6 +357,218 @@ test("rpc get_available_models lists the host's catalog and refresh_models asks 
 	const answers = Object.fromEntries(result.stdout.split("\n").filter((line) => line.startsWith("{")).map((line) => JSON.parse(line)).filter((line) => line.type === "response").map((line) => [line.id, line]));
 	assert.deepEqual(answers.l.data.models.map((model) => model.id), ["a", "b"]);
 	assert.equal(answers.r.data.total, 2);
+	assert.deepEqual([answers.r.data.errors, answers.r.data.aborted], [[], false]);
 	const asked = readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line)).filter((entry) => entry.t === "req" && entry.m === "models");
-	assert.deepEqual(asked.map((entry) => entry.p), [{ refresh: false }, { refresh: true }]);
+	// The read at start, the refresh the session makes behind it, and the one asked for, which alone forces.
+	assert.deepEqual(asked.map((entry) => entry.p), [{ refresh: false }, { refresh: true }, { refresh: true, force: true }]);
+});
+
+/** An rpc session on the stand-in host; `ask` sends a command and gives its response. */
+function rpcSession({ script, env = {} }) {
+	const dir = mkdtempSync(join(root, "run-"));
+	const agent = join(dir, "agent");
+	const cwd = join(dir, "work");
+	mkdirSync(agent);
+	mkdirSync(cwd);
+	writeFileSync(join(agent, "models.json"), JSON.stringify({ providers: openai() }), { mode: 0o600 });
+	const log = join(dir, "host.log");
+	const scriptFile = join(dir, "script.json");
+	writeFileSync(scriptFile, JSON.stringify(script));
+	const child = spawn(rustCli, ["--mode", "rpc", "--no-session", "--provider", "ext", "--model", "a"], {
+		cwd, env: { PATH: process.env.PATH, HOME: dir, PI_CODING_AGENT_DIR: agent, YUNUSPI_EXTENSION_HOST: fixture, HELLO_HOST_LOG: log, HELLO_HOST_SCRIPT: scriptFile, ...env },
+	});
+	let stderr = "";
+	child.stderr.on("data", (data) => (stderr += data));
+	// Each complete line of stdout is parsed once; a response is kept by its id until its command asks.
+	const responses = new Map();
+	createInterface({ input: child.stdout }).on("line", (line) => {
+		if (!line.startsWith("{")) return;
+		const event = JSON.parse(line);
+		if (event.type === "response") responses.set(event.id, event);
+	});
+	let sent = 0;
+	const ask = async (command) => {
+		const id = `c${++sent}`;
+		child.stdin.write(`${JSON.stringify({ id, ...command })}\n`);
+		for (let waited = 0; waited < 20_000; waited += 25) {
+			if (responses.has(id)) return responses.get(id);
+			await new Promise((done) => setTimeout(done, 25));
+		}
+		assert.fail(`no response to ${command.type}. stderr: ${stderr}`);
+	};
+	const modelRequests = () => {
+		try {
+			return readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line)).filter((entry) => entry.t === "req" && entry.m === "models").map((entry) => entry.p);
+		} catch {
+			return [];
+		}
+	};
+	const close = async () => {
+		child.stdin.end();
+		await new Promise((done) => child.on("close", done));
+	};
+	return { ask, modelRequests, close, stderr: () => stderr };
+}
+
+const lists = (models, available) => ({ models, available: available.map((model) => ({ provider: model.provider, id: model.id })), errors: [] });
+const ids = (response) => response.data.models.map((model) => model.id);
+
+test("rpc: the stored catalog is refreshed once in the background, and a model the network added shows without refresh_models", async () => {
+	const a = hostModel({ id: "a", provider: "ext", api: "openai-completions", baseUrl: origin });
+	const b = hostModel({ id: "b", provider: "ext", api: "openai-completions", baseUrl: origin });
+	const session = rpcSession({ script: { $models: { answers: [lists([a], [a]), lists([a, b], [a, b])] } } });
+	try {
+		let listed = ids(await session.ask({ type: "get_available_models" }));
+		for (let waited = 0; !listed.includes("b") && waited < 20_000; waited += 50) {
+			await new Promise((done) => setTimeout(done, 50));
+			listed = ids(await session.ask({ type: "get_available_models" }));
+		}
+		assert.deepEqual(listed, ["a", "b"], session.stderr());
+		await new Promise((done) => setTimeout(done, 300));
+		assert.deepEqual(session.modelRequests(), [{ refresh: false }, { refresh: true }]);
+	} finally {
+		await session.close();
+	}
+});
+
+test("rpc: PI_OFFLINE keeps the stored catalog and makes no network refresh", async () => {
+	const a = hostModel({ id: "a", provider: "ext", api: "openai-completions", baseUrl: origin });
+	const b = hostModel({ id: "b", provider: "ext", api: "openai-completions", baseUrl: origin });
+	const session = rpcSession({ script: { $models: { answers: [lists([a], [a]), lists([a, b], [a, b])] } }, env: { PI_OFFLINE: "1" } });
+	try {
+		assert.deepEqual(ids(await session.ask({ type: "get_available_models" })), ["a"]);
+		await new Promise((done) => setTimeout(done, 500));
+		assert.deepEqual(ids(await session.ask({ type: "get_available_models" })), ["a"]);
+		assert.deepEqual(session.modelRequests(), [{ refresh: false }]);
+		// "Refresh catalogs" is refused without going to the host; re-reading what it has is not.
+		const refused = await session.ask({ type: "refresh_models" });
+		assert.equal(refused.success, false);
+		assert.match(refused.error, /Offline mode is on/);
+		const reread = await session.ask({ type: "refresh_models", cachedOnly: true });
+		assert.equal(reread.success, true);
+		assert.deepEqual(session.modelRequests(), [{ refresh: false }, { refresh: false, reread: true }]);
+	} finally {
+		await session.close();
+	}
+});
+
+test("rpc: refresh_models forces, answers with the providers that failed, and a re-read goes nowhere", async () => {
+	const a = hostModel({ id: "a", provider: "ext", api: "openai-completions", baseUrl: origin });
+	const failure = { provider: "meta", message: "Meta session expired (status 401)" };
+	const session = rpcSession({
+		script: { $models: { answers: [lists([a], [a]), lists([a], [a]), { ...lists([a], [a]), errors: ["meta: Meta session expired (status 401)"], failures: [failure], aborted: true }, lists([a], [a])] } },
+	});
+	try {
+		// The session's own refresh behind the start has to be in before the click is told apart from it.
+		for (let waited = 0; session.modelRequests().length < 2 && waited < 20_000; waited += 25) await new Promise((done) => setTimeout(done, 25));
+		const forced = await session.ask({ type: "refresh_models" });
+		assert.equal(forced.success, true, session.stderr());
+		assert.deepEqual(forced.data, { total: 1, errors: [failure], aborted: true });
+		const reread = await session.ask({ type: "refresh_models", cachedOnly: true });
+		assert.deepEqual(reread.data, { total: 1, errors: [], aborted: false });
+		assert.deepEqual(session.modelRequests(), [{ refresh: false }, { refresh: true }, { refresh: true, force: true }, { refresh: false, reread: true }]);
+		assert.match(session.stderr(), /Models: meta: Meta session expired/);
+	} finally {
+		await session.close();
+	}
+});
+
+test("the host's refresh does not force unless asked, and one provider's failure is listed without stopping the others", async () => {
+	const model = hostModel({ id: "a", provider: "ext", api: "openai-completions", baseUrl: origin });
+	const passes = [];
+	const answers = [
+		{ aborted: false, errors: new Map([["meta", new Error("Meta session expired (status 401)")]]), superseded: ["ext"] },
+		{ aborted: false, errors: new Map(), superseded: [] },
+	];
+	const modelRuntime = {
+		whenRegistrationsRestored: async () => {},
+		refresh: async (options) => {
+			passes.push(options);
+			return answers[passes.length - 1];
+		},
+		getError: () => undefined,
+		getModels: () => [model],
+		getAvailableSnapshot: () => [model],
+	};
+	const service = new ModelService({ modelRuntime, settingsManager: {}, getRunner: () => undefined });
+	const answer = await service.models({ refresh: true });
+	assert.deepEqual(answer.errors, ["meta: Meta session expired (status 401)"]);
+	assert.deepEqual(answer.failures, [{ provider: "meta", message: "Meta session expired (status 401)" }]);
+	assert.equal(answer.aborted, false);
+	assert.deepEqual(answer.available, [{ provider: "ext", id: "a" }]);
+	assert.equal(passes.length, 2);
+	assert.equal(passes[0].allowNetwork, true);
+	assert.ok(passes.every((options) => options.force === undefined));
+	// What another pass replaced is asked again.
+	assert.deepEqual(passes[1].providers, ["ext"]);
+	// Without `refresh` the host reads what it has; `reread` restores the saved lists and goes nowhere.
+	await service.models({});
+	assert.equal(passes.length, 2);
+	answers.push({ aborted: false, errors: new Map(), superseded: [] });
+	await service.models({ refresh: false, reread: true });
+	assert.equal(passes.pop().allowNetwork, false);
+	// "Refresh catalogs" forces.
+	answers.push({ aborted: false, errors: new Map(), superseded: [] });
+	await service.models({ refresh: true, force: true });
+	assert.equal(passes[2].force, true);
+});
+
+const settle = (ms) => new Promise((done) => setTimeout(done, ms));
+const waitForModelRequests = async (session, count) => {
+	for (let waited = 0; session.modelRequests().length < count && waited < 20_000; waited += 25) await settle(25);
+	assert.ok(session.modelRequests().length >= count, session.stderr());
+};
+
+test("rpc: a background reply that comes after a forced refresh does not replace it", async () => {
+	const a = hostModel({ id: "a", provider: "ext", api: "openai-completions", baseUrl: origin });
+	const c = hostModel({ id: "c", provider: "ext", api: "openai-completions", baseUrl: origin });
+	// The third request (the forced one) is answered first; the second (the background one) after it, with the older list.
+	const session = rpcSession({ script: { $models: { answers: [lists([a], [a]), { late: { after: 3, answer: lists([a], [a]) } }, lists([a, c], [a, c])] } } });
+	try {
+		await waitForModelRequests(session, 2);
+		const forced = await session.ask({ type: "refresh_models" });
+		assert.equal(forced.data.total, 2, session.stderr());
+		// The older list has been sent by now and must have been dropped.
+		await settle(400);
+		const chosen = await session.ask({ type: "set_model", provider: "ext", modelId: "c" });
+		assert.equal(chosen.success, true, session.stderr());
+		assert.deepEqual(ids(await session.ask({ type: "get_available_models" })), ["a", "c"]);
+	} finally {
+		await session.close();
+	}
+});
+
+test("rpc: a host that never answers the background refresh does not hold the process open", async () => {
+	const a = hostModel({ id: "a", provider: "ext", api: "openai-completions", baseUrl: origin });
+	const session = rpcSession({ script: { $models: { answers: [lists([a], [a]), { never: true }] } } });
+	await waitForModelRequests(session, 2);
+	assert.equal((await session.ask({ type: "get_available_models" })).success, true);
+	const started = Date.now();
+	await session.close();
+	assert.ok(Date.now() - started < 5_000, `ended after ${Date.now() - started} ms`);
+});
+
+test("rpc: a background refresh that fails is logged and leaves the catalog as it was", async () => {
+	const a = hostModel({ id: "a", provider: "ext", api: "openai-completions", baseUrl: origin });
+	const b = hostModel({ id: "b", provider: "ext", api: "openai-completions", baseUrl: origin });
+	const failure = { provider: "meta", message: "Meta session expired (status 401)" };
+	const failed = [
+		// The host lists what it has and names a provider that failed.
+		{ ...lists([a, b], [a, b]), errors: ["meta: Meta session expired (status 401)"], failures: [failure] },
+		// The answer holds no model array.
+		{ errors: ["meta: Meta session expired (status 401)"], available: [] },
+	];
+	for (const background of failed) {
+		const session = rpcSession({ script: { $models: { answers: [lists([a, b], [a, b]), background] } } });
+		try {
+			await waitForModelRequests(session, 2);
+			await settle(300);
+			assert.match(session.stderr(), /Models: meta: Meta session expired/);
+			assert.equal((await session.ask({ type: "get_state" })).success, true, session.stderr());
+			const chosen = await session.ask({ type: "set_model", provider: "ext", modelId: "b" });
+			assert.equal(chosen.success, true, `${chosen.error} ${session.stderr()}`);
+		} finally {
+			await session.close();
+		}
+	}
 });

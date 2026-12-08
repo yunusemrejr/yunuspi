@@ -15,6 +15,7 @@ mod user_bash;
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde_json::{Value, json};
@@ -34,6 +35,7 @@ use crate::prompt::system_prompt;
 use actions::Busy;
 pub use actions::{Origin, Routed};
 use desktop_queue::DesktopQueue;
+pub use host_models::Refresh;
 pub use host_tools::ToolRoutes;
 use host_tools::{Toolbox, host_tools};
 use record::Recorder;
@@ -178,6 +180,12 @@ struct Runtime {
     routes: ToolRoutes,
     /// The host's model catalog; `None` until it has been read (and always without a host).
     catalog: Mutex<Option<host_models::Catalog>>,
+    /// Counts the catalog requests; a reply is kept only if its request is newer than the one kept.
+    catalog_requests: AtomicU64,
+    /// The generation of the request whose reply the catalog holds; changed under the catalog lock.
+    catalog_generation: AtomicU64,
+    /// The background catalog refresh, which the end of the run stops.
+    catalog_task: Mutex<Option<tokio::task::AbortHandle>>,
 }
 
 pub struct Session {
@@ -294,6 +302,9 @@ impl Session {
             port: HostPort::default(),
             routes: ToolRoutes::default(),
             catalog: Mutex::new(None),
+            catalog_requests: AtomicU64::new(0),
+            catalog_generation: AtomicU64::new(0),
+            catalog_task: Mutex::new(None),
         });
         Self::open(runtime, store)
     }
@@ -482,7 +493,10 @@ impl Session {
         self.start_catalog().await?;
         self.refresh_prompt("startup").await?;
         self.emit_event(json!({ "type": "session_start", "reason": "startup" }))
-            .await
+            .await?;
+        // After `session_start`, where extensions register their providers.
+        self.refresh_catalog_in_background();
+        Ok(())
     }
 
     /// Adds the extensions' tools to the built-in ones, replacing a built-in of the same name,

@@ -12,7 +12,7 @@ use yp_agent::{Aborter, Message, abort_pair};
 use crate::current::Current;
 use crate::output;
 use crate::recovery;
-use crate::session::{Origin, Report, Routed, Session, user_message};
+use crate::session::{Origin, Refresh, Report, Routed, Session, user_message};
 
 const SUPPORTED: &str = "prompt, steer, follow_up, abort, clear_queue, get_state, get_messages, \
     get_session_stats, get_commands, get_available_models, refresh_models, set_model, \
@@ -388,22 +388,26 @@ impl Server {
         });
     }
 
-    /// There is no network catalog here, so a refresh rereads `models.json`.
-    fn refresh_models(&self, command: &Value) -> Result<Value, String> {
+    /// "Refresh catalogs": every provider is asked again, past the freshness windows the automatic
+    /// refresh keeps. `cachedOnly` goes nowhere: it reads again the lists another session saved.
+    async fn refresh_models(&self, command: &Value) -> Result<Value, String> {
         let cached = &command["cachedOnly"];
         if !cached.is_null() && !cached.is_boolean() {
             return Err("cachedOnly must be a boolean".to_owned());
         }
-        let offline = std::env::var("PI_OFFLINE")
-            .is_ok_and(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes"));
-        if cached != true && offline {
+        let refresh = if *cached == true {
+            Refresh::Stored
+        } else if self.session.offline() {
             return Err(
                 "Offline mode is on (PI_OFFLINE is set), so model catalogs are not fetched."
                     .to_owned(),
             );
-        }
+        } else {
+            Refresh::Forced
+        };
+        let pass = self.session.refresh_catalog(refresh).await?;
         let total = self.session.available_models()?.len();
-        Ok(json!({ "total": total, "errors": [], "aborted": false }))
+        Ok(json!({ "total": total, "errors": pass.failures, "aborted": pass.aborted }))
     }
 
     /// With a `recoveryId` the app asks for queued messages to be saved before it closes the
@@ -478,10 +482,7 @@ impl Server {
                 .session
                 .available_models()
                 .map(|models| Some(json!({ "models": models }))),
-            "refresh_models" => match self.session.refresh_catalog(true).await {
-                Ok(()) => self.refresh_models(&command).map(Some),
-                Err(error) => Err(error),
-            },
+            "refresh_models" => self.refresh_models(&command).await.map(Some),
             "get_available_thinking_levels" => {
                 Ok(Some(json!({ "levels": self.session.thinking_levels() })))
             }

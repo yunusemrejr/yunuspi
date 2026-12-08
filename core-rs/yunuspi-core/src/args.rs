@@ -50,6 +50,12 @@ pub struct HostArgs {
     pub flags: Map<String, Value>,
 }
 
+/// `PI_OFFLINE` set to a true value: model catalogs are not fetched from the network.
+pub fn offline_env() -> bool {
+    std::env::var("PI_OFFLINE")
+        .is_ok_and(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+}
+
 /// A comma-separated list, as the JavaScript command line reads `--tools`.
 fn names(list: &str) -> Vec<String> {
     list.split(',')
