@@ -77,7 +77,7 @@ const clip = (text: string, max = MAX_TEXT) => {
 	return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 };
 
-/** Long prompts reach the model verbatim (the offload system was retired for that reason), so a goal keeps its
+/** Long prompts reach the model verbatim, so a goal keeps its
  * text as typed, line breaks included; only a runaway paste is bounded. Short forms below are for display. */
 export const MAX_GOAL_TEXT = 20_000;
 const verbatim = (text: string) => {

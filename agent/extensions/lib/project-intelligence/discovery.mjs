@@ -62,9 +62,8 @@ const LIMITS = Object.freeze({
 });
 
 const SOURCE_SCHEMA_VERSION = 4;
-// Metadata v2 replaces the old full source payload cache with compact,
-// compressed indexes.  The store remains authoritative for graph payloads;
-// this version only helps discovery decide which files need reparsing.
+// Metadata holds compact, compressed indexes.  The store remains authoritative for
+// graph payloads; this version only helps discovery decide which files need reparsing.
 const METADATA_SCHEMA_VERSION = 2;
 const COMPACT_INDEX_ENCODING = 'br-json-v1';
 

@@ -313,7 +313,7 @@ function createExtensionAPI(extension, runtime, cwd, eventBus) {
  // Memoized by object identity across every wrapped handler (shared via the
  // same Symbol.for pattern as the dispatch registry): context handlers run
  // before+after size walks over the same mostly-unchanged message objects on
- // every request, which was O(handlers x history) per request on long
+ // every request, which would be O(handlers x history) per request on long
  // sessions. Handlers return new arrays/objects instead of mutating messages,
  // so identity is a sound key; a shared subobject is counted per occurrence
  // (diagnostic metric only). In-place mutation of a counted object would
@@ -367,8 +367,8 @@ function createExtensionAPI(extension, runtime, cwd, eventBus) {
   try {
    // Array histories: skip identity-equal elements with the memoized size
    // (approximate JSON offset, diagnostic only) and stringify just the first
-   // differing element. The old form stringified the whole history twice on
-   // every changing handler.
+   // differing element: stringifying the whole history twice for every changing
+   // handler would cost far more.
    if (Array.isArray(a) && Array.isArray(b)) {
     let pos = 1;
     const n = Math.min(a.length, b.length);

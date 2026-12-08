@@ -82,8 +82,7 @@ export const HOOK_RULES: readonly HookRule[] = [
 		line: "Use the reported stage and nextStep. For navigation failures check the server task and URL; for inspection failures check current selectors and state before retrying.",
 	},
 	{
-		// Production deploys (live session 2026-09-24 pushed to a production
-		// remote) are where "done" must be checked against the real site.
+		// Production deploys are where "done" must be checked against the real site.
 		key: "deploy-verify-live",
 		tools: ["bash"],
 		line: "After this deploy, verify the LIVE bytes, not the push: fetch each changed asset from the production URL and compare its sha256 with the local file (curl -s URL | sha256sum). A replaced image/CSS/JS served with a long Cache-Control max-age needs a new URL (?v=hash) or a cache purge, or returning visitors keep the old bytes. Keep the previous revision reachable for rollback. For public pages re-run seo_toolkit audit on the production canonical origin for status/robots/canonical/sitemap/schema/links/discovery/cache parity.",

@@ -538,8 +538,8 @@ async function runSyncCompletionInner(
 			}
 			// One second chance for a child that ended without a finished answer.
 			// It stays inside this run's remaining limits and never touches the
-			// other children of a group or chain. Workflow children keep their
-			// old rule, and errors are not unfinished.
+			// other children of a group or chain. Workflow children are left out,
+			// and errors are not unfinished.
 			if (!options.workflowChildPermitLaunch && !options.signal?.aborted && !result.stopped && !result.detached && !result.interrupted && !intercomDetached) {
 				const messages = result.messages ?? [];
 				const emptyTerminal = hasEmptyTerminalAssistantResponse(messages)
@@ -658,7 +658,8 @@ async function runSyncCompletionInner(
 				attempt.error = startupError;
 				break modelAttemptsLoop;
 			}
-			// A route that failed before the child did anything starts the run again on the next route.
+			// A route that failed before the child did anything starts the run again on the next route,
+			// unless the user stopped the run: a stop is not a route problem.
 			const routeFailure = launched ? routeStartFailureCause({
 				exitCode: result.exitCode,
 				error: result.error,
@@ -685,6 +686,7 @@ async function runSyncCompletionInner(
 				const note = formatRouteFallbackNote({ from: attempt.model, to: nextRoute.route, cause: routeFailure });
 				attemptNotes.push(note);
 				parentNotes.push(note);
+				// The loop's own increment lands on the next route.
 				modelIndex = nextRoute.index - 1;
 				continue modelAttemptsLoop;
 			}

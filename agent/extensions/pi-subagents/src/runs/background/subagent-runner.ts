@@ -1734,9 +1734,9 @@ async function runSingleStepInner(
 	const writerProcesses: PiWriterProcessInstanceExitV1[] = [];
 	let writerAttemptCount = 0;
 	const attemptNotes: string[] = [];
-	// Parent-facing notes stay out of `output`: chains and machine-read output
-	// (structured values, output files, JSON) must not change.
-	// (An unfinished child's open points, a route that failed to start.)
+	// Parent-facing notes (an unfinished child's open points, a route that failed to start)
+	// stay out of `output`: chains and machine-read output (structured values, output files,
+	// JSON) must not change.
 	const parentNotes: string[] = [];
 	let routeFallbacksUsed = 0;
 	let finalRequiredOutputMissing: boolean | undefined;
@@ -2302,7 +2302,8 @@ async function runSingleStepInner(
 			finalResult.finalOutput = startupError;
 			break modelAttemptsLoop;
 		}
-		// A route that failed before the child did anything starts the run again on the next route.
+		// A route that failed before the child did anything starts the run again on the next route,
+		// unless the run was stopped or timed out: neither is a route problem.
 		const routeFailure = routeStartFailureCause(omitUndefinedProperties({
 			exitCode: effectiveExitCode,
 			error,
@@ -2326,6 +2327,7 @@ async function runSingleStepInner(
 			attempt.routeFailure = routeFailure;
 			parentNotes.push(formatRouteFallbackNote({ from: attempt.model, to: nextRoute.route, cause: routeFailure }));
 			modelIndex = nextRoute.index;
+			// The new route gets its own startup-retry schedule.
 			startupAttemptIndex = 0;
 			continue;
 		}

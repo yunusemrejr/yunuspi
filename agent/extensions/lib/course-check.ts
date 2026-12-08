@@ -140,7 +140,7 @@ export class CourseWatch {
 		return undefined;
 	}
 
-	/** A check ran: early checks wait for new trouble, and a spend trigger needs twice the money next time. */
+	/** A check ran: early checks wait for new trouble, and a spend trigger needs twice the money next time, so a run judged on track is not asked again at every small step. Verified progress sets it back to SPIRAL_USD. */
 	checked(spend = false): void {
 		this.sinceCheck = 0;
 		this.errorBase = this.errorStreak;
@@ -167,7 +167,7 @@ export function checkpointDue(checkpoint: Checkpoint, usd: number | undefined, m
 	return minutes >= checkpoint.nextMinutes ? "time" : undefined;
 }
 
-/** Spend checkpoints double ($5, $10, $20 ...) and time checkpoints repeat every interval, both past where the scope is now. */
+/** Spend checkpoints double ($5, $10, $20 ...) so a run that stays on track is asked less and less often; time checkpoints repeat every interval. Both move past where the scope is now, so one check never leaves the next one due at once. */
 export function advanceCheckpoint(checkpoint: Checkpoint, limits: Pick<RunBudget, "softMinutes" | "softUsd">, usd: number | undefined, minutes: number): Checkpoint {
 	let { nextUsd, nextMinutes } = checkpoint;
 	if (usd !== undefined && Number.isFinite(nextUsd)) while (nextUsd <= usd) nextUsd *= 2;

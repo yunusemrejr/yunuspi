@@ -875,8 +875,8 @@ export class AgentSession {
     }
     /**
      * The system prompt for the next request: the live override while a prompted run lasts,
-     * otherwise the carried extension prompt. A harness-triggered turn after the run used to
-     * fall back to the bare base prompt (no extension additions), which re-billed the whole
+     * otherwise the carried extension prompt. A harness-triggered turn after the run must not
+     * fall back to the bare base prompt (no extension additions): that re-bills the whole
      * conversation as a cache miss after every follow-up. When the tool set changed since,
      * the carried additions are re-applied to the new base when they were pure appends.
      */

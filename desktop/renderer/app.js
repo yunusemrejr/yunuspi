@@ -1036,7 +1036,6 @@ function modelRowView(row, isCurrent, choose) {
   if (row.active === 'openrouter' && (row.upstreams.length || api.modelUpstreams)) item.append(upstreamControl(row, () => refreshFacts(item)));
   return item;
 }
-// Draws a row's facts line again when new numbers arrived for it.
 function refreshFacts(item) {
   const row = item._row; if (!row) return;
   item.querySelector('.model-facts')?.replaceWith(factsLine(row));

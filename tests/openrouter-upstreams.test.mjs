@@ -313,3 +313,16 @@ test('saved slugs are kept once, lower-cased, and appended after the listed ones
     ws.cleanup();
   }
 });
+
+test('an upstream whose quantization OpenRouter reports as "unknown" shows none', async () => {
+  const ws = workspace();
+  try {
+    const unknown = structuredClone(fixture);
+    for (const endpoint of unknown.data.endpoints) endpoint.quantization = 'unknown';
+    const { impl } = fakeFetch(unknown);
+    const result = await catalogFor(ws, impl).list('z-ai/glm-4.6');
+    for (const detail of Object.values(result.upstreamDetails)) assert.equal(detail.quantization, undefined);
+  } finally {
+    ws.cleanup();
+  }
+});

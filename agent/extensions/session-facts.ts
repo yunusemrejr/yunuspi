@@ -321,7 +321,7 @@ function matchingGuidesFor(event: any): CatalogSkill[] {
  * The note for a message steered into a running agent: the guides that fit the
  * added words and were not named to this session yet, and the design scale
  * when the words raise it. A steer gets no facts line, so without this a
- * demand added mid-run was the only one worked without its guides.
+ * demand added mid-run would be the only one worked without its guides.
  */
 export function steerNoteText(guides: readonly CatalogSkill[], scale?: ExampleScale): string {
 	const parts: string[] = [];

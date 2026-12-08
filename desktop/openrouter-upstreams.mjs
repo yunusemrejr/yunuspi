@@ -41,7 +41,7 @@ function parseListing(json) {
       cacheReadPrice: perMillion(endpoint.pricing?.input_cache_read),
       implicitCaching: typeof endpoint.supports_implicit_caching === 'boolean' ? endpoint.supports_implicit_caching : undefined,
       context: Number.isFinite(endpoint.context_length) && endpoint.context_length > 0 ? endpoint.context_length : undefined,
-      quantization: typeof endpoint.quantization === 'string' && endpoint.quantization ? endpoint.quantization : undefined,
+      quantization: typeof endpoint.quantization === 'string' && endpoint.quantization && endpoint.quantization !== 'unknown' ? endpoint.quantization : undefined,
       tokensPerSecond: Number.isFinite(endpoint.throughput_last_30m?.p50) && endpoint.throughput_last_30m.p50 >= 0 ? Math.round(endpoint.throughput_last_30m.p50) : undefined,
       firstTokenMs: Number.isFinite(endpoint.latency_last_30m?.p50) && endpoint.latency_last_30m.p50 >= 0 ? endpoint.latency_last_30m.p50 : undefined,
     };

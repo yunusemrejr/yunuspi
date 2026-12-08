@@ -7,7 +7,7 @@
 
 import { LEVELS, levelRank } from "./effort-policy.mjs";
 
-/** Recoveries allowed per human turn. */
+/** Recoveries allowed per human turn; a model that overruns at every level must not retry forever. */
 export const MAX_OVERRUN_RECOVERIES = 2;
 
 export const OVERRUN_FOLLOW_UP = "[harness] Your last reply spent the whole output limit on reasoning and produced no answer. Decide the next step briefly and act on it.";

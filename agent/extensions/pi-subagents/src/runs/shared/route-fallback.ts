@@ -21,7 +21,9 @@ export const MAX_ROUTE_FALLBACKS = 2;
 
 export type RouteStartFailureEvidence = Omit<SubagentStartupFailureEvidence, "durationMs">;
 
-// Order matters: a missing model is named before the HTTP status that often accompanies it.
+// The child reports a failed start only as error text, so the cause is read from the words. A rate limit or a context
+// overflow says nothing against the route itself and is not listed. Order matters: a missing model is named before
+// the HTTP status that often accompanies it.
 const ROUTE_FAILURE_CAUSES: ReadonlyArray<readonly [cause: string, pattern: RegExp]> = [
 	["model not found", /\bmodel not found\b|\bmodel "[^"\r\n]{1,512}" not found\b|\bmodel[_ -]not[_ -]found\b|\bunknown model\b|\bnot in registry at launch\b|\bno such model\b/i],
 	["provider unknown", /\bunknown provider\b/i],
@@ -40,9 +42,11 @@ const ROUTE_FAILURE_CAUSES: ReadonlyArray<readonly [cause: string, pattern: RegE
 export function routeStartFailureCause(evidence: RouteStartFailureEvidence): string | undefined {
 	const error = evidence.error?.trim();
 	if (!error) return undefined;
+	// A clean or unknown exit is a child that finished or is still running, not one that failed to start.
 	if (evidence.exitCode === 0 || evidence.exitCode === undefined) return undefined;
 	if (evidence.finalOutput?.trim() || evidence.messageCount !== 0 || evidence.toolCount !== 0 || hasUsage(evidence.usage)) return undefined;
 	if (evidence.protocolError !== undefined || evidence.observedMutationAttempt === true || evidence.assistantResponsePending === true) return undefined;
+	// A stop, deadline or detach came from outside the route; another route would not have prevented it.
 	if (evidence.detached || evidence.interrupted || evidence.timedOut || evidence.stopped || evidence.turnBudgetExceeded) return undefined;
 	return ROUTE_FAILURE_CAUSES.find(([, pattern]) => pattern.test(error))?.[0];
 }
@@ -89,6 +93,7 @@ export function fallbackRoutesAfter(input: {
 	const sameModel = leaf === undefined ? [] : (input.available ?? [])
 		.filter((entry) => entry.provider !== primaryProvider && modelLeaf(entry.id) === leaf)
 		.map((entry) => entry.fullId);
+	// The same model elsewhere changes only the route; the session's model changes the model, so it comes last.
 	const routes = [...sameModel, ...(input.sessionRoute ? [input.sessionRoute] : [])];
 	return [...new Set(routes.map(baseRoute))]
 		.filter((route) => route !== primary && routeAllowedForFallback(route, input.paidVendors))
@@ -117,6 +122,7 @@ export function nextRouteFallback(input: {
 	if (failed === undefined) return undefined;
 	for (let index = input.failedIndex + 1; index < input.routes.length; index++) {
 		const route = input.routes[index]!;
+		// A route that differs only by its thinking suffix is the same model on the same provider and fails the same way.
 		if (baseRoute(route) !== baseRoute(failed) && routeAllowedForFallback(route, input.paidVendors)) return { index, route };
 	}
 	return undefined;

@@ -109,11 +109,10 @@ export default function goalExtension(pi: ExtensionAPI): void {
 	let lastTouch: number | undefined;
 	let courseBusy = false;
 	let spendSeen: { at: number; usd: number | undefined } | undefined;
-	// Input is screened when a message is queued, not when it is delivered.
-	// Four identical copies of an 18k-character kickoff were queued at once and
-	// each cost a turn restating "still blocked" after the goal was blocked. A
-	// kickoff for a goal that is no longer active is dropped, and so is a copy
-	// of one already waiting in the queue; delivery forgets the waiting copy.
+	// Input is screened when a message is queued, not when it is delivered. A kickoff for a
+	// goal that is no longer active is dropped, and so is a copy of one already waiting in the
+	// queue: each copy would cost a turn restating that the goal is blocked. Delivery forgets
+	// the waiting copy.
 	const queuedKickoffs = new Set<string>();
 	const authoredInputs = new Map<string, { goalId: string; text: string; steer: boolean }>();
 	let detour = false;
@@ -179,10 +178,10 @@ export default function goalExtension(pi: ExtensionAPI): void {
 		else remember(passedPlanCalls, callId, { goalId: goal?.id ?? "", revision: 0, command: "", tool: "bash" });
 	});
 
+	// A failed append must not leave the session running on state the disk never accepted
+	// (`/goal clear` would say "Goal cleared." and reopening would bring the goal back).
+	// Report it, and retry at the next turn boundary.
 	let unsaved: GoalState | undefined;
-	// A failed append used to leave the session running on state the disk never
-	// accepted: `/goal clear` said "Goal cleared." while reopening the session
-	// brought the goal back. Report it, and retry at the next turn boundary.
 	/** A finishing goal gets the one self-review of this prompt first; a child's caller reviews its work. */
 	const reviewFirst = () => process.env.PI_SUBAGENT_CHILD !== "1" && sharedSelfReview().take("goal");
 	const settledCount = (state: GoalState) => state.criteria.filter((criterion) => criterion.status !== "open").length;
@@ -223,6 +222,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 	};
 
 	// --- Course checks: spend, time and trouble of the live goal --------------------------------------------------------
+	/** Session spend, reused for SPEND_TTL_MS. A baseline reads it `fresh`: taken from a cached figure it would count the spend since that figure against the goal. */
 	const spendNow = (ctx: ExtensionContext, fresh = false): number | undefined => {
 		const now = Date.now();
 		if (!fresh && spendSeen && now - spendSeen.at < SPEND_TTL_MS) return spendSeen.usd;
@@ -280,7 +280,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 		touch();
 		let usd = goalSpend(live, spendNow(ctx));
 		if (live.spendBaseline === undefined) {
-			// The price was unknown when the goal began; the first measurement is its baseline.
+			// The price was unknown when the goal began; the first measurement becomes its baseline, so the goal's own spend counts from zero.
 			const based = withSpendBaseline(live, spendNow(ctx));
 			if (based !== live) { persist(based, ctx); usd = 0; }
 		}
@@ -321,7 +321,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 		lastStop = undefined; unsaved = undefined; detour = false; authoredInputs.clear();
 		resetCourse(ctx);
 		if (goal && goalIsLive(goal)) {
-			// Spend from before the goal began, or from before this session was reopened, is not the goal's.
+			// A goal saved without a baseline counts from the session's spend now; a stored baseline survives the reopen.
 			activeMs = goal.activeMs ?? 0;
 			const based = withSpendBaseline(goal, spendNow(ctx, true));
 			if (based !== goal) { goal = based; unsaved = based; }
@@ -476,7 +476,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 			const stop = lastStop;
 			lastStop = undefined;
 			if (detour || stop === "stop" && resumesElsewhere(ctx.sessionManager)) return;
-			// Recording the last criterion used to wake a model just to call complete. Close that exact checked goal
+			// Recording the last criterion would otherwise wake a model just to call complete. Close that exact checked goal
 			// here instead; unresolved receipts still take the normal bounded continuation path, never an auto-waiver.
 			if (stop === "stop" && goal?.status === "active" && !ctx.hasPendingMessages() && !debt() && goal.criteria.every(c => c.status !== "open")) {
 				const closing = goal;
@@ -512,9 +512,9 @@ export default function goalExtension(pi: ExtensionAPI): void {
 			if (decision.notice) ctx.ui?.notify?.(decision.notice.text, decision.notice.level);
 			if (decision.nudge) {
 				ctx.ui?.notify?.(`Goal ${decision.goal.id}: continuing (${decision.goal.nudges}) — ${decision.goal.criteria.filter((c) => c.status === "open").length} criteria open.`, "info");
-				// The kickoff reports a failed send; the continuation must too. A nudge that
-				// never left the harness told the user work was continuing, then looked like a
-				// silent stall with criteria still open and no explanation for either.
+				// The kickoff reports a failed send; the continuation must too. A nudge that never
+				// left the harness would tell the user work is continuing while nothing runs and
+				// criteria stay open with no explanation.
 				void Promise.resolve(pi.sendUserMessage(decision.nudge)).catch((error: unknown) =>
 					ctx.ui?.notify?.(`Goal ${decision.goal.id}: could not continue (${error instanceof Error ? error.message : String(error)}). ${decision.goal.criteria.filter((c) => c.status === "open").length} criteria are still open; /goal resume restarts it.`, "warning"));
 			}
@@ -758,9 +758,9 @@ export default function goalExtension(pi: ExtensionAPI): void {
 						refused.add(decision.key);
 						return text(decision.reason ?? "Completion refused: verification is unresolved.");
 					}
-					// A repeated call used to waive silently, and models repeated it on their
-					// own. A waiver needs the reason each gap cannot close here; it is
-					// recorded on the goal and shown to the user.
+					// A repeated call must not waive silently: models repeat it on their own. A waiver
+					// needs the reason each gap cannot close here; it is recorded on the goal and shown
+					// to the user.
 					if (decision.waived && why.length < 12) return text("The same checks are still unresolved. Resolve the ones that bear on the requested deliverable, or call complete again with reason naming each remaining item and why. That waiver is recorded and shown to the user.");
 					if (reviewFirst()) return text(`${SELF_REVIEW} Then call complete again.`);
 					refused.clear();

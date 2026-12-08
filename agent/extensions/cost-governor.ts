@@ -516,6 +516,7 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 		}
 		effortPending.push(forced);
 		try {
+			// Marked automatic so the front end keeps the user's level for the next start, not this step.
 			pi.setThinkingLevel(level as any, { automatic: true });
 			effortAuto = level === effortCeiling ? undefined : level;
 			effortAutoSource = effortAuto ? source : undefined;
@@ -887,7 +888,7 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 		return undefined;
 	});
 
-	/** A reply that spent the whole output limit on reasoning ended the turn empty: think one step lower and ask for the next step. */
+	/** A reply that spent the whole output limit on reasoning ended the turn empty: think one step lower and ask for the next step. The next human turn restores the configured level. */
 	const recoverOverrun = (ctx: any) => {
 		overrunRecoveries += 1;
 		let lowered: string | undefined;
@@ -899,6 +900,7 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 			}
 		} catch { /* the follow-up alone still asks for an answer */ }
 		notify(ctx, overrunNotice(lowered));
+		// The model gets the instruction; the transcript shows only the notice above.
 		void Promise.resolve(pi.sendMessage({ customType: "output-overrun", content: OVERRUN_FOLLOW_UP, display: false }, { deliverAs: "followUp" }))
 			.catch((error: unknown) => notify(ctx, `Could not ask the model to continue (${error instanceof Error ? error.message : String(error)}).`));
 	};

@@ -2,14 +2,13 @@ import { isLocalModelResolutionFailure } from "./local-model-failure.ts";
 /**
  * provider-health.ts — shared, executable provider cooldown/rate state.
  *
- * WHY THIS EXISTS (fix_provider_cooldown_enforcement): cooldowns used to live
- * only as per-process retry-loop state (`_piRateLimitLoopStart`) and as
- * autonomous-recovery prose. A session that declared "cooldown" on a provider
- * could not stop ANOTHER session, a subagent child, or its own next
- * tool-result continuation from firing a provider request <1s later — the
- * observed 70k-token Cerebras failure (429 → "cooldown declared" → 429 again).
- * Cooldown must be EXECUTABLE STATE consulted before EVERY inference request,
- * shared across concurrent sessions/children, not prompt text.
+ * WHY THIS EXISTS: a cooldown kept only as per-process retry-loop state
+ * (`_piRateLimitLoopStart`) or as autonomous-recovery prose cannot stop ANOTHER
+ * session, a subagent child, or its own next tool-result continuation from
+ * firing a provider request <1s later (a 70k-token Cerebras failure went
+ * 429 → "cooldown declared" → 429 again). Cooldown must be EXECUTABLE STATE
+ * consulted before EVERY inference request, shared across concurrent
+ * sessions/children, not prompt text.
  *
  * The store is a small file-locked JSON document (agent dir
  * `provider-health.json`, 0600) that any pi process — main session, subagent
@@ -18,8 +17,8 @@ import { isLocalModelResolutionFailure } from "./local-model-failure.ts";
  * enforcement point; this module owns classification, cooldown math, and
  * pressure accounting.
  *
- * Failure classification (tracked independently, per the free-recovery audit:
- * two routes behind one provider are NOT one failure domain):
+ * Failure classification (tracked independently: two routes behind one
+ * provider are NOT one failure domain):
  *   quota-rate       429 / rate limit / too many requests / quota — shared
  *                    pool pressure; provider-scoped cooldown.
  *   provider-outage  503 / upstream_unavailable / service unavailable —

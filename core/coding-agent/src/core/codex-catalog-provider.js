@@ -5,7 +5,7 @@ import { getPiUserAgent } from "../utils/pi-user-agent.js";
 
 const BASE_URL = "https://chatgpt.com/backend-api";
 // The Codex server lists only the models a client version supports, so a stale version hides newer ones
-// (0.159.2 lacked gpt-6.2; 0.174.0 lists it). The installed `codex` CLI's version is used when it can be
+// (client 0.159.2 does not list gpt-6.2; 0.174.0 does). The installed `codex` CLI's version is used when it can be
 // read; this constant, which is raised when the CLI moves on, is the fallback.
 const FALLBACK_CLIENT_VERSION = "0.174.0";
 const catalogUrl = version => `${BASE_URL}/codex/models?client_version=${encodeURIComponent(version)}`;
