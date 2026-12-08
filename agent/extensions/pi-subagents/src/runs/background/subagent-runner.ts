@@ -107,6 +107,7 @@ import {
 	waitForSubagentStartupRetry,
 	type PendingChildAssistantResponse,
 } from "../shared/subagent-startup-retry.ts";
+import { formatRouteFallbackNote, nextRouteFallback, paidVendorsFor, routeStartFailureCause } from "../shared/route-fallback.ts";
 import { markProcessTerminalCandidateLeaseRelease, writeProcessTerminalCandidate, type ProcessTerminalCandidate } from "./process-terminal.ts";
 import { createOwnedProcessTreeController, type OwnedProcessTreeController } from "./owned-process-tree.ts";
 import { createSteeringStatus, recordSteeringRequest, steeringStatus, terminalSteeringNoticeState, updateSteeringTarget } from "./steering.ts";
@@ -1735,7 +1736,9 @@ async function runSingleStepInner(
 	const attemptNotes: string[] = [];
 	// Parent-facing notes stay out of `output`: chains and machine-read output
 	// (structured values, output files, JSON) must not change.
-	const unfinishedNotes: string[] = [];
+	// (An unfinished child's open points, a route that failed to start.)
+	const parentNotes: string[] = [];
+	let routeFallbacksUsed = 0;
 	let finalRequiredOutputMissing: boolean | undefined;
 	const eventsPath = path.join(path.dirname(ctx.outputFile), "events.jsonl");
 	let finalResult: RunPiStreamingResult | undefined;
@@ -2223,8 +2226,8 @@ async function runSingleStepInner(
 			},
 		}, task);
 		const recordUnfinished = (): void => {
-			if (unfinished.openPointsLine) unfinishedNotes.push(unfinished.openPointsLine);
-			if (unfinished.unfinishedLine) unfinishedNotes.push(unfinished.unfinishedLine);
+			if (unfinished.openPointsLine) parentNotes.push(unfinished.openPointsLine);
+			if (unfinished.unfinishedLine) parentNotes.push(unfinished.unfinishedLine);
 		};
 		const continueUnfinished = (): boolean => {
 			if (!unfinished.retry) return false;
@@ -2298,6 +2301,33 @@ async function runSingleStepInner(
 			finalResult.error = startupError;
 			finalResult.finalOutput = startupError;
 			break modelAttemptsLoop;
+		}
+		// A route that failed before the child did anything starts the run again on the next route.
+		const routeFailure = routeStartFailureCause(omitUndefinedProperties({
+			exitCode: effectiveExitCode,
+			error,
+			finalOutput: run.finalOutput,
+			messageCount: run.messages.length,
+			toolCount: run.toolCount,
+			usage: run.usage,
+			protocolError: run.protocolError,
+			processSignal: run.processSignal,
+			observedMutationAttempt: run.observedMutationAttempt || mutationAttemptObserved,
+			assistantResponsePending: run.assistantResponsePending,
+			interrupted: run.interrupted,
+			timedOut: run.timedOut,
+			stopped: run.stopped,
+		}));
+		const nextRoute = routeFailure && !ctx.timeoutSignal?.aborted && !ctx.stopSignal?.aborted && !ctx.skipAcceptance?.()
+			? nextRouteFallback({ routes: candidates.flatMap((route) => route === undefined ? [] : [route]), failedIndex: modelIndex, fallbacksUsed: routeFallbacksUsed, paidVendors: paidVendorsFor(effectiveCwd) })
+			: undefined;
+		if (routeFailure && nextRoute) {
+			routeFallbacksUsed++;
+			attempt.routeFailure = routeFailure;
+			parentNotes.push(formatRouteFallbackNote({ from: attempt.model, to: nextRoute.route, cause: routeFailure }));
+			modelIndex = nextRoute.index;
+			startupAttemptIndex = 0;
+			continue;
 		}
 		if (isContextOverflow(error)) {
 			contextOverflow = true;
@@ -2459,7 +2489,7 @@ async function runSingleStepInner(
 		...(step.agentContract ? { agentContract: step.agentContract } : {}),
 		launchContractDigest: actualLaunchContractDigest,
 		output: outputForSummary,
-		...(unfinishedNotes.length > 0 ? { notes: unfinishedNotes } : {}),
+		...(parentNotes.length > 0 ? { notes: parentNotes } : {}),
 		outputState,
 		exitCode: effectiveFinalExitCode,
 		stopReason: finalResult?.stopReason,

@@ -9,8 +9,9 @@
  * the session's ceiling lowered by the caps and the role's own ceiling. */
 import { loadTeamConfig, resolveAgentRole, resolveRoleRoute, resolveTeamModel, roleThinkingCeiling, TEAM_ROLES, type TeamRole, type TeamSettings } from "../../../../lib/team.ts";
 import { codexSessionOverBudget } from "../../../../lib/codex-usage.ts";
-import { agentWritesFiles, pickFreeRoutes } from "../../../../lib/free-models.ts";
+import { agentWritesFiles, isFreeRoute, pickFreeRoutes } from "../../../../lib/free-models.ts";
 import { SUBAGENT_ORCHESTRATOR_SESSION_ID_ENV, SUBAGENT_ROLE_ENV } from "./pi-args.ts";
+import { fallbackRoutesAfter } from "./route-fallback.ts";
 import { mapChildren } from "./session-siblings.ts";
 import { splitKnownThinkingSuffix, type ModelInfo as AvailableModelInfo, type ThinkingLevel } from "../../shared/model-info.ts";
 
@@ -40,7 +41,7 @@ export function sessionChildModel(parentModel: ParentModel | undefined): string 
 
 export interface ChildRoute {
 	model: string;
-	/** Only when free models lead: the routes the child falls back through, `model` first and the role's own model last. */
+	/** The routes the child may start on, `model` first; only when there is more than one. With free models leading, they come first and the role's own model last; otherwise the same model on another provider the user has configured, then the session's model (see route-fallback.ts). */
 	routes?: string[];
 	/** The role, only when the child runs on another model than the session's: what a line about the child shows. */
 	shownRole?: TeamRole;
@@ -78,13 +79,21 @@ export function resolveChildRoute(input: {
 	}
 	// Legwork runs on the best measured free OpenRouter model while the day's free requests last, and falls back through the next ones to the role's own model.
 	const free = role === "legwork" && !nested && team.free === "on" ? pickFreeRoutes({ writes: agentWritesFiles(input.agent.tools) }).map((pick) => pick.route) : [];
-	const routes = [...new Set([...free, roleModel])];
-	const model = routes[0]!;
 	// A configured role model needs no session model; only the comparison with it does.
-	const onSessionModel = input.parentModel !== undefined && model === sessionChildModel(input.parentModel);
+	const sessionRoute = input.parentModel ? sessionChildModel(input.parentModel) : undefined;
+	// A route the Team settings chose can fail to start; the session's own route is the user's primary and gets no fallback. A free-led run keeps its own list (it ends on the role's model and the child recovers along it).
+	const alternatives = free.length || isFreeRoute(roleModel) || roleModel === sessionRoute ? [] : fallbackRoutesAfter({
+		primary: roleModel,
+		sessionRoute,
+		available: typeof input.availableModels === "function" ? input.availableModels() : input.availableModels,
+		paidVendors: team.paidVendors,
+	});
+	const routes = [...new Set([...free, roleModel, ...alternatives])];
+	const model = routes[0]!;
+	const onSessionModel = sessionRoute !== undefined && model === sessionRoute;
 	return {
 		model,
-		...(free.length && routes.length > 1 ? { routes } : {}),
+		...(routes.length > 1 ? { routes } : {}),
 		...(!onSessionModel ? { shownRole: role } : {}),
 		...(maxThinking ? { maxThinking } : {}),
 	};

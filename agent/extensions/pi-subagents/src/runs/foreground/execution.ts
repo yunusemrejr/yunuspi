@@ -36,6 +36,7 @@ import { captureSingleOutputSnapshot, extractChildWrittenOutput, finalizeSingleO
 import { isContextOverflow } from "../shared/session-model.ts";
 import { modelRouteCandidateAt, type ModelRouteCandidate } from "../../shared/model-route.ts";
 import { beginFreeRun, recoveryRoutesEnv } from "../../../../lib/free-models.ts";
+import { formatRouteFallbackNote, nextRouteFallback, paidVendorsFor, routeStartFailureCause } from "../shared/route-fallback.ts";
 import { recordModelRoutingAttempt } from "../../../../lib/model-routing-metrics.ts";
 import { SUBAGENT_STARTUP_RETRY_DELAYS_MS, formatSubagentStartupRetryExhaustedError, formatSubagentStartupRetryNote, isRetryableSubagentStartupFailure, waitForSubagentStartupRetry } from "../shared/subagent-startup-retry.ts";
 import { acceptanceFailureMessage, buildSkippedAcceptanceLedger, evaluateAcceptance, formatAcceptancePrompt, resolveEffectiveAcceptance, stripAcceptanceReport, validateAcceptanceInput } from "../shared/acceptance.ts";
@@ -432,7 +433,9 @@ async function runSyncCompletionInner(
 	let taskDeliveryOverride: SubagentTaskDelivery | undefined;
 	let abortRecoveryAttempted = false;
 	let unfinishedRetryAttempted = false;
-	const unfinishedParentNotes: string[] = [];
+	// Lines for the parent about this run: an unfinished child's open points, a route that failed to start.
+	const parentNotes: string[] = [];
+	let routeFallbacksUsed = 0;
 	let nextAttemptTask = taskWithAcceptance;
 	modelAttemptsLoop: for (let modelIndex = 0; modelIndex < modelsToTry.length; modelIndex++) {
 		const routeCandidate = modelRouteCandidateAt(candidates, modelIndex);
@@ -449,7 +452,7 @@ async function runSyncCompletionInner(
 				if (!lastDispatchedResult) freeRun = beginFreeRun(modelCandidates);
 				if (!routeObserved) {
 					routeObserved = true;
-					recordModelRoutingAttempt({ route: candidate, source: "subagents", fallback: false, providerRouting: routeCandidate?.providerRouting });
+					recordModelRoutingAttempt({ route: candidate, fromRoute: modelIndex > 0 ? modelCandidates[modelIndex - 1] : undefined, source: "subagents", fallback: modelIndex > 0, providerRouting: routeCandidate?.providerRouting });
 				}
 				try {
 					shadowAssistanceLaunch({ agent: agent.name, task: attemptTask, model: candidate, runId: options.runId, stepIndex: options.index, mode: "foreground" });
@@ -572,8 +575,8 @@ async function runSyncCompletionInner(
 							: undefined,
 					},
 				}, taskWithAcceptance);
-				if (unfinished.openPointsLine) unfinishedParentNotes.push(unfinished.openPointsLine);
-				if (unfinished.unfinishedLine) unfinishedParentNotes.push(unfinished.unfinishedLine);
+				if (unfinished.openPointsLine) parentNotes.push(unfinished.openPointsLine);
+				if (unfinished.unfinishedLine) parentNotes.push(unfinished.unfinishedLine);
 				if (unfinished.retry) {
 					unfinishedRetryAttempted = true;
 					nextAttemptTask = unfinished.retry.task;
@@ -655,6 +658,36 @@ async function runSyncCompletionInner(
 				attempt.error = startupError;
 				break modelAttemptsLoop;
 			}
+			// A route that failed before the child did anything starts the run again on the next route.
+			const routeFailure = launched ? routeStartFailureCause({
+				exitCode: result.exitCode,
+				error: result.error,
+				finalOutput: result.finalOutput,
+				messageCount: result.messages?.length ?? 0,
+				toolCount: result.progressSummary?.toolCount ?? 0,
+				usage: result.usage,
+				protocolError: result.protocolError,
+				processSignal: result.processSignal,
+				observedMutationAttempt: result.observedMutationAttempt,
+				assistantResponsePending: Boolean(result[ASSISTANT_RESPONSE_PENDING]),
+				detached: result.detached,
+				interrupted: result.interrupted,
+				timedOut: result.timedOut,
+				stopped: result.stopped,
+				turnBudgetExceeded: result.turnBudgetExceeded,
+			}) : undefined;
+			const nextRoute = routeFailure && !options.signal?.aborted && !options.interruptSignal?.aborted
+				? nextRouteFallback({ routes: modelCandidates, failedIndex: modelIndex, fallbacksUsed: routeFallbacksUsed, paidVendors: paidVendorsFor(options.cwd ?? runtimeCwd) })
+				: undefined;
+			if (routeFailure && nextRoute) {
+				routeFallbacksUsed++;
+				attempt.routeFailure = routeFailure;
+				const note = formatRouteFallbackNote({ from: attempt.model, to: nextRoute.route, cause: routeFailure });
+				attemptNotes.push(note);
+				parentNotes.push(note);
+				modelIndex = nextRoute.index - 1;
+				continue modelAttemptsLoop;
+			}
 			if (isContextOverflow(result.error)) {
 				result.contextOverflow = true;
 				attemptNotes.push(`[fallback] ${attempt.model} failed: context overflow — the input exceeds this model's context window. Reduce the task input or use a model with a larger context window.`);
@@ -673,7 +706,7 @@ async function runSyncCompletionInner(
 		error: "Subagent did not produce a result.",
 	} satisfies SingleResult, options.context);
 	result.task = task;
-	if (unfinishedParentNotes.length > 0) result.notes = unfinishedParentNotes;
+	if (parentNotes.length > 0) result.notes = parentNotes;
 	if (lastDispatchedResult) {
 		freeRun?.finish({ model: lastDispatchedResult.model, ok: lastDispatchedResult.exitCode === 0 && !lastDispatchedResult.error, error: lastDispatchedResult.error });
 	}

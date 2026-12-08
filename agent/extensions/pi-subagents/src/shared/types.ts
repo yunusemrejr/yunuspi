@@ -8,7 +8,6 @@ import * as path from "node:path";
 import type { Message } from "@yunuspi/ai";
 import type { FSWatcher } from "node:fs";
 import type { ExtensionContext } from "@yunuspi/coding-agent";
-import type { ModelScopeRule } from "../runs/shared/model-scope.ts";
 import type { ChildSpawnPreflight, ChildRouteProvenance } from "../runs/shared/child-spawn-preflight.ts";
 import type { ChildAdmissionFailureKind } from "../runs/shared/child-admission.ts";
 import type { ChildTerminalCause, ChildTerminalState, GroupCounters, GroupLifecycleState, GroupTelemetry } from "../runs/shared/group-reliability.ts";
@@ -978,6 +977,8 @@ export interface ModelAttempt {
 	/** Last assistant transport stop reason for this attempt, separate from process exit. */
 	stopReason?: string;
 	error?: string;
+	/** Why this route failed before the child did anything (model not found, provider refused the credentials, provider unavailable), when the run went on to the next route. */
+	routeFailure?: string;
 	usage?: Usage;
 }
 
@@ -2505,8 +2506,6 @@ export interface RunSyncOptions {
 	preferredModelProvider?: string;
 	/** Parent Pi event host used to snapshot runtime-registered MCP servers before child launch. */
 	runtimeSnapshotHost?: import("../runs/shared/mcp-direct-tool-allowlist.ts").McpRuntimeSnapshotHost;
-	/** Optional subagent model-scope enforcement for fallback candidates */
-	modelScope?: ModelScopeRule | ModelScopeRule[];
 	/** Skills to make available (overrides agent default if provided) */
 	skills?: string[];
 	structuredOutput?: {

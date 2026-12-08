@@ -16,7 +16,6 @@ import { mergeAgentsForScope } from "./agent-selection.ts";
 import { parseFrontmatter, parseFrontmatterList } from "./frontmatter.ts";
 import { buildRuntimeName, parsePackageName } from "./identity.ts";
 import { editDistance, hasSingleAdjacentTransposition } from "../runs/shared/edit-distance.ts";
-import { parseModelScopeConfig, type ModelScopeConfig } from "../runs/shared/model-scope.ts";
 export { BUILTIN_AGENT_NAMES } from "./builtin-names.ts";
 export { buildRuntimeName, frontmatterNameForConfig, parsePackageName } from "./identity.ts";
 import { parseMemoryFrontmatter } from "./agent-memory.ts";
@@ -167,7 +166,6 @@ interface SubagentSettings {
 	maxThinking?: ThinkingLevel;
 	defaultExtensions?: string[];
 	disableBuiltins?: boolean;
-	modelScope?: ModelScopeConfig;
 }
 
 const EMPTY_SUBAGENT_SETTINGS: SubagentSettings = { overrides: {}, providerOverrides: {} };
@@ -308,7 +306,6 @@ export interface AgentDiscoveryResult {
 	cwd: string;
 	scope: AgentScope;
 	directories: readonly AgentDefinitionDirectoryReport[];
-	modelScope?: ModelScopeConfig;
 	maxThinking?: ThinkingLevel;
 }
 
@@ -1083,8 +1080,6 @@ function readSubagentSettings(filePath: string | null): SubagentSettings {
 		}
 		defaultExtensions = subagentsObject.defaultExtensions.map((item) => item.trim());
 	}
-	const modelScope = parseModelScopeConfig(subagentsObject.modelScope, { filePath });
-
 	const parsed: Record<string, BuiltinAgentOverrideConfig> = {};
 	const providerOverrides: Record<string, Record<string, BuiltinAgentOverrideConfig>> = {};
 	const agentOverrides = subagentsObject.agentOverrides;
@@ -1095,7 +1090,6 @@ function readSubagentSettings(filePath: string | null): SubagentSettings {
 		...(maxThinking !== undefined ? { maxThinking } : {}),
 		...(defaultExtensions !== undefined ? { defaultExtensions } : {}),
 		...(disableBuiltins !== undefined ? { disableBuiltins } : {}),
-		...(modelScope !== undefined ? { modelScope } : {}),
 	};
 	if (agentOverrides && typeof agentOverrides === "object" && !Array.isArray(agentOverrides)) {
 		for (const [name, value] of Object.entries(agentOverrides)) {
@@ -2324,7 +2318,6 @@ function configuredAgentsForScope(sources: AgentDiscoverySources, scope: AgentSc
 	userSettings: SubagentSettings;
 	projectSettings: SubagentSettings;
 	maxThinking?: ThinkingLevel;
-	modelScope?: ModelScopeConfig;
 } {
 	const { user: userSettings, project: projectSettings } = settingsForScope(sources, settingsScope);
 	const maxThinking = resolveSubagentMaxThinking(userSettings, projectSettings, sources.projectSettingsPath);
@@ -2355,7 +2348,6 @@ function configuredAgentsForScope(sources: AgentDiscoverySources, scope: AgentSc
 		userSettings,
 		projectSettings,
 		maxThinking,
-		modelScope: projectSettings.modelScope ?? userSettings.modelScope,
 	};
 }
 
@@ -2393,7 +2385,6 @@ function buildEffectiveDiscovery(sources: AgentDiscoverySources, scope: AgentSco
 		cwd: sources.cwd,
 		scope,
 		directories: discoveryDirectories(sources, scope),
-		...(configured.modelScope !== undefined ? { modelScope: configured.modelScope } : {}),
 		...(configured.maxThinking !== undefined ? { maxThinking: configured.maxThinking } : {}),
 	};
 }
@@ -2463,7 +2454,6 @@ function discoverAgentsUncached(cwd: string, scope: AgentScope, preferredModelPr
 	const projectSettings = selectProviderOverrides(scope === "user" ? EMPTY_SUBAGENT_SETTINGS : readSubagentSettings(projectSettingsPath), preferredModelProvider);
 	const maxThinking = resolveSubagentMaxThinking(userSettings, projectSettings, projectSettingsPath);
 	const defaultExtensions = resolveSubagentDefaultExtensions(userSettings, projectSettings, projectSettingsPath);
-	const modelScope = projectSettings.modelScope ?? userSettings.modelScope;
 	const packageSubagentPaths = collectPackageSubagentPaths(effectiveCwd, { includeUser: scope !== "project", includeProject: scope !== "user" });
 	const directories: AgentDefinitionDirectoryReport[] = [reportAgentDefinitionDirectory("builtin", BUILTIN_AGENTS_DIR, BUILTIN_AGENT_DEFINITION_INSPECTION)];
 	const builtinLoaded = loadAgentsFromDefinitionFiles(BUILTIN_AGENT_DEFINITION_FILES, "builtin");
@@ -2488,7 +2478,7 @@ function discoverAgentsUncached(cwd: string, scope: AgentScope, preferredModelPr
 	const packageAgents = applyCustomAgentOverrides(applySubagentDefaultExtensions(Array.from(packageMap.values()), defaultExtensions), userSettings, projectSettings, userSettingsPath, projectSettingsPath);
 	const agents = applySubagentMaxThinking(mergeAgentsForScope(scope, userAgents, projectAgents, builtinAgents, packageAgents).filter((agent) => agent.disabled !== true), maxThinking);
 	const agentDiagnostics = [...builtinLoaded.diagnostics, ...userLoaded.flatMap((loaded) => loaded.diagnostics), ...projectLoaded.flatMap((loaded) => loaded.diagnostics), ...packageLoaded.flatMap((loaded) => loaded.diagnostics)];
-	return { agents, agentDiagnostics, projectAgentsDir, cwd: effectiveCwd, scope, directories, ...(modelScope !== undefined ? { modelScope } : {}), ...(maxThinking !== undefined ? { maxThinking } : {}) };
+	return { agents, agentDiagnostics, projectAgentsDir, cwd: effectiveCwd, scope, directories, ...(maxThinking !== undefined ? { maxThinking } : {}) };
 }
 
 export function discoverAgents(cwd: string, scope: AgentScope, preferredModelProvider?: string): AgentDiscoveryResult {

@@ -39,7 +39,7 @@ import { normalizePublicSubagentExecution, validateWorkflowCapacityOverrides } f
 import { runSync } from "./execution.ts";
 import { handleWatchdogToolAction, WATCHDOG_TOOL_ACTIONS } from "../../watchdog/tool-actions.ts";
 import type { MainWatchdogRuntime } from "../../watchdog/runtime.ts";
-import { freeLedCandidates } from "../shared/pi-args.ts";
+import { startCandidates } from "../shared/pi-args.ts";
 import { normalizeParentModel, resolveChildRoute, sessionChildModel, validateCallRoles, withCallRole, type ChildRoute, type ParentModel } from "../shared/session-model.ts";
 import { agentForRole, type TeamRole } from "../../../../lib/team.ts";
 import { formatRetainedChildren, listRetainedChildren } from "../background/retained-children.ts";
@@ -3316,7 +3316,7 @@ async function runAsyncPath(data: ExecutionContextData, deps: ExecutorDeps): Pro
 			outputBaseDir: resolveSingleRunOutputBaseDir(deps, artifactsDir, id),
 			modelOverride,
 			role: route?.shownRole,
-			modelRouteCandidates: params.modelRouteCandidates ?? freeLedCandidates(route?.routes, launchThinking, launchThinking !== undefined),
+			modelRouteCandidates: params.modelRouteCandidates ?? startCandidates(route?.routes, launchThinking, launchThinking !== undefined, (params.fast ?? a.fast) === true),
 			fast: params.fast,
 			thinkingOverride: launchThinking,
 			thinkingCeiling: a.maxThinking,
@@ -3858,7 +3858,7 @@ async function runSinglePath(data: ExecutionContextData, deps: ExecutorDeps): Pr
 			index: 0,
 			modelOverride,
 			role: route?.shownRole,
-			modelRouteCandidates: params.modelRouteCandidates ?? freeLedCandidates(route?.routes, launchThinking, launchThinking !== undefined),
+			modelRouteCandidates: params.modelRouteCandidates ?? startCandidates(route?.routes, launchThinking, launchThinking !== undefined, (params.fast ?? agentConfig.fast) === true),
 			fast: params.fast,
 			thinkingOverride: launchThinking,
 			thinkingCeiling: agentConfig.maxThinking,

@@ -301,13 +301,14 @@ export function applyThinkingSuffix(
 	return `${model}:${thinking}`;
 }
 
-/** The fallback routes of a child route that free models lead, as launch candidates carrying the launch's thinking suffix; none for any other route. */
-export function freeLedCandidates(
+/** The routes a child may start on (see ChildRoute.routes) as launch candidates carrying the launch's thinking suffix; none when the route has no alternatives. A fast-mode child stays on its one route: the priority-tier request it adds is not valid on another provider. */
+export function startCandidates(
 	routes: readonly string[] | undefined,
 	thinking: string | false | undefined,
 	replaceExisting = false,
+	fast = false,
 ): ModelRouteCandidate[] | undefined {
-	return routes?.map((route) => ({ route: applyThinkingSuffix(route, thinking, replaceExisting)! }));
+	return fast ? undefined : routes?.map((route) => ({ route: applyThinkingSuffix(route, thinking, replaceExisting)! }));
 }
 
 function stripThinkingSuffix(model: string): string {

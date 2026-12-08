@@ -56,7 +56,7 @@ export function formatSubagentExtensionConflictError(
 	return `${error}\n\nSubagent startup loaded the same tool through conflicting extension entries for agent ${JSON.stringify(input.agent)}. Use one canonical entry for each tool owner; remove only the duplicate entry. Do not disable ambient discovery or replace extensions with [] as a repair: that can remove provider registration and required tools. Preserve provider extensions and the original tool permissions. Once the launch contract is corrected, retry only the failed child; keep successful outputs.`;
 }
 
-function hasUsage(usage: Usage): boolean {
+export function hasUsage(usage: Usage): boolean {
 	return usage.input !== 0
 		|| usage.output !== 0
 		|| usage.cacheRead !== 0
