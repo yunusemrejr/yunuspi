@@ -14,7 +14,7 @@ use yp_ai::ApiKey;
 use yp_protocol::NewEntry;
 
 use super::{Runtime, Session, lock, text, thinking_for};
-use crate::config::{Config, SUPPORTED_APIS, matching};
+use crate::config::{Config, SUPPORTED_APIS, matching, not_found};
 use crate::port::HostPort;
 
 /// The models the host listed, and the ones among them with credentials.
@@ -52,7 +52,9 @@ impl Catalog {
     fn find(&self, provider: Option<&str>, id: Option<&str>) -> Option<&Value> {
         let matches = matching(&self.models, provider, id);
         let first = *matches.first()?;
-        let usable = matches.into_iter().find(|model| self.is_available(model));
+        let usable = matches
+            .into_iter()
+            .find(|model| model["refused"].is_null() && self.is_available(model));
         Some(usable.unwrap_or(first))
     }
 }
@@ -66,6 +68,8 @@ fn pending_model(provider: Option<&str>, id: Option<&str>) -> Value {
         "baseUrl": "", "reasoning": true, "input": ["text"],
         "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 },
         "contextWindow": 128_000, "maxTokens": 16_384,
+        // Without an entry these three count as unsupported and would be clamped away.
+        "thinkingLevelMap": { "xhigh": "xhigh", "max": "max", "ultra": "ultra" },
     })
 }
 
@@ -82,13 +86,20 @@ impl Runtime {
     ) -> Result<Value, String> {
         match &*lock(&self.catalog) {
             None => self.config.model(provider, id),
-            Some(catalog) => catalog.find(provider, id).cloned().ok_or_else(|| {
-                format!(
-                    "Model not found: {}/{}",
-                    provider.unwrap_or("*"),
-                    id.unwrap_or("*")
-                )
-            }),
+            Some(catalog) => {
+                let model = catalog
+                    .find(provider, id)
+                    .ok_or_else(|| not_found(provider, id))?;
+                // The host marks the routes the JavaScript core refuses to select.
+                match model["refused"].as_str() {
+                    Some(reason) => Err(format!(
+                        "Model {}/{} is refused: {reason}.",
+                        text(model, "provider"),
+                        text(model, "id")
+                    )),
+                    None => Ok(model.clone()),
+                }
+            }
         }
     }
 

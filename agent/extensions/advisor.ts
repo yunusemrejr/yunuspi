@@ -44,6 +44,8 @@ const TARGETS = ["advisor", "consultant"] as const;
 type Target = (typeof TARGETS)[number];
 const LIMITS: Readonly<Record<Target, { run: number; session: number }>> = { advisor: { run: 3, session: 12 }, consultant: { run: 2, session: 6 } };
 const MAX_QUESTION = 1_500;
+/** Models cannot count characters: a question a little over the stated limit is sent whole. */
+const QUESTION_SLACK = 500;
 /** The answer allowance; reasoning shares it, so a thinking model gets headroom. */
 const ANSWER_TOKENS = 1_200;
 const THINKING_HEADROOM = 4_096;
@@ -285,7 +287,7 @@ export default function advisorExtension(pi: any) {
 			async execute(_id: string, params: any, signal: AbortSignal | undefined, _update: unknown, ctx: any) {
 				const question = typeof params?.question === "string" ? params.question : "";
 				const asked = question.trim();
-				if (question.length > MAX_QUESTION) {
+				if (question.length > MAX_QUESTION + QUESTION_SLACK) {
 					return refuse(`The question is ${question.length} characters; ask_advisor accepts at most 1,500 characters.`);
 				}
 				if (!asked) return refuse("ask_advisor needs a question.");

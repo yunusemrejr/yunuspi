@@ -8,6 +8,7 @@ import { browseCapabilities, searchCapabilities, getCapabilityDetail } from './h
 import { askJev, jevMark, tooShort } from './jev-client.ts';
 import { needleRank } from './needle-runtime.ts';
 import { multiStageRetrieve } from './micro-intelligence/retrieval.ts';
+import { intentText } from './goal-state.ts';
 import { skillActionSegments, skillIntentSegments, skillTaskText, skillRoutes } from './skill-routing.ts';
 import { selectTaskPipelines, automaticPipelineTools, pipelineGitExcluded, pipelineToolExcluded, resolveRoutingTask } from './task-pipelines.ts';
 import { priorArtIntent, PRIOR_ART_TOOLS } from './prior-art.ts';
@@ -201,9 +202,10 @@ export function requestedToolNames(prompt: unknown, names: Iterable<string>): st
 }
 
 export function intentBundleTools(prompt: unknown, images = 0): string[] {
-  const text = String(prompt ?? '').slice(0, 32768);
+  const said = String(prompt ?? ''), text = intentText(said).slice(0, 32768);
   if (!text.trim() || NO_TOOLS.test(skillTaskText(text))) return [];
-  const segments = skillActionSegments(text), clauses = skillIntentSegments(text), out = new Set<string>();
+  const segments = skillActionSegments(text), clauses = skillIntentSegments(text);
+  const out = new Set<string>(said.startsWith(GOAL_KICKOFF) ? ['goal'] : []);
   for (const bundle of INTENT_BUNDLES) {
     // Several routes can share one skill (cinetic covers films, Remotion and motion approaches): any of them stages its tools.
     const routed = skillRoutes.filter(candidate => candidate.name === bundle.skill)

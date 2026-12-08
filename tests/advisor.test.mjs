@@ -131,12 +131,12 @@ test('a child process is not offered the tool at the next message either', (t) =
 	assert.deepEqual([...pi.tools.keys()], []);
 }));
 
-test('a question over 1,500 characters is refused naming the limit', (t) => withAgentDir(t, 'example/advisor-1', async () => {
+test('a question slightly over 1,500 characters is sent; one far over is refused naming the limit', (t) => withAgentDir(t, 'example/advisor-1', async () => {
 	const { run } = harness();
-	const result = await run({ question: 'x'.repeat(1_501) });
+	const result = await run({ question: 'x'.repeat(2_001) });
 	assert.equal(result.isError, true);
 	assert.match(result.content[0].text, /1,500 characters/);
-	assert.equal((await run({ question: 'y'.repeat(1_500) })).isError, undefined, 'exactly 1,500 is accepted');
+	assert.equal((await run({ question: 'y'.repeat(1_502) })).isError, undefined, 'a small overshoot is accepted');
 }));
 
 test('the request carries only the question and the exact system text', (t) => withAgentDir(t, 'example/advisor-1', async () => {

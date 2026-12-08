@@ -19,4 +19,4 @@ mod turn;
 pub use client::{Abort, Aborter, Client, Outcome, ResponseInfo, abort_pair};
 pub use event::Event;
 pub use partial_json::parse_streaming_json;
-pub use request::{ApiKey, Context, Model, Options, PrepareError, Request, prepare};
+pub use request::{ApiKey, Context, LEVELS, Model, Options, PrepareError, Request, prepare};

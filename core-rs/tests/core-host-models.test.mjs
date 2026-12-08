@@ -126,6 +126,17 @@ test("a model the host does not list is refused by name", async () => {
 	assert.match(result.stderr, /Model not found: nobody\/nothing/);
 });
 
+test("`--model provider/id:level` picks that model at that level, as subagents are launched", async () => {
+	reply = () => completion("ok");
+	const providers = openai({ models: [{ id: "m1", reasoning: true, thinkingLevelMap: { max: "max" } }] });
+	for (const args of [["--model", "fake/m1:max"], ["--provider", "fake", "--model", "fake/m1:max"]]) {
+		const result = await prompt({ providers, args });
+		assert.equal(result.status, 0, result.stderr);
+		assert.equal(lastAssistant(result.output).model, "m1");
+		assert.equal(seen[0].body.reasoning_effort, "max");
+	}
+});
+
 test("a refusal from auth ends the turn with an error message that says why", async () => {
 	reply = () => completion("never sent");
 	const result = await prompt({
@@ -239,20 +250,31 @@ test("a delegated model that fails ends the turn with the host's error message",
 test("the real host: an Anthropic-format provider with an API key streams through core/ai, key and all", async () => {
 	reply = () => anthropic("hello from claude");
 	const result = await prompt({
-		providers: { anth: { baseUrl: origin, api: "anthropic-messages", apiKey: "sk-ant-test", models: [{ id: "claude-x" }] } },
+		providers: { anth: { baseUrl: origin, api: "anthropic-messages", apiKey: "sk-ant-test", models: [{ id: "msg-x" }] } },
 		real: true,
-		args: ["--provider", "anth", "--model", "claude-x"],
+		args: ["--provider", "anth", "--model", "msg-x"],
 	});
 	assert.equal(result.status, 0, result.stderr);
 	assert.equal(seen.length, 1);
 	assert.match(seen[0].url, /\/v1\/messages/);
 	assert.equal(seen[0].headers["x-api-key"], "sk-ant-test");
-	assert.equal(seen[0].body.model, "claude-x");
+	assert.equal(seen[0].body.model, "msg-x");
 	const updates = result.output.filter((event) => event.type === "message_update").map((event) => event.assistantMessageEvent);
 	assert.ok(updates.some((event) => event.type === "text_delta" && event.delta === "hello from claude"));
 	const message = lastAssistant(result.output);
 	assert.equal(message.content[0].text, "hello from claude");
 	assert.equal(message.stopReason, "stop");
+});
+
+test("the real host: a route the JavaScript core refuses is refused here too", async () => {
+	const result = await prompt({
+		providers: { anth: { baseUrl: origin, api: "anthropic-messages", apiKey: "sk-ant-test", models: [{ id: "claude-x" }] } },
+		real: true,
+		args: ["--provider", "anth", "--model", "claude-x"],
+	});
+	assert.notEqual(result.status, 0);
+	assert.match(result.stderr, /anth\/claude-x is refused: reaches Claude through anth/);
+	assert.equal(seen.length, 0);
 });
 
 test("the real host: a models.json model of the core's own wire format gets its key from the host", async () => {

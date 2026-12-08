@@ -441,14 +441,14 @@ export class ExtensionHost {
   }
 
   /** The prompt pipeline of AgentSession.prompt up to the point where the agent loop starts. */
-  async #input({ text, images, source = "interactive", streamingBehavior, requestId, expandPromptTemplates = true }, signal) {
+  async #input({ text, images, source = "interactive", streamingBehavior, requestId, originalText = text, expandPromptTemplates = true }, signal) {
     const session = this.session;
     const runner = session.extensionRunner;
     if (typeof text !== "string") throw new Error("input needs text");
     const id = requestId ?? randomUUID();
     const meta = {
       requestId: id, turnId: id, sessionId: this.manager.getSessionId(), processId: String(process.pid),
-      originalText: text, signal, guardianOwnerId: session._guardian?.ownerId,
+      originalText, signal, guardianOwnerId: session._guardian?.ownerId,
     };
     // What agent-session.js tags its user message with.
     const requestMessageMeta = { requestId: id, turnId: id, sessionId: meta.sessionId, processId: meta.processId, guardianOwnerId: meta.guardianOwnerId };

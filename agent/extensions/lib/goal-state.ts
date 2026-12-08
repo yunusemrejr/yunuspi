@@ -338,6 +338,10 @@ export function goalUserWords(message: string): string | undefined {
 	return [kickoff[1], note].filter(Boolean).join("\n\n").trim();
 }
 
+/** The text to read work kinds from. A kickoff is read as the user's goal alone: the
+ * standards offered below it name every kind of work ("video", "3D"). */
+export const intentText = (message: string): string => goalUserWords(message) || message;
+
 export function goalSummary(goal: GoalState | undefined): string {
 	if (!goal || goal.status === "cleared") return `No goal set in this session.\n${GOAL_USAGE}`;
 	const met = goal.criteria.filter((criterion) => criterion.status !== "open").length;

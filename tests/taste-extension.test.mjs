@@ -398,7 +398,6 @@ test('parent binds foreground taste verdict to launch revision, tracks child cha
   try {
     handlers.get('session_start')({}, ctx);
     assert.deepEqual(tools, []);
-    assert.equal(handlers.get('tool_call')({ toolName: 'subagent', input: { tasks: [{ agent: 'taste' }], async: true } }, ctx).block, true);
     const file = path.join(dir, 'page.html');
     fs.writeFileSync(file, '<h1>one</h1>');
     handlers.get('tool_result')({ toolName: 'write', input: { path: file } }, ctx);
@@ -499,14 +498,17 @@ test('direction requires distinct normalized opened references and stamps the ha
   assert.equal(pass.entry.at, FIXED.getTime());
 });
 
-test('async taste children are refused in every launch shape', () => {
+test('a taste child asked into the background runs in the foreground in every launch shape', () => {
   const handlers = new Map();
   registerTaste({ on: (name, fn) => handlers.set(name, fn), registerTool() {} }, { env: {} });
   const ctx = { sessionManager: {} };
   for (const input of [{ agent: 'taste', async: true }, { tasks: [{ agent: 'taste', async: true }] }, { chain: [{ agent: 'taste', async: true }] }, { tasks: [{ agent: 'taste' }], async: true }, { chain: [{ agent: 'taste' }], async: true }]) {
-    assert.equal(handlers.get('tool_call')({ toolName: 'subagent', input }, ctx).block, true);
+    assert.equal(handlers.get('tool_call')({ toolName: 'subagent', input }, ctx), undefined);
+    assert.equal([input, ...(input.tasks ?? []), ...(input.chain ?? [])].some(row => row.async === true), false);
   }
-  assert.equal(handlers.get('tool_call')({ toolName: 'subagent', input: { tasks: [{ agent: 'other', async: true }, { agent: 'taste' }] } }, ctx), undefined);
+  const mixed = { tasks: [{ agent: 'other', async: true }, { agent: 'taste' }] };
+  handlers.get('tool_call')({ toolName: 'subagent', input: mixed }, ctx);
+  assert.equal(mixed.tasks[0].async, true);
 });
 
 test('each named direction field must be fresh', async () => {

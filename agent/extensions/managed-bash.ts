@@ -69,6 +69,10 @@ export const MAX_ACTIVE_JOBS = 8;
 // children before Node sees the shell exit, so only bash still sees the job; a command's own EXIT trap replaces this one.
 const BACKGROUND_JOB_EXIT_TRAP = `trap '[ -z "$(jobs -pr 2>/dev/null)" ] || echo "[managed bash] A process this command left running in the background (with & or nohup) was stopped when the call returned, so its work did not finish. Start work that must outlive the call with bg_run." >&2' EXIT; `;
 
+/** `( server & )` leaves no job for `jobs` to list, so the written form is what is noticed. */
+const SUBSHELL_JOB_EXIT_TRAP = `trap 'echo "[managed bash] A process started as ( ... & ) is stopped when this call returns if it is still running. Start a server or other work that must outlive the call with bg_run." >&2' EXIT; `;
+const exitTrap = (command: string) => (/(?<![&|>\\])&\s*\)/.test(command) ? SUBSHELL_JOB_EXIT_TRAP : BACKGROUND_JOB_EXIT_TRAP);
+
 type JobState = "running" | "completed" | "failed" | "timed_out" | "killed";
 
 interface Job {
@@ -315,7 +319,7 @@ function createManagedBashOperations(graceMs = GRACE_MS, cancelGraceMs = 0) {
 			const shellConfig = getShellConfig();
 			// WHY: an unbounded writer (ffmpeg apad) once filled the SSD; cap single files in-shell.
 			const diskLimits = getDiskLimits();
-			const shellCommand = BACKGROUND_JOB_EXIT_TRAP + fileSizeLimitPrefix(diskLimits) + command;
+			const shellCommand = exitTrap(command) + fileSizeLimitPrefix(diskLimits) + command;
 			// Windows may send the command on stdin; the guard still reads all of it, as the last argument.
 			const invocation = getShellCommandInvocation(shellConfig, shellCommand);
 			const commandFromStdin = invocation.input !== undefined;

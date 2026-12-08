@@ -608,3 +608,18 @@ test("a host request sent during session_start after new_session lands in the ne
 	const marks = files.map((file) => readFileSync(join(core.sessions, file), "utf8").trim().split("\n").map((line) => JSON.parse(line)).filter((entry) => entry.customType === "fx-state").length);
 	assert.deepEqual(marks, [1, 1]);
 });
+
+test("a message an extension sends as a run settles passes `input` and starts the next turn", async () => {
+	const send = (m, p) => ({ agent_settled: [{ m, p, once: true }] });
+	const answer = (_request, index) => say(`answer ${index}`);
+	const kickoff = await prompt({ $send: send("send_user_message", { content: "KICKOFF", authored: true, userText: "/goal ship it" }) }, answer);
+	const input = kickoff.events.findLast((frame) => frame.m === "input").p;
+	assert.deepEqual([input.text, input.source, input.originalText, input.expandPromptTemplates], ["KICKOFF", "interactive", "/goal ship it", false]);
+	assert.equal(requests.length, 2);
+	assert.match(JSON.stringify(requests[1]), /KICKOFF/);
+	const custom = await prompt({ $send: send("send_message", { message: { customType: "note", content: "CONTINUE", display: false }, triggerTurn: true }) }, answer);
+	assert.equal(custom.status, 0, custom.stderr);
+	assert.equal(requests.length, 2);
+	assert.match(JSON.stringify(requests[1]), /CONTINUE/);
+});
+

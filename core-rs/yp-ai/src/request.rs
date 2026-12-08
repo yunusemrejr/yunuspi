@@ -10,7 +10,8 @@ use crate::js;
 use crate::turn::Decode;
 use crate::{codex, completions, transform};
 
-const LEVELS: [&str; 8] = [
+/// Every thinking level, weakest first.
+pub const LEVELS: [&str; 8] = [
     "off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
 ];
 

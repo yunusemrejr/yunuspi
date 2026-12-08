@@ -26,12 +26,12 @@ use yp_protocol::NewEntry;
 use yp_session::{CreateOptions, SessionStore};
 
 use crate::args::Args;
-use crate::config::Config;
+use crate::config::{Config, split_level};
 use crate::host;
 use crate::port::HostPort;
 use crate::prompt::system_prompt;
 use actions::Busy;
-pub use actions::Routed;
+pub use actions::{Origin, Routed};
 pub use host_tools::ToolRoutes;
 use host_tools::{Toolbox, host_tools};
 use record::Recorder;
@@ -317,7 +317,13 @@ impl Session {
             .clone()
             .or_else(|| saved("model_change", "modelId", "defaultModel"));
         let model = runtime.start_model(provider.as_deref(), model_id.as_deref())?;
-        let wanted = args.thinking.clone().or_else(|| {
+        // `--model <id>:<level>` asks for a level, unless that colon is part of the model's id.
+        let typed = args.model.as_deref().and_then(split_level);
+        let typed = typed.map(|(_, level)| level).filter(|level| {
+            host_models::is_pending(&model) || !text(&model, "id").ends_with(&format!(":{level}"))
+        });
+        let asked = args.thinking.clone().or(typed.map(str::to_owned));
+        let wanted = asked.or_else(|| {
             saved(
                 "thinking_level_change",
                 "thinkingLevel",
@@ -700,6 +706,7 @@ impl Session {
     }
 
     pub fn abort(&self) {
+        self.busy.abort();
         if let Some(background) = lock(&self.background).take() {
             background.abort();
         }

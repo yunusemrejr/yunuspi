@@ -17,7 +17,7 @@
 // `$send` makes the host send requests of its own: `{ "<event type or 'input'>": [{ "m": "append_entry", "p": {...} }] }`;
 // when that event (or an input) arrives, the requests go out one by one, each answer is logged as
 // `{ t: "res", m, ok, v|e }`, and only then is the event answered.
-// An entry `{ "n": "<method>", "p": {...} }` sends a notice instead and does not wait.
+// An entry `{ "n": "<method>", "p": {...} }` sends a notice instead and does not wait; `once` entries go out one time.
 // `$commands` is the answer to the `commands` request (default `{ "commands": [] }`).
 import { appendFileSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
@@ -50,7 +50,10 @@ const ask = (m, p) =>
 	});
 /** Sends the requests the script attaches to `trigger`, and waits for each answer. */
 async function sendScripted(trigger) {
-	for (const { m, n, p } of script.$send?.[trigger] ?? []) {
+	for (const entry of script.$send?.[trigger] ?? []) {
+		const { m, n, p, once } = entry;
+		if (entry.sent) continue;
+		entry.sent = once === true;
 		if (n) send({ t: "note", m: n, p });
 		else await ask(m, p);
 	}

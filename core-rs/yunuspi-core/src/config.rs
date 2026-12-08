@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
-use yp_ai::ApiKey;
+use yp_ai::{ApiKey, LEVELS};
 
 /// The wire formats `yp-ai` speaks; others stream through the extension host.
 pub const SUPPORTED_APIS: [&str; 2] = ["openai-completions", "openai-codex-responses"];
@@ -17,27 +17,61 @@ pub struct Config {
 }
 
 /// The models that `--provider` and `--model` (or one `provider/id` id) name, best match first.
-/// Mirrors `resolveCliModel` in core/coding-agent/src/core/model-resolver.js (matchCliModel,
-/// lines 413-570): names compare without regard to case; with no provider, a first segment that
-/// is a provider means that provider (`zai/glm-5` is provider `zai`), with the whole text as an id
-/// the second choice; ids with slashes of their own (`qwen/q1` of `openrouter`) match as they are;
-/// with a provider, an id that repeats it (`fake/m1`) loses the prefix.
+/// `<id>:<level>`, the shorthand `--model` takes. A colon that is part of an id (`:free`) is
+/// not one.
+pub fn split_level(id: &str) -> Option<(&str, &str)> {
+    id.rsplit_once(':')
+        .filter(|(base, level)| !base.is_empty() && LEVELS.contains(level))
+}
+
+pub fn not_found(provider: Option<&str>, id: Option<&str>) -> String {
+    let provider = provider.unwrap_or("*");
+    let id = id.unwrap_or("*");
+    let bare = id
+        .strip_prefix(provider)
+        .and_then(|rest| rest.strip_prefix('/'))
+        .unwrap_or(id);
+    format!("Model not found: {provider}/{bare}")
+}
+
+/// The models that `--provider` and `--model` name, best match first. An id as typed wins;
+/// failing that, a `:level` suffix is set aside (see [`split_level`]).
 pub fn matching<'a>(
     models: &'a [Value],
     provider: Option<&str>,
     id: Option<&str>,
 ) -> Vec<&'a Value> {
+    let found = named(models, provider, id);
+    match id.and_then(split_level) {
+        Some((base, _)) if found.is_empty() => named(models, provider, Some(base)),
+        _ => found,
+    }
+}
+
+/// Mirrors `resolveCliModel` in core/coding-agent/src/core/model-resolver.js (matchCliModel,
+/// lines 413-570): names compare without regard to case; with no provider, a first segment that
+/// is a provider means that provider (`zai/glm-5` is provider `zai`), with the whole text as an id
+/// the second choice; ids with slashes of their own (`qwen/q1` of `openrouter`) match as they are;
+/// with a provider, an id that repeats it (`fake/m1`) loses the prefix. A retired id the host
+/// lists under `aliases` names the model that replaced it.
+fn named<'a>(models: &'a [Value], provider: Option<&str>, id: Option<&str>) -> Vec<&'a Value> {
     let is = |value: &Value, wanted: &str| {
         value
             .as_str()
             .is_some_and(|held| held.eq_ignore_ascii_case(wanted))
     };
     let known = |name: &str| models.iter().any(|model| is(&model["provider"], name));
+    let called = |model: &Value, wanted: &str| {
+        is(&model["id"], wanted)
+            || model["aliases"]
+                .as_array()
+                .is_some_and(|old| old.iter().any(|old| is(old, wanted)))
+    };
     let in_provider = |name: &str, wanted: Option<&str>| {
         models
             .iter()
             .filter(|model| is(&model["provider"], name))
-            .filter(|model| wanted.is_none_or(|wanted| is(&model["id"], wanted)))
+            .filter(|model| wanted.is_none_or(|wanted| called(model, wanted)))
             .collect::<Vec<_>>()
     };
     // The whole text as an id of any provider, or as `provider/id`.
@@ -45,9 +79,9 @@ pub fn matching<'a>(
         models
             .iter()
             .filter(|model| {
-                is(&model["id"], whole)
+                called(model, whole)
                     || whole.split_once('/').is_some_and(|(name, rest)| {
-                        is(&model["provider"], name) && is(&model["id"], rest)
+                        is(&model["provider"], name) && called(model, rest)
                     })
             })
             .collect::<Vec<_>>()
@@ -209,13 +243,7 @@ impl Config {
         let model = matching(&models, provider, id)
             .first()
             .map(|model| (*model).clone())
-            .ok_or_else(|| {
-                format!(
-                    "Model not found: {}/{}",
-                    provider.unwrap_or("*"),
-                    id.unwrap_or("*")
-                )
-            })?;
+            .ok_or_else(|| not_found(provider, id))?;
         let api = model["api"].as_str().unwrap_or_default();
         if !SUPPORTED_APIS.contains(&api) {
             return Err(format!(

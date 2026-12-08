@@ -11,7 +11,7 @@ use yp_agent::abort_pair;
 use crate::args::Mode;
 use crate::current::Current;
 use crate::output;
-use crate::session::{Report, Routed, user_message};
+use crate::session::{Origin, Report, Routed, user_message};
 
 pub async fn run(current: &Current, mode: Mode, prompts: Vec<String>) -> Result<ExitCode, String> {
     let session = current.get();
@@ -34,7 +34,14 @@ pub async fn run(current: &Current, mode: Mode, prompts: Vec<String>) -> Result<
             break;
         }
         let Routed::Continue { text, images } = session
-            .route_input(&prompt, None, "print", None, None)
+            .route_input(
+                &prompt,
+                None,
+                Origin {
+                    source: "print",
+                    ..Origin::default()
+                },
+            )
             .await?
         else {
             continue;

@@ -1,3 +1,10 @@
+## 0.69.1 — Subagents start on the Rust core again, and messages the harness sends are not lost
+
+- `--model provider/id:level` resolves, so subagents, the taste agent and master-of-design start (they failed with "Model not found"). `max` is no longer lowered to `high`, refused routes and retired model ids behave as on the JavaScript core, and runs with options the Rust core does not take (`--continue`, `--resume`, `--skill` and others) use the JavaScript core.
+- Messages an extension sends pass the `input` handlers, and one sent as a run settles starts the next turn instead of waiting in a queue nothing reads.
+- The standards listed under a `/goal` kickoff no longer stage video or 3D tools; only the goal itself does.
+- `ask_advisor` accepts a question slightly over 1,500 characters, a taste launch asked into the background runs in the foreground, and bash says when a `( ... & )` process will be stopped.
+
 ## 0.69.0 — Runs that keep going: harness bugs from real sessions fixed, and the first part of a Rust core
 
 - Approvals no longer wait forever, messages sent during a run reach its next request, and requirement tracking reads ranges and acceptance lists.

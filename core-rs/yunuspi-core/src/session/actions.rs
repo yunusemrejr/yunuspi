@@ -17,6 +17,11 @@ use super::{Session, lock, now_ms, text, user_message};
 #[derive(Default)]
 pub struct Busy {
     runs: AtomicUsize,
+    /// Runs whose loop has ended and which are only announcing it.
+    settling: AtomicUsize,
+    /// Messages extensions sent that are still passing the `input` handlers.
+    routing: AtomicUsize,
+    aborts: AtomicUsize,
     idle: Notify,
 }
 
@@ -24,13 +29,58 @@ pub struct Run(Arc<Busy>);
 
 impl Drop for Run {
     fn drop(&mut self) {
-        if self.0.runs.fetch_sub(1, Ordering::SeqCst) == 1 {
-            self.0.idle.notify_waiters();
-        }
+        self.0.runs.fetch_sub(1, Ordering::SeqCst);
+        self.0.notify_if_idle();
+    }
+}
+
+pub struct Routing(Arc<Busy>);
+
+impl Drop for Routing {
+    fn drop(&mut self) {
+        self.0.routing.fetch_sub(1, Ordering::SeqCst);
+        self.0.notify_if_idle();
+    }
+}
+
+pub struct Settling(Arc<Busy>);
+
+impl Drop for Settling {
+    fn drop(&mut self) {
+        self.0.settling.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
 impl Busy {
+    fn active(&self) -> bool {
+        self.runs.load(Ordering::SeqCst) + self.routing.load(Ordering::SeqCst) > 0
+    }
+
+    fn notify_if_idle(&self) {
+        if !self.active() {
+            self.idle.notify_waiters();
+        }
+    }
+
+    pub fn route(self: &Arc<Self>) -> Routing {
+        self.routing.fetch_add(1, Ordering::SeqCst);
+        Routing(self.clone())
+    }
+
+    /// An abort also drops the messages still on their way in.
+    pub fn abort(&self) {
+        self.aborts.fetch_add(1, Ordering::SeqCst);
+    }
+
+    pub fn aborts(&self) -> usize {
+        self.aborts.load(Ordering::SeqCst)
+    }
+
+    pub fn settle(self: &Arc<Self>) -> Settling {
+        self.settling.fetch_add(1, Ordering::SeqCst);
+        Settling(self.clone())
+    }
+
     pub fn begin(self: &Arc<Self>) -> Run {
         self.runs.fetch_add(1, Ordering::SeqCst);
         Run(self.clone())
@@ -43,6 +93,18 @@ pub enum Routed {
     Continue { text: String, images: Option<Value> },
 }
 
+/// Where a text for the `input` pipeline comes from.
+#[derive(Default)]
+pub struct Origin<'a> {
+    pub source: &'a str,
+    pub streaming_behavior: Option<&'a str>,
+    pub request_id: Option<&'a str>,
+    /// What the user typed, when an extension wrote the text from it (a goal kickoff).
+    pub original_text: Option<&'a str>,
+    /// Send the text as it is: no command, skill or template expansion.
+    pub literal: bool,
+}
+
 type Reply = LocalFuture<Result<Value, String>>;
 
 fn done(value: Value) -> Reply {
@@ -51,7 +113,13 @@ fn done(value: Value) -> Reply {
 
 impl Session {
     pub fn is_running(&self) -> bool {
-        self.busy.runs.load(Ordering::SeqCst) > 0
+        self.busy.active()
+    }
+
+    /// Whether a run's loop still takes queued messages. A settling run does not: what is sent
+    /// then starts the next one, as in the JavaScript core.
+    pub fn takes_messages(&self) -> bool {
+        self.busy.runs.load(Ordering::SeqCst) > self.busy.settling.load(Ordering::SeqCst)
     }
 
     /// Resolves once no run is in progress, including runs an extension started.
@@ -73,9 +141,7 @@ impl Session {
         &self,
         text: &str,
         images: Option<&Value>,
-        source: &str,
-        streaming_behavior: Option<&str>,
-        request_id: Option<&str>,
+        origin: Origin<'_>,
     ) -> Result<Routed, String> {
         let port = &self.runtime.port;
         if !port.is_attached() {
@@ -84,10 +150,14 @@ impl Session {
                 images: images.cloned(),
             });
         }
-        let mut params = json!({ "text": text, "source": source });
+        let mut params = json!({ "text": text, "source": origin.source });
+        if origin.literal {
+            params["expandPromptTemplates"] = false.into();
+        }
         for (key, value) in [
-            ("streamingBehavior", streaming_behavior),
-            ("requestId", request_id),
+            ("streamingBehavior", origin.streaming_behavior),
+            ("requestId", origin.request_id),
+            ("originalText", origin.original_text),
         ] {
             if let Some(value) = value {
                 params[key] = value.into();
@@ -239,7 +309,7 @@ impl Session {
             if !self.delivery_wanted(&delivery).await {
                 return Ok(json!({}));
             }
-            if self.is_running() {
+            if self.takes_messages() {
                 if params["deliverAs"] == "followUp" {
                     self.agent.follow_up(prompt, None);
                 } else {
@@ -288,19 +358,41 @@ impl Session {
             _ => return Box::pin(async { Err("send_user_message needs content".to_owned()) }),
         };
         let behavior = params["deliverAs"].as_str().map(str::to_owned);
+        let authored = params["authored"] == true;
+        let typed = params["userText"]
+            .as_str()
+            .filter(|typed| authored && !typed.is_empty())
+            .map(str::to_owned);
+        let literal = params["expandPromptTemplates"] != true;
+        let running = self.takes_messages();
+        // Counted from here, so print mode does not find the session idle while the text is
+        // still on its way through the extensions.
+        let routing = self.busy.route();
+        let aborts = self.busy.aborts();
         Box::pin(async move {
-            let prompt = user_message(&words, images.as_ref());
-            if self.is_running() {
-                self.recorder
-                    .queued(behavior.as_deref() == Some("followUp"), &prompt);
-                if behavior.as_deref() == Some("followUp") {
-                    self.agent.follow_up(prompt, None);
-                } else {
-                    self.agent.steer(prompt, None, None);
-                }
+            // The message passes the `input` handlers like a typed one, as in the JavaScript core.
+            let origin = Origin {
+                source: if authored { "interactive" } else { "extension" },
+                streaming_behavior: behavior.as_deref().filter(|_| running),
+                request_id: None,
+                original_text: typed.as_deref(),
+                literal,
+            };
+            let routed = self.route_input(&words, images.as_ref(), origin).await?;
+            let Routed::Continue { text, images } = routed else {
+                return Ok(json!({}));
+            };
+            if self.busy.aborts() != aborts {
+                return Ok(json!({}));
+            }
+            let prompt = user_message(&text, images.as_ref());
+            if self.takes_messages() {
+                self.queue(behavior.as_deref() == Some("followUp"), prompt);
             } else {
                 self.start_background(prompt, true);
             }
+            // Only now: the run that carries the message is counted before this guard goes.
+            drop(routing);
             Ok(json!({}))
         })
     }

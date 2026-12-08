@@ -19,13 +19,20 @@ function readDefaultCore(agentDir, platform) {
   try { return fs.readFileSync(defaultCoreFile(agentDir, platform), 'utf8').trim(); } catch { return ''; }
 }
 
+/** Flags of the JavaScript command line that `yunuspi-core` does not have: it would drop them or the prompt after them. */
+const JS_ONLY = new Set([
+  '--api-key', '--continue', '-c', '--export', '--fork', '--list-models', '--models', '--name', '-n', '--no-builtin-tools', '-nbt',
+  '--prompt-template', '--resume', '-r', '--skill', '--theme', '--use-theme', '--tui-mode', '--verbose',
+]);
+
 /**
  * The binary serves print mode and RPC (the desktop worker starts rpc-entry.js). Everything else, such as `--gui`,
- * `--version` or `--help`, stays on the JavaScript core even when the Rust core is chosen; `--gui` still passes the
- * choice on to the desktop through YUNUSPI_CORE.
+ * `--version`, `--help` or a print run with a JS_ONLY flag, stays on the JavaScript core even when the Rust core is
+ * chosen; `--gui` still passes the choice on to the desktop through YUNUSPI_CORE.
  */
 function rustServes(entry, args) {
   if (/^rpc-entry\.js$/.test(pathsFor('win32').basename(entry ?? ''))) return true;
+  if (args.some(arg => JS_ONLY.has(arg.split('=', 1)[0]))) return false;
   return args.some(arg => arg === '-p' || arg === '--print' || arg === '--mode');
 }
 

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { intentText } from './goal-state.ts';
 import { classifyExecution, type ExecutionProfile } from './adaptive-execution.ts';
 import { seoTaskIntent } from './seo-policy.ts';
 import { uiFileCue } from './ui-doctrine.ts';
@@ -219,7 +220,7 @@ const IGNORED_FILE = /(?:^|\/)(?:node_modules|vendor|\.git|skills)(?:\/|$)|(?:^|
 
 /** Metadata-only routing: no models, commands, project crawling, or skill-body injection. */
 export function selectTaskPipelines(input: TaskPipelineInput): PipelineSelection {
-  const prompt = bounded(skillTaskText(typeof input?.prompt === 'string' ? input.prompt : ''), 24000);
+  const prompt = bounded(skillTaskText(intentText(typeof input?.prompt === 'string' ? input.prompt : '')), 24000);
   const constraints = bounded(input?.constraints, 32768) || prompt;
   const excluded = (pattern: RegExp) => featureExcluded(constraints, pattern) || Boolean(input.inheritedConstraints && featureExcluded(input.inheritedConstraints, pattern));
   const files = (Array.isArray(input?.files) ? input.files : []).slice(-64)

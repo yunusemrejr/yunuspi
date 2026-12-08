@@ -1,6 +1,18 @@
 // `models`, `auth` and `stream`: the model registry the JavaScript core shows, answered for the Rust core.
+import { retiredModelIds } from "../../core/coding-agent/src/core/model-aliases.js";
+import { routeRefusal } from "../../core/coding-agent/src/core/model-preferences.js";
 import { ModelRegistry } from "../../core/coding-agent/src/core/model-registry.js";
 import { mergeProviderAttributionHeaders } from "../../core/coding-agent/src/core/provider-attribution.js";
+
+/** Marks what the core's own matching cannot know: refused routes and the retired ids a model answers for. */
+function withResolutionRules(models) {
+  const listed = new Set(models.map((model) => `${model.provider}/${model.id}`.toLowerCase()));
+  return models.map((model) => {
+    const refused = routeRefusal(model.provider, model.id);
+    const aliases = retiredModelIds(model.provider, model.id).filter((id) => !listed.has(`${model.provider}/${id}`.toLowerCase()));
+    return refused || aliases.length ? { ...model, ...(refused && { refused }), ...(aliases.length && { aliases }) } : model;
+  });
+}
 
 export class ModelService {
   /**
@@ -19,7 +31,7 @@ export class ModelService {
     if (refresh) await this.registry.refresh({ allowNetwork: true });
     const error = this.registry.getError();
     return {
-      models: this.registry.getAll(),
+      models: withResolutionRules(this.registry.getAll()),
       available: this.registry.getAvailable().map((model) => ({ provider: model.provider, id: model.id })),
       errors: error ? [String(error)] : [],
     };

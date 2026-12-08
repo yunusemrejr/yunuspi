@@ -11,7 +11,7 @@ use yp_agent::{Aborter, abort_pair};
 
 use crate::current::Current;
 use crate::output;
-use crate::session::{Report, Routed, Session, user_message};
+use crate::session::{Origin, Report, Routed, Session, user_message};
 
 const SUPPORTED: &str = "prompt, steer, follow_up, abort, clear_queue, get_state, get_messages, \
     get_session_stats, get_commands, get_available_models, refresh_models, set_model, \
@@ -155,9 +155,12 @@ impl Server {
                 .route_input(
                     &text,
                     images.as_ref(),
-                    "rpc",
-                    behavior.as_deref(),
-                    request_id.as_deref(),
+                    Origin {
+                        source: "rpc",
+                        streaming_behavior: behavior.as_deref(),
+                        request_id: request_id.as_deref(),
+                        ..Origin::default()
+                    },
                 )
                 .await;
             let (text, images) = match routed {
@@ -168,7 +171,7 @@ impl Server {
                 Ok(Routed::Continue { text, images }) => (text, images),
             };
             let prompt = user_message(&text, images.as_ref());
-            if session.is_running() {
+            if session.takes_messages() {
                 let follow_up = match behavior.as_deref() {
                     Some("steer") => false,
                     Some("followUp") => true,
@@ -208,7 +211,19 @@ impl Server {
         let session = self.session.clone();
         tokio::task::spawn_local(async move {
             let routed = session
-                .route_input(&text, images.as_ref(), "rpc", None, None)
+                .route_input(
+                    &text,
+                    images.as_ref(),
+                    Origin {
+                        source: "rpc",
+                        streaming_behavior: Some(if name == "follow_up" {
+                            "followUp"
+                        } else {
+                            "steer"
+                        }),
+                        ..Origin::default()
+                    },
+                )
                 .await;
             match routed {
                 Err(error) => respond(&id, &name, Err(error)),

@@ -342,3 +342,14 @@ test('the old shortcuts still run but are kept out of menus; /goal is the one li
   assert.doesNotMatch(h.commands.goal.description, /\/3d|\/video|boost/i);
   assert.doesNotMatch(gs.GOAL_USAGE, /\/3d|\/video|boost/i);
 });
+
+test('the standards offered under a kickoff do not route tools or pipelines', async () => {
+  const { intentBundleTools } = await jiti.import('../agent/extensions/lib/tool-discovery.ts');
+  const { selectTaskPipelines } = await jiti.import('../agent/extensions/lib/task-pipelines.ts');
+  const goal = gs.createGoal('make the CSS animation generator page much better');
+  const kickoff = `${gs.goalKickoff(goal)}\n\n${ps.standardsOffer(goal)}`;
+  assert.deepEqual(intentBundleTools(kickoff).filter((name) => /^(?:video_|narration|audio_)/.test(name)), []);
+  assert.ok(!selectTaskPipelines({ prompt: kickoff }).ids.includes('video'));
+  assert.ok(selectTaskPipelines({ prompt: 'make a video about it' }).tools.includes('video_render'));
+});
+

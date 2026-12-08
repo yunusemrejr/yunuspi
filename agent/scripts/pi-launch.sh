@@ -50,6 +50,14 @@ case "$CORE" in
     for arg in "$@"; do
       case "$arg" in -p|--print|--mode) RUST_SERVES=true ;; esac
     done
+    # Flags yunuspi-core does not have (JS_ONLY in lib/rust-core.mjs): the run stays on the JavaScript core.
+    if [[ "${ENTRY##*/}" != rpc-entry.js ]]; then
+      for arg in "$@"; do
+        case "${arg%%=*}" in
+          --api-key|--continue|-c|--export|--fork|--list-models|--models|--name|-n|--no-builtin-tools|-nbt|--prompt-template|--resume|-r|--skill|--theme|--use-theme|--tui-mode|--verbose) RUST_SERVES=false ;;
+        esac
+      done
+    fi
     if [[ "$RUST_SERVES" == true ]]; then
       if [[ -x "$RUST_BINARY" ]]; then RUST_RUN=true
       else

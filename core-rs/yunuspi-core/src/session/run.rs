@@ -139,6 +139,7 @@ impl Session {
                 break;
             }
         }
+        let _settling = self.busy.settle();
         self.recorder.emit(&json!({ "type": "agent_settled" }));
         self.emit_event(json!({ "type": "agent_settled" })).await
     }
