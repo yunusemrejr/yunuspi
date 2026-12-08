@@ -3,6 +3,7 @@
 
 mod actions;
 mod compaction;
+mod desktop_queue;
 mod hooks;
 mod host_models;
 mod host_tools;
@@ -32,6 +33,7 @@ use crate::port::HostPort;
 use crate::prompt::system_prompt;
 use actions::Busy;
 pub use actions::{Origin, Routed};
+use desktop_queue::DesktopQueue;
 pub use host_tools::ToolRoutes;
 use host_tools::{Toolbox, host_tools};
 use record::Recorder;
@@ -62,6 +64,10 @@ pub struct State {
     pending_bash: Mutex<Vec<Value>>,
     /// The user commands in progress, so `abort_bash` can stop them.
     bash_aborts: Mutex<Vec<(u64, yp_tools::Abort)>>,
+    /// The desktop app's queued messages, which a close saves.
+    desktop_queue: Mutex<DesktopQueue>,
+    /// Whether the session has a file, so queued messages can be saved beside it.
+    persisted: bool,
 }
 
 struct CarriedPrompt {
@@ -350,6 +356,8 @@ impl Session {
             carried_prompt: Mutex::new(None),
             pending_bash: Mutex::default(),
             bash_aborts: Mutex::default(),
+            desktop_queue: Mutex::default(),
+            persisted: !args.no_session,
         });
         if new && !host_models::is_pending(&model) {
             state.write(NewEntry::ModelChange {

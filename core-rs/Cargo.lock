@@ -1845,8 +1845,10 @@ dependencies = [
 name = "yunuspi-core"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "serde_json",
  "tokio",
+ "uuid",
  "yp-agent",
  "yp-ai",
  "yp-host",

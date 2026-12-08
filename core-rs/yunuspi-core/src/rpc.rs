@@ -7,10 +7,11 @@ use std::rc::Rc;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::task::JoinHandle;
-use yp_agent::{Aborter, abort_pair};
+use yp_agent::{Aborter, Message, abort_pair};
 
 use crate::current::Current;
 use crate::output;
+use crate::recovery;
 use crate::session::{Origin, Report, Routed, Session, user_message};
 
 const SUPPORTED: &str = "prompt, steer, follow_up, abort, clear_queue, get_state, get_messages, \
@@ -21,6 +22,45 @@ const SUPPORTED: &str = "prompt, steer, follow_up, abort, clear_queue, get_state
 struct Work {
     stop: Aborter,
     task: JoinHandle<()>,
+}
+
+/// How the app numbered a prompt, so it can be told what became of it.
+#[derive(Clone)]
+enum Numbering {
+    /// The app's id for a message of its own: the answer says whether it started or queued.
+    Own(String),
+    /// A saved message from an earlier close, sent again: the answer is its status.
+    Saved(String),
+}
+
+impl Numbering {
+    fn id(&self) -> &str {
+        match self {
+            Self::Own(id) | Self::Saved(id) => id,
+        }
+    }
+
+    /// The id a saved message keeps if it is queued again and saved by another close.
+    fn saved(&self) -> Option<&str> {
+        match self {
+            Self::Saved(id) => Some(id),
+            Self::Own(_) => None,
+        }
+    }
+
+    fn answer(&self, what: &str) -> Value {
+        match self {
+            Self::Own(_) => json!({ "disposition": what }),
+            Self::Saved(id) => {
+                let status = if what == "handled" {
+                    "delivered"
+                } else {
+                    "pending"
+                };
+                json!({ "recoveryMessageId": id, "status": status })
+            }
+        }
+    }
 }
 
 struct Server {
@@ -83,19 +123,63 @@ impl Server {
 
     fn prompt(&mut self, id: Value, command: &Value) -> Result<(), String> {
         let prompt = user_message(field(command, "message")?, command.get("images"));
-        let input_id = command.get("desktopInputId").filter(|id| !id.is_null());
-        // The app asks what became of a message it numbered.
-        let disposition = |what: &str| input_id.map(|_| json!({ "disposition": what }));
-        if let Some(input_id) = input_id {
-            let uuid = input_id.as_str().filter(|id| {
-                id.len() == 36 && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
-            });
-            let uuid = uuid.filter(|_| self.session.for_desktop());
-            let uuid = uuid.ok_or("Invalid desktop input ID.")?;
-            self.session.expect_input(&prompt, uuid);
+        let numbering = self.numbering(command, &prompt)?;
+        if let Some(Numbering::Saved(saved)) = &numbering {
+            // A saved message that was sent or delivered already is not sent twice.
+            if let Some(status) = self.session.reserve_input(saved)? {
+                respond(
+                    &id,
+                    "prompt",
+                    Ok(Some(
+                        json!({ "recoveryMessageId": saved, "status": status }),
+                    )),
+                );
+                return Ok(());
+            }
         }
+        let started = self.start_prompt(id, command, prompt, numbering.as_ref());
+        if let (Err(_), Some(Numbering::Saved(saved))) = (&started, &numbering) {
+            self.session.release_input(saved);
+        }
+        started
+    }
+
+    /// How the app numbered the message, if it did: the app's id for a message of its own, or the
+    /// id of a saved one it sends again (which is also what `message_start` carries back).
+    fn numbering(&self, command: &Value, prompt: &Value) -> Result<Option<Numbering>, String> {
+        let valid = |key: &str, error: &str| -> Result<Option<String>, String> {
+            let Some(id) = command.get(key).filter(|id| !id.is_null()) else {
+                return Ok(None);
+            };
+            id.as_str()
+                .filter(|id| recovery::is_id(id) && self.session.for_desktop())
+                .map(|id| Some(id.to_owned()))
+                .ok_or_else(|| error.to_owned())
+        };
+        let own = valid("desktopInputId", "Invalid desktop input ID.")?;
+        let saved = valid("recoveryMessageId", "Invalid desktop recovered message ID.")?;
+        let numbering = match (saved, own) {
+            (Some(id), _) => Numbering::Saved(id),
+            (None, Some(id)) => Numbering::Own(id),
+            (None, None) => return Ok(None),
+        };
+        self.session.expect_input(prompt, numbering.id());
+        Ok(Some(numbering))
+    }
+
+    fn start_prompt(
+        &mut self,
+        id: Value,
+        command: &Value,
+        prompt: Message,
+        numbering: Option<&Numbering>,
+    ) -> Result<(), String> {
         if self.session.has_host() {
-            return self.prompt_through_host(id, command, input_id.is_some());
+            return self.prompt_through_host(id, command, numbering.cloned());
+        }
+        let answer = |what: &str| numbering.map(|numbering| numbering.answer(what));
+        if let Some(Numbering::Saved(saved)) = numbering {
+            self.session.resend(saved, &prompt);
         }
         if self.busy() {
             if self.compacting.get() {
@@ -108,12 +192,15 @@ impl Server {
                     return Err("Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message.".to_owned());
                 }
             };
-            self.session.queue(follow_up, prompt);
-            respond(&id, "prompt", Ok(disposition("queued")));
+            let text = field(command, "message")?;
+            let saved = numbering.and_then(Numbering::saved);
+            self.session
+                .queue_prompt(follow_up, prompt, (text, command.get("images")), saved)?;
+            respond(&id, "prompt", Ok(answer("queued")));
             return Ok(());
         }
         self.session.check_credentials()?;
-        respond(&id, "prompt", Ok(disposition("started")));
+        respond(&id, "prompt", Ok(answer("started")));
         let (aborter, stop) = abort_pair();
         let session = self.session.clone();
         let task = tokio::task::spawn_local(async move {
@@ -134,7 +221,7 @@ impl Server {
         &mut self,
         id: Value,
         command: &Value,
-        numbered: bool,
+        numbering: Option<Numbering>,
     ) -> Result<(), String> {
         if self.busy() && self.compacting.get() {
             return Err("Cannot take a prompt while compacting".to_owned());
@@ -145,12 +232,25 @@ impl Server {
             .filter(|images| !images.is_null())
             .cloned();
         let behavior = command["streamingBehavior"].as_str().map(str::to_owned);
-        let request_id = command["desktopInputId"].as_str().map(str::to_owned);
-        let disposition = move |what: &str| numbered.then(|| json!({ "disposition": what }));
+        let request_id = match &numbering {
+            Some(Numbering::Own(id)) => Some(id.clone()),
+            _ => None,
+        };
+        let answer = {
+            let numbering = numbering.clone();
+            move |what: &str| numbering.as_ref().map(|numbering| numbering.answer(what))
+        };
         let idle = !self.busy();
         let (aborter, stop) = abort_pair();
         let session = self.session.clone();
         let task = tokio::task::spawn_local(async move {
+            // A saved message that does not start must be free to be sent again.
+            let refuse = |error: String| {
+                if let Some(Numbering::Saved(saved)) = &numbering {
+                    session.release_input(saved);
+                }
+                respond(&id, "prompt", Err(error));
+            };
             let routed = session
                 .route_input(
                     &text,
@@ -163,30 +263,47 @@ impl Server {
                     },
                 )
                 .await;
-            let (text, images) = match routed {
-                Err(error) => return respond(&id, "prompt", Err(error)),
+            let (routed_text, routed_images) = match routed {
+                Err(error) => return refuse(error),
                 Ok(Routed::Handled) => {
-                    return respond(&id, "prompt", Ok(disposition("handled")));
+                    let mut outcome = "handled";
+                    if let Some(Numbering::Saved(saved)) = &numbering
+                        && let Err(error) = session.finish_input(saved)
+                    {
+                        // The command ran; without a receipt the saved message stays pending.
+                        eprintln!(
+                            "The saved message {saved} was handled but not marked delivered: {error}"
+                        );
+                        outcome = "pending";
+                    }
+                    return respond(&id, "prompt", Ok(answer(outcome)));
                 }
                 Ok(Routed::Continue { text, images }) => (text, images),
             };
-            let prompt = user_message(&text, images.as_ref());
+            let prompt = user_message(&routed_text, routed_images.as_ref());
+            if let Some(Numbering::Saved(saved)) = &numbering {
+                // What the extensions made of it is what the model will be given.
+                session.resend(saved, &prompt);
+            }
             if session.takes_messages() {
                 let follow_up = match behavior.as_deref() {
                     Some("steer") => false,
                     Some("followUp") => true,
                     _ => {
-                        let error = "Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message.";
-                        return respond(&id, "prompt", Err(error.to_owned()));
+                        return refuse("Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message.".to_owned());
                     }
                 };
-                session.queue(follow_up, prompt);
-                return respond(&id, "prompt", Ok(disposition("queued")));
+                let saved = numbering.as_ref().and_then(Numbering::saved);
+                let sent = (text.as_str(), images.as_ref());
+                if let Err(error) = session.queue_prompt(follow_up, prompt, sent, saved) {
+                    return refuse(error);
+                }
+                return respond(&id, "prompt", Ok(answer("queued")));
             }
             if let Err(error) = session.check_credentials() {
-                return respond(&id, "prompt", Err(error));
+                return refuse(error);
             }
-            respond(&id, "prompt", Ok(disposition("started")));
+            respond(&id, "prompt", Ok(answer("started")));
             if let Err(error) = session.prompt(prompt, &stop).await {
                 respond(&id, "prompt", Err(error));
             }
@@ -289,16 +406,17 @@ impl Server {
         Ok(json!({ "total": total, "errors": [], "aborted": false }))
     }
 
-    /// With a `recoveryId` the app asks for queued messages to be saved before it closes
-    /// the session. Only an empty queue can be confirmed; otherwise it stays open.
+    /// With a `recoveryId` the app asks for queued messages to be saved before it closes the
+    /// session; the queue is emptied only once they are.
     fn clear_queue(&self, command: &Value) -> Result<Value, String> {
-        let Some(recovery) = command.get("recoveryId").filter(|id| !id.is_null()) else {
+        let Some(recovery) = command.get("recoveryId") else {
             return Ok(self.session.clear_queue());
         };
-        if self.session.has_queued_messages() {
-            return Err("yunuspi-core cannot save queued messages yet".to_owned());
+        if !self.session.for_desktop() || command["abortPendingInput"] != true {
+            return Err("Desktop queue recovery requires a desktop close request.".to_owned());
         }
-        Ok(json!({ "recovery": { "id": recovery, "count": 0 } }))
+        let id = recovery.as_str().unwrap_or_default();
+        Ok(json!({ "recovery": self.session.recover_queue(id)? }))
     }
 
     /// Handles one command; every path answers.

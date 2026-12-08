@@ -17,3 +17,7 @@ yp-session.workspace = true
 yp-tools.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["io-std", "io-util", "rt", "signal", "time"] }
+uuid.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true

@@ -12,6 +12,7 @@ mod output;
 mod port;
 mod print;
 mod prompt;
+mod recovery;
 mod rpc;
 mod rpc_ui;
 mod session;

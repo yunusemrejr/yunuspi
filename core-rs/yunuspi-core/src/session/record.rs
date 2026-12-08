@@ -227,7 +227,28 @@ impl Recorder {
             .append_delivered(entry, message.get("deliveryId").filter(|id| !id.is_null()))
     }
 
+    /// The id of the saved message the app sent again, when this is that message.
+    fn resent_input(&self, role: &str, message: &Value) -> Option<String> {
+        (role == "user")
+            .then(|| lock(&self.state.desktop_queue).delivered(message))
+            .flatten()
+    }
+
+    /// The transcript is the record if the quick receipt cannot be written.
+    fn mark_resent(&self, id: &str) {
+        let marked = self
+            .state
+            .recovery()
+            .and_then(|recovery| recovery.mark_delivered(id));
+        if let Err(error) = marked {
+            eprintln!(
+                "The saved message {id} is delivered but its receipt was not written: {error}"
+            );
+        }
+    }
+
     fn record(&self, event: &AgentEvent) -> Result<(), String> {
+        let mut resent = None;
         match event {
             // Saved before the tool runs, so a crash leaves a trace of the call.
             AgentEvent::ToolRunBegin { id, .. } => {
@@ -245,6 +266,7 @@ impl Recorder {
                 return Ok(());
             }
             AgentEvent::MessageStart { message } if message["role"] == "user" => {
+                lock(&self.state.desktop_queue).started(message);
                 self.delivered(message);
             }
             AgentEvent::MessageEnd {
@@ -257,7 +279,17 @@ impl Recorder {
                         .as_str()
                         .is_some_and(|id| lock(&self.notes).saved_results.remove(id));
                 if matches!(role, "user" | "assistant" | "toolResult") && !saved {
-                    self.state.append(NewEntry::Message(protocol(message)))?;
+                    match self.resent_input(role, message) {
+                        Some(id) => {
+                            // The receipt for a message the app sent again goes in the transcript.
+                            let mut kept = message.as_ref().clone();
+                            kept["desktopInputId"] = id.as_str().into();
+                            self.state.append(NewEntry::Message(protocol(&kept)))?;
+                            self.mark_resent(&id);
+                            resent = Some(id);
+                        }
+                        None => self.state.append(NewEntry::Message(protocol(message)))?,
+                    }
                 }
                 if role == "custom" {
                     self.save_custom(message)?;
@@ -290,6 +322,9 @@ impl Recorder {
             record["desktopInputId"] = id.into();
         }
         self.emit(&record);
+        if let Some(id) = resent {
+            self.emit(&json!({ "type": "desktop_input_delivered", "recoveryMessageId": id }));
+        }
         if let AgentEvent::MessageEnd { message, .. } = event
             && message["role"] == "assistant"
         {

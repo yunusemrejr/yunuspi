@@ -32,6 +32,7 @@ The libraries extensions import (`@yunuspi/ai`, `@yunuspi/agent-core`, `@yunuspi
 
 - Session files: version 3 JSONL, nine entry types, mode 0600, append with rollback of a partial line. Old sessions open unchanged, and the JavaScript core opens sessions written by Rust.
 - RPC: the commands and events in `core/coding-agent/src/modes/rpc/`, split on LF only.
+- Queued messages the desktop app sent through `prompt` are saved when it closes a session (`clear_queue` with a `recoveryId`), in `<session folder>/.queue-recovery/` as the JavaScript core writes them; a saved message sent again (`recoveryMessageId`) is delivered once.
 - Command-line flags, `PI_CODING_AGENT_DIR`, settings and credential files.
 
 ## Behaviour to keep
@@ -80,7 +81,7 @@ Stage 3 is done: the desktop app completes a prompt with a read call on `yunuspi
 
 Stage 4 is done when the real `agent/extensions` run through the core: they load without errors, the command safety extensions block what they block on the JavaScript core, extension tools, commands, prompt templates and skills work in print and RPC mode, dialogs reach the desktop, and a subagent child runs on the Rust core. `core-rs/tests/core-host*.test.mjs` and `extension-host.test.mjs` hold the protocol tests. The model catalog, keys and sign-in refresh come from the host, and wire formats `yp-ai` does not speak (Anthropic messages for Kimi Coding and MiniMax, Google, Responses) stream through it, so every configured provider works on the Rust core.
 
-Still on the JavaScript core only: HTML export, saving queued messages when the desktop closes a session (the core refuses the close instead), and extensions that open, fork, switch or navigate sessions themselves (none of the bundled extensions does).
+Still on the JavaScript core only: HTML export, and extensions that open, fork, switch or navigate sessions themselves (none of the bundled extensions does).
 
 Anthropic's subscription is not used in YunusPi (owner's decision). Stage 2 also lacks the Codex WebSocket transport and zstd request compression, constrained sampling and grammar tools, hosted-tool metering, and the payload and response callbacks. Retry and overflow classification, host failover, provider speeds, model aliases and the shared cooldown belong to the layers above and come with stage 3.
 

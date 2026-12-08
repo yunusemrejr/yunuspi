@@ -2,12 +2,12 @@
 // server, the same commands, then events and session files compared.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, before, test } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const workspace = fileURLToPath(new URL("..", import.meta.url));
 const jsCli = join(workspace, "../core/coding-agent/src/cli.js");
@@ -434,6 +434,97 @@ test("the desktop app's start-up flags, events and questions match the JavaScrip
 			seen.js[key].forEach((item, at) => assert.deepEqual(seen.rust[key][at], item, `${key} ${at}: ${JSON.stringify(item).slice(0, 700)}\nRUST ${JSON.stringify(seen.rust[key][at]).slice(0, 700)}`));
 		assert.deepEqual(seen.rust[key], seen.js[key], key);
 	}
+});
+
+test("closing a desktop session saves its queued messages in the files the JavaScript core writes, and a saved message is delivered once", async () => {
+	const { getRecoveredInput, listRecoveredInput } = await import(pathToFileURL(join(workspace, "../desktop/recovered-input.mjs")));
+	const png = { type: "image", mimeType: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0dUAAAAASUVORK5CYII=" };
+	const closeId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+	const emptyId = "11111111-2222-4333-8444-555555555555";
+	const seen = {};
+	for (const kind of ["js", "rust"]) {
+		const box = sandbox();
+		const sessions = join(box.dir, "transcripts");
+		const flags = ["--mode", "rpc", "--session-id", "desk-2", "--session-dir", sessions, "--no-approve", "--provider", "fake", "--model", "m1"];
+		const env = { PI_DESKTOP_SESSION: "1" };
+		const from = requests.length;
+		// The first request is never answered, so its turn stays open while messages queue.
+		script = (request, index) => (index === from ? undefined : say("resent"));
+		let run = start(kind, box, flags, env);
+		const answers = {};
+		const ask = async (id, command) => (answers[id] = await run.ask({ id, ...command }));
+		await ask("hold", { type: "prompt", message: "hold this turn" });
+		for (let wait = 0; requests.length === from; wait++) {
+			assert.ok(wait < 200, "the held turn never reached the model");
+			await new Promise((done) => setTimeout(done, 50));
+		}
+		await ask("later", { type: "prompt", message: "after it", streamingBehavior: "followUp" });
+		await ask("image", { type: "prompt", message: "", images: [png], streamingBehavior: "steer" });
+		await ask("plain", { type: "steer", message: "sent without the app's numbering" });
+		await ask("notDesktop", { type: "clear_queue", recoveryId: closeId });
+		await ask("badId", { type: "clear_queue", abortPendingInput: true, recoveryId: "not-an-id" });
+		await ask("closing", { type: "clear_queue", abortPendingInput: true, recoveryId: closeId });
+		await ask("closingAgain", { type: "clear_queue", abortPendingInput: true, recoveryId: closeId });
+		await ask("nothing", { type: "clear_queue", abortPendingInput: true, recoveryId: emptyId });
+		await ask("state", { type: "get_state" });
+		await run.close();
+
+		const root = join(sessions, ".queue-recovery");
+		const batch = join(root, closeId);
+		const manifest = JSON.parse(readFileSync(join(batch, "manifest.json"), "utf8"));
+		const ids = manifest.entries.map((entry) => entry.id);
+		const anonymous = (text) => ids.reduce((result, id, at) => result.replaceAll(id, `<message ${at}>`), text);
+		const modes = [root, batch, join(batch, "manifest.json"), ...ids.map((id) => join(batch, `${id}.json`))].map((path) => statSync(path).mode & 0o777);
+		const saved = {
+			files: readdirSync(batch).map(anonymous).sort(),
+			manifest: JSON.parse(anonymous(JSON.stringify(manifest))),
+			messages: ids.map((id) => JSON.parse(anonymous(readFileSync(join(batch, `${id}.json`), "utf8")))),
+			modes,
+			nothingSaved: !existsSync(join(root, emptyId)),
+		};
+
+		// The app lists and reads what was saved, then sends one message again.
+		const listed = await listRecoveredInput(sessions, "desk-2");
+		assert.deepEqual(listed.map((entry) => entry.id).sort(), [...ids].sort(), `${kind}: the app finds every saved message`);
+		const steered = await getRecoveredInput(sessions, "desk-2", closeId, ids[0]);
+		assert.deepEqual(steered.images, [png]);
+		const again = ids[1];
+		const item = await getRecoveredInput(sessions, "desk-2", closeId, again);
+		run = start(kind, box, flags, env);
+		const sent = requests.length;
+		const resend = { type: "prompt", message: item.text, images: item.images, streamingBehavior: item.kind, recoveryMessageId: again };
+		await ask("resend", resend);
+		await run.until((r) => r.type === "desktop_input_delivered");
+		await run.until((r) => r.type === "agent_settled");
+		await ask("resendAgain", resend);
+		await ask("badResend", { ...resend, recoveryMessageId: "nope" });
+		await run.close();
+		const transcript = entries(join(sessions, readdirSync(sessions).find((name) => name.endsWith("_desk-2.jsonl"))));
+		const left = await listRecoveredInput(sessions, "desk-2");
+
+		seen[kind] = JSON.parse(
+			anonymous(
+				JSON.stringify({
+					replies: ["hold", "later", "image", "plain", "notDesktop", "badId", "closing", "closingAgain", "nothing", "resend", "resendAgain", "badResend"].map((id) => [id, answers[id].success, answers[id].data ?? answers[id].error]),
+					pending: answers.state.data.pendingMessageCount,
+					saved,
+					resent: {
+						requests: requests.length - sent,
+						events: run.records.filter((r) => r.type === "desktop_input_delivered" || (r.type === "message_start" && r.message.role === "user")).map((r) => [r.type, r.desktopInputId, r.recoveryMessageId]),
+						receipt: existsSync(join(root, ".delivered", again)),
+						transcript: transcript.filter((e) => e.message?.desktopInputId).map((e) => [e.message.role, e.message.desktopInputId]),
+						left: left.map((entry) => entry.id),
+					},
+				}),
+			),
+		);
+		assert.equal(seen[kind].saved.manifest.entries.length, 2, `${kind}: both numbered messages were saved and the plain steer was not`);
+	}
+	assert.deepEqual(seen.rust, seen.js);
+	assert.deepEqual(
+		seen.js.saved.manifest.entries.map((entry) => [entry.kind, entry.preview, entry.imageCount]),
+		[["steer", "", 1], ["followUp", "after it", 0]],
+	);
 });
 
 test("a good reply restarts the retry budget", async () => {

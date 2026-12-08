@@ -51,11 +51,8 @@ impl Session {
         self.agent.clear_steering_queue();
         self.agent.clear_follow_up_queue();
         let (steering, follow_up) = self.recorder.clear_queued();
+        self.forget_waiting();
         json!({ "steering": steering, "followUp": follow_up })
-    }
-
-    pub fn has_queued_messages(&self) -> bool {
-        self.agent.has_queued_messages()
     }
 
     /// Whether the agent is inside a run, which ends once `agent_end` has gone out. This is what
