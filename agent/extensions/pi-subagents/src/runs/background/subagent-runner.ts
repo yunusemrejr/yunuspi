@@ -173,6 +173,7 @@ import { resolveExternalCliRunnerStatus } from "../shared/external-cli-contract.
 import { runExternalJob } from "../shared/external-job-runner.ts";
 import { createOrcaProgressTab, type OrcaProgressTab } from "../shared/orca-progress-tabs.ts";
 import { decodeSubagentCapabilityCeiling, SUBAGENT_CAPABILITY_CEILING_ENV, type ResolvedSubagentCapabilityCeiling } from "../shared/capability-ceiling.ts";
+import { compactOptional } from "../shared/compact-optional.ts";
 import {
 	CHILD_WATCHDOG_CONFIG_ENV,
 	acceptChildWatchdogEvent,
@@ -498,23 +499,6 @@ function omitUndefinedProperties<const T extends object>(value: T): UndefinedOmi
 		if (value[key] === undefined) delete value[key];
 	}
 	return value as UndefinedOmitted<T>;
-}
-
-type WithUndefinedOptionals<T extends object> = {
-	[K in keyof T]: {} extends Pick<T, K> ? T[K] | undefined : T[K];
-};
-
-type RequiredKeysAllowingUndefined<T extends object> = {
-	[K in keyof T]-?: {} extends Pick<T, K> ? never : undefined extends T[K] ? K : never;
-}[keyof T];
-
-function compactOptional<T extends object>(
-	value: WithUndefinedOptionals<T> & (RequiredKeysAllowingUndefined<T> extends never ? unknown : never),
-): T {
-	for (const key of Object.keys(value) as Array<keyof T>) {
-		if (value[key] === undefined) delete value[key];
-	}
-	return value as T;
 }
 
 function setOptionalProperty<T extends object, K extends keyof T>(target: T, key: K, value: T[K]): void {

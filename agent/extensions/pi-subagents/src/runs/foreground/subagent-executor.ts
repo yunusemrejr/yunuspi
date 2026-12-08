@@ -131,6 +131,8 @@ import { executeWorkflowHostCommand, resolveWorkflowHostOutputClaimPath, type Wo
 import { buildWorkflowReceipt, resolveWorkflowReceiptResumeEntry, writeWorkflowReceipt, type WorkflowReceipt, type WorkflowReceiptState } from "../../workflows/workflow-receipt.ts";
 import { upsertHostStep, validHostStepNodes } from "../shared/host-step-status.ts";
 import { assertWorkflowLaneKey, normalizeWorkflowLaneMetadata } from "../shared/lane-metadata.ts";
+import { compactOptional } from "../shared/compact-optional.ts";
+import { editDistance, hasSingleAdjacentTransposition } from "../shared/edit-distance.ts";
 import { parseWorkflowChildSummary, workflowChildSummary } from "../../workflows/workflow-child-summary.ts";
 import { resolveWorkflowChatProgress, type WorkflowChatProgressProjection } from "../../workflows/chat-progress.ts";
 import { annotateWorkflowPreflightTrace, formatWorkflowPreflight, formatWorkflowPreflightWarnings, normalizeWorkflowPreflight, workflowPreflightWarnings } from "../../workflows/workflow-preflight.ts";
@@ -215,31 +217,6 @@ function resolveSteerDeliveryMode(mode: SubagentParamsLike["mode"]): SteerDelive
 	return mode === "steer" || mode === "follow_up" || mode === "auto" ? mode : undefined;
 }
 
-function editDistance(left: string, right: string): number {
-	const previous = Array.from({ length: right.length + 1 }, (_, index) => index);
-	for (let leftIndex = 1; leftIndex <= left.length; leftIndex += 1) {
-		let diagonal = previous[0]!;
-		previous[0] = leftIndex;
-		for (let rightIndex = 1; rightIndex <= right.length; rightIndex += 1) {
-			const above = previous[rightIndex]!;
-			previous[rightIndex] = left[leftIndex - 1] === right[rightIndex - 1]
-				? diagonal
-				: Math.min(diagonal, above, previous[rightIndex - 1]!) + 1;
-			diagonal = above;
-		}
-	}
-	return previous[right.length]!;
-}
-
-function hasSingleAdjacentTransposition(left: string, right: string): boolean {
-	if (left.length !== right.length) return false;
-	const mismatch = [...left].findIndex((character, index) => character !== right[index]);
-	return mismatch >= 0
-		&& left[mismatch] === right[mismatch + 1]
-		&& left[mismatch + 1] === right[mismatch]
-		&& left.slice(mismatch + 2) === right.slice(mismatch + 2);
-}
-
 export function unknownSubagentActionMessage(action: string): string {
 	const requested = action.toLowerCase();
 	const suggestion = SUBAGENT_ACTIONS.find((candidate) => {
@@ -267,23 +244,6 @@ function omitUndefinedProperties<T extends object>(value: T): UndefinedOmitted<T
 		if (value[key] === undefined) delete value[key];
 	}
 	return value as UndefinedOmitted<T>;
-}
-
-type WithUndefinedOptionals<T extends object> = {
-	[K in keyof T]: {} extends Pick<T, K> ? T[K] | undefined : T[K];
-};
-
-type RequiredKeysAllowingUndefined<T extends object> = {
-	[K in keyof T]-?: {} extends Pick<T, K> ? never : undefined extends T[K] ? K : never;
-}[keyof T];
-
-function compactOptional<T extends object>(
-	value: WithUndefinedOptionals<T> & (RequiredKeysAllowingUndefined<T> extends never ? unknown : never),
-): T {
-	for (const key of Object.keys(value) as Array<keyof T>) {
-		if (value[key] === undefined) delete value[key];
-	}
-	return value as T;
 }
 
 interface TaskParam {

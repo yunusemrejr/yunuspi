@@ -1216,7 +1216,6 @@ Tool names come from literal registrations and source-owned factory definitions,
 - /bg-clear — [`agent/extensions/pi-background-tasks/src/extension.ts`](../agent/extensions/pi-background-tasks/src/extension.ts) (line 668)
 - /budget — [`agent/extensions/cost-governor.ts`](../agent/extensions/cost-governor.ts) (line 1030)
 - /catalog-status — [`agent/extensions/live-models.ts`](../agent/extensions/live-models.ts) (line 1887)
-- /claude-cache — [`agent/extensions/pi-background-tasks/src/core/anthropic-attribution.ts`](../agent/extensions/pi-background-tasks/src/core/anthropic-attribution.ts) (line 2119)
 - /commands — [`agent/extensions/session-signals.ts`](../agent/extensions/session-signals.ts) (line 1191)
 - /cost — [`agent/extensions/session-signals.ts`](../agent/extensions/session-signals.ts) (line 1077)
 - /curator — [`agent/extensions/pi-web-access/index.ts`](../agent/extensions/pi-web-access/index.ts) (line 108)
@@ -1274,7 +1273,6 @@ Tool names come from literal registrations and source-owned factory definitions,
 ### Dynamic command owners
 
 - [`agent/extensions/goal.ts`](../agent/extensions/goal.ts) — registerCommand() receives a computed name (lines 654)
-- [`agent/extensions/pi-background-tasks/src/core/anthropic-attribution.ts`](../agent/extensions/pi-background-tasks/src/core/anthropic-attribution.ts) — registerCommand() receives a computed name (lines 365)
 - [`agent/extensions/rpiv-todo/todo.ts`](../agent/extensions/rpiv-todo/todo.ts) — registerCommand() receives a computed name (lines 187)
 
 ## MCP and wrapper service owners
@@ -1552,7 +1550,6 @@ The manifest is the source of truth for the shipped extension, library, fork, su
 - [`agent/extensions/lib/request-compat.ts`](../agent/extensions/lib/request-compat.ts)
 - [`agent/extensions/lib/requirement-ledger.ts`](../agent/extensions/lib/requirement-ledger.ts)
 - [`agent/extensions/lib/research-evidence.ts`](../agent/extensions/lib/research-evidence.ts)
-- [`agent/extensions/lib/retry-policy.ts`](../agent/extensions/lib/retry-policy.ts)
 - [`agent/extensions/lib/review-coordinator.ts`](../agent/extensions/lib/review-coordinator.ts)
 - [`agent/extensions/lib/reviewer-board.ts`](../agent/extensions/lib/reviewer-board.ts)
 - [`agent/extensions/lib/rpc-report.ts`](../agent/extensions/lib/rpc-report.ts)
@@ -1869,6 +1866,7 @@ The manifest tombstones retired names so the inventory can explain historical re
 - `*-auto-models.ts` — retired 2026-08-31: the 7 provider auto-catalog extensions (openrouter, baseten, cerebras, friendli, lmstudio, orcarouter, together) — superseded by native pi-ai catalogs + static models.json; backups/provider-cleanup-20260831/. SUPERSEDED AGAIN 2026-08-31 by extensions/live-models.ts (single live-catalog extension for openrouter/orcarouter/together/friendli — native catalog lacks orcarouter entirely; live lists merged over the store)
 - `a-speech-fix.ts` — retired 2026-08-31: speech-to-text misdecoding rewriter (input-hook mapping/fuzzy corrector) removed at user direction; its config speech-fix.json deleted with it; both moved to backups/retired-extensions/
 - `ambient-frames.ts` — retired 2026-10-10: fixed-camera RGB atmosphere had no tool after video_ambient was removed. Do not recreate
+- `anthropic-attribution.ts` — retired 2026-12-08: Removed with the /claude-cache command: it re-signed requests to the first-party Anthropic provider as Claude Code (version strings, beta headers, session ids) and YunusPi does not use the Anthropic subscription. Minimax and Kimi Coding use the built-in anthropic-messages stream directly.
 - `auto-apply-extensions.sh` — retired 2026-09-01: sole consumer of the PI_AUTOUPDATE banner trigger; removed with it (auto-update.sh also no longer runs pi update --extensions)
 - `auto-recover.ts` — retired 2026-08-12: 2026-08-12 refactor — do not recreate
 - `auto-update-extensions.mjs` — retired 2026-09-01: dormant: settings.packages=[] since the 2026-08-31 fork completion — session-start auto-apply of npm extension updates had nothing to apply; extensions are local forks updated via git; moved to backups/retired-patches/
@@ -1982,6 +1980,7 @@ The manifest tombstones retired names so the inventory can explain historical re
 - `reasoning-aids.ts` — retired 2026-10-10: coverage_select/decision_frontier/dependency_plan had 0 uses; reasoning is the model's job. Do not recreate
 - `repo-recon.json` — retired 2026-08-31: orphan of deleted pi-context-router; backup backups/repo-recon.json.20260831.bak
 - `research-toolkit.ts` — retired 2026-10-10: 0 uses; web_research/fetch_content/web_search cover it. Do not recreate
+- `retry-policy.ts` — retired 2026-12-08: Nothing imported it: pi-subagents keeps its own inlined cooldown constants and rate-limit pattern in runs/shared/provider-health.ts.
 - `scene-model.mjs` — retired 2026-10-10: scene studio runtime had no tool after scene_create/scene_render were removed. Do not recreate
 - `scene-runtime.mjs` — retired 2026-10-10: scene studio runtime had no tool after scene_create/scene_render were removed. Do not recreate
 - `scene-studio.ts` — retired 2026-10-10: scene_create and scene_render tools removed; lib/scene-studio.ts had no production caller left. Do not recreate

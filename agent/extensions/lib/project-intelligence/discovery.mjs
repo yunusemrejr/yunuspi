@@ -1315,5 +1315,3 @@ export async function discoverProject(identity, options = {}) {
   stats.durationMs = Date.now() - started;
   return { sources, removedSourceIds: removedSourceIds.sort(), metadata: nextMetadata, stats };
 }
-
-export { LIMITS as DISCOVERY_LIMITS };

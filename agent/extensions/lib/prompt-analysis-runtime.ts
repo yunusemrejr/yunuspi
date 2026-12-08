@@ -288,13 +288,3 @@ export async function runPromptAnalysis(input: {
     attempts, inputTokens, outputTokens, knownUsageObserved, usageStates,
   });
 }
-
-export const promptAnalysisBudgets = Object.freeze({
-  initialMs: INITIAL_BUDGET_MS,
-  followupMs: FOLLOWUP_BUDGET_MS,
-  initialPerAttemptMs: INITIAL_ATTEMPT_MS,
-  followupPerAttemptMs: FOLLOWUP_ATTEMPT_MS,
-  initialTokens: 768,
-  followupTokens: 320,
-  maxRouteAttempts: MAX_ROUTE_ATTEMPTS,
-});

@@ -2862,11 +2862,6 @@
         "line": 1887
       },
       {
-        "name": "claude-cache",
-        "source": "agent/extensions/pi-background-tasks/src/core/anthropic-attribution.ts",
-        "line": 2119
-      },
-      {
         "name": "commands",
         "source": "agent/extensions/session-signals.ts",
         "line": 1191
@@ -3140,15 +3135,6 @@
         ],
         "lines": [
           654
-        ]
-      },
-      {
-        "source": "agent/extensions/pi-background-tasks/src/core/anthropic-attribution.ts",
-        "signals": [
-          "registerCommand() receives a computed name"
-        ],
-        "lines": [
-          365
         ]
       },
       {
@@ -4195,7 +4181,7 @@
       }
     ],
     "coverage": {
-      "sourceFiles": 749,
+      "sourceFiles": 748,
       "registrationSites": 68,
       "indirectRegistrationSites": 21,
       "stableRegistrationRows": 84,
@@ -5001,10 +4987,6 @@
         "exists": true
       },
       {
-        "path": "agent/extensions/lib/retry-policy.ts",
-        "exists": true
-      },
-      {
         "path": "agent/extensions/lib/review-coordinator.ts",
         "exists": true
       },
@@ -5700,6 +5682,11 @@
         "why": "fixed-camera RGB atmosphere had no tool after video_ambient was removed. Do not recreate"
       },
       {
+        "name": "anthropic-attribution.ts",
+        "retired": "2026-12-08",
+        "why": "Removed with the /claude-cache command: it re-signed requests to the first-party Anthropic provider as Claude Code (version strings, beta headers, session ids) and YunusPi does not use the Anthropic subscription. Minimax and Kimi Coding use the built-in anthropic-messages stream directly."
+      },
+      {
         "name": "auto-apply-extensions.sh",
         "retired": "2026-09-01",
         "why": "sole consumer of the PI_AUTOUPDATE banner trigger; removed with it (auto-update.sh also no longer runs pi update --extensions)"
@@ -6263,6 +6250,11 @@
         "name": "research-toolkit.ts",
         "retired": "2026-10-10",
         "why": "0 uses; web_research/fetch_content/web_search cover it. Do not recreate"
+      },
+      {
+        "name": "retry-policy.ts",
+        "retired": "2026-12-08",
+        "why": "Nothing imported it: pi-subagents keeps its own inlined cooldown constants and rate-limit pattern in runs/shared/provider-health.ts."
       },
       {
         "name": "scene-model.mjs",

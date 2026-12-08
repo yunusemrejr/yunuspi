@@ -119,17 +119,3 @@ export function failureSimilarity(a, b) {
   if (!keys(a) || keys(a) !== keys(b)) return 0;
   return fingerprintSimilarity(structuralFingerprint(a), structuralFingerprint(b));
 }
-
-/** Decayed Beta-Bernoulli estimate. Effective support, not raw event count,
- * controls admission so a burst of stale samples cannot look well measured. */
-export function estimateReliability(samples, now, halfLifeMs) {
-  let support = 0, failed = 0;
-  for (const sample of samples.slice(-64)) {
-    if (typeof sample?.ok !== 'boolean' || !Number.isFinite(sample.at) || sample.at > now) continue;
-    const weight = 2 ** (-(now - sample.at) / halfLifeMs);
-    support += weight; if (!sample.ok) failed += weight;
-  }
-  const failureRate = (1 + failed) / (2 + support);
-  const uncertainty = Math.sqrt(failureRate * (1 - failureRate) / (3 + support));
-  return { support, failureRate, failureUpper: Math.min(1, failureRate + 2 * uncertainty) };
-}

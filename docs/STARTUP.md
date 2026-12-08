@@ -36,4 +36,4 @@ Process start to the first model request in print mode on a busy laptop (load av
 | cache off (jiti) | 5022 ms | 4323 - 5675 ms |
 | cache on | 4037 ms | 3445 - 4932 ms |
 
-Loading the extensions alone takes a median of 1442 ms with the cache and 2574 ms without. Entries that stay on the jiti path: the `pi-lens` entry (plain JavaScript), `pi-web-access` and `anthropic-attribution` (computed `import()`).
+Loading the extensions alone takes a median of 1442 ms with the cache and 2574 ms without. Entries that stay on the jiti path: the `pi-lens` entry (plain JavaScript) and `pi-web-access` (computed `import()`).

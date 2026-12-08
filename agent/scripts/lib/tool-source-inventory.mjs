@@ -621,7 +621,4 @@ export function collectToolSourceInventory(inputRoot = process.cwd()) {
 	};
 }
 
-export const buildToolSourceInventory = collectToolSourceInventory;
-export const sourceInventory = collectToolSourceInventory;
-
 export default collectToolSourceInventory;

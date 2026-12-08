@@ -94,6 +94,7 @@
     "continuation-notice.ts",
     "cost-evidence.ts",
     "cost-states.ts",
+    "course-check.ts",
     "creative-direction.ts",
     "creative-evidence.ts",
     "creative-qa.ts",
@@ -156,6 +157,7 @@
     "office-render.ts",
     "office-zip.ts",
     "output-distiller.ts",
+    "output-overrun.ts",
     "pace.ts",
     "path-safety.ts",
     "popup-theme.ts",
@@ -181,7 +183,6 @@
     "render-queue.ts",
     "request-compat.ts",
     "requirement-ledger.ts",
-    "retry-policy.ts",
     "review-coordinator.ts",
     "reviewer-board.ts",
     "rpc-report.ts",
@@ -201,6 +202,7 @@
     "session-report.ts",
     "session-signals.ts",
     "session-popup-files.ts",
+    "session-spend.ts",
     "session-pressure.ts",
     "session-sys-prompt.ts",
     "session-stop.ts",
@@ -244,6 +246,7 @@
     "model-tiers.ts",
     "vendor-policy.ts",
     "codex-usage.ts",
+    "cold-resume.ts",
     "free-models.ts",
     "audio-studio.ts",
     "assurance-output.ts",
@@ -1093,6 +1096,16 @@
       "name": "skills/video-editing",
       "retired": "2026-10-19",
       "why": "The two video pipelines were merged: cinetic's Remotion starter is the one film engine behind video_project and video_render; the video.json compositor, its looks, Blender shot plates, stock asset search, sync audit, scene synthesis and motion example library went with it."
+    },
+    {
+      "name": "retry-policy.ts",
+      "retired": "2026-12-08",
+      "why": "Nothing imported it: pi-subagents keeps its own inlined cooldown constants and rate-limit pattern in runs/shared/provider-health.ts."
+    },
+    {
+      "name": "anthropic-attribution.ts",
+      "retired": "2026-12-08",
+      "why": "Removed with the /claude-cache command: it re-signed requests to the first-party Anthropic provider as Claude Code (version strings, beta headers, session ids) and YunusPi does not use the Anthropic subscription. Minimax and Kimi Coding use the built-in anthropic-messages stream directly."
     }
   ],
   "supportFiles": [

@@ -531,6 +531,3 @@ export async function scanSessionAudit(options: SessionAuditOptions): Promise<Re
 	}
 	return reportFor(state, config);
 }
-
-/** Descriptive alias for callers that treat the result as an aggregate. */
-export const collectSessionAudit = scanSessionAudit;

@@ -139,16 +139,6 @@ test('ranking splits source identifiers and uses corpus rarity without duplicate
   const related=local.candidateRelevance(['policy backoffPolicy','policy colorPalette'],'retry policy');assert(related[0]>related[1]);
 });
 
-test('online reliability decays evidence and reports uncertainty instead of treating missing data as success',()=>{
-  const now=1000000,half=10000;
-  const fresh=local.estimateReliability(Array.from({length:8},()=>({at:now,ok:true})),now,half);
-  const stale=local.estimateReliability(Array.from({length:8},()=>({at:now-half*8,ok:false})),now,half);
-  assert.equal(fresh.support,8);assert(fresh.failureRate<.2);assert(fresh.failureUpper>fresh.failureRate);
-  assert(stale.support<1);assert(stale.failureRate<.6);
-  assert.equal(local.estimateReliability([],now,half).failureRate,.5);
-  assert.equal(local.estimateReliability([{at:now+1,ok:false}],now,half).support,0);
-});
-
 test('observation hook proposes near predecessors but exposes exact changes and branch-scoped originals',async()=>{
   const handlers={},tools={},branch=[];
   const pi={on:(name,fn)=>handlers[name]=fn,registerTool:tool=>tools[tool.name]=tool,registerCommand(){},getActiveTools:()=>['read','bash','obs_read']};

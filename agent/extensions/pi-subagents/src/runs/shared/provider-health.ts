@@ -1,4 +1,3 @@
-import {estimateReliability} from "../../../../lib/local-intelligence.mjs";
 import { isLocalModelResolutionFailure } from "./local-model-failure.ts";
 /**
  * provider-health.ts — shared, executable provider cooldown/rate state.
@@ -69,17 +68,12 @@ import { renameReplacing } from "@yunuspi/coding-agent/platform-fs";
 import { createHash } from "node:crypto";
 import * as os from "node:os";
 import * as path from "node:path";
-// The cooldown FALLBACK and the cooldown-class regex are OWNED by
-// extensions/lib/retry-policy.ts (the policy authority). They are
-// INLINED here — not imported — because sandboxed real-pi suites copy the
-// pi-subagents fork STANDALONE (no extensions/lib, no scripts/), and any
-// import outside extensions/pi-subagents breaks those child extension boots
-// (subagent-model-ux / swarm-fusion-live). bench/provider-gate-test asserts
-// the linkage (COOLDOWN_MS === 25000), so a policy change in the authority
-// fails loudly here instead of drifting silently.
+// The cooldown fallback and the cooldown-class regex live here and are not
+// imported from extensions/lib: sandboxed real-pi suites copy the pi-subagents
+// fork standalone (no extensions/lib, no scripts/), and any import outside
+// extensions/pi-subagents breaks those child extension boots.
 export const COOLDOWN_MS = 25_000;
-/** Cooldown-class backstop: mirrors the policy authority's RATE_LIMIT_RE
- *  members (429/503 + rate-limit phrasing + unavailable + gateway/stream). */
+/** Cooldown-class backstop: 429/503, rate-limit phrasing, unavailable, gateway and stream errors. */
 export const RATE_LIMIT_RE: RegExp =
 	/\b429\b|\b503\b|rate.?limit|too many requests|service.?unavailable|temporar(?:ily)? unavailable|upstream_unavailable|json error injected into sse stream|stream_read_error|finish_reason: error/i;
 
@@ -1086,20 +1080,4 @@ export function snapshot(now = Date.now()): HealthSnapshot {
 		}),
 		pending: state.pending,
 	};
-}
-
-/** Time-decayed operational evidence; unknown observations stay neutral. Rate
- * and URL fingerprints prevent historical speed from crossing endpoint changes. */
-export function recoveryPerformance(health: ModelHealth | undefined, model: {cost?:any;baseUrl?:string;api?:string}, now=Date.now()): {samples:number;failureRate:number;effectiveSamples:number;failureUpper:number;msPerToken?:number} {
- const rates=economyRateIdentity(model.cost??{},model.baseUrl,model.api);
- const samples=(Array.isArray(health?.recoveryHistory)?health.recoveryHistory:[]).filter(s=>s && typeof s.ok === "boolean" && Number.isFinite(s.at) && s.at<=now && now-s.at<=RECOVERY_HISTORY_MS && s.rates===rates);
- const estimate=estimateReliability(samples,now,24*60*60_000);
- const speeds:number[]=[];
- for(const s of samples) {
-  // Whole-response speed is comparable only for useful sized output, and is
-  // deliberately a small tie-break, not TTFT or a quality estimate.
-  if(s.ok && Number.isFinite(s.elapsedMs) && s.elapsedMs!>0 && s.elapsedMs!<=600_000 && Number.isSafeInteger(s.outputTokens) && s.outputTokens!>=32 && s.outputTokens!<=100_000_000) speeds.push(s.elapsedMs!/s.outputTokens!);
- }
- speeds.sort((a,b)=>a-b);
- return {samples:samples.length,failureRate:estimate.failureRate,effectiveSamples:estimate.support,failureUpper:estimate.failureUpper,...(speeds.length>=3?{msPerToken:speeds[Math.floor(speeds.length/2)]}:{})};
 }

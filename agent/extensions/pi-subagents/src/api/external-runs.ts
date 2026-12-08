@@ -274,6 +274,3 @@ export function snapshotExternalRuns(sessionId: string, options: ExternalRunSnap
 	while (snapshot.length > 0 && snapshotBytes(snapshot) > EXTERNAL_RUN_LIMITS.maxSerializedBytes) snapshot.pop();
 	return snapshot;
 }
-
-/** Alias for callers that prefer list terminology. */
-export const listExternalRuns = snapshotExternalRuns;

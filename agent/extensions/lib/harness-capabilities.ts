@@ -1194,12 +1194,6 @@ export function getCapabilityDetail(id: unknown): (Omit<HarnessCapability, "sour
 	};
 }
 
-// Compatibility aliases keep the discovery integration small and make the
-// module convenient to consume from tests or future public tools.
-export const listCapabilities = browseCapabilities;
-export const detailCapability = getCapabilityDetail;
-export const CAPABILITY_CATALOG = HARNESS_CAPABILITIES;
-
 export default {
 	HARNESS_CAPABILITIES,
 	browseCapabilities,

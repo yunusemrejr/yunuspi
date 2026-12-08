@@ -33,7 +33,6 @@ export type OfficeRead = {
 };
 
 const EXTENSIONS: Record<string, OfficeKind> = { ".docx": "docx", ".dotx": "docx", ".docm": "docx", ".xlsx": "xlsx", ".xltx": "xlsx", ".xlsm": "xlsx", ".pptx": "pptx", ".potx": "pptx", ".pptm": "pptx", ".odt": "odt", ".ods": "ods", ".odp": "odp" };
-export const OFFICE_EXTENSIONS = Object.freeze(Object.keys(EXTENSIONS));
 export const officeKindForPath = (file: string): OfficeKind | undefined => EXTENSIONS[path.extname(file).toLowerCase()];
 
 const PLACEHOLDERS: Array<[RegExp, string]> = [
