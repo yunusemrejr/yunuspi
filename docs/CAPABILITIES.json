@@ -4519,6 +4519,10 @@
         "exists": true
       },
       {
+        "path": "agent/extensions/lib/cold-resume.ts",
+        "exists": true
+      },
+      {
         "path": "agent/extensions/lib/command-consequence.ts",
         "exists": true
       },
@@ -4576,6 +4580,10 @@
       },
       {
         "path": "agent/extensions/lib/cost-states.ts",
+        "exists": true
+      },
+      {
+        "path": "agent/extensions/lib/course-check.ts",
         "exists": true
       },
       {
@@ -4871,6 +4879,10 @@
         "exists": true
       },
       {
+        "path": "agent/extensions/lib/output-overrun.ts",
+        "exists": true
+      },
+      {
         "path": "agent/extensions/lib/owner-recall.ts",
         "exists": true
       },
@@ -5068,6 +5080,10 @@
       },
       {
         "path": "agent/extensions/lib/session-signals.ts",
+        "exists": true
+      },
+      {
+        "path": "agent/extensions/lib/session-spend.ts",
         "exists": true
       },
       {
