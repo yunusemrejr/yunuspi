@@ -38,6 +38,7 @@ contextBridge.exposeInMainWorld('yunuspi', Object.freeze({
   setModelProvider: (modelId, provider) => invoke('setModelProvider', { modelId, provider }),
   setModelUpstream: (modelId, upstream) => invoke('setModelUpstream', { modelId, upstream }),
   modelUpstreams: modelId => invoke('modelUpstreams', { modelId }),
+  modelFacts: () => invoke('modelFacts', {}),
   currentModel: id => invoke('currentModel', { id }),
   teamSettings: () => invoke('teamSettings'),
   setTeam: (role, value) => invoke('setTeam', { role, value }),

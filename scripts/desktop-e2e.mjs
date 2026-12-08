@@ -663,6 +663,12 @@ try {
   await page.waitForSelector('#dialog-content .dialog-list button', { timeout: 60_000 });
   await page.locator('#dialog-content .dialog-search').fill('fixture');
   assert.match(await page.locator('#dialog-content').innerText(), /Local fixture/);
+  assert.ok(await page.locator('#dialog-content .model-row .provider-mark').count(), 'every row starts with its provider mark');
+  assert.ok(await page.locator('#dialog-content .model-row .route-kind, #dialog-content .model-row .route-fixed').count(), 'each route says what kind it is');
+  await page.waitForFunction(() => document.querySelector('#dialog-content .model-facts:not([hidden]) .fact'), null, { timeout: 15_000 }).catch(() => {});
+  assert.ok(await page.locator('#dialog-content .model-facts .fact').count(), 'the facts line shows price, context or speed');
+  await page.locator('#dialog-content .dialog-search').press('ArrowDown');
+  assert.ok(await page.evaluate(() => document.activeElement?.classList.contains('model-pick')), 'ArrowDown moves from the search to the first row');
   await page.screenshot({ path: path.join(output, 'desktop-model-picker.png') }); report.screenshots.push('desktop-model-picker.png');
   await page.locator('#dialog-close').click();
   check('the model menu opens at once on a session whose runtime is still starting');

@@ -19,7 +19,7 @@ const payload = { models: [
   { slug:'bad-model', visibility:'list', context_window:'272000', input_modalities:['text'] },
 ] };
 const credential = accountId => ({ type:'oauth', accountId, access:'synthetic-access-token', refresh:'synthetic-refresh-token', expires:Date.now()+3600000 });
-const wrap = () => withOpenAICodexCatalog({ id:'openai-codex', getModels:()=>[base] });
+const wrap = (installedCodexVersion=async()=>undefined) => withOpenAICodexCatalog({ id:'openai-codex', getModels:()=>[base] },{installedCodexVersion});
 const response = () => new Response(JSON.stringify(payload), {headers:{etag:'"version-1"'}});
 async function refresh(provider, state, options = {}) {
   const signal = options.signal ?? new AbortController().signal;
@@ -52,13 +52,22 @@ test('official account catalog adds exact visible IDs without inventing price or
   } finally {globalThis.fetch=originalFetch;}
 });
 
+test('the catalog asks with the installed Codex CLI version when it is newer than the fallback, never an older one', async()=>{
+  const originalFetch=globalThis.fetch,seen=[];
+  globalThis.fetch=async url=>{seen.push(new URL(url).searchParams.get('client_version'));return response();};
+  try {
+    await refresh(wrap(async()=>'0.200.1'),{});await refresh(wrap(async()=>'0.100.0'),{});await refresh(wrap(),{});
+    assert.deepEqual(seen,['0.200.1','0.174.0','0.174.0']);
+  } finally {globalThis.fetch=originalFetch;}
+});
+
 test('new catalog protocol refreshes a fresh older cache and preserves ultra support through CLI and children', async()=>{
   const originalFetch=globalThis.fetch,state={},provider=wrap();
   try {
     globalThis.fetch=async()=>response();await refresh(provider,state);
     state.stored.catalogClientVersion='0.155.0';
     globalThis.fetch=async(url,init)=>{
-      assert.equal(new URL(url).searchParams.get('client_version'),'0.159.2');
+      assert.equal(new URL(url).searchParams.get('client_version'),'0.174.0');
       assert.equal(init.headers['if-none-match'],undefined,'old protocol etag cannot mask new models');
       return new Response(JSON.stringify({models:[{slug:'gpt-6.1-sol',display_name:'GPT-6.1 Sol',visibility:'list',supported_in_api:true,
         context_window:272000,input_modalities:['text','image'],supported_reasoning_levels:['low','medium','high','xhigh','max','ultra'].map(effort=>({effort}))}]}));
@@ -71,7 +80,7 @@ test('new catalog protocol refreshes a fresh older cache and preserves ultra sup
     assert.equal(clampThinkingLevel(model,'ultra'),'ultra');
     assert.equal(clampThinkingLevel({...model,thinkingLevelMap:{...model.thinkingLevelMap,ultra:null}},'ultra'),'max');
     assert.equal(parseArgs(['--thinking','ultra']).thinking,'ultra');
-    assert.equal(state.stored.catalogClientVersion,'0.159.2');
+    assert.equal(state.stored.catalogClientVersion,'0.174.0');
   } finally {globalThis.fetch=originalFetch;}
 });
 

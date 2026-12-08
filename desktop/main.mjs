@@ -16,6 +16,7 @@ import { teamCatalog } from './team-catalog.mjs';
 import { createModelChoices } from './model-choices.mjs';
 import { refreshWorkerCatalogs } from './catalog-refresh.mjs';
 import { createUpstreamCatalog } from './openrouter-upstreams.mjs';
+import { createModelSpeeds } from './model-speed.mjs';
 import { createDiagnosticsLog } from './diagnostics-log.mjs';
 import { workerCommand, installedLauncher } from './launch.mjs';
 import { selectAutoModel, isAutoModelSelector } from '../core/coding-agent/src/core/auto-model.js';
@@ -191,6 +192,9 @@ async function modelChoicesApi() {
       const credential = await AuthStorage.create(path.join(agentDir, 'auth.json')).read('openrouter');
       return credential && credential.type !== 'api_key' ? undefined : (credential?.key || process.env.OPENROUTER_API_KEY);
     } }),
+    oauthProviders,
+    // Speed and cache use come from the person's own session files: the CLI's and the desktop's.
+    modelSpeeds: createModelSpeeds({ roots: [path.join(agentDir, 'sessions'), path.join(store.directory, 'transcripts')], cacheDir: store.directory }),
     modelsJsonPath: path.join(agentDir, 'models.json'),
     currentModelOf: async id => { const model = store.data.sessions.find(s => s.id === id)?.model; return model ? { provider: model.provider, id: model.id } : null; },
     emit: send,
@@ -682,6 +686,7 @@ async function dispatch(action, input = {}) {
     case 'setModelProvider': return (await modelChoicesApi()).setProvider(input);
     case 'setModelUpstream': return (await modelChoicesApi()).setUpstream(input);
     case 'modelUpstreams': return (await modelChoicesApi()).upstreams(input);
+    case 'modelFacts': return (await modelChoicesApi()).facts();
     case 'currentModel': return (await modelChoicesApi()).current(input);
     case 'setTeam': {
       const key = text(input.role, 20), value = text(input.value, 300);

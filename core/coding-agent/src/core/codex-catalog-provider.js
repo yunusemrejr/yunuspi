@@ -1,17 +1,37 @@
 import { createHash } from "node:crypto";
+import { execFile } from "node:child_process";
 import { VERSION } from "../config.js";
 import { getPiUserAgent } from "../utils/pi-user-agent.js";
 
 const BASE_URL = "https://chatgpt.com/backend-api";
-// Catalog protocol version, independent of this client's product version.
-const CATALOG_CLIENT_VERSION = "0.159.2";
-const CATALOG_URL = `${BASE_URL}/codex/models?client_version=${CATALOG_CLIENT_VERSION}`;
+// The Codex server lists only the models a client version supports, so a stale version hides newer ones
+// (0.159.2 lacked gpt-6.2; 0.174.0 lists it). The installed `codex` CLI's version is used when it can be
+// read; this constant, which is raised when the CLI moves on, is the fallback.
+const FALLBACK_CLIENT_VERSION = "0.174.0";
+const catalogUrl = version => `${BASE_URL}/codex/models?client_version=${encodeURIComponent(version)}`;
 const CATALOG_SOURCE = "openai-codex-account-v1";
 const TTL_MS = 15 * 60_000;
 const MAX_BODY_BYTES = 1_048_576;
 const levels = ["off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
 const positive = value => Number.isSafeInteger(value) && value > 0;
 const identifier = value => typeof value === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,199}$/.test(value);
+
+let installedVersion;
+/** The installed Codex CLI's version ("codex-cli 0.174.0" gives "0.174.0"), or undefined; read once per process. */
+export function detectInstalledCodexVersion() {
+    installedVersion ??= new Promise(resolve => {
+        try {
+            execFile("codex", ["--version"], { timeout: 2000, windowsHide: true }, (error, stdout) => resolve(error ? undefined : /\b(\d{1,3}\.\d{1,3}\.\d{1,3})\b/.exec(String(stdout))?.[1]));
+        } catch { resolve(undefined); }
+    });
+    return installedVersion;
+}
+/** The newer of two "major.minor.patch" versions: an old CLI never lowers what this client already asks for. */
+function newerVersion(a, b) {
+    const x = a.split(".").map(Number), y = b.split(".").map(Number);
+    for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i] ? a : b;
+    return a;
+}
 
 function identity(credential) {
     if (credential?.type !== "oauth" || typeof credential.access !== "string" || !credential.access)
@@ -85,7 +105,7 @@ async function readCatalog(response) {
 }
 
 /** Discover visible models from the configured Codex account, without inference. */
-export function withOpenAICodexCatalog(provider) {
+export function withOpenAICodexCatalog(provider, { installedCodexVersion = detectInstalledCodexVersion } = {}) {
     let dynamic;
     return {
         ...provider,
@@ -96,11 +116,12 @@ export function withOpenAICodexCatalog(provider) {
             if (!await context.publish({ update: () => { dynamic = restored; } })) return;
             if (!context.allowNetwork || context.signal.aborted || !owner) return;
             const stored = restored ? context.stored : undefined;
+            const clientVersion = newerVersion(await installedCodexVersion() ?? FALLBACK_CLIENT_VERSION, FALLBACK_CLIENT_VERSION);
             const now = Date.now();
-            const currentProtocol = stored?.catalogClientVersion === CATALOG_CLIENT_VERSION;
+            const currentProtocol = stored?.catalogClientVersion === clientVersion;
             if (!context.force && currentProtocol && positive(stored?.checkedAt) && now >= stored.checkedAt && now - stored.checkedAt < TTL_MS) return;
             const signal = AbortSignal.any([context.signal, AbortSignal.timeout(4_000)]);
-            const response = await fetch(CATALOG_URL, {
+            const response = await fetch(catalogUrl(clientVersion), {
                 signal, redirect: "error",
                 headers: {
                     accept: "application/json", authorization: `Bearer ${context.credential.access}`,
@@ -121,7 +142,7 @@ export function withOpenAICodexCatalog(provider) {
             const models = parseModels(await readCatalog(response), provider.getModels());
             context.signal.throwIfAborted();
             await context.publish({
-                persist: { models, catalogSource: CATALOG_SOURCE, catalogClientVersion: CATALOG_CLIENT_VERSION, credentialScope: owner.scope, checkedAt, validatedAt: checkedAt, etag: response.headers.get("etag") ?? undefined },
+                persist: { models, catalogSource: CATALOG_SOURCE, catalogClientVersion: clientVersion, credentialScope: owner.scope, checkedAt, validatedAt: checkedAt, etag: response.headers.get("etag") ?? undefined },
                 update: () => { dynamic = models; },
             });
         },

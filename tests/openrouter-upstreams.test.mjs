@@ -41,9 +41,9 @@ test('reads the real listing shape into slugs and USD per 1M token prices', asyn
     const result = await catalogFor(ws, impl).list('z-ai/glm-4.6');
     assert.equal(result.modelId, 'z-ai/glm-4.6');
     assert.deepEqual(result.upstreams, ['deepinfra', 'venice', 'z-ai']);
-    assert.deepEqual(result.upstreamDetails.deepinfra, { name: 'DeepInfra', promptPrice: 0.4, completionPrice: 1.6, context: 202752, quantization: 'fp4' });
-    assert.deepEqual(result.upstreamDetails.venice, { name: 'Venice', promptPrice: 0.43, completionPrice: 1.75, context: 198000, quantization: 'fp4' });
-    assert.deepEqual(result.upstreamDetails['z-ai'], { name: 'Z.AI', promptPrice: 0.6, completionPrice: 2.2, context: 202752, quantization: 'fp4' });
+    assert.deepEqual(result.upstreamDetails.deepinfra, { name: 'DeepInfra', promptPrice: 0.4, completionPrice: 1.6, cacheReadPrice: 0.08, context: 202752, quantization: 'fp4' });
+    assert.deepEqual(result.upstreamDetails.venice, { name: 'Venice', promptPrice: 0.43, completionPrice: 1.75, cacheReadPrice: 0.08, context: 198000, quantization: 'fp4' });
+    assert.deepEqual(result.upstreamDetails['z-ai'], { name: 'Z.AI', promptPrice: 0.6, completionPrice: 2.2, cacheReadPrice: 0.11, context: 202752, quantization: 'fp4' });
     assert.equal('error' in result, false);
   } finally {
     ws.cleanup();

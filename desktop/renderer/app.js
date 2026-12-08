@@ -2,7 +2,8 @@ import { createConversation, prependConversation, recentTools, stagePendingInput
 import { element, icon, markdown } from './markdown.mjs'; import { laneFor, laneInitials } from './lanes.mjs'; import { toolLanes } from './conversation.mjs';
 import { readCommand, goalFromStatus } from './command-lens.mjs';
 import { refreshSummary } from './catalog-refresh.mjs';
-import { PICKER_LIMIT, TEAM_ROLES, TEAM_VENDOR_PICKER, formatContext, formatPrices, modelRow, rankModels, readTeam, routeIsSaved, teamOptions } from './team-settings.mjs';
+import { PICKER_LIMIT, TEAM_ROLES, TEAM_VENDOR_PICKER, formatContext, formatPrice, formatPrices, modelRow, rankModels, readTeam, routeIsSaved, teamOptions } from './team-settings.mjs';
+import { KIND_LABELS, providerHue, providerMonogram, rowFacts, sortUpstreams, speedText, upstreamSpeed } from './provider-marks.mjs';
 import { initSlices } from './slices.mjs';
 import { motion } from './motion.mjs';
 import { describeTurn, counterText, countdownLeft, isLive, lineName } from './status-line.mjs';
@@ -973,30 +974,72 @@ function modelRows(models, current) {
     const providers = entry.providers?.length ? entry.providers : [entry.provider];
     const active = current?.id === entry.id && providers.includes(current.provider) ? current.provider : providers.includes(entry.preferred) ? entry.preferred : entry.provider;
     const text = `${entry.name || entry.id} ${entry.id} ${providers.map(provider => `${provider} ${provider}/${entry.id}`).join(' ')}`;
-    return { ...modelRow(`${active}/${entry.id}`, { name: entry.name, provider: active, id: entry.id }), providers, active, initial: active, preferred: entry.preferred ?? null, upstream: entry.upstream ?? '', upstreams: entry.upstreams ?? [], text };
+    return { ...modelRow(`${active}/${entry.id}`, { name: entry.name, provider: active, id: entry.id }), providers, active, initial: active, preferred: entry.preferred ?? null, upstream: entry.upstream ?? '', upstreams: entry.upstreams ?? [], routes: entry.routes ?? {}, text };
   });
+}
+// A provider's colour: its hue goes on the element, lightness and chroma come from the stylesheet.
+function toned(node, slug) { node.classList.add('tone'); node.style.setProperty('--hue', providerHue(slug)); return node; }
+// The small coloured square with the provider's letters; the name is always written beside it.
+function providerMark(slug) { const mark = toned(element('span', 'provider-mark', providerMonogram(slug)), slug); mark.setAttribute('aria-hidden', 'true'); return mark; }
+const KIND_ICONS = { subscription: 'kind-subscription', api: 'kind-key', router: 'kind-router', local: 'kind-local', auto: 'tune' };
+// What a route is, as an icon with its words for the reader that cannot see it.
+function routeKindIcon(kind) {
+  const holder = element('span', 'route-kind'); holder.title = KIND_LABELS[kind] ?? ''; holder.setAttribute('aria-hidden', 'true'); holder.append(icon(KIND_ICONS[kind] ?? KIND_ICONS.api)); return holder;
+}
+// Speed and cache numbers that arrive after the picker is drawn: measured on this machine per route, and
+// OpenRouter's own per-upstream figures (fetched for the first rows, or cached from an earlier look).
+let pickerFacts = { measured: {}, upstreams: {} };
+const upstreamDetails = new Map();
+function upstreamSpeedOf(id, pinned) {
+  const detail = upstreamDetails.get(id) ?? pickerFacts.upstreams[id];
+  return detail ? upstreamSpeed(detail, pinned) : null;
+}
+function factsLine(row) {
+  const line = element('span', 'model-facts');
+  const facts = rowFacts({ route: row.routes[row.active], measured: pickerFacts.measured[`${row.active}/${row.id}`], upstream: row.active === 'openrouter' ? upstreamSpeedOf(row.id, row.upstream) : null });
+  for (const fact of facts) {
+    const item = element('span', 'fact'); item.dataset.fact = fact.key; item.title = fact.title;
+    item.append(icon(fact.icon), element('span', '', fact.text)); line.append(item);
+  }
+  line.hidden = !facts.length;
+  return line;
 }
 function modelRowView(row, isCurrent, choose) {
   const item = element('div', 'model-row'); item.dataset.current = String(isCurrent);
+  toned(item, row.active);
   const pick = element('button', 'model-pick'); pick.type = 'button';
   const label = element('span', 'model-label'); label.append(element('span', 'model-name', row.name));
   if (row.name !== row.id) label.append(element('code', 'model-id', row.id));
-  pick.append(label); if (isCurrent) pick.append(icon('check'));
+  label.append(factsLine(row));
+  pick.append(providerMark(row.active), label); if (isCurrent) pick.append(icon('check'));
   // Choosing a provider other than the one the row opened on is a decision worth remembering.
   pick.onclick = () => choose(pick, row.active, row.active !== row.initial);
   const routes = element('div', 'model-routes');
+  const routeLabel = provider => { const kind = row.routes[provider]?.kind; return kind ? routeKindIcon(kind) : null; };
   if (row.providers.length > 1) {
     routes.setAttribute('role', 'group'); routes.setAttribute('aria-label', `Provider for ${row.name}. Left and Right arrows change it`);
     for (const provider of row.providers) {
-      const chip = element('button', 'route-chip', provider); chip.type = 'button'; chip.setAttribute('aria-pressed', String(provider === row.active));
+      const chip = toned(element('button', 'route-chip'), provider); chip.type = 'button'; chip.setAttribute('aria-pressed', String(provider === row.active));
+      const kind = routeLabel(provider); if (kind) chip.append(kind);
+      chip.append(element('span', '', provider));
+      if (kind) chip.title = KIND_LABELS[row.routes[provider].kind];
       if (provider === row.preferred) chip.dataset.saved = 'true';
       chip.onclick = () => choose(chip, provider, true); routes.append(chip);
     }
-  } else routes.append(element('span', 'route-fixed', row.active));
+  } else {
+    const fixed = toned(element('span', 'route-fixed'), row.active), kind = routeLabel(row.active);
+    if (kind) fixed.append(kind);
+    fixed.append(element('span', '', row.active)); routes.append(fixed);
+  }
   item.append(pick, routes);
   // Without the upstream catalog bridge, only the saved slugs can be offered.
-  if (row.active === 'openrouter' && (row.upstreams.length || api.modelUpstreams)) item.append(upstreamControl(row));
+  if (row.active === 'openrouter' && (row.upstreams.length || api.modelUpstreams)) item.append(upstreamControl(row, () => refreshFacts(item)));
   return item;
+}
+// Draws a row's facts line again when new numbers arrived for it.
+function refreshFacts(item) {
+  const row = item._row; if (!row) return;
+  item.querySelector('.model-facts')?.replaceWith(factsLine(row));
 }
 // Loads the routes the composer chip reads: the saved provider of each model.
 function loadRoutes() {
@@ -1017,31 +1060,51 @@ function fetchUpstreams(id) {
   return upstreamLists.get(id);
 }
 // The OpenRouter upstream a model is pinned to. Its list is fetched when the control opens, never when the picker draws.
-function upstreamControl(row) {
+function upstreamControl(row, onDetails = () => {}) {
   const wrap = element('div', 'route-upstreams');
   const toggle = element('button', 'route-upstream-toggle'); toggle.type = 'button'; toggle.setAttribute('aria-expanded', 'false');
   const panel = element('div', 'route-upstream-panel'); panel.hidden = true; panel.setAttribute('role', 'group'); panel.setAttribute('aria-label', `OpenRouter upstreams for ${row.name}`);
+  const sorter = element('div', 'route-upstream-sort'); sorter.setAttribute('role', 'group'); sorter.setAttribute('aria-label', 'Sort upstreams by');
   const rows = element('div', 'route-upstream-rows'), status = element('p', 'route-upstream-status'), keyHint = element('p', 'route-upstream-status'); status.setAttribute('role', 'status');
-  panel.append(rows, status, keyHint); wrap.append(toggle, panel);
+  panel.append(sorter, rows, status, keyHint); wrap.append(toggle, panel);
+  let sortBy = 'price', last = {};
+  for (const [key, text] of [['price', 'Price'], ['speed', 'Speed']]) {
+    const button = element('button', 'route-sort', text); button.type = 'button'; button.dataset.sort = key; button.setAttribute('aria-pressed', String(key === sortBy));
+    button.onclick = () => { sortBy = key; for (const other of sorter.children) other.setAttribute('aria-pressed', String(other === button)); draw(last); };
+    sorter.append(button);
+  }
   const showPinned = () => { toggle.textContent = row.upstream ? `Upstream: ${row.upstream}` : 'Upstream: any'; };
   const markPinned = () => { for (const button of rows.querySelectorAll('.route-upstream-row')) button.setAttribute('aria-pressed', String(button.dataset.slug === (row.upstream || ''))); };
   const pin = slug => tryAction(async () => {
     await api.setModelUpstream(row.id, slug || null);
-    row.upstream = slug; showPinned(); markPinned();
+    row.upstream = slug; showPinned(); markPinned(); onDetails();
   });
+  const fact = (iconName, text, title) => { const node = element('span', 'fact'); node.title = title; node.append(icon(iconName), element('span', '', text)); return node; };
   // Saved slugs stay usable while the catalog loads or after it fails.
   const draw = (result, pending = false) => {
+    last = result;
     const fetched = Array.isArray(result?.upstreams) ? result.upstreams : [], details = result?.upstreamDetails ?? {};
-    const slugs = [...new Set([...fetched, ...row.upstreams, row.upstream].filter(slug => typeof slug === 'string' && slug))];
+    const slugs = sortUpstreams([...new Set([...fetched, ...row.upstreams, row.upstream].filter(slug => typeof slug === 'string' && slug))], details, sortBy);
+    sorter.hidden = slugs.length < 2;
     rows.replaceChildren(...[{ slug: '', detail: {} }, ...slugs.map(slug => ({ slug, detail: details[slug] ?? {} }))].map(({ slug, detail }) => {
       const button = element('button', 'route-upstream-row'); button.type = 'button'; button.dataset.slug = slug;
-      button.append(element('span', 'route-upstream-name', (typeof detail.name === 'string' && detail.name) || slug || 'Any upstream'));
-      const facts = [formatPrices(detail), formatContext(detail.context), typeof detail.quantization === 'string' ? detail.quantization : ''].filter(Boolean);
+      const name = element('span', 'route-upstream-name');
+      if (slug) { toned(button, slug); name.append(providerMark(slug)); }
+      name.append(element('span', '', (typeof detail.name === 'string' && detail.name) || slug || 'Any upstream'));
+      button.append(name);
       if (slug) {
-        const speed = [Number.isFinite(detail.tokensPerSecond) ? `${detail.tokensPerSecond} tok/s` : '', Number.isFinite(detail.firstTokenMs) ? `${(detail.firstTokenMs / 1000).toFixed(1)} s to first token` : ''].filter(Boolean);
         const meta = element('span', 'route-upstream-meta');
-        meta.append(element('span', 'route-upstream-speed', speed.join(' · ') || 'speed not reported'));
-        if (facts.length) meta.append(element('span', 'route-upstream-facts', facts.join(' · ')));
+        const speed = [speedText(detail.tokensPerSecond), Number.isFinite(detail.firstTokenMs) ? `${(detail.firstTokenMs / 1000).toFixed(1)} s to first token` : ''].filter(Boolean);
+        const line = element('span', 'route-upstream-speed');
+        line.append(fact('speed', speed.join(' · ') || 'speed not reported', 'Median over the last 30 minutes, reported by OpenRouter'));
+        meta.append(line);
+        const facts = element('span', 'route-upstream-facts');
+        const price = formatPrices(detail); if (price) facts.append(fact('price', price, 'Price per million tokens'));
+        if (Number.isFinite(detail.cacheReadPrice) && detail.cacheReadPrice > 0) facts.append(fact('cache', `cache ${formatPrice(detail.cacheReadPrice)}`, 'Price per million cached input tokens read'));
+        if (detail.implicitCaching === true) facts.append(fact('cache', 'implicit caching', 'The provider caches repeated prompts without being asked'));
+        const context = formatContext(detail.context); if (context) facts.append(fact('context', context, 'Context window in tokens'));
+        if (typeof detail.quantization === 'string' && detail.quantization) facts.append(element('span', 'fact quant', detail.quantization));
+        if (facts.childNodes.length) meta.append(facts);
         button.append(meta);
       }
       button.onclick = () => pin(slug);
@@ -1059,11 +1122,12 @@ function upstreamControl(row) {
     if (!willOpen) return;
     if (!api.modelUpstreams) return draw({});
     draw({}, true);
-    fetchUpstreams(row.id).then(result => draw(result));
+    fetchUpstreams(row.id).then(result => { rememberUpstreams(row.id, result); draw(result); onDetails(); });
   };
   showPinned();
   return wrap;
 }
+function rememberUpstreams(id, result) { if (result?.upstreamDetails && Object.keys(result.upstreamDetails).length) upstreamDetails.set(id, result.upstreamDetails); }
 async function showModels() {
   const id = activeId; if (!id) return;
   upstreamLists.clear();
@@ -1092,6 +1156,16 @@ async function showModels() {
       list.replaceChildren(fragment);
     };
     modelsRefresh = value => { models = value.models; current = value.current; draw(); };
+    // Numbers that never block the picker: measured speeds first, then OpenRouter's for the first rows.
+    const updateRows = id => { for (const item of list.querySelectorAll('.model-row')) if (item._row && (id === undefined || item._row.id === id)) refreshFacts(item); };
+    const prefetch = async () => {
+      if (!api.modelUpstreams) return;
+      const wanted = [...new Set([...list.querySelectorAll('.model-row')].slice(0, 8).filter(item => item._row.active === 'openrouter' && !upstreamSpeedOf(item._row.id, item._row.upstream)).map(item => item._row.id))];
+      const worker = async () => { for (let id; (id = wanted.shift()) !== undefined;) { const result = await fetchUpstreams(id); if (!$('dialog').open) return; rememberUpstreams(id, result); updateRows(id); } };
+      await Promise.all([worker(), worker()]);
+    };
+    if (api.modelFacts) api.modelFacts().then(facts => { if (!$('dialog').open) return; pickerFacts = { measured: facts?.measured ?? {}, upstreams: facts?.upstreams ?? {} }; updateRows(); return prefetch(); }).catch(() => {});
+    else prefetch();
     const step = (event, from) => {
       if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
       const picks = [...list.querySelectorAll('.model-pick')], next = picks[(from ? picks.indexOf(from) : -1) + (event.key === 'ArrowDown' ? 1 : -1)];
@@ -1284,21 +1358,22 @@ function teamSection() {
     const label = element('label', '', role.title), toggle = element('button', 'team-picker'), current = element('span', '', 'Loading…'), hint = element('small', 'team-hint', role.hint);
     toggle.type = 'button'; toggle.id = `team-${role.key}`; toggle.disabled = true; label.htmlFor = toggle.id;
     hint.id = `${toggle.id}-hint`; toggle.setAttribute('aria-describedby', hint.id); toggle.setAttribute('aria-expanded', 'false');
-    toggle.append(current, icon('down'));
+    const markSlot = element('span', 'team-mark'); toggle.append(markSlot, current, icon('down'));
     const panel = element('div', 'team-panel'), search = element('input', 'dialog-search'), list = element('div', 'dialog-list');
     panel.hidden = true; search.type = 'search'; search.placeholder = 'Search models or providers…'; search.setAttribute('aria-label', `Search models for ${role.title}`);
     panel.append(search, list);
     // A fixed picker (two options) has no search; its options are tabbable buttons.
     search.hidden = Boolean(role.fixed);
-    const picker = { role, toggle, current, panel, search, list, options: [], rows: [], saved: role.fixed ? role.options[0].value : role.first.value };
+    const picker = { role, toggle, current, markSlot, panel, search, list, options: [], rows: [], saved: role.fixed ? role.options[0].value : role.first.value };
     const draw = () => {
       list.replaceChildren();
       const ranked = role.decisionOnly && !search.value.trim() ? picker.rows : rankModels(picker.rows, search.value, picker.saved);
       const visible = ranked.slice(0, PICKER_LIMIT);
       const off = role.decisionOnly && ranked.length > PICKER_LIMIT ? ranked.find(row => row.value === 'off') : null;
       if (off && !visible.includes(off)) visible.push(off);
-      for (const { option, name, label } of visible) {
+      for (const { option, name, label, provider } of visible) {
         const button = element('button'), text = element('span', '', name);
+        if (provider && option.value.includes('/')) { toned(button, provider); button.append(providerMark(provider)); }
         if (option.description) text.append(element('small', 'team-option-meta', option.description));
         else if (name !== label) text.append(element('small', '', label));
         button.classList.toggle('selected', option.value === picker.saved);
@@ -1327,7 +1402,7 @@ function teamSection() {
     const row = element('div', 'team-row'); row.append(label, toggle, hint, panel);
     pickers.set(role.key, picker); (role.fixed ? groups.policy : role.decisionOnly ? groups.decision : groups.delegation).append(row);
   }
-  const show = picker => { const option = picker.options.find(o => o.value === picker.saved); picker.current.textContent = option ? (option.name ? `${option.name} · ${option.label}` : option.label) : picker.saved; };
+  const show = picker => { const option = picker.options.find(o => o.value === picker.saved); const slash = picker.saved.indexOf('/'); picker.markSlot.replaceChildren(...(!picker.role.fixed && slash > 0 ? [providerMark(picker.saved.slice(0, slash))] : [])); picker.current.textContent = option ? (option.name ? `${option.name} · ${option.label}` : option.label) : picker.saved; };
   // Saved the moment it is chosen; on failure the earlier choice stays shown.
   const choose = (picker, option) => {
     close(); picker.toggle.focus();

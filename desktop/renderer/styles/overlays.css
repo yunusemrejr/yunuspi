@@ -540,3 +540,129 @@ dialog.dialog.settings {
 .route-upstream-status:empty {
   display: none;
 }
+
+/* 15. Provider colour, facts line, upstream sort
+   One hue per provider (set on the element as --hue by the picker); lightness and chroma are shared so no
+   provider outshouts another. The colour sits on marks, chip borders and pressed chips; text stays ink.
+   -------------------------------------------------------------------------- */
+.tone {
+  --tone-ink: light-dark(oklch(.4 .12 var(--hue)), oklch(.84 .11 var(--hue)));
+  --tone-soft: light-dark(oklch(.94 .04 var(--hue)), oklch(.32 .07 var(--hue)));
+  --tone-fill: light-dark(oklch(.44 .13 var(--hue)), oklch(.82 .11 var(--hue)));
+  --tone-on-fill: light-dark(oklch(.99 .01 var(--hue)), oklch(.2 .04 var(--hue)));
+  --tone-line: color-mix(in oklch, var(--tone-ink) 40%, var(--line));
+}
+
+.provider-mark {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border: 1px solid color-mix(in oklch, var(--tone-ink) 25%, transparent);
+  border-radius: var(--r-s);
+  background: var(--tone-soft);
+  color: var(--tone-ink);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.team-mark:empty { display: none; }
+.team-picker > .team-mark { flex: none; }
+.team-panel .dialog-list > button { gap: var(--s-3); }
+
+.model-pick .provider-mark { align-self: flex-start; margin-top: 2px; }
+
+.model-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px var(--s-3);
+  margin-top: var(--s-1);
+  font-size: var(--t-xs);
+  font-weight: 400;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.model-facts[hidden] { display: none; }
+
+.fact {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
+  min-width: 0;
+}
+
+.fact > svg {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  color: var(--faint);
+}
+
+.route-kind { display: inline-flex; }
+.route-kind > svg { width: 12px; height: 12px; }
+
+.model-list .route-chip,
+.route-fixed {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
+}
+
+.model-list .route-chip {
+  border-color: var(--tone-line);
+  color: var(--tone-ink);
+}
+
+.model-list .route-chip:is(:hover, :focus-visible) {
+  background: var(--tone-soft);
+  color: var(--tone-ink);
+}
+
+.model-list .route-chip[aria-pressed="true"],
+.model-list .route-chip[data-saved="true"][aria-pressed="true"] {
+  background: var(--tone-fill);
+  border-color: var(--tone-fill);
+  color: var(--tone-on-fill);
+  font-weight: 600;
+}
+
+.route-fixed { color: var(--tone-ink); }
+
+.route-upstream-name { display: inline-flex; align-items: center; gap: var(--s-2); }
+.route-upstream-name .provider-mark { width: 20px; height: 20px; font-size: 9px; }
+.route-upstream-facts { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px var(--s-3); }
+.route-upstream-facts::before { content: none; }
+.route-upstream-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+.route-upstream-speed .fact > svg { color: var(--tone-ink); }
+
+.route-upstream-sort {
+  display: flex;
+  gap: var(--s-1);
+  padding: var(--s-2) var(--s-3);
+}
+
+.route-upstream-sort[hidden] { display: none; }
+
+.route-sort {
+  padding: 2px var(--s-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-s);
+  color: var(--muted);
+  font-size: var(--t-xs);
+}
+
+.route-sort[aria-pressed="true"] {
+  background: var(--surface-hover);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+@media (max-width: 640px) {
+  .route-upstream-meta { align-items: flex-start; }
+}
+.team-picker > span:not(.team-mark) { flex: 1; }
+#dialog-content .dialog-list > button > .provider-mark { flex: none; width: 24px; }
+.team-picker .provider-mark { width: 20px; height: 20px; font-size: 9px; }

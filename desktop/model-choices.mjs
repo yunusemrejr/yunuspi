@@ -11,7 +11,23 @@ const text = (value, max) => {
   if (typeof value !== 'string' || !value.trim() || value.length > max) throw Error('Invalid input.');
   return value.trim();
 };
-const entryOf = model => ({ provider: model.provider, id: model.id, ...(typeof model.name === 'string' && model.name ? { name: model.name } : {}), ...(model.cost ? { cost: model.cost } : {}), ...(model.contextWindow ? { contextWindow: model.contextWindow } : {}) });
+const isLoopback = baseUrl => { try { return ['localhost', '127.0.0.1', '[::1]'].includes(new URL(baseUrl).hostname); } catch { return false; } };
+const entryOf = model => ({ provider: model.provider, id: model.id, ...(typeof model.name === 'string' && model.name ? { name: model.name } : {}), ...(model.cost ? { cost: model.cost } : {}), ...(model.contextWindow ? { contextWindow: model.contextWindow } : {}), ...(isLoopback(model.baseUrl) ? { local: true } : {}) });
+
+const ROUTERS = new Set(['openrouter', 'vercel-ai-gateway', 'cloudflare-ai-gateway', 'orcarouter']);
+const LOCAL_PROVIDERS = new Set(['ollama', 'lmstudio', 'llama-cpp', 'local']);
+/** What a provider's account is: a subscription login (OAuth), a router, a local model, or a pay-per-token API key. */
+export function providerKind(provider, { oauth = new Set(), local = false } = {}) {
+  if (provider === 'auto') return 'auto';
+  if (oauth.has(provider)) return 'subscription';
+  if (ROUTERS.has(provider)) return 'router';
+  return local || LOCAL_PROVIDERS.has(provider) ? 'local' : 'api';
+}
+/** What the picker shows about one route (a provider's listing of a model): its kind, catalog prices and context window. */
+function routeFacts(model, kind) {
+  const cost = model?.cost && typeof model.cost === 'object' ? Object.fromEntries(['input', 'output', 'cacheRead', 'missing'].filter(key => key in model.cost).map(key => [key, model.cost[key]])) : null;
+  return { kind, ...(cost ? { cost } : {}), ...(Number.isFinite(model?.contextWindow) ? { contextWindow: model.contextWindow } : {}) };
+}
 
 function writeJson(file, contents) {
   const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`;
@@ -24,7 +40,7 @@ function writeJson(file, contents) {
   }
 }
 
-export function createModelChoices({ prefs, settings, listModels, cacheFile, modelsJsonPath, currentModelOf, emit, upstreamCatalog }) {
+export function createModelChoices({ prefs, settings, listModels, cacheFile, modelsJsonPath, currentModelOf, emit, upstreamCatalog, oauthProviders = async () => new Set(), modelSpeeds }) {
   // prefs = the core's model-preferences.js namespace; settings() -> SettingsManager.
   // upstreamCatalog.list(modelId, savedSlugs) -> { upstreams, upstreamDetails, error? }; never rejects for network problems.
   let cache = null, refreshing = null;
@@ -54,9 +70,17 @@ export function createModelChoices({ prefs, settings, listModels, cacheFile, mod
     const overrides = readModelsJson().providers?.openrouter?.modelOverrides ?? {};
     const pinned = {};
     for (const [id, override] of Object.entries(overrides)) { const slug = prefs.upstreamOfRouting(override?.compat?.openRouterRouting); if (slug) pinned[id] = slug; }
+    const oauth = await oauthProviders().catch(() => new Set());
+    const listed = new Map(models.map(m => [`${m.provider}/${m.id.toLowerCase()}`, m]));
     const entries = prefs.buildChoiceEntries(models, { modelProviders, openrouterUpstream: { ...pinned, ...openrouterUpstream }, upstreamsFor: id => [...new Set([openrouterUpstream[id], pinned[id]].filter(Boolean))] });
+    for (const entry of entries) {
+      entry.routes = Object.fromEntries(entry.providers.map(provider => {
+        const model = listed.get(`${provider}/${entry.id.toLowerCase()}`);
+        return [provider, routeFacts(model, providerKind(provider, { oauth, local: model?.local === true }))];
+      }));
+    }
     const autoPlan = selectAutoTeamPlan(models);
-    entries.unshift({ provider: 'auto', id: 'auto', name: autoPlan.main ? `Auto → ${autoPlan.main.provider}/${autoPlan.main.id}` : 'Auto (cost-efficient)', providers: ['auto'] });
+    entries.unshift({ provider: 'auto', id: 'auto', name: autoPlan.main ? `Auto → ${autoPlan.main.provider}/${autoPlan.main.id}` : 'Auto (cost-efficient)', providers: ['auto'], routes: { auto: { kind: 'auto' } } });
     return { models: entries, autoPlan, current: sessionId ? await currentModelOf(sessionId) : null, stale };
   }
   function remember(models) { const slim = models.map(entryOf); cache = slim; writeDiskCache(slim); return slim; }
@@ -128,6 +152,18 @@ export function createModelChoices({ prefs, settings, listModels, cacheFile, mod
       const manager = await settings();
       const savedSlugs = [...new Set([manager.getOpenrouterUpstreams()[id], prefs.pinnedUpstreamOf(readModelsJson(), id)].filter(Boolean))];
       return { modelId: id, ...(await upstreamCatalog.list(id, savedSlugs)) };
+    },
+    // What the picker adds once it is drawn: speed and cache use measured on this machine per route, and the
+    // OpenRouter upstream speeds already cached per model. No request leaves the machine for it.
+    async facts() {
+      const measured = modelSpeeds ? await modelSpeeds.get().catch(() => null) : null;
+      const ids = (cache ?? readDiskCache() ?? []).filter(m => m.provider === 'openrouter').map(m => m.id);
+      const upstreams = {};
+      for (const [id, details] of Object.entries(upstreamCatalog?.peek?.(ids) ?? {})) {
+        const speeds = Object.fromEntries(Object.entries(details).filter(([, d]) => Number.isFinite(d?.tokensPerSecond)).map(([slug, d]) => [slug, { tokensPerSecond: d.tokensPerSecond, ...(Number.isFinite(d.firstTokenMs) ? { firstTokenMs: d.firstTokenMs } : {}) }]));
+        if (Object.keys(speeds).length) upstreams[id] = speeds;
+      }
+      return { measured: measured?.routes ?? {}, upstreams };
     },
     current: async input => currentModelOf(text(input?.id, 80)),
   };

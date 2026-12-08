@@ -13,10 +13,17 @@ export const routeOf = (model: ModelRef): string => `${model.provider}/${model.i
 
 const EXCLUDED_TIER_SEGMENTS = ["pro", "ultra"];
 
-/** The numbers of a model id's version ("gpt-5.10-terra" is [5, 10]); none when it has no version. */
-function versionOf(id: string): number[] {
-	return (/\d+(?:\.\d+)*/.exec(id)?.[0] ?? "").split(".").filter(Boolean).map(Number);
+/**
+ * The numbers of a model id's version ("gpt-5.10-terra" is [5, 10], "claude-3-5-sonnet" is [3, 5]); none when it has
+ * no version. A dash joins the next number only when it is one or two digits standing alone, so dates
+ * ("-20241022", "-2026-12-01"), sizes ("-30b") and snapshots ("-0613") never count as part of the version.
+ */
+export function versionOf(id: string): number[] {
+	return (/\d+(?:\.\d+|-\d{1,2}(?![\da-z]))*/i.exec(id)?.[0] ?? "").split(/[.-]/).filter(Boolean).map(Number);
 }
+
+/** Positive when version `a` is newer than `b` (6.10 over 6.2 over 6.1 over 6). */
+export const compareModelVersions = (a: string, b: string): number => compareVersions(versionOf(a), versionOf(b));
 
 function compareVersions(a: readonly number[], b: readonly number[]): number {
 	for (let i = 0; i < Math.max(a.length, b.length); i++) {
@@ -44,18 +51,36 @@ export interface TierOption {
 	label: string;
 }
 
+/** Providers whose tiers are their model families: every tier they list is offered, even with one version. */
+const FAMILY_PROVIDERS = ["openai-codex"];
+
 /**
- * One `provider/latest-<tier>` option per tier the provider lists, labelled
- * "latest terra → gpt-6.1-terra". Ids ending in a version or a pro/ultra variant make no tier.
+ * One `provider/latest-<tier>` option per tier a provider lists, labelled "latest terra → gpt-6.1-terra".
+ * Ids ending in a version or a pro/ultra variant make no tier. With `provider` given only that provider is read;
+ * otherwise every provider is. Outside the family providers a tier is offered only when "latest" can mean something:
+ * the ids carry at least two versions and, on a router (ids with a vendor prefix), come from one vendor, so
+ * `openrouter/latest-sol` cannot silently switch vendor.
  */
-export function tierOptions(available: readonly ModelRef[], provider = "openai-codex"): TierOption[] {
-	const tiers = new Set<string>();
+export function tierOptions(available: readonly ModelRef[], provider?: string): TierOption[] {
+	const tiers = new Map<string, Set<string>>();
 	for (const model of available) {
-		const tier = model.provider === provider ? /-([a-z]+)$/i.exec(model.id)?.[1]?.toLowerCase() : undefined;
-		if (tier && !EXCLUDED_TIER_SEGMENTS.includes(tier)) tiers.add(tier);
+		if (provider !== undefined && model.provider !== provider) continue;
+		const tier = /-([a-z]+)$/i.exec(model.id)?.[1]?.toLowerCase();
+		if (!tier || EXCLUDED_TIER_SEGMENTS.includes(tier) || model.id.toLowerCase().split("-").some((segment) => EXCLUDED_TIER_SEGMENTS.includes(segment))) continue;
+		const key = `${model.provider}\0${tier}`;
+		if (!tiers.has(key)) tiers.set(key, new Set());
+		tiers.get(key)!.add(model.id);
 	}
-	return [...tiers].sort().flatMap((tier) => {
-		const route = latestOfTier(provider, tier, available);
-		return route ? [{ setting: `${provider}/latest-${tier}`, label: `latest ${tier} → ${route.slice(route.indexOf("/") + 1)}` }] : [];
-	});
+	const options: TierOption[] = [];
+	for (const [key, ids] of tiers) {
+		const [owner, tier] = key.split("\0") as [string, string];
+		if (!FAMILY_PROVIDERS.includes(owner)) {
+			const versions = new Set([...ids].map((id) => versionOf(id).join(".")).filter(Boolean));
+			const vendors = new Set([...ids].map((id) => (id.includes("/") ? id.slice(0, id.indexOf("/")) : "")));
+			if (versions.size < 2 || vendors.size > 1) continue;
+		}
+		const route = latestOfTier(owner, tier, available);
+		if (route) options.push({ setting: `${owner}/latest-${tier}`, label: `latest ${tier} → ${route.slice(route.indexOf("/") + 1)}` });
+	}
+	return options.sort((a, b) => (a.setting < b.setting ? -1 : a.setting > b.setting ? 1 : 0));
 }
