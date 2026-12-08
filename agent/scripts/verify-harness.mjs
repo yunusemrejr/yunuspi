@@ -118,6 +118,8 @@ async function checkSourceSyntax(file) {
     // in-process (positions preserved) and syntax-check the module source.
     const source = nodeModule.stripTypeScriptTypes(fs.readFileSync(file, "utf8"), { mode: "strip" });
     const pending = execFileP(process.execPath, ["--input-type=module", "--check"], options);
+    // A child that ends early breaks the pipe; the await below reports how it ended.
+    pending.child.stdin.on("error", () => {});
     pending.child.stdin.end(source);
     try { await pending; }
     catch (e) { throw Object.assign(e, { stderr: String(e.stderr ?? "").replaceAll("[stdin]", file) }); }

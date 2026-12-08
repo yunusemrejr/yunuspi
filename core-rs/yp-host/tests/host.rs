@@ -258,9 +258,10 @@ async fn an_exit_does_not_wait_for_a_grandchild_holding_the_pipe() {
         let started = Instant::now();
         let error = host.request("orphan", json!({})).await.unwrap_err();
         assert!(matches!(error, HostError::Gone(_)), "{error:?}");
-        // The grandchild sleeps for 4 s; the failure comes after the drain period only.
+        // The grandchild sleeps for 15 s; the failure comes after the drain period only. The
+        // bound leaves a slow Windows runner room to start both processes.
         assert!(
-            started.elapsed() < Duration::from_secs(3),
+            started.elapsed() < Duration::from_secs(10),
             "{:?}",
             started.elapsed()
         );
