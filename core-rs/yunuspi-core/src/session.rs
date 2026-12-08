@@ -308,14 +308,18 @@ impl Session {
         let saved = |kind: &str, key: &str, setting: &str| {
             last(kind, key).or_else(|| settings[setting].as_str().map(str::to_owned))
         };
-        let provider = args
-            .provider
-            .clone()
-            .or_else(|| saved("model_change", "provider", "defaultProvider"));
-        let model_id = args
-            .model
-            .clone()
-            .or_else(|| saved("model_change", "modelId", "defaultModel"));
+        // What the command line names is not completed from what was saved: `--model other/id`
+        // beside a saved provider means `other`, and a saved id belongs to its own provider.
+        let kept_provider = saved("model_change", "provider", "defaultProvider");
+        let kept_id = saved("model_change", "modelId", "defaultModel");
+        let (provider, model_id) = match (args.provider.clone(), args.model.clone()) {
+            (None, None) => (kept_provider, kept_id),
+            (Some(provider), None) => {
+                let same = kept_provider.as_deref() == Some(provider.as_str());
+                (Some(provider), kept_id.filter(|_| same))
+            }
+            typed => typed,
+        };
         let model = runtime.start_model(provider.as_deref(), model_id.as_deref())?;
         // `--model <id>:<level>` asks for a level, unless that colon is part of the model's id.
         let typed = args.model.as_deref().and_then(split_level);

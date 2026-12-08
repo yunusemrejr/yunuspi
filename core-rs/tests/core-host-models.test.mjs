@@ -68,13 +68,14 @@ const hostModel = (fields) => ({
  * Runs a json-mode prompt. `providers` is the `models.json` of the agent directory; `hostScript` scripts the
  * stand-in host, or `real` runs the real host instead. Returns the output events and the host's log.
  */
-async function prompt({ providers, hostScript = {}, real = false, args = [], message = "ORIGINAL-PROMPT" }) {
+async function prompt({ providers, hostScript = {}, real = false, args = [], message = "ORIGINAL-PROMPT", settings = {} }) {
 	const dir = mkdtempSync(join(root, "run-"));
 	const agent = join(dir, "agent");
 	const cwd = join(dir, "work");
 	mkdirSync(agent);
 	mkdirSync(cwd);
 	writeFileSync(join(agent, "models.json"), JSON.stringify({ providers }), { mode: 0o600 });
+	writeFileSync(join(agent, "settings.json"), JSON.stringify(settings));
 	const log = join(dir, "host.log");
 	const scriptFile = join(dir, "script.json");
 	writeFileSync(scriptFile, JSON.stringify(hostScript));
@@ -134,6 +135,13 @@ test("`--model provider/id:level` picks that model at that level, as subagents a
 		assert.equal(result.status, 0, result.stderr);
 		assert.equal(lastAssistant(result.output).model, "m1");
 		assert.equal(seen[0].body.reasoning_effort, "max");
+	}
+	// A saved default provider does not claim a model that names its own.
+	const settings = { defaultProvider: "elsewhere", defaultModel: "other" };
+	for (const args of [["--model", "fake/m1:max"], ["--model", "m1"]]) {
+		const result = await prompt({ providers, args, settings });
+		assert.equal(result.status, 0, result.stderr);
+		assert.equal(lastAssistant(result.output).model, "m1");
 	}
 });
 
