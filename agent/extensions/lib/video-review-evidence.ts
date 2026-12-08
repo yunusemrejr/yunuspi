@@ -118,10 +118,13 @@ export function installVideoReviewEvidence(pi: any) {
     async assertVisualReviews(params:any,ctx:any,signal?:AbortSignal) {
       session(ctx);
       if(params.action!=='record') return;
+      // Said plainly: path.resolve(undefined) threw a TypeError the model could not act on and retried six times.
+      if(typeof params.path!=='string' || !params.path) throw Error('record needs path: the rendered video the reviews are about.');
       const row=rows.get(path.resolve(ctx.cwd,params.path));
       if(row?.reportSha256 && await fileDigest(row.report,signal)!==row.reportSha256) throw Error('QA report changed outside its native review owner. Analyze current evidence again; edited metadata cannot approve delivery.');
       const appearance=(params.reviews ?? []).filter((r:any)=>['art-direction','composition','typography'].includes(r.criterion) && r.verdict==='pass');
       if(!appearance.length) return;
+      if(typeof params.report!=='string' || !params.report) throw Error('A visual pass needs report: the QA report path that video_qa analyze returned for this video.');
       const seen=new Set(row?.seenHashes ?? []);
       if(row?.report !== path.resolve(ctx.cwd,params.report) || row.stale || !(row.pixelHashes ?? []).some((hash:string)=>seen.has(hash))) throw Error('A visual pass needs current QA pixels delivered to an image-capable model or inspected by image_understand/read in this session. Metadata and measured colors cannot approve appearance.');
       if(appearance.some((r:any)=>r.criterion==='art-direction') && (row.referenceHashes ?? []).some((hash:string)=>!seen.has(hash))) throw Error('An art-direction pass also needs the current local reference pixels inspected in this session.');

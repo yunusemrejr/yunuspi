@@ -20,7 +20,8 @@ export function integer(value: unknown, fallback: number, min: number, max: numb
   return n;
 }
 export function textPath(value: unknown): string {
-  if (typeof value !== "string" || !value || value.length > 4096 || /[\x00-\x1f]/.test(value) || hasProtocolPrefix(value)) throw new Error("Use a local filesystem path, not a URL or protocol");
+  if (value === undefined || value === null || value === "") throw new Error("A file path is required here");
+  if (typeof value !== "string" || value.length > 4096 || /[\x00-\x1f]/.test(value) || hasProtocolPrefix(value)) throw new Error("Use a local filesystem path, not a URL or protocol");
   return value;
 }
 export async function inputFile(value: unknown, cwd: string): Promise<string> {
