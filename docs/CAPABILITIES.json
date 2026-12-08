@@ -2854,7 +2854,7 @@
       {
         "name": "budget",
         "source": "agent/extensions/cost-governor.ts",
-        "line": 1030
+        "line": 1032
       },
       {
         "name": "catalog-status",
