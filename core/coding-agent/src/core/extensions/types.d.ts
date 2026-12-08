@@ -1093,9 +1093,10 @@ export interface ExtensionAPI {
     getThinkingLevel(): ThinkingLevel;
     /**
      * Set the thinking level (clamped to model capabilities) for the current session without changing the configured default
-     * for new sessions.
+     * for new sessions. Pass `{ automatic: true }` for a change the harness makes on its own: the front end then keeps the
+     * user's level for the next start instead of this one.
      */
-    setThinkingLevel(level: ThinkingLevel): void;
+    setThinkingLevel(level: ThinkingLevel, options?: ThinkingLevelChangeOptions): void;
     /**
      * Register or override a model provider.
      *
@@ -1305,7 +1306,11 @@ export type SetActiveToolsHandler = (toolNames: string[]) => void;
 export type RefreshToolsHandler = () => void;
 export type SetModelHandler = (model: Model<any>) => Promise<boolean>;
 export type GetThinkingLevelHandler = () => ThinkingLevel;
-export type SetThinkingLevelHandler = (level: ThinkingLevel) => void;
+/** `automatic` marks a change the harness makes on its own (economy, adaptive effort, an overrun retry), as opposed to the user's choice. */
+export type ThinkingLevelChangeOptions = {
+    automatic?: boolean;
+};
+export type SetThinkingLevelHandler = (level: ThinkingLevel, options?: ThinkingLevelChangeOptions) => void;
 export type SetLabelHandler = (entryId: string, label: string | undefined) => void;
 /**
  * Shared state created by loader, used during registration and runtime.

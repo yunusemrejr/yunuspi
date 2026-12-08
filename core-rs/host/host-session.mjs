@@ -192,10 +192,10 @@ export class HostSession extends AgentSession {
     this.agent.state.model = model;
   }
 
-  setThinkingLevel(level) {
+  setThinkingLevel(level, options = {}) {
     const clamped = this.model ? clampThinkingLevel(this.model, level) : level;
     this.agent.state.thinkingLevel = clamped;
-    if (this._link.ready) this._link.send("set_thinking_level", { level: clamped });
+    if (this._link.ready) this._link.send("set_thinking_level", { level: clamped, ...(options.automatic ? { automatic: true } : {}) });
   }
 
   async abort() {

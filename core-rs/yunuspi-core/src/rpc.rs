@@ -486,7 +486,11 @@ impl Server {
                 Ok(Some(json!({ "levels": self.session.thinking_levels() })))
             }
             "set_thinking_level" => match field(&command, "level") {
-                Ok(level) => self.session.set_thinking_level(level).await.map(|()| None),
+                Ok(level) => self
+                    .session
+                    .set_thinking_level(level, false)
+                    .await
+                    .map(|()| None),
                 Err(error) => Err(error),
             },
             "clear_queue" => self.clear_queue(&command).map(Some),

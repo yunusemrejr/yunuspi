@@ -200,7 +200,8 @@ impl Session {
                 Ok(json!({ "ok": this.set_model(&provider, &id).await.is_ok() }))
             }),
             "set_thinking_level" => Box::pin(async move {
-                this.set_thinking_level(&text(&params, "level")).await?;
+                this.set_thinking_level(&text(&params, "level"), params["automatic"] == true)
+                    .await?;
                 Ok(json!({}))
             }),
             "set_active_tools" => Box::pin(async move {
@@ -309,7 +310,11 @@ impl Session {
             if !self.delivery_wanted(&delivery).await {
                 return Ok(json!({}));
             }
-            if self.takes_messages() {
+            // A display-only line is no reason for another model request: it is recorded where it
+            // arrives, as `sendCustomMessage` does in the JavaScript core, never queued as steering.
+            let display_only =
+                params["message"]["excludeFromContext"] == true && params["triggerTurn"] == false;
+            if self.takes_messages() && !display_only {
                 if params["deliverAs"] == "followUp" {
                     self.agent.follow_up(prompt, None);
                 } else {
@@ -324,13 +329,11 @@ impl Session {
         })
     }
 
-    /// A message with no run to join and none to start: it joins the transcript.
+    /// A message with no run to join and none to start, or a display-only line: it joins the transcript.
     fn record_idle_message(&self, prompt: Message) -> Result<(), String> {
         self.recorder
             .emit(&json!({ "type": "message_start", "message": *prompt }));
-        let mut messages = self.agent.messages();
-        messages.push(prompt.clone());
-        self.agent.set_messages(messages);
+        self.agent.append_message(prompt.clone());
         self.recorder
             .emit(&json!({ "type": "message_end", "message": *prompt }));
         self.recorder.save_custom(&prompt)

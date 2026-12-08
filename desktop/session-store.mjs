@@ -47,6 +47,13 @@ function validWorkspace(saved) {
     && (saved.window === undefined || record(saved.window));
 }
 
+/** The thinking level a core event asks the index to remember, if any. Only the user's own choices count: a change the
+ *  harness makes on its own (economy, adaptive effort, a retry after an overrun) is marked `automatic` and stays out, so
+ *  the next start passes `--thinking` with the user's level, not the harness's. */
+export function rememberedThinkingLevel(event) {
+  return event?.type === 'thinking_level_changed' && event.automatic !== true && THINKING_LEVELS.has(event.level) ? event.level : undefined;
+}
+
 // One desktop instance owns this small index. Core JSONL remains the transcript
 // authority; project memories and their vector index stay owned by the harness.
 export class SessionStore {

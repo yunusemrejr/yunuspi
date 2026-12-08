@@ -7,8 +7,8 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedSender;
 use yp_agent::adapter::{Outgoing, Rewrite};
 use yp_agent::{
-    AfterToolCall, BoxFuture, Hooks, Message, ModelStream, Signal, StreamEvent, StreamRequest,
-    ToolCallContext, Verdict, message,
+    AfterToolCall, BoxFuture, Hooks, Message, ModelStream, NextTurn, Signal, StreamEvent,
+    StreamRequest, ToolCallContext, TurnContext, Verdict, message,
 };
 use yp_policy::compaction::is_flat_plan;
 
@@ -109,6 +109,21 @@ impl Hooks for SessionHooks {
             .map(|message| Value::Object(message.into_fields()))
             .collect();
         Box::pin(std::future::ready(Ok(converted)))
+    }
+
+    /// The thinking level an extension or the user set while the run was going applies to the
+    /// next request of the run, as the JavaScript core's `prepareNextTurn` returns the agent's
+    /// current level. A reply that spent its whole output limit on reasoning is retried one
+    /// step lower inside the same run.
+    fn prepare_next_turn<'a>(
+        &'a self,
+        _turn: TurnContext<'a>,
+        _signal: &'a Signal,
+    ) -> BoxFuture<'a, Result<NextTurn, String>> {
+        Box::pin(std::future::ready(Ok(NextTurn {
+            thinking_level: Some(lock(&self.state.thinking).clone()),
+            ..NextTurn::default()
+        })))
     }
 
     fn before_tool_call<'a>(

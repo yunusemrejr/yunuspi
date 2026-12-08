@@ -166,6 +166,7 @@ function fakePi(route) {
 	const entries = [];
 	const tools = new Map();
 	const sets = [];
+	const setOptions = [];
 	let thinking = 'max';
 	const pi = {
 		on(event, handler) {
@@ -176,15 +177,16 @@ function fakePi(route) {
 		registerCommand(name, options) { commands.set(name, options); },
 		appendEntry(type, data) { entries.push({ type, data }); },
 		getThinkingLevel() { return thinking; },
-		setThinkingLevel(level) {
+		setThinkingLevel(level, options) {
 			sets.push(level);
+			setOptions.push(options);
 			const previous = thinking;
 			thinking = route ? clampThinkingLevel(route.model, level) : level;
 			if (route && thinking === previous) return;
 			for (const handler of hooks.get('thinking_level_select') ?? []) handler({ type: 'thinking_level_select', level: thinking, previousLevel: previous });
 		},
 	};
-	return { pi, hooks, commands, entries, tools, sets, thinking: () => thinking };
+	return { pi, hooks, commands, entries, tools, sets, setOptions, thinking: () => thinking };
 }
 
 function fakeCtx(overrides = {}) {
@@ -607,7 +609,7 @@ test('a model switch to a route lacking the configured level runs its clamp with
 		const withMax = { provider: 'openai', id: 'gpt-5', reasoning: true, thinkingLevelMap: { max: 'max' }, contextWindow: 400_000, maxTokens: 64_000, input: ['text'] };
 		const upToHigh = { provider: 'openai', id: 'gpt-mini', reasoning: true, contextWindow: 400_000, maxTokens: 64_000, input: ['text'] };
 		const route = { model: withMax };
-		const { pi, hooks, entries, sets, thinking } = fakePi(route);
+		const { pi, hooks, entries, sets, setOptions, thinking } = fakePi(route);
 		register(pi);
 		const ctx = fakeCtx({ model: withMax });
 		hooks.get('session_start').forEach((handler) => handler({ type: 'session_start' }, ctx));
@@ -615,6 +617,7 @@ test('a model switch to a route lacking the configured level runs its clamp with
 		const routine = { type: 'turn_end', message: { role: 'assistant', content: [{ type: 'toolCall', name: 'bash', arguments: { command: 'ls' } }] }, toolResults: [{ isError: false }] };
 		hooks.get('turn_end')[0](routine, ctx);
 		assert.equal(thinking(), 'high', 'economy stepped the level down from max');
+		assert.deepEqual(setOptions, [{ automatic: true }], 'the step-down is announced as the harness\'s own, not the user\'s choice');
 		route.model = upToHigh;
 		const next = fakeCtx({ model: upToHigh });
 		for (const handler of hooks.get('model_select')) handler({ type: 'model_select', model: upToHigh, previousModel: withMax, source: 'set' }, next);

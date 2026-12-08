@@ -24,8 +24,10 @@ impl Session {
         Model(lock(&self.state.model).clone()).thinking_levels()
     }
 
-    /// Takes the nearest level the model offers.
-    pub async fn set_thinking_level(&self, level: &str) -> Result<(), String> {
+    /// Takes the nearest level the model offers. `automatic` marks a change the harness makes on its own
+    /// (economy, adaptive effort, an overrun retry): the announcement says so, and a front end keeps the
+    /// user's own level for the next start.
+    pub async fn set_thinking_level(&self, level: &str, automatic: bool) -> Result<(), String> {
         let level = Model(lock(&self.state.model).clone())
             .clamp_level(level)
             .to_owned();
@@ -37,8 +39,11 @@ impl Session {
             thinking_level: level.clone(),
         })?;
         self.agent.set_thinking_level(level.clone());
-        self.recorder
-            .emit(&json!({ "type": "thinking_level_changed", "level": level }));
+        let mut announced = json!({ "type": "thinking_level_changed", "level": level });
+        if automatic {
+            announced["automatic"] = true.into();
+        }
+        self.recorder.emit(&announced);
         *lock(&self.state.thinking) = level.clone();
         self.state.announce_state();
         self.emit_event(json!({

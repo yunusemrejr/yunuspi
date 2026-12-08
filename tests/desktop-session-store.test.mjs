@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { SessionStore } from '../desktop/session-store.mjs';
+import { SessionStore, rememberedThinkingLevel } from '../desktop/session-store.mjs';
 
 function fixture(t, options) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yunuspi-desktop-store-'));
@@ -288,4 +288,21 @@ test('archiving a project hides it with its sessions, closes open ones, and rest
   store.setProjectArchived(project.id, true);
   assert.equal(store.addProject(projectPath).archived, undefined, 'opening the folder again restores the project');
   assert.equal(store.create(project.id).projectId, project.id);
+});
+
+test('only the user\'s own thinking level is remembered for the next start', t => {
+  const { store, session } = fixture(t);
+  const hear = event => { const level = rememberedThinkingLevel(event); if (level) store.update(session.id, { thinkingLevel: level }); };
+  hear({ type: 'thinking_level_changed', level: 'high' });
+  assert.equal(store.session(session.id).thinkingLevel, 'high');
+  // The harness steps down after a reply that spent its whole output on reasoning, then restores: neither reaches the index.
+  hear({ type: 'thinking_level_changed', level: 'medium', automatic: true });
+  assert.equal(store.session(session.id).thinkingLevel, 'high');
+  hear({ type: 'thinking_level_changed', level: 'high', automatic: true });
+  assert.equal(store.session(session.id).thinkingLevel, 'high');
+  // The user's own change, and a clamp after a model switch, still count; a level the index does not know is ignored.
+  hear({ type: 'thinking_level_changed', level: 'low' });
+  assert.equal(store.session(session.id).thinkingLevel, 'low');
+  assert.equal(rememberedThinkingLevel({ type: 'thinking_level_changed', level: 'unsupported' }), undefined);
+  assert.equal(rememberedThinkingLevel({ type: 'agent_start' }), undefined);
 });

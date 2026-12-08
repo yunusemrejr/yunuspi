@@ -516,7 +516,7 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 		}
 		effortPending.push(forced);
 		try {
-			pi.setThinkingLevel(level as any);
+			pi.setThinkingLevel(level as any, { automatic: true });
 			effortAuto = level === effortCeiling ? undefined : level;
 			effortAutoSource = effortAuto ? source : undefined;
 			effortLevelUsed = level;

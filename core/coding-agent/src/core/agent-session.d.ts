@@ -514,7 +514,9 @@ export declare class AgentSession {
      * Saves the clamped level to the session transcript only if the level actually changes.
      * Persists the requested level to global defaults only when options.persist is true.
      */
-    setThinkingLevel(level: ThinkingLevel, options?: ModelMutationOptions): void;
+    setThinkingLevel(level: ThinkingLevel, options?: ModelMutationOptions & {
+        automatic?: boolean;
+    }): void;
     /**
      * Cycle to next thinking level.
      * @returns New level, or undefined if model doesn't support thinking

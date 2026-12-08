@@ -7,7 +7,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { checkForUpdates, stageUpdateFromGitHub, writeDetachedUpdaterScript, readInstalledVersion, DEFAULT_UPDATE_REPO, DEFAULT_UPDATE_BRANCH } from '../core/coding-agent/src/core/updater.js';
 import { randomUUID } from 'node:crypto';
-import { SessionStore } from './session-store.mjs';
+import { SessionStore, rememberedThinkingLevel } from './session-store.mjs';
 import { AgentWorker } from './agent-worker.mjs';
 import { readHistory, closeHistoryReaders, cancelPendingHistoryReads } from './history-reader.mjs';
 import { getRecoveredInput, listRecoveredInput, validateDesktopImages } from './recovered-input.mjs';
@@ -289,12 +289,13 @@ async function workerFor(id) {
         if (workers.get(id) !== worker) return;
         if (event.type === 'extension_ui_request' && ['select', 'confirm', 'input', 'editor'].includes(event.method)) worker.uiRequests.add(event.id);
         if (event.type === 'extension_ui_closed') worker.uiRequests.delete(event.id);
-        // Keep workspace.json in step with the session's real effort level: automatic
-        // changes (economy/adaptive, model-switch remap) only reach the transcript.
-        // workerFor() re-passes the cached level as `--thinking` on the next start
-        // (line 114), which would otherwise reopen the session at a stale level.
-        if (event.type === 'thinking_level_changed' && typeof event.level === 'string') {
-          try { store.update(id, { thinkingLevel: event.level }); } catch { /* a stale cache is recoverable next start */ }
+        // Keep workspace.json in step with the user's effort level: a model switch that
+        // clamps it counts, a change the harness makes on its own (economy, adaptive,
+        // overrun retry) does not. workerFor() re-passes the cached level as `--thinking`
+        // on the next start, which must be the user's.
+        const remembered = rememberedThinkingLevel(event);
+        if (remembered) {
+          try { store.update(id, { thinkingLevel: remembered }); } catch { /* a stale cache is recoverable next start */ }
         }
         if (event.type === 'agent_start' || event.type === 'agent_end' && !event.willRetry) {
           if (event.type === 'agent_start') saveTurnState(id, 'running');

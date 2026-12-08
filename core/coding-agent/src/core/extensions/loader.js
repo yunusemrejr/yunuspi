@@ -617,9 +617,9 @@ function createExtensionAPI(extension, runtime, cwd, eventBus) {
             assertActive();
             return runtime.getThinkingLevel();
         },
-        setThinkingLevel(level) {
+        setThinkingLevel(level, options) {
             assertActive();
-            runtime.setThinkingLevel(level);
+            runtime.setThinkingLevel(level, options);
         },
         registerProvider(providerOrName, config) {
             assertActive();

@@ -1884,6 +1884,7 @@ export class AgentSession {
      * Clamps to model capabilities based on available thinking levels.
      * Saves the clamped level to the session transcript only if the level actually changes.
      * Persists the requested level to global defaults only when options.persist is true.
+     * Marks the announced change `automatic` when options.automatic is set: the harness changed it, not the user.
      */
     setThinkingLevel(level, options = {}) {
         const availableLevels = this.getAvailableThinkingLevels();
@@ -1897,7 +1898,7 @@ export class AgentSession {
         }
         if (isChanging) {
             this.sessionManager.appendThinkingLevelChange(effectiveLevel);
-            this._emit({ type: "thinking_level_changed", level: effectiveLevel });
+            this._emit({ type: "thinking_level_changed", level: effectiveLevel, ...(options.automatic ? { automatic: true } : {}) });
             void this._extensionRunner.emit({
                 type: "thinking_level_select",
                 level: effectiveLevel,
@@ -2645,7 +2646,7 @@ export class AgentSession {
                 return true;
             },
             getThinkingLevel: () => this.thinkingLevel,
-            setThinkingLevel: (level) => this.setThinkingLevel(level),
+            setThinkingLevel: (level, options) => this.setThinkingLevel(level, { automatic: options?.automatic === true }),
         }, {
             getModel: () => this.model,
             getScopedModels: () => this._scopedModels,

@@ -295,7 +295,7 @@ export function createAdaptiveThinkingController(pi: any, options: {argv?: reado
   const set = (level: ThinkingLevel, current: ThinkingLevel) => {
     if (level===current) return current;
     const transition={level,previousLevel:current}; pending.push(transition); if(pending.length>32)pending.shift();
-    try { pi.setThinkingLevel(level); return read() ?? current; }
+    try { pi.setThinkingLevel(level, { automatic: true }); return read() ?? current; }
     catch { const index=pending.indexOf(transition);if(index>=0)pending.splice(index,1);return current; }
   };
   const restore = (ctx: any) => {
