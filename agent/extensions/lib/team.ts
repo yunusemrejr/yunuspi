@@ -89,9 +89,12 @@ export interface TeamSettings {
 }
 
 export interface RunBudget {
-	/** 0 switches the limit off. */
+	/** Checkpoint interval in active minutes: the run gets a course check, never a wrap-up order. 0 switches it off. */
 	softMinutes: number;
+	/** First spend checkpoint (a course check); each later one doubles. 0 switches it off. */
 	softUsd: number;
+	/** Goal spend at which a goal pauses whatever the course check says. 0 switches it off. */
+	hardUsd: number;
 }
 
 export interface TeamConfig {
@@ -118,7 +121,7 @@ export interface TeamPatch {
 		free?: FreeSetting;
 		paidVendors?: PaidVendorSetting;
 	};
-	run: { softMinutes?: number; softUsd?: number };
+	run: { softMinutes?: number; softUsd?: number; hardUsd?: number };
 }
 
 export const DEFAULT_TEAM_CONFIG: Readonly<TeamConfig> = Object.freeze({
@@ -139,7 +142,7 @@ export const DEFAULT_TEAM_CONFIG: Readonly<TeamConfig> = Object.freeze({
 		free: "on",
 		paidVendors: "block",
 	}) as TeamSettings,
-	run: Object.freeze({ softMinutes: 60, softUsd: 1 }),
+	run: Object.freeze({ softMinutes: 60, softUsd: 5, hardUsd: 25 }),
 });
 
 const MODEL_ID = /^[^\s/]+\/\S+$/;
@@ -243,10 +246,11 @@ export function parseTeamPatch(settings: Record<string, unknown>, file: string):
 		const run = plainObject(settings.run);
 		if (!run) throw invalid(file, "run", "an object");
 		for (const key of Object.keys(run)) {
-			if (key !== "softMinutes" && key !== "softUsd") throw invalid(file, `run.${key}`, "softMinutes or softUsd");
+			if (key !== "softMinutes" && key !== "softUsd" && key !== "hardUsd") throw invalid(file, `run.${key}`, "softMinutes, softUsd or hardUsd");
 		}
 		if ("softMinutes" in run) patch.run.softMinutes = parseLimit(run.softMinutes, file, "run.softMinutes");
 		if ("softUsd" in run) patch.run.softUsd = parseLimit(run.softUsd, file, "run.softUsd");
+		if ("hardUsd" in run) patch.run.hardUsd = parseLimit(run.hardUsd, file, "run.hardUsd");
 	}
 	return patch;
 }

@@ -49,7 +49,7 @@ export const ROW_LABELS = {
  decisionSubagent: "Subagent decision model", decisionSubsubagent: "Sub-subagent decision model",
  helperThinking: "Helper thinking ceiling", legworkThinking: "Legwork thinking ceiling",
  sideCalls: "Side calls", free: "Free models", subscriptionPoints: "ChatGPT quota points per session",
- paidVendors: "Paid Claude, GPT and Gemini", minutes: "Run budget: minutes", usd: "Run budget: dollars", roles: "Agent roles",
+ paidVendors: "Paid Claude, GPT and Gemini", minutes: "Run checkpoint: minutes", usd: "Run checkpoint: dollars", ceiling: "Goal ceiling: dollars", roles: "Agent roles",
 } as const;
 
 export type TeamRowId = keyof typeof ROW_LABELS;
@@ -71,6 +71,7 @@ export const ROW_ORDER: readonly TeamRowId[] = [
 	"paidVendors",
 	"minutes",
 	"usd",
+	"ceiling",
 	"roles",
 ];
 
@@ -141,6 +142,8 @@ export function teamRows(config: TeamConfig, freeText: string = config.team.free
 				return { id, label, value: budgetText(run.softMinutes) };
 			case "usd":
 				return { id, label, value: budgetText(run.softUsd) };
+			case "ceiling":
+				return { id, label, value: budgetText(run.hardUsd) };
 			case "roles":
 				return {
 					id,
@@ -175,8 +178,9 @@ export function showText(config: TeamConfig, freeText: string = config.team.free
 		["Free models", freeText],
 		["ChatGPT quota points per session", budgetText(team.subscriptionPoints)],
 		["Paid Claude, GPT, Gemini", team.paidVendors],
-		["Run budget minutes", budgetText(run.softMinutes)],
-		["Run budget dollars", budgetText(run.softUsd)],
+		["Run checkpoint minutes", budgetText(run.softMinutes)],
+		["Run checkpoint dollars", budgetText(run.softUsd)],
+		["Goal ceiling dollars", budgetText(run.hardUsd)],
 	];
 	const roles = effectiveRoles(team.roles);
 	const roleWidth = Math.max(...roles.map(([agent]) => visibleWidth(agent)));
@@ -343,6 +347,9 @@ export function withTeamChange(patch: TeamPatch, change: TeamChange): TeamPatch 
 		case "usd":
 			next.run.softUsd = Number(change.value);
 			return next;
+		case "ceiling":
+			next.run.hardUsd = Number(change.value);
+			return next;
 		case "roles": {
 			const agent = change.agent;
 			const role = String(change.value);
@@ -363,6 +370,8 @@ export function changePath(change: TeamChange): string {
 			return "run.softMinutes";
 		case "usd":
 			return "run.softUsd";
+		case "ceiling":
+			return "run.hardUsd";
 		case "helperThinking":
 			return "team.maxThinking.helper";
 		case "legworkThinking":
@@ -449,9 +458,10 @@ async function chooseChange(
 		}
 		case "minutes":
 		case "usd":
+		case "ceiling":
 		case "subscriptionPoints": {
 			const hint =
-				row.id === "minutes" ? "minutes, 0 switches the limit off" : row.id === "usd" ? "dollars, 0 switches the limit off" : "percentage points of the weekly quota, 0 never falls back";
+				row.id === "minutes" ? "minutes, 0 switches the limit off" : row.id === "usd" || row.id === "ceiling" ? "dollars, 0 switches the limit off" : "percentage points of the weekly quota, 0 never falls back";
 			const answer = await ctx.ui.input(row.label, hint);
 			if (answer === undefined) return undefined;
 			const value = parseBudgetValue(answer);

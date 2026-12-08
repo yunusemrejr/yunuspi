@@ -74,8 +74,8 @@ test('/team show prints the defaults when no team block exists', async () => {
   assert.match(text, /^Helper thinking ceiling\s+xhigh$/m);
   assert.match(text, /^Legwork thinking ceiling\s+high$/m);
   assert.match(text, /^Side calls\s+legwork$/m);
-  assert.match(text, /^Run budget minutes\s+60$/m);
-  assert.match(text, /^Run budget dollars\s+1$/m);
+  assert.match(text, /^Run checkpoint minutes\s+60$/m);
+  assert.match(text, /^Run checkpoint dollars\s+5$/m);
   for (const [agent, role] of [['scout', 'legwork'], ['researcher', 'legwork'], ['delegate', 'legwork'], ['worker', 'helper'], ['reviewer', 'helper'], ['oracle', 'main'], ['taste', 'taste']]) {
     assert.match(text, new RegExp(`^\\s+${agent}\\s+${role}$`, 'm'), `${agent} shows its built-in role`);
   }
@@ -96,8 +96,8 @@ test('/team show reads the global block with the project file overriding each ke
   assert.match(text, /^Advisor model\s+test\/model-c$/m);
   assert.match(text, /^Helper thinking ceiling\s+max$/m);
   assert.match(text, /^Side calls\s+session$/m);
-  assert.match(text, /^Run budget minutes\s+30$/m);
-  assert.match(text, /^Run budget dollars\s+1\.5$/m);
+  assert.match(text, /^Run checkpoint minutes\s+30$/m);
+  assert.match(text, /^Run checkpoint dollars\s+1\.5$/m);
   assert.match(text, /^\s+reviewer\s+main$/m, 'a role set in settings replaces the built-in one');
 });
 
@@ -171,7 +171,7 @@ test('run budget input "abc" and "-1" are refused with one line and nothing is w
     await f.command.handler('', f.ctx);
     const error = f.notices.find((notice) => notice.type === 'error');
     assert.ok(error, `${answer} is refused`);
-    assert.match(error.message, /^Run budget: minutes must be a number of 0 or more; nothing was changed\.$/);
+    assert.match(error.message, /^Run checkpoint: minutes must be a number of 0 or more; nothing was changed\.$/);
     assert.deepEqual(readAgentSettings(), { theme: 'x' }, `${answer} writes nothing`);
   }
 });
@@ -222,7 +222,8 @@ test('the picker shows every row with its exact label and current value', async 
     `${ROW_LABELS.subscriptionPoints} — 3`,
     `${ROW_LABELS.paidVendors} — block`,
     `${ROW_LABELS.minutes} — 60`,
-    `${ROW_LABELS.usd} — 1`,
+    `${ROW_LABELS.usd} — 5`,
+    `${ROW_LABELS.ceiling} — 25`,
     `${ROW_LABELS.roles} — built-in`,
   ]);
   assert.equal(options.at(-1), 'Done');

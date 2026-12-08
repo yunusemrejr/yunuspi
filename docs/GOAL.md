@@ -69,8 +69,12 @@ A mistyped command (`/nobugs`, or a typo inside a chain) is never dropped or sen
 ## Loop safety
 
 
-- At most six continuations per goal, and the goal stops at the second continuation in a row that records no new evidence (`/goal retry` re-arms it).
-- An interrupt pauses the goal (`/goal resume` continues); queued user messages and provider errors never trigger a continuation.
+- Progress is new criterion evidence or a passing check on a newer write. After two continuations in a row without it, a course check (one judgment by the decision model: on track, off track or looping) decides. Only a looping verdict stops the goal as stalled; off track adds the reason to the next continuation. Without a decision model, three such continuations in a row stop it. `/goal retry` re-arms it.
+- A goal pauses after 40 continuations since it was set or last resumed; `/goal resume` continues.
+- A reply cut off by the output limit, or a provider error, gets one continuation; the second in a row stops the goal with the cause in its note. A reply that used the whole output limit on reasoning, with no answer and no tool call, is retried at most twice per message at one thinking step lower, with a follow-up asking for a short decision.
+- Spend is counted from when the goal was set and kept across continuations, resumes and restarts. A course check runs at $5 of goal spend and again at $10, $20 and so on (`run.softUsd`), and every `run.softMinutes` of active time. An on-track check is one line in the interface and nothing in the transcript; a looping verdict pauses the goal. Also checked early: five tool errors in a row, the same failing call three times, $2 spent without progress. At `run.hardUsd` ($25, 0 is off) the goal pauses whatever the verdict; `/goal resume` raises that ceiling by a full step.
+- `/goal resume` sends a short message: the goal marker and text, the open criteria, the standards in force by name and your note.
+- An interrupt pauses the goal (`/goal resume` continues); queued user messages never trigger a continuation.
 - `PI_GOAL=0` disables the system. Any failure inside it leaves the session running as if no goal existed.
 
 Earlier goal trackers were retired because they inferred goals automatically. This one exists only when you ask for it.

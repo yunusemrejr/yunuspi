@@ -116,7 +116,7 @@ Keep long sessions affordable: DeepSeek routes stay cache-first and fold only ne
 - `PI_CONTEXT_GOVERNOR`: Set to off to disable folding, tool caps and the budget.
 - `PI_CONTEXT_BUDGET|PI_CONTEXT_KEEP`: Explicit fold threshold and verbatim recent-tail tokens. Unset, DeepSeek routes fold near 80% of the model window and other routes at 100000; the tail defaults to 20000.
 - `PI_TOOL_RESULT_MAX`: Bash/search result cap in characters; default 24000.
-- `PI_COST_BUDGET_USD`: Soft USD budget; default 0.10, off disables economy mode.
+- `PI_COST_BUDGET_USD`: Soft USD budget that turns on economy mode when spend passes it; unset by default (economy off). Goals are watched by course checks and `run.hardUsd` instead.
 - `PI_ADAPTIVE_EFFORT`: Set to off to keep the configured thinking level in economy mode.
 - `PIJEV_EFFORT`: Set to off to disable Jev-backed per-turn thinking-level routing. Jev may only lower effort below the configured ceiling, never to off, and only when the cache miss fits the switch budget.
 

@@ -23,11 +23,14 @@ const assistantEntry = ({ input = 4000, output = 200, cacheRead = 96000, total =
 });
 
 /** The event shapes the core emits, plus the session state each handler reads. */
-function fixture(t, { settings, entries = [] } = {}) {
+function fixture(t, { settings: given, entries = [], judge } = {}) {
+	// A decision model that answers with the given scores; without one the run has no decision model at all.
+	const settings = judge ? { ...given, team: { ...given?.team, decision: 'openrouter/deepseek/deepseek-v4-flash' } } : given;
 	const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-session-facts-'));
 	const saved = { ...process.env };
 	const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-session-facts-cwd-'));
 	process.env.PI_CODING_AGENT_DIR = temp;
+	if (judge) process.env.PI_JEV = 'on';
 	if (settings) fs.writeFileSync(path.join(temp, 'settings.json'), JSON.stringify(settings));
 	t.after(() => {
 		for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
@@ -40,9 +43,20 @@ function fixture(t, { settings, entries = [] } = {}) {
 	const sent = [];
 	const manager = SessionManager.inMemory(cwd);
 	const branch = () => manager.getBranch();
+	const fixtureModel = { provider: 'fixture', id: 'fixture-model', contextWindow: 128000, maxTokens: 1000 };
+	const decisionModel = { provider: 'openrouter', id: 'deepseek/deepseek-v4-flash', api: 'openai-completions', maxTokens: 1200 };
+	const judged = [];
 	const ctx = {
 		cwd,
-		model: { provider: 'fixture', id: 'fixture-model', contextWindow: 128000 },
+		model: fixtureModel,
+		...(judge ? { modelRegistry: {
+			getAvailable: () => [decisionModel],
+			completeSimple: async (_model, request) => {
+				judged.push(JSON.parse(request.messages[0].content[0].text));
+				const scores = typeof judge === 'function' ? judge() : judge;
+				return { stopReason: 'stop', content: [{ type: 'text', text: JSON.stringify(scores) }], usage: { input: 10, output: 5, cost: { total: 0, complete: true } } };
+			},
+		} } : {}),
 		getContextUsage: () => ({ tokens: 41000, contextWindow: 128000 }),
 		hasUI: true,
 		ui: { notify: (text, kind) => notifications.push({ text, kind }) },
@@ -80,21 +94,21 @@ function fixture(t, { settings, entries = [] } = {}) {
 	const store = (message) => manager.appendCustomMessageEntry(message.customType, message.content, message.display, message.details);
 	const stored = () => manager.getEntries().filter((entry) => entry.type === 'custom_message');
 	/**
-	 * One tool result of the run. Returns the budget note it caused, or
+	 * One tool result of the run. Returns the steer it caused, or
 	 * undefined. The note is a message of its own, queued behind the tool
 	 * results in hand and shown; the tool result itself is never changed.
 	 */
-	const toolResult = async (id) => {
+	const toolResult = async (id, { toolName = 'bash', isError = false, input = {} } = {}) => {
 		const before = sent.length;
-		const responses = await emit('tool_result', { type: 'tool_result', toolName: 'bash', toolCallId: id, content: [{ type: 'text', text: 'ok' }], isError: false, details: {} });
+		const responses = await emit('tool_result', { type: 'tool_result', toolName, toolCallId: id, input, content: [{ type: 'text', text: 'ok' }], isError, details: {} });
 		assert.equal(responses.length, 0, 'the tool result is left as the tool returned it');
 		assert.ok(sent.length - before <= 1, 'at most one note per tool result');
 		if (sent.length === before) return undefined;
 		const { message, options } = sent.at(-1);
-		assert.deepEqual({ customType: message.customType, display: message.display, options }, { customType: 'run-budget', display: true, options: { deliverAs: 'steer' } });
+		assert.deepEqual({ customType: message.customType, display: message.display, options }, { customType: 'course-check', display: true, options: { deliverAs: 'steer' } });
 		return message.content;
 	};
-	return { pi, hooks, emit, ctx, humanMessage, store, stored, manager, notifications, entries, toolResult, sent };
+	return { pi, hooks, emit, ctx, humanMessage, store, stored, manager, notifications, entries, toolResult, sent, judged };
 }
 
 const NOW_SHAPE = /^Now: [A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} \([A-Za-z/_+0-9]+\)\./;
@@ -213,7 +227,8 @@ test('the first run of a session is measured from zero, and small amounts stay r
 	// The first priced request arrives after the run began: the run has a cost
 	// from then on, so its budget can be passed and the next line can report it.
 	f.entries.push(assistantEntry({ total: 0.002 }));
-	assert.match(await f.toolResult('c1'), /^\[run budget\] You do not have much time left: this run has worked for \d+ min and spent \$0\.002 since the user's last message \(budget: \$0\.0015\)\./);
+	assert.equal(await f.toolResult('c1'), undefined, 'without a decision model nothing goes to the model');
+	assert.match(f.notifications.at(-1).text, /^Checkpoint at \$0\.0020 \/ \d+ min: on track \(no decision model is available\)\.$/);
 	const [second] = await f.humanMessage('Thanks.');
 	assert.match(second.message.content, /Session: \$0\.002, .*Last run: \d+ min, \$0\.002\./);
 
@@ -229,11 +244,11 @@ test('unreadable team settings give the run the default budget', async (t) => {
 	registerSessionFacts(f.pi);
 	const liveRun = () => globalThis[Symbol.for('yunus-pi.run.v1')]();
 	await f.humanMessage('First.');
-	assert.deepEqual(liveRun().limits, { softMinutes: 2, softUsd: 0.5 });
+	assert.deepEqual(liveRun().limits, { softMinutes: 2, softUsd: 0.5, hardUsd: 25 });
 	fs.writeFileSync(path.join(process.env.PI_CODING_AGENT_DIR, 'settings.json'), JSON.stringify({ team: { helper: 'no-provider' } }));
 	const [second] = await f.humanMessage('Second.');
 	assert.ok(second?.message, 'the message still gets its line');
-	assert.deepEqual(liveRun().limits, { softMinutes: 60, softUsd: 1 }, 'a new run starts, on the default budget');
+	assert.deepEqual(liveRun().limits, { softMinutes: 60, softUsd: 5, hardUsd: 25 }, 'a new run starts, on the default checkpoints');
 });
 
 test('a child process registers nothing', async () => {
@@ -249,12 +264,12 @@ test('a child process registers nothing', async () => {
 	}
 });
 
-test('the run budget notes, active minutes and run reset', async (t) => {
+test('run checkpoints: on track is one line for the user and nothing for the model; time repeats, spend doubles', async (t) => {
 	const clock = { at: Date.UTC(2026, 10, 14, 13, 0, 0) };
 	const realNow = Date.now;
 	Date.now = () => clock.at;
 	t.after(() => { Date.now = realNow; });
-	const f = fixture(t, { settings: { run: { softMinutes: 2, softUsd: 0.5 } }, entries: [assistantEntry({ total: 0.01 })] });
+	const f = fixture(t, { settings: { run: { softMinutes: 2, softUsd: 0.5 } }, entries: [assistantEntry({ total: 0.01 })], judge: { looping: 0.1, offTrack: 0.1 } });
 	registerSessionFacts(f.pi);
 
 	await f.humanMessage('Fix the failing test.');
@@ -262,29 +277,82 @@ test('the run budget notes, active minutes and run reset', async (t) => {
 	const call = f.toolResult;
 
 	clock.at += 60_000;
-	assert.equal(await call('c1'), undefined, 'nothing is sent before the budget is reached');
+	assert.equal(await call('c1'), undefined);
+	assert.equal(f.judged.length, 0, 'no check before a checkpoint');
 	await f.emit('input', { source: 'interactive', text: 'Also check Unicode.', streamingBehavior: 'steer' });
 
 	clock.at += 60_000;
-	assert.match(await call('c2'), /2 min and spent \$0\.002/, 'steering preserves the current run time, cost and budget');
+	assert.equal(await call('c2'), undefined, 'on track sends nothing to the model');
+	assert.equal(f.judged.length, 1);
+	assert.match(f.notifications.at(-1).text, /^Checkpoint at \$0\.0020 \/ 2 min: on track \(/);
+	assert.ok(JSON.stringify(f.judged[0]).length < 6500);
+	assert.match(JSON.stringify(f.judged[0]), /Fix the failing test/, 'the request is in the digest');
 
 	clock.at += 60_000;
-	assert.equal(await call('c3'), undefined, 'the first note is sent once');
-
+	await call('c3');
+	assert.equal(f.judged.length, 1, 'the next time checkpoint is another interval away');
 	clock.at += 60_000;
-	assert.equal(await call('c4'), '[run budget] 4 min and $0.002 since the user\'s last message, twice the soft budget. Focus on the remaining requested work and the checks it needs. Reuse current evidence and report any genuine blocker.');
+	await call('c4');
+	assert.equal(f.judged.length, 2, 'time checkpoints repeat every interval');
+	assert.equal(f.sent.length, 0, 'nothing ever entered the transcript');
 
-	clock.at += 60_000;
-	assert.equal(await call('c5'), undefined, 'twice-the-budget is sent once too');
+	// Spend checkpoints double: $0.50 first, then $1.00.
+	f.entries.push(assistantEntry({ total: 0.6 }));
+	await call('c5');
+	assert.equal(f.judged.length, 3);
+	assert.match(f.notifications.at(-1).text, /^Checkpoint at \$0\.60 \//);
+	f.entries.push(assistantEntry({ total: 0.3 }));
+	await call('c6');
+	assert.equal(f.judged.length, 3, '$0.90 is below the doubled $1.00 checkpoint');
+	f.entries.push(assistantEntry({ total: 0.2 }));
+	await call('c7');
+	assert.equal(f.judged.length, 4, '$1.10 passes it');
 
-	// A new human message starts a new run: the finished one becomes "Last run"
-	// and the note budget starts over.
-	// A message sent while the agent still works closes that minute too.
 	clock.at += 60_000;
 	const [next] = await f.humanMessage('Now update the changelog.');
-	assert.match(next.message.content, /Last run: 6 min, \$0\.002\./);
-	clock.at += 30_000;
-	assert.equal(await call('c6'), undefined, 'the new run has no note yet');
+	assert.match(next.message.content, /Last run: \d+ min, \$1\.10\./);
+});
+
+test('a course check that finds the run off track steers once, with no mention of time or money', async (t) => {
+	const f = fixture(t, { settings: { run: { softMinutes: 0, softUsd: 0.5 } }, entries: [assistantEntry({ total: 0.01 })], judge: { looping: 0.2, offTrack: 0.9 } });
+	registerSessionFacts(f.pi);
+	await f.humanMessage('Fix the failing test.');
+	f.entries.push(assistantEntry({ total: 0.8 }));
+	const steer = await f.toolResult('c1');
+	assert.match(steer, /^\[harness\] Course check: the recent steps do not seem to serve the request\. Re-read the request and return to what was asked\.$/);
+	assert.doesNotMatch(steer, /time|budget|\$|wrap|report what is done/i);
+	assert.match(f.notifications.at(-1).text, /^Checkpoint at \$0\.80 \/ \d+ min: off track/);
+});
+
+test('a looping run is told to change approach and the user is told it looks stuck', async (t) => {
+	const f = fixture(t, { settings: { run: { softMinutes: 0, softUsd: 0 } }, entries: [assistantEntry({ total: 0.01 })], judge: { looping: 0.95, offTrack: 0.3 } });
+	registerSessionFacts(f.pi);
+	await f.humanMessage('Fix the failing test.');
+	let steer;
+	for (let i = 0; i < 10; i++) steer = (await f.toolResult(`e${i}`, { isError: true, input: { command: `npm test -- --run ${i}` } })) ?? steer;
+	assert.match(steer, /^\[harness\] Course check: 10 tool errors in a row\. Change your approach, or report the blocker if you cannot make progress\.$|^\[harness\] Course check: .*Change your approach/);
+	assert.match(f.notifications.at(-1).text, /the run looks stuck/);
+	assert.equal(f.judged.length, 1, 'at most one check per ten tool results');
+});
+
+test('the same failing call three times calls for an early check, and a failed judgment is on track with its cause', async (t) => {
+	const f = fixture(t, { settings: { run: { softMinutes: 0, softUsd: 0 } }, entries: [assistantEntry({ total: 0.01 })] });
+	registerSessionFacts(f.pi);
+	await f.humanMessage('Fix the failing test.');
+	for (let i = 0; i < 3; i++) await f.toolResult(`r${i}`, { isError: true, input: { command: 'make test' } });
+	assert.equal(f.sent.length, 0, 'no decision model: nothing goes to the model');
+	assert.match(f.notifications.at(-1).text, /^Checkpoint at .*: on track \(no decision model is available\)\.$/);
+});
+
+test('a goal that is active owns the checkpoints; the run stays quiet', async (t) => {
+	const f = fixture(t, { settings: { run: { softMinutes: 0, softUsd: 0.5 } }, entries: [assistantEntry({ total: 0.01 })], judge: { looping: 0.1, offTrack: 0.1 } });
+	registerSessionFacts(f.pi);
+	globalThis[Symbol.for('yunus-pi.goal-active.v1')] = () => true;
+	t.after(() => { delete globalThis[Symbol.for('yunus-pi.goal-active.v1')]; });
+	await f.humanMessage('Fix the failing test.');
+	f.entries.push(assistantEntry({ total: 2 }));
+	await f.toolResult('c1');
+	assert.equal(f.judged.length, 0);
 });
 
 test('a limit of 0 is off and is not mentioned', async (t) => {
@@ -293,21 +361,23 @@ test('a limit of 0 is off and is not mentioned', async (t) => {
 	Date.now = () => clock.at;
 	t.after(() => { Date.now = realNow; });
 
-	const usdOnly = fixture(t, { settings: { run: { softMinutes: 0, softUsd: 0.4 } }, entries: [assistantEntry({ total: 0.01 })] });
+	const usdOnly = fixture(t, { settings: { run: { softMinutes: 0, softUsd: 0.4 } }, entries: [assistantEntry({ total: 0.01 })], judge: { looping: 0, offTrack: 0 } });
 	registerSessionFacts(usdOnly.pi);
 	await usdOnly.humanMessage('Ship it.');
 	usdOnly.entries.push(assistantEntry({ total: 0.5 }));
 	clock.at += 60_000;
-	assert.equal(await usdOnly.toolResult('c1'), '[run budget] You do not have much time left: this run has worked for 1 min and spent $0.50 since the user\'s last message (budget: $0.40). Take the midway look: is this still what was asked, and is it clear where the result must land (the repository, another machine, the caches in front of it)? Finish the item in hand, complete and verify every demand of the user that is still open, start nothing new that was not asked for, and report what is done, what is not and the next step.');
+	assert.equal(await usdOnly.toolResult('c1'), undefined);
+	assert.match(usdOnly.notifications.at(-1).text, /^Checkpoint at \$0\.50 \/ 1 min: on track/);
 
-	const off = fixture(t, { settings: { run: { softMinutes: 0, softUsd: 0 } }, entries: [assistantEntry({ total: 0.01 })] });
+	const off = fixture(t, { settings: { run: { softMinutes: 0, softUsd: 0 } }, entries: [assistantEntry({ total: 0.01 })], judge: { looping: 0, offTrack: 0 } });
 	registerSessionFacts(off.pi);
 	await off.humanMessage('Work long.');
-	off.entries.push(assistantEntry({ total: 9 }));
+	off.entries.push(assistantEntry({ total: 1.5 }));
 	for (let i = 0; i < 4; i++) {
 		clock.at += 5 * 60_000;
-		assert.equal(await off.toolResult(`off-${i}`), undefined, 'with both limits off no note is ever sent, however long the run works');
+		assert.equal(await off.toolResult(`off-${i}`), undefined);
 	}
+	assert.equal(off.judged.length, 0, 'with both limits off and no trouble, no check is made below the $2 spend-without-progress trigger');
 });
 
 test('a gap longer than 10 minutes is idle time, not run time', async (t) => {
@@ -320,11 +390,14 @@ test('a gap longer than 10 minutes is idle time, not run time', async (t) => {
 	await f.humanMessage('Start the long job.');
 	clock.at += 11 * 60_000;
 	assert.equal(await f.toolResult('c1'), undefined, 'the 11-minute gap counts as zero active minutes');
+	assert.equal(f.notifications.length, 0);
 
 	clock.at += 119_000;
-	assert.equal(await f.toolResult('early'), undefined, 'rounded display minutes do not trigger a budget early');
+	await f.toolResult('early');
+	assert.equal(f.notifications.length, 0, 'rounded display minutes do not trigger a checkpoint early');
 	clock.at += 1000;
-	assert.match(await f.toolResult('c2'), /^\[run budget\] You do not have much time left: this run has worked for 2 min /);
+	await f.toolResult('c2');
+	assert.match(f.notifications.at(-1).text, /^Checkpoint at \$0\.00 \/ 2 min: on track/);
 });
 
 test('waiting for the user after the agent stopped is not run time', async (t) => {

@@ -26,13 +26,20 @@ import { completionReport, createStaticCompletionCheck } from "./lib/completion-
 import { isPromptAmendment, isPromptPivot, isReferentialFollowup } from "./lib/intent-context.ts";
 import { SELF_REVIEW, sharedSelfReview } from "./lib/self-review.ts";
 import { noteSessionStopped, unlockSessionStop } from "./lib/session-stop.ts";
+import { createSpendMeter } from "./lib/session-spend.ts";
+import { DEFAULT_TEAM_CONFIG, loadTeamConfig, type RunBudget } from "./lib/team.ts";
+import {
+	advanceCheckpoint, ceilingNotice, checkpointDue, checkpointNotice, courseJudge, CourseWatch, firstCheckpoint, offTrackNotice, offTrackSteer, runCourseCheck,
+	sanityPauseNotice, type Checkpoint,
+} from "./lib/course-check.ts";
 import {
 	block, complete, createGoal, goalAnchor, goalCompletionGate, goalCompletionReceipts, goalIsLive, goalKickoff, goalRestoreNotice, goalStatusText, goalSummary,
-	parseGoalArgs, GOAL_USAGE, recordEvidence, recordEvidenceBatch, restoreGoal, setCriteria, stopGate, reopenRejectedGoal, MAX_CRITERIA, MAX_GOAL_TEXT, type GoalState,
+	parseGoalArgs, GOAL_USAGE, recordEvidence, recordEvidenceBatch, restoreGoal, setCriteria, stopGate, reopenRejectedGoal, MAX_CRITERIA, MAX_GOAL_TEXT, MAX_STALLS, type GoalState,
+	goalCeiling, goalResumeMessage, goalSpend, raiseCeiling, stalledContinuations, withSpendBaseline,
 } from "./lib/goal-state.ts";
 import {
 	addBoosts, boostedGoalNotice, chainCompletions, createBoostedGoal, createPresetChainGoal, extractPresetTokens, presetNotice, presetUserText, resolveStandards,
-	standardsBrief, standardsInForce, standardsOffer, standardTools, CHAIN_SUMMARIES, PRESET_IDS, PRESET_LABELS, STANDARD_IDS, type PresetChain, type PresetId, type PresetTokens, type StandardId,
+	goalAssignment, standardsBrief, standardsInForce, standardsOffer, standardTools, CHAIN_SUMMARIES, PRESET_IDS, PRESET_LABELS, STANDARD_IDS, type PresetChain, type PresetId, type PresetTokens, type StandardId,
 } from "./lib/presets.ts";
 
 const ENTRY = "goal-state-v1";
@@ -50,6 +57,13 @@ const CONTEXT = "goal-anchor";
 const STATUS_KEY = "goal";
 const STOP_GOAL = /^(?:please\s+)?(?:stop(?: now| working| (?:this|the) goal)?|pause(?: (?:this|the) goal)?|don['’]t continue|do not continue)[.!]?$/i;
 const WRITE_TOOLS = new Set(["edit", "write"]);
+/** Shared with session-facts, which leaves its run checkpoints to the goal while one is active. */
+const GOAL_ACTIVE = Symbol.for("yunus-pi.goal-active.v1");
+/** Events further apart than this are idle time, not goal time. */
+const ACTIVE_GAP_MS = 10 * 60_000;
+/** Spend is re-measured at most this often inside a burst of tool results. */
+const SPEND_TTL_MS = 3_000;
+const COURSE_NOTE = "course-check";
 /** Tools whose successful run is itself a verification of built output. */
 const VERIFY_TOOLS = new Set([
 	"render_see", "video_qa", "video_render",
@@ -73,6 +87,7 @@ function isVerificationToolResult(name: string, input?: Record<string, unknown>)
 export default function goalExtension(pi: ExtensionAPI): void {
 	if (process.env.PI_GOAL === "0") return;
 	let goal: GoalState | undefined;
+	(globalThis as any)[GOAL_ACTIVE] = () => goal?.status === "active";
 	let checkStatic = createStaticCompletionCheck();
 	type CheckStart = { goalId: string; revision: number; command: string; tool: string };
 	const checkStarts = new Map<string, CheckStart>();
@@ -84,6 +99,16 @@ export default function goalExtension(pi: ExtensionAPI): void {
 	};
 	const refused = new Set<string>();
 	let lastStop: string | undefined;
+	let lastError: string | undefined;
+	// Spend, time and trouble of the live goal; the course check reads them (lib/course-check.ts).
+	const meter = createSpendMeter();
+	let watch = new CourseWatch();
+	let limits: RunBudget = DEFAULT_TEAM_CONFIG.run;
+	let checkpoint: Checkpoint = firstCheckpoint(limits);
+	let activeMs = 0;
+	let lastTouch: number | undefined;
+	let courseBusy = false;
+	let spendSeen: { at: number; usd: number | undefined } | undefined;
 	// Input is screened when a message is queued, not when it is delivered.
 	// Four identical copies of an 18k-character kickoff were queued at once and
 	// each cost a turn restating "still blocked" after the goal was blocked. A
@@ -160,10 +185,22 @@ export default function goalExtension(pi: ExtensionAPI): void {
 	// brought the goal back. Report it, and retry at the next turn boundary.
 	/** A finishing goal gets the one self-review of this prompt first; a child's caller reviews its work. */
 	const reviewFirst = () => process.env.PI_SUBAGENT_CHILD !== "1" && sharedSelfReview().take("goal");
+	const settledCount = (state: GoalState) => state.criteria.filter((criterion) => criterion.status !== "open").length;
+	/** What every saved snapshot carries besides the caller's change: active time, and when evidence or a passing check last moved the goal. */
+	const stamp = (previous: GoalState | undefined, next: GoalState): GoalState => {
+		const stamped: GoalState = { ...next, activeMs: Math.round(activeMs) };
+		if (previous?.id !== next.id) return stamped;
+		const evidence = settledCount(next) > settledCount(previous);
+		const checked = (next.verification?.checked ?? 0) > (previous.verification?.checked ?? 0);
+		if (!evidence && !checked) return stamped;
+		watch.progress(evidence ? "evidence" : "check", goalSpend(next, spendSeen?.usd));
+		return { ...stamped, lastProgressAt: Date.now() };
+	};
 	const persist = (next: GoalState | undefined, ctx?: ExtensionContext) => {
 		// A finished or blocked goal silences automatic follow-ups; a goal that
 		// becomes active again (new, resumed, retried, reopened) lifts that.
 		if (next?.status === "active" && goal?.status !== "active" && ctx) unlockSessionStop(ctx);
+		if (next) next = stamp(goal, next);
 		goal = next;
 		sharedSelfReview().goal(next?.status === "active");
 		if (next) {
@@ -184,6 +221,83 @@ export default function goalExtension(pi: ExtensionAPI): void {
 		// A stalled goal stays visible too: it is waiting for /goal retry, not gone.
 		try { ctx?.ui?.setStatus?.(STATUS_KEY, goalStatusText(goal)); } catch { /* status is cosmetic */ }
 	};
+
+	// --- Course checks: spend, time and trouble of the live goal --------------------------------------------------------
+	const spendNow = (ctx: ExtensionContext, fresh = false): number | undefined => {
+		const now = Date.now();
+		if (!fresh && spendSeen && now - spendSeen.at < SPEND_TTL_MS) return spendSeen.usd;
+		spendSeen = { at: now, usd: meter(ctx) };
+		return spendSeen.usd;
+	};
+	const touch = () => {
+		const now = Date.now();
+		if (lastTouch !== undefined && now - lastTouch <= ACTIVE_GAP_MS) activeMs += now - lastTouch;
+		lastTouch = now;
+	};
+	const loadLimits = (ctx: ExtensionContext) => {
+		try { limits = loadTeamConfig(ctx.cwd ?? process.cwd()).run; } catch { limits = DEFAULT_TEAM_CONFIG.run; }
+	};
+	/** A new or reopened goal starts its watch, its time and its checkpoints from nothing. */
+	const resetCourse = (ctx: ExtensionContext) => {
+		loadLimits(ctx);
+		watch = new CourseWatch();
+		activeMs = 0; lastTouch = undefined; spendSeen = undefined;
+		checkpoint = firstCheckpoint(limits);
+	};
+	const pauseGoal = (live: GoalState, note: string, ctx: ExtensionContext) => {
+		persist({ ...live, status: "paused", note: note.slice(0, 400), updatedAt: Date.now() }, ctx);
+		ctx.ui?.notify?.(note, "warning");
+		// The run in hand ends here; the paused goal sends no continuation.
+		try { ctx.abort(); } catch { /* the pause holds without the interrupt */ }
+	};
+	const courseInput = (live: GoalState, usd: number | undefined, trigger?: string) => ({
+		request: live.text,
+		openCriteria: live.criteria.filter((criterion) => criterion.status === "open").map((criterion) => `${criterion.id}: ${criterion.text}`),
+		calls: watch.recentCalls(), usd, minutes: activeMs / 60_000, trigger,
+		facts: { ...watch.facts(), evidence: settledCount(live) },
+	});
+	/** One judgment on the live goal and what its verdict does. `trigger` names the spiral that called for an early check. */
+	const courseCheck = async (live: GoalState, ctx: ExtensionContext, usd: number | undefined, spiral?: { reason: string; spend: boolean }) => {
+		const result = await runCourseCheck(courseJudge(ctx, pi), courseInput(live, usd, spiral?.reason), ctx.signal);
+		if (goal?.id !== live.id || goal.status !== "active") return;
+		const minutes = activeMs / 60_000;
+		checkpoint = advanceCheckpoint(checkpoint, limits, usd, minutes);
+		watch.checked(spiral?.spend);
+		let current: GoalState = { ...goal, checkpointUsd: checkpoint.nextUsd };
+		if (result.verdict === "looping") return pauseGoal(current, sanityPauseNotice(usd, minutes, result.reason), ctx);
+		persist(current, ctx);
+		if (result.verdict === "off_track") {
+			ctx.ui?.notify?.(offTrackNotice(usd, minutes, result.reason), "warning");
+			void Promise.resolve(pi.sendMessage({ customType: COURSE_NOTE, content: offTrackSteer(result.reason), display: true }, { deliverAs: "steer" })).catch(() => { /* the notice above still reached the user */ });
+			return;
+		}
+		ctx.ui?.notify?.(checkpointNotice(usd, minutes, result), "info");
+	};
+	/** After every tool result: the ceiling, then a due checkpoint or a spiral. At most one check at a time. */
+	const courseTick = async (ctx: ExtensionContext) => {
+		const live = goal;
+		if (!live || live.status !== "active" || detour || courseBusy) return;
+		touch();
+		let usd = goalSpend(live, spendNow(ctx));
+		if (live.spendBaseline === undefined) {
+			// The price was unknown when the goal began; the first measurement is its baseline.
+			const based = withSpendBaseline(live, spendNow(ctx));
+			if (based !== live) { persist(based, ctx); usd = 0; }
+		}
+		watch.begin(usd);
+		const minutes = activeMs / 60_000;
+		const ceiling = goalCeiling(live, limits.hardUsd);
+		if (usd !== undefined && ceiling !== undefined && usd >= ceiling) {
+			const since = live.lastProgressAt === undefined ? undefined : (Date.now() - live.lastProgressAt) / 60_000;
+			return pauseGoal(live, ceilingNotice(ceiling, usd, minutes, since), ctx);
+		}
+		const spiral = watch.spiral(usd);
+		if (!checkpointDue(checkpoint, usd, minutes) && !spiral) return;
+		courseBusy = true;
+		try { await courseCheck(live, ctx, usd, spiral); }
+		catch (error) { ctx.ui?.notify?.(`Course check failed (${error instanceof Error ? error.message : String(error)}); the goal continues.`, "warning"); }
+		finally { courseBusy = false; }
+	};
 	const resetChecks = () => {
 		checkStatic = createStaticCompletionCheck();
 		checkStarts.clear(); backgroundChecks.clear(); planCandidates.clear(); passedPlanCalls.clear();
@@ -192,6 +306,8 @@ export default function goalExtension(pi: ExtensionAPI): void {
 	const startGoal = (next: GoalState, ctx: ExtensionContext) => {
 		resetChecks();
 		lastStop = undefined;
+		resetCourse(ctx);
+		next = withSpendBaseline(next, spendNow(ctx, true));
 		// A kickoff queued behind another run owns its work only once delivered.
 		detour = ctx.isIdle?.() === false;
 		persist(next, ctx);
@@ -203,6 +319,14 @@ export default function goalExtension(pi: ExtensionAPI): void {
 		sharedSelfReview().goal(goal?.status === "active");
 		resetChecks();
 		lastStop = undefined; unsaved = undefined; detour = false; authoredInputs.clear();
+		resetCourse(ctx);
+		if (goal && goalIsLive(goal)) {
+			// Spend from before the goal began, or from before this session was reopened, is not the goal's.
+			activeMs = goal.activeMs ?? 0;
+			const based = withSpendBaseline(goal, spendNow(ctx, true));
+			if (based !== goal) { goal = based; unsaved = based; }
+			checkpoint = { ...checkpoint, nextUsd: goal.checkpointUsd ?? checkpoint.nextUsd };
+		}
 		show(ctx);
 		// A reopened session (after an update, a crash or a closed window) must say it still holds unfinished work.
 		const notice = ctx.hasUI ? goalRestoreNotice(goal) : undefined;
@@ -222,8 +346,9 @@ export default function goalExtension(pi: ExtensionAPI): void {
 	// goal keeps the tool too: "go on" after a budget stop must be able to close
 	// it, and releasing the schema then made the closing call "not found".
 	pi.on("before_agent_start", (_event, ctx) => {
-		lastStop = undefined;
+		lastStop = undefined; lastError = undefined;
 		persistPending();
+		loadLimits(ctx);
 		try {
 			const unfinished = !!goal && ["active", "paused", "blocked"].includes(goal.status);
 			pi.events?.emit('adaptive-pipeline-selection', { sessionManager: ctx.sessionManager, names: ['goal'], persistent: unfinished, beforeStart: true });
@@ -231,7 +356,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 	});
 
 	pi.on("message_end", (event, ctx) => {
-		if (event.message.role === "assistant") lastStop = event.message.stopReason;
+		if (event.message.role === "assistant") { lastStop = event.message.stopReason; lastError = (event.message as any).errorMessage; }
 		else if ((event.message as any).customType === "background-task-notification") settleBackgroundCheck((event.message as any).details, ctx);
 	});
 	pi.on("agent_end", (event) => {
@@ -271,6 +396,12 @@ export default function goalExtension(pi: ExtensionAPI): void {
 		remember(checkStarts, event.toolCallId, { goalId: goal.id, revision: goal.verification?.revision ?? 0,
 			command: String(event.input?.command ?? ""), tool: event.toolName });
 	});
+	pi.on("tool_result", async (event: { toolName?: string; input?: Record<string, unknown>; isError?: boolean }, ctx) => {
+		if (!goalIsLive(goal) || detour) return;
+		watch.record(String(event.toolName ?? ""), event.input, event.isError === true);
+		await courseTick(ctx);
+	});
+	pi.on("turn_end", () => { if (goal?.status === "active") touch(); });
 	// Adopting a standard: its text joins the goal, its fronts become criteria and its tools go on the wire.
 	const adopt = (live: GoalState, ids: readonly StandardId[], ctx: ExtensionContext, resume = true) => {
 		const added = addBoosts(live, ids, Date.now(), resume);
@@ -363,7 +494,16 @@ export default function goalExtension(pi: ExtensionAPI): void {
 					return;
 				}
 			}
-			const decision = stopGate(goal, { lastStop: stop, hasPendingMessages: ctx.hasPendingMessages() });
+			// Continuations that add no evidence are not stopped by a count: the decision model says whether the run is looping.
+			let course: Parameters<typeof stopGate>[1]["course"];
+			const stalling = goal;
+			if (stop === "stop" && stalling?.status === "active" && !ctx.hasPendingMessages() && stalledContinuations(stalling) >= MAX_STALLS) {
+				const result = await runCourseCheck(courseJudge(ctx, pi), courseInput(stalling, goalSpend(stalling, spendNow(ctx, true)), `${stalledContinuations(stalling)} continuations without new evidence`), ctx.signal);
+				if (goal !== stalling || ctx.hasPendingMessages()) return;
+				course = { verdict: result.judged ? result.verdict : "unavailable", reason: result.reason };
+				if (result.judged && result.verdict === "on_track") ctx.ui?.notify?.(`Goal ${stalling.id}: no new evidence in ${stalledContinuations(stalling)} continuations, but the work looks on track (${result.reason}). Continuing.`, "info");
+			}
+			const decision = stopGate(goal, { lastStop: stop, hasPendingMessages: ctx.hasPendingMessages(), lastError, course });
 			if (!decision) return;
 			persist(decision.goal, ctx);
 			// A stalled or budget-spent goal waits for the user; automatic test,
@@ -429,15 +569,18 @@ export default function goalExtension(pi: ExtensionAPI): void {
 			if (command.kind === "pause") { persist({ ...goal, status: "paused", updatedAt: now }, ctx); return notify("Goal paused. /goal resume continues it."); }
 			if (command.kind === "clear") { persist({ ...goal, status: "cleared", updatedAt: now }, ctx); return notify("Goal cleared."); }
 			if (command.kind === "done") { persist(complete(goal, true, now), ctx); return notify("Goal marked achieved by you."); }
-			// resume and retry both re-arm the continuation budget and fingerprint.
-			const rearmed: GoalState = { ...goal, status: "active", nudges: 0, stalls: 0, progressMark: "", note: undefined, updatedAt: now };
+			// resume and retry both re-arm the continuation budget and fingerprint. A goal that stopped at its spend ceiling gets another full step.
+			loadLimits(ctx);
+			const raised = raiseCeiling(withSpendBaseline(goal, spendNow(ctx, true)), limits.hardUsd, goalSpend(goal, spendNow(ctx)));
+			const rearmed: GoalState = { ...raised, status: "active", nudges: 0, stalls: 0, faults: undefined, progressMark: "", note: undefined, updatedAt: now };
 			detour = ctx.isIdle?.() === false;
 			refused.clear();
+			watch = new CourseWatch();
 			persist(rearmed, ctx);
 			const open = rearmed.criteria.filter((criterion) => criterion.status === "open").length;
 			const note = "note" in command ? command.note : undefined;
-			notify(`Goal ${rearmed.id} resumed: ${open} of ${rearmed.criteria.length} criteria open, continuation budget reset.${note ? " Your note goes with it." : ""}`);
-			void Promise.resolve(pi.sendUserMessage(`${kickoffText(rearmed)}${note ? `\n\nThe user's note on resuming: ${note}` : ""}`, { authored: true, userText: note ?? rearmed.text, deliverAs: "followUp" }))
+			notify(`Goal ${rearmed.id} resumed: ${open} of ${rearmed.criteria.length} criteria open, continuation budget reset.${raised.ceilingUsd !== goal.ceilingUsd ? ` Its spend ceiling is now $${raised.ceilingUsd}.` : ""}${note ? " Your note goes with it." : ""}`);
+			void Promise.resolve(pi.sendUserMessage(goalResumeMessage({ ...rearmed, text: goalAssignment(rearmed.text) || rearmed.text }, standardsInForce(rearmed), note, STANDARD_IDS.filter((id) => !standardsInForce(rearmed).includes(id))), { authored: true, userText: note ?? rearmed.text, deliverAs: "followUp" }))
 				.catch((error) => notify(`Goal resume failed: ${error instanceof Error ? error.message : String(error)}`, "warning"));
 		} catch (error) {
 			ctx.ui?.notify?.(`Goal unavailable: ${error instanceof Error ? error.message : String(error)}`, "warning");

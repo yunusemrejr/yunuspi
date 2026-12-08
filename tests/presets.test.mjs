@@ -305,12 +305,16 @@ test('a plain /goal offers the standards; the model adopts what its work needs t
   assert.equal(h.entries.length, persisted + 1, 'adopting a standard twice changes nothing');
   assert.equal(staged.length, stagedBefore);
 
-  // The goal anchor names what is in force, and a resumed kickoff offers only what is left.
+  // The goal anchor names what is in force; a resume names the standards in force and those left,
+  // without repeating their text or the adopted standards appended to the goal.
   assert.match(gs.goalAnchor(goal), /\nStandards in force: video, 3d \(goal adopt with a name returns it again\)\.\n/);
   await h.commands.goal.handler('resume', h.ctx); await tick();
-  assert.match(h.sent.at(-1), /\nStandards \(in force: Video, 3D\): /);
-  assert.doesNotMatch(h.sent.at(-1), /^- (?:video|3d): /m);
-  assert.match(h.sent.at(-1), /^- research: /m);
+  const resumed = h.sent.at(-1);
+  assert.match(resumed, /^\[goal-tracked \S+\] Goal: Make a 20 second launch film for the bakery with a turning 3D loaf\n/);
+  assert.match(resumed, /\nStandards in force: video, 3d /);
+  assert.match(resumed, /Standards still open to adopt .*: design, noslop, nobug, anatomy, research, browser\./);
+  assert.doesNotMatch(resumed, /Standards added to this goal|\[Video\]/);
+  assert.ok(resumed.length < 1500, `resume stays short (${resumed.length} chars)`);
 });
 
 test('work that is plainly a film adopts the video standard when the model did not', async () => {

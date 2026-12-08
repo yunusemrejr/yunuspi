@@ -14,8 +14,11 @@
  *     tail has grown materially — so the provider prefix stays cacheable;
  *   * cap a single bash/search result while keeping both ends and a spill of
  *     the full output for exact follow-up;
- *   * a soft USD budget that switches to economy mode (smaller context budget,
- *     smaller tool cap, one concise instruction) instead of stopping work.
+ *   * an optional soft USD budget (off unless the user sets one) that switches to
+ *     economy mode (smaller context budget, smaller tool cap, one concise
+ *     instruction) instead of stopping work. How much a run may spend is not
+ *     decided here: course checks and the goal ceiling own that (lib/course-check.ts);
+ *   * recovery from a reply that spent its whole output limit on reasoning.
  *
  * No inference, no extra model call, no background task. Folding is lossless
  * for the durable session and the file system; only the request projection is
@@ -32,7 +35,7 @@
  *   PI_CONTEXT_BUDGET=<tokens>       explicit fold threshold (overrides cache-first)
  *   PI_CONTEXT_KEEP=<tokens>         recent tail kept verbatim (default 20000)
  *   PI_TOOL_RESULT_MAX=<chars>       bash/search result cap (default 24000)
- *   PI_COST_BUDGET_USD=<amount|off>  soft budget (default 0.10)
+ *   PI_COST_BUDGET_USD=<amount|off>  soft budget for economy mode (default: off)
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -59,6 +62,8 @@ import { jevEnabled } from "./lib/jev-client.ts";
 import { askEffortJudge } from "./lib/effort-judge.ts";
 import type { DecisionTier } from "./lib/team.ts";
 import { askTypedDecision } from "./lib/micro-intelligence/jev-decisions.ts";
+import { foldOnColdResume } from "./lib/cold-resume.ts";
+import { isReasoningOverrun, lowerThinking, MAX_OVERRUN_RECOVERIES, OVERRUN_FOLLOW_UP, overrunNotice } from "./lib/output-overrun.ts";
 import { ownBrief } from "./pi-subagents/src/runs/shared/session-siblings.ts";
 import {
 	applyFold,
@@ -89,8 +94,10 @@ const DEFAULT_DIGEST_TOKENS = 900;
 const DEFAULT_TOOL_MAX = 24_000;
 const MIN_FOLD_GROWTH = 12_000;
 const HYSTERESIS = 8_000;
-const DEFAULT_BUDGET_USD = 0.1;
+/** Economy mode is opt-in: /budget <usd> or PI_COST_BUDGET_USD turns it on. */
+const DEFAULT_BUDGET_USD = 0;
 const ECONOMY_CONTEXT_BUDGET = 60_000;
+/** Fold target of a cold resume whose history costs real money to re-read (lib/cold-resume.ts). */
 const RESUME_CONTEXT_BUDGET = 60_000;
 const WARM_RESUME_LIMIT_MS = 10 * 60_000;
 const READ_MANY_MAX_FILES = 6;
@@ -359,7 +366,7 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 	let effortAuto: string | undefined;
 	/** Who applied `effortAuto`: economy step-downs restore at the next human
 	 * turn; a Jev decision is re-judged at the next turn instead. */
-	let effortAutoSource: "economy" | "jev" | "restore" | undefined;
+	let effortAutoSource: "economy" | "jev" | "restore" | "overrun" | undefined;
 	let effortNoticeSent = false;
 	let lastUserText = "";
 	/** Level used for the current turn's requests, and the prompt size last seen
@@ -371,12 +378,14 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 	 * already paid for; the cache gate only applies to a warm prefix. */
 	let effortCacheCold = true;
 	let effortTurnErrors = 0;
+	/** Reasoning-overrun recoveries used in this human turn. */
+	let overrunRecoveries = 0;
 	const effortPending: string[] = [];
 	const adaptiveEffortEnabled = String(process.env.PI_ADAPTIVE_EFFORT ?? "").toLowerCase() !== "off";
 
 	const currentBudget = (): number => (budgetOverride !== undefined ? budgetOverride : budgetUsd);
 
-	const effectiveContextBudget = (model: any): number => {
+	const effectiveContextBudget = (model: any, historyTokens?: () => number): number => {
 		const window = num(model?.contextWindow);
 		const cacheFirst = cacheFirstRoute(model);
 		const explicit = configuredContextBudget();
@@ -386,8 +395,12 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 		// cache-first route a rewrite costs more than it saves, so only the
 		// tool cap and effort policy change there.
 		if (economy && !cacheFirst) configured = Math.min(configured, ECONOMY_CONTEXT_BUDGET);
-		// A resumed prefix is already cold, so its first call can still trim.
-		if (resumed && (!cacheFirst || warmResumeRoute !== `${model?.provider}/${model?.id}`)) configured = Math.min(configured, RESUME_CONTEXT_BUDGET);
+		// A resumed prefix is already cold, so its first call can still trim, but only when
+		// reading the whole history once costs enough to matter; otherwise the model keeps
+		// what it did instead of re-reading a digest and redoing the work.
+		if (resumed && historyTokens && (!cacheFirst || warmResumeRoute !== `${model?.provider}/${model?.id}`) && foldOnColdResume(historyTokens(), model)) {
+			configured = Math.min(configured, RESUME_CONTEXT_BUDGET);
+		}
 		if (window <= 0) return configured;
 		// Never fold a small window down to something that cannot hold the
 		// recent turn plus a digest. DeepSeek keeps its automatic prefix cache
@@ -442,6 +455,7 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 		effortMarks.clear();
 		effortCacheCold = true;
 		effortTurnErrors = 0;
+		overrunRecoveries = 0;
 		effortPending.length = 0;
 	};
 
@@ -484,7 +498,7 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 	/** The level a route really runs: the core clamps one its model lacks. */
 	const levelInForce = (level: string, model: any): string => (model ? clampThinkingLevel(model, level as any) : level);
 
-	const applyEffort = (level: string | undefined, ctx?: any, reason?: string, source: "economy" | "jev" | "restore" = "economy") => {
+	const applyEffort = (level: string | undefined, ctx?: any, reason?: string, source: "economy" | "jev" | "restore" | "overrun" = "economy") => {
 		if (!level) return;
 		let current = "";
 		try {
@@ -511,7 +525,7 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 			persistEffort();
 			if (ctx && source === "economy" && effortCeiling && level !== effortCeiling && !effortNoticeSent) {
 				effortNoticeSent = true;
-				notify(ctx, `Cost governor: economy mode is setting routine tool continuations to ${level} thinking; deep, judgment, error and large-change turns keep ${effortCeiling}. Set PI_ADAPTIVE_EFFORT=off to disable.`);
+				notify(ctx, `Routine tool steps now run at ${level} thinking to save cost; harder steps keep ${effortCeiling}. PI_ADAPTIVE_EFFORT=off turns this off.`);
 			}
 		} catch {
 			const index = effortPending.lastIndexOf(forced);
@@ -626,6 +640,7 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 		if (typeof text === "string" && text.trim()) lastUserText = text.slice(0, 8_000);
 		effort?.reset();
 		effortTurnErrors = 0;
+		overrunRecoveries = 0;
 		// A new human turn starts from the configured level for an economy
 		// step-down. A Jev decision is re-judged in before_agent_start instead:
 		// pre-restoring it would move the level twice and break the prefix cache.
@@ -857,7 +872,7 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 		if (totals.cost < budget) return false;
 		economy = true;
 		noticeLevel = 1;
-		notify(ctx, `Cost governor: session spend ${fmtUsd(totals.cost)} reached the soft budget ${fmtUsd(budget)}. Economy mode is on (smaller context and tool caps); work continues.`);
+		notify(ctx, `Spend is ${fmtUsd(totals.cost)}, past the ${fmtUsd(budget)} budget you set. Work carries on with smaller tool output and shorter routine thinking.`);
 		return true;
 	};
 
@@ -871,6 +886,22 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 		}
 		return undefined;
 	});
+
+	/** A reply that spent the whole output limit on reasoning ended the turn empty: think one step lower and ask for the next step. */
+	const recoverOverrun = (ctx: any) => {
+		overrunRecoveries += 1;
+		let lowered: string | undefined;
+		try {
+			const next = lowerThinking(String(pi.getThinkingLevel()));
+			if (next && effortInitialized) {
+				applyEffort(next, ctx, "reply used the whole output limit on reasoning", "overrun");
+				lowered = String(pi.getThinkingLevel());
+			}
+		} catch { /* the follow-up alone still asks for an answer */ }
+		notify(ctx, overrunNotice(lowered));
+		void Promise.resolve(pi.sendMessage({ customType: "output-overrun", content: OVERRUN_FOLLOW_UP, display: false }, { deliverAs: "followUp" }))
+			.catch((error: unknown) => notify(ctx, `Could not ask the model to continue (${error instanceof Error ? error.message : String(error)}).`));
+	};
 
 	pi.on("message_end", (event: any, ctx: any) => {
 		const message = event?.message;
@@ -890,17 +921,18 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 		effortCacheCold = false;
 		const modelKey = `${message.provider ?? ""}/${message.model ?? ""}`;
 		if (modelKey !== lastModelKey) lastModelKey = modelKey;
+		if (isReasoningOverrun(message) && overrunRecoveries < MAX_OVERRUN_RECOVERIES) recoverOverrun(ctx);
 		const activated = maybeEconomy(ctx);
 		if (!activated && economy && noticeLevel === 1 && totals.cost >= currentBudget() * 2) {
 			noticeLevel = 2;
-			notify(ctx, `Cost governor: session spend ${fmtUsd(totals.cost)} is now more than twice the soft budget. Keep the work moving with targeted reads and batched commands; verification still applies.`);
+			notify(ctx, `Spend is ${fmtUsd(totals.cost)}, more than twice the ${fmtUsd(currentBudget())} budget you set. Work carries on with the same limits.`);
 		}
 	});
 
 	const withNotice = (messages: GovernedMessage[]): GovernedMessage[] => {
 		if (!economy && noticeLevel === 0) return messages;
 		const notice = noticeLevel > 0
-			? `[cost-governor] Economy mode: session spend is near or above the soft budget. Batch independent reads, searches and test runs; do not re-read unchanged files or repeat a passing check; keep reasoning on routine tool continuations brief. Continue the task and verify it; do not stop early.`
+			? `[cost-governor] Economy mode, set by the user: batch independent reads, searches and test runs; do not re-read unchanged files or repeat a passing check; keep reasoning on routine tool continuations brief. Continue the task and verify it; do not stop early.`
 			: undefined;
 		if (!notice) return messages;
 		const already = messages.some((message) => message.role === "custom" && message.customType === NOTICE_TYPE);
@@ -911,7 +943,7 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 	pi.on("context", (event: any, ctx: any) => {
 		if (!initialized) restore(ctx);
 		const messages = event.messages as GovernedMessage[];
-		const budget = effectiveContextBudget(ctx?.model);
+		const budget = effectiveContextBudget(ctx?.model, () => estimateMessagesTokens(messages));
 		resumed = false;
 		const keep = effectiveKeep(budget);
 		const digestTokens = budget < 40_000 ? 500 : DEFAULT_DIGEST_TOKENS;
@@ -996,7 +1028,7 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 	});
 
 	pi.registerCommand("budget", {
-		description: "Show session spend, cache efficiency and cost-governor status; /budget <usd|off|reset> sets the soft budget",
+		description: "Show session spend, cache efficiency and cost-governor status; /budget <usd|off|reset> sets an optional economy-mode budget (off by default)",
 		handler: async (args: string, ctx: any) => {
 			const arg = String(args ?? "").trim();
 			if (arg) {
@@ -1005,7 +1037,7 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 					economy = false;
 					noticeLevel = 0;
 					restoreEffort(ctx);
-					notify(ctx, "Cost governor: soft budget disabled for this session; context/tool caps remain active and the configured thinking level is restored.");
+					notify(ctx, "Budget off for this session. The configured thinking level is back; context and tool-output limits are unchanged.");
 					return;
 				}
 				if (/^(?:reset|default)$/i.test(arg)) {
@@ -1014,7 +1046,7 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 					economy = totals.cost >= budgetUsd && budgetUsd > 0;
 					noticeLevel = economy ? 1 : 0;
 					if (!economy) restoreEffort(ctx);
-					notify(ctx, `Cost governor: soft budget reset to ${budgetUsd > 0 ? fmtUsd(budgetUsd) : "off"}.`);
+					notify(ctx, `Budget reset to ${budgetUsd > 0 ? fmtUsd(budgetUsd) : "off"}.`);
 					return;
 				}
 				const parsed = Number(arg);
@@ -1026,7 +1058,7 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 				economy = parsed > 0 && totals.cost >= parsed;
 				noticeLevel = economy ? 1 : 0;
 				if (!economy) restoreEffort(ctx);
-				notify(ctx, `Cost governor: soft budget set to ${parsed > 0 ? fmtUsd(parsed) : "off"} for this session.`);
+				notify(ctx, `Budget set to ${parsed > 0 ? fmtUsd(parsed) : "off"} for this session. Past it, work carries on with smaller tool output and shorter routine thinking.`);
 				return;
 			}
 			const prompt = totals.input + totals.cacheRead + totals.cacheWrite;
@@ -1051,7 +1083,7 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 				`Tool caps: ${toolCaps} result(s), ${fmtTokens(Math.round(toolCharsSaved / 4))} estimated tokens kept out of the request`,
 				`Adaptive effort: ${adaptiveEffortEnabled ? "economy-only" : "off"}${effortAuto ? ` · auto ${effortAuto}${effortAutoSource ? ` (${effortAutoSource})` : ""}` : ""}${effortManual ? " · manual override" : ""} · ceiling ${effortCeiling ?? "?"}`,
 				`Jev effort: ${jevEffortEnabled() ? "on · up to one decision per eligible request" : "off"}${effortLevelUsed ? ` · current turn ${effortLevelUsed}` : ""}${effortMarks.size ? ` · levels seen ${[...effortMarks.keys()].join(", ")}` : ""}`,
-				"Policy: DeepSeek routes (any provider) are cache-first and fold only near the window so the automatic prefix cache stays warm; other routes fold at the budget. Folding is deterministic at a stable boundary; bash/search output is capped with a full-output spill; a soft budget tightens caps and, in economy mode only, lowers routine tool-continuation thinking while deep/error/large-change turns keep the configured ceiling. Outside economy mode Jev may lower the level once per human turn only when both typed scores say the request is simple and the cache miss fits the switch budget; ambiguous answers, goal rounds and tool-error bursts keep the configured ceiling. /budget off restores the configured level, PI_CONTEXT_GOVERNOR=off disables the governor, PI_ADAPTIVE_EFFORT=off disables economy thinking, PIJEV_EFFORT=off disables Jev effort routing.",
+				"Policy: DeepSeek routes (any provider) are cache-first and fold only near the window so the automatic prefix cache stays warm; other routes fold at the budget. Folding is deterministic at a stable boundary; bash/search output is capped with a full-output spill; an optional budget (off by default) tightens caps and, in economy mode only, lowers routine tool-continuation thinking while deep/error/large-change turns keep the configured ceiling. Outside economy mode Jev may lower the level once per human turn only when both typed scores say the request is simple and the cache miss fits the switch budget; ambiguous answers, goal rounds and tool-error bursts keep the configured ceiling. /budget off restores the configured level, PI_CONTEXT_GOVERNOR=off disables the governor, PI_ADAPTIVE_EFFORT=off disables economy thinking, PIJEV_EFFORT=off disables Jev effort routing.",
 			];
 			notify(ctx, lines.join("\n"));
 		},

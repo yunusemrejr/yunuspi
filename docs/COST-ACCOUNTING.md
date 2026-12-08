@@ -44,6 +44,14 @@ Reconciling the total against an invoice requires billing records for external t
 
 Offline regression coverage includes model switches, long-context thresholds, hourly cache writes, malformed/missing rates, effective service tiers, nested/deduplicated children, retries, compactions, subscriptions, replay and billing corrections. Synthetic provider streams exercise installed API adapters without contacting model providers.
 
+## Budgets and checkpoints
+
+Economy mode is off unless a budget is set (`/budget <usd>` or `PI_COST_BUDGET_USD`); past it, tool output and routine thinking shrink and work carries on. Context folding and tool-output caps are cache hygiene and do not depend on it.
+
+Time and money never ask the model to wrap up. Each run, and each goal, has course checkpoints (`run.softMinutes`, `run.softUsd`; spend checkpoints double). A checkpoint asks the decision model whether the run is on track, off track or looping; its own cost counts as session spend. On track shows one line in the interface; off track steers the model back to the request; looping pauses a goal. A goal also has a hard spend ceiling (`run.hardUsd`, default $25) measured from when the goal was set.
+
+A cold resume folds the history only when reading it once at the route's uncached input price (`model.cost.input` per 1M tokens) would cost more than $0.05, or when it exceeds the window fraction. Cheaper histories stay whole.
+
 ## Context and traffic controls
 
 Unchanged project and skill guidance keeps its original position during tool continuations, preserving the reusable request prefix. Utility tools share one guidance entry while retaining their individual schemas. Structured tool JSON loses only insignificant whitespace; numeric spellings and string contents remain intact. HTTP responses default to a 16 KiB body limit, report truncation, and accept an explicit larger `maxBytes` when needed.

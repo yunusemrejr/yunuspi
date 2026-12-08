@@ -124,7 +124,7 @@ test('the stop gate continues only a clean stop, and never loops without new evi
  assert.equal(gs.stopGate(undefined,idle),undefined);
  assert.equal(gs.stopGate({...goal,status:'paused'},idle),undefined);
  assert.equal(gs.stopGate(goal,{...idle,hasPendingMessages:true}),undefined,'queued user input wins');
- assert.equal(gs.stopGate(goal,{lastStop:'error',hasPendingMessages:false}),undefined,'provider errors are recovered elsewhere, not nudged');
+ assert.equal(gs.stopGate(goal,{lastStop:'toolUse',hasPendingMessages:false}),undefined,'a turn that is still working is left alone');
  const aborted=gs.stopGate(goal,{lastStop:'aborted',hasPendingMessages:false});
  assert.equal(aborted.goal.status,'paused');assert.equal(aborted.nudge,undefined,'an interrupt pauses instead of fighting the user');
 
@@ -135,7 +135,7 @@ test('the stop gate continues only a clean stop, and never loops without new evi
   if(decision.nudge)sent++;
  }
  assert.equal(state.status,'blocked');
- assert.ok(sent<=gs.MAX_STALLS,`a session that records no evidence is stopped after ${gs.MAX_STALLS} continuations, sent ${sent}`);
+ assert.equal(sent,gs.MAX_BLIND_STALLS,`without a decision model, ${gs.MAX_BLIND_STALLS} stalled continuations in a row block the goal`);
  assert.match(state.note,/No new evidence/);
 });
 
@@ -151,7 +151,7 @@ test('evidence between continuations keeps the goal running up to the budget, th
  assert.ok(continuations>=1);
  assert.ok(continuations<=gs.MAX_NUDGES);
  const final=gs.stopGate({...state,nudges:gs.MAX_NUDGES,progressMark:'x'},idle);
- assert.equal(final.goal.status,'blocked');assert.match(final.notice.text,/retry/);
+ assert.equal(final.goal.status,'paused');assert.match(final.notice.text,/continuations used.*resume/);
  const closing=gs.stopGate(settleAll(gs.createGoal('Ship it')),idle);
  assert.match(closing.nudge,/goal\(\{action:"complete"/);
 });

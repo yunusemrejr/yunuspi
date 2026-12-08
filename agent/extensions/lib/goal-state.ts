@@ -5,8 +5,9 @@
  * count once they carry evidence, survive compaction and resume, and keep the
  * session working until every criterion is met, waived, or the agent reports a
  * real blocker. Pure and I/O-free: the extension owns persistence, delivery and
- * the tool. Loops are impossible by construction: continuations are bounded
- * and stop at the first continuation that produces no new evidence.
+ * the tool. Continuations are bounded: a goal that keeps producing no new
+ * evidence gets a course check from its owner, and only a looping verdict (or
+ * several blind stalls) blocks it; a safety cap bounds every resume.
  */
 import { extractRequirements } from "./requirement-ledger.ts";
 import { promptRequestFocus } from "./prompt-interpretation.ts";
@@ -40,13 +41,29 @@ export interface GoalState {
 	updatedAt: number;
 	/** Native writes and the latest revision covered by a successful check. */
 	verification?: { revision: number; checked: number };
+	/** Session spend in USD when the goal began; goal spend is the session's spend above it, across resumes and restarts. */
+	spendBaseline?: number;
+	/** Goal spend at which the next course check is due; doubles after each one. */
+	checkpointUsd?: number;
+	/** Goal spend at which the goal pauses whatever a course check says; raised by a full step on each resume past it. */
+	ceilingUsd?: number;
+	/** Active time spent on the goal, across restarts. */
+	activeMs?: number;
+	/** When evidence or a passing check last moved the goal. */
+	lastProgressAt?: number;
+	/** Consecutive replies that ended at the output limit or in a provider error. */
+	faults?: number;
 	/** Standards (design, video, 3d, ...) already written into this goal, so adopting one twice adds nothing. */
 	boosts?: string[];
 }
 
 export const MAX_CRITERIA = 12;
-export const MAX_NUDGES = 6;
+/** Safety cap on continuations since the goal was set or last resumed. */
+export const MAX_NUDGES = 40;
+/** Continuations without new evidence before the owner runs a course check. */
 export const MAX_STALLS = 2;
+/** Without a decision model to ask, this many stalled continuations in a row block the goal. */
+export const MAX_BLIND_STALLS = 3;
 const MAX_TEXT = 600;
 const MIN_EVIDENCE = 12;
 /** Up to this many sentences, every sentence of a goal is a criterion. */
@@ -257,7 +274,7 @@ export function reopenRejectedGoal(goal: GoalState | undefined, correction: stri
   const room = MAX_GOAL_TEXT - suffix.length;
   const original = goal.text.length <= room ? goal.text : goal.text.slice(0, room - 1) + "…";
   return { ...goal, status: 'active', text: original + suffix,
-    criteria: goal.criteria.map(({evidence, ...criterion}) => ({ ...criterion, status: 'open' as const })), nudges: 0, stalls: 0, progressMark: '', note: undefined, updatedAt: now };
+    criteria: goal.criteria.map(({evidence, ...criterion}) => ({ ...criterion, status: 'open' as const })), nudges: 0, stalls: 0, faults: undefined, progressMark: '', note: undefined, updatedAt: now };
 }
 export function rejectsCompletedWork(correction: string): boolean {
   return (/\b(?:this|it|output|result|video|film|animation|render|image)\b/i.test(correction) || /^\s*(?:please )?(?:remake|redo)\b/i.test(correction)) && /\b(?:not (?:good|right|done|finished)|terrible|remake|redo|fix (?:it|this)|looks? (?:ugly|bad)|still (?:bad|broken))\b/i.test(correction);
@@ -279,7 +296,20 @@ export interface StopContext {
 	/** Stop reason of the last assistant message. Only a clean stop is a candidate for continuation. */
 	lastStop: string | undefined;
 	hasPendingMessages: boolean;
+	/** The provider's error text when the last message ended in one. */
+	lastError?: string;
+	/** What a course check made of a stalled goal; `unavailable` when no decision model could be asked. */
+	course?: { verdict: "on_track" | "off_track" | "looping" | "unavailable"; reason?: string };
 }
+
+/** Continuations in a row that produced no new evidence, counting the one about to be decided. */
+export function stalledContinuations(goal: GoalState): number {
+	return goal.nudges > 0 && progressMark(goal) === goal.progressMark ? goal.stalls + 1 : 0;
+}
+
+/** What a reply that ended at the output limit or in an error means for the user, in words. */
+const faultCause = (stop: string, error?: string) =>
+	stop === "length" ? "the model hit its output limit again after a retry" : `the provider returned an error: ${clip(error || "no details", 160)}`;
 
 /** Decide, once the agent has settled, whether the goal needs another turn. */
 export function stopGate(goal: GoalState | undefined, context: StopContext, now = Date.now()): StopDecision | undefined {
@@ -287,27 +317,65 @@ export function stopGate(goal: GoalState | undefined, context: StopContext, now 
 	if (context.lastStop === "aborted") {
 		return { goal: { ...goal, status: "paused", note: "Paused after an interrupt.", updatedAt: now }, notice: { level: "info", text: `Goal paused after your interrupt. /goal resume continues it (${open(goal).length} criteria open).` } };
 	}
-	if (context.hasPendingMessages || context.lastStop !== "stop") return undefined;
+	if (context.hasPendingMessages || !["stop", "length", "error"].includes(context.lastStop ?? "")) return undefined;
 	const remaining = open(goal);
-	const mark = progressMark(goal);
-	const stalled = goal.nudges > 0 && mark === goal.progressMark;
-	const stalls = stalled ? goal.stalls + 1 : 0;
-	if (stalls >= MAX_STALLS) {
-		const note = `No new evidence across ${stalls} continuations; ${remaining.length} criteria still open.`;
-		return { goal: { ...goal, status: "blocked", stalls, note, updatedAt: now }, notice: { level: "warning", text: `Goal stalled: ${note} /goal retry gives it another ${MAX_STALLS} attempts, /goal clear drops it.` } };
-	}
 	if (goal.nudges >= MAX_NUDGES) {
-		const note = `Continuation budget of ${MAX_NUDGES} used with ${remaining.length} criteria still open.`;
-		return { goal: { ...goal, status: "blocked", note, updatedAt: now }, notice: { level: "warning", text: `Goal paused: ${note} /goal retry continues.` } };
+		const note = `${MAX_NUDGES} continuations used since it was set or last resumed, with ${remaining.length} criteria still open.`;
+		return { goal: { ...goal, status: "paused", note, updatedAt: now }, notice: { level: "warning", text: `Goal paused: ${note} /goal resume continues.` } };
 	}
-	const next: GoalState = { ...goal, nudges: goal.nudges + 1, progressMark: mark, stalls, updatedAt: now };
-	return { goal: next, nudge: continuationPrompt(next) };
+	// The output limit and provider errors end a turn without a clean stop. One continuation, then the cause is the answer.
+	if (context.lastStop === "length" || context.lastStop === "error") {
+		const cause = faultCause(context.lastStop, context.lastError);
+		const faults = (goal.faults ?? 0) + 1;
+		if (faults >= 2) {
+			return { goal: { ...goal, status: "blocked", faults, note: clip(`Stopped: ${cause}.`, 400), updatedAt: now }, notice: { level: "warning", text: `Goal paused: ${cause}. /goal resume tries again, /goal clear drops it.` } };
+		}
+		const next: GoalState = { ...goal, nudges: goal.nudges + 1, faults, updatedAt: now };
+		return { goal: next, nudge: continuationPrompt(next, `The last reply ended early: ${cause}. Continue the open work in smaller steps.`), notice: { level: "warning", text: `Goal ${goal.id}: ${cause}. Continuing once.` } };
+	}
+	const mark = progressMark(goal);
+	const stalls = stalledContinuations(goal);
+	const course = context.course;
+	let advice: string | undefined;
+	if (stalls >= MAX_STALLS) {
+		const looping = course?.verdict === "looping";
+		if (looping || (!course || course.verdict === "unavailable") && stalls >= MAX_BLIND_STALLS) {
+			const note = looping
+				? `No new evidence across ${stalls} continuations and the run is going in circles${course?.reason ? ` (${course.reason})` : ""}; ${remaining.length} criteria still open.`
+				: `No new evidence across ${stalls} continuations; ${remaining.length} criteria still open.`;
+			return { goal: { ...goal, status: "blocked", stalls, faults: undefined, note, updatedAt: now }, notice: { level: "warning", text: `Goal stalled: ${note} /goal retry gives it a fresh start, /goal clear drops it.` } };
+		}
+		if (course?.verdict === "off_track") advice = `Course check: ${course.reason ?? "the recent steps do not seem to serve the request"}. Re-read the request and return to what was asked.`;
+	}
+	const next: GoalState = { ...goal, nudges: goal.nudges + 1, progressMark: mark, stalls, faults: undefined, updatedAt: now };
+	return { goal: next, nudge: continuationPrompt(next, advice) };
 }
 
-function continuationPrompt(goal: GoalState): string {
+/** Spend of this goal in USD: the session's spend above the baseline taken when the goal began. Unknown while either is. */
+export function goalSpend(goal: GoalState, sessionUsd: number | undefined): number | undefined {
+	return sessionUsd === undefined || goal.spendBaseline === undefined ? undefined : Math.max(0, sessionUsd - goal.spendBaseline);
+}
+
+/** A goal that has no baseline yet (new, or saved before baselines existed) takes the session's spend now, so earlier spend never counts against it. */
+export function withSpendBaseline(goal: GoalState, sessionUsd: number | undefined): GoalState {
+	return goal.spendBaseline !== undefined || sessionUsd === undefined ? goal : { ...goal, spendBaseline: sessionUsd };
+}
+
+/** The goal's current hard ceiling in USD, or undefined when the ceiling is off. `step` is the configured ceiling. */
+export const goalCeiling = (goal: GoalState, step: number): number | undefined => (step > 0 ? goal.ceilingUsd ?? step : undefined);
+
+/** A resume past the ceiling raises it by another full step, so the goal does not pause again at once. */
+export function raiseCeiling(goal: GoalState, step: number, spend: number | undefined): GoalState {
+	let ceiling = goalCeiling(goal, step);
+	if (ceiling === undefined || spend === undefined || spend < ceiling) return goal;
+	while (ceiling <= spend) ceiling += step;
+	return { ...goal, ceilingUsd: ceiling };
+}
+
+function continuationPrompt(goal: GoalState, advice?: string): string {
 	const remaining = open(goal);
 	const lines = remaining.length
-		? [`The goal is not finished: ${remaining.length} criteria have no evidence yet.`, ...remaining.map((criterion) => `- ${criterion.id}: ${criterion.text}`),
+		? [...(advice ? [advice] : []), `The goal is not finished: ${remaining.length} criteria have no evidence yet.`, ...remaining.map((criterion) => `- ${criterion.id}: ${criterion.text}`),
 			"Use the latest user instructions. Finish the open work, reuse current checks, and submit all evidence in one goal complete call. Use goal blocked only when the user must act."]
 		: ["Every criterion has evidence. Call goal({action:\"complete\", summary}) to close the goal; it re-checks that nothing changed since the last verification."];
 	return `[goal ${goal.id}, continuation ${goal.nudges}/${MAX_NUDGES}] ${lines.join("\n")}`;
@@ -324,6 +392,19 @@ export function goalAnchor(goal: GoalState | undefined): string | undefined {
 /** The message that starts work on a freshly set goal; the marker stages the goal tool. */
 export function goalKickoff(goal: GoalState): string {
 	return `[goal-tracked ${goal.id}] Goal: ${goal.text}\n\nAcceptance criteria (refine with goal({action:"criteria", items:[…]}) if they miss something; keep it to what the user asked):\n${goal.criteria.map((criterion) => `- ${criterion.id}: ${criterion.text}`).join("\n")}\n\nWork autonomously until all are verified with evidence.`;
+}
+
+/** What `/goal resume` sends: the marker, the goal, what is still open and the standards by name. The kickoff's criteria and offer are already in the session. */
+export function goalResumeMessage(goal: GoalState, standards: readonly string[], note?: string, adoptable: readonly string[] = []): string {
+	const left = open(goal);
+	const lines = [
+		`[goal-tracked ${goal.id}] Goal: ${goal.text}`,
+		`Acceptance criteria still open (${left.length} of ${goal.criteria.length}):\n${left.length ? left.map((criterion) => `- ${criterion.id}: ${criterion.text}`).join("\n") : "none; record the evidence and close the goal"}`,
+		...(standards.length ? [`Standards in force: ${standards.join(", ")} (goal adopt with a name returns the text).`] : []),
+		...(adoptable.length ? [`Standards still open to adopt with goal({action:"adopt", items:[…]}) if the work calls for them: ${adoptable.join(", ")}.`] : []),
+		"Work autonomously until all are verified with evidence.",
+	];
+	return `${lines.join("\n\n")}${note ? `\n\nThe user's note on resuming: ${note}` : ""}`;
 }
 
 /** The user's own words inside a message goal mode sent in the user's name:

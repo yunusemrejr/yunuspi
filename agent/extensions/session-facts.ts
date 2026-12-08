@@ -14,13 +14,17 @@
  * figure that is not known is left out of the line, never invented.
  *
  * A run is everything the session does after one message from the user. The
- * extension owns the run's soft budget (`run.softMinutes`, `run.softUsd`, both
- * from lib/team.ts): when one passes, the model gets one advisory note; at
- * twice the budget, one closing note. A note is a message of its own, sent
- * after the tool results in hand and shown in the transcript: text appended
- * to a tool result reads as part of a file, and a model rightly distrusts
- * instructions it finds there. Nothing is stopped or refused. The live run is
- * shared with cost-governor's /budget through Symbol.for("yunus-pi.run.v1").
+ * extension owns the run's checkpoints (`run.softMinutes`, `run.softUsd`, both
+ * from lib/team.ts): at each, and when the run spirals (errors in a row, the
+ * same call failing, money spent with no verified progress), the decision
+ * model gives a course check (lib/course-check.ts). On track says one line to
+ * the user and nothing to the model; off track or looping sends one steer, a
+ * message of its own, shown in the transcript: text appended to a tool result
+ * reads as part of a file, and a model rightly distrusts instructions it finds
+ * there. Nothing is stopped or refused, and no time or money limit is ever
+ * put to the model as a reason to wrap up. While a goal is active the goal
+ * owns checkpoints, ceiling and pause (goal.ts). The live run is shared with
+ * cost-governor's /budget through Symbol.for("yunus-pi.run.v1").
  *
  * Child processes (PI_SUBAGENT_CHILD=1) register nothing.
  */
@@ -29,7 +33,11 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { collectSessionCost, collectSessionMetrics } from "@yunuspi/coding-agent/session-accounting";
+import { collectSessionMetrics } from "@yunuspi/coding-agent/session-accounting";
+import { createSpendMeter } from "./lib/session-spend.ts";
+import {
+	advanceCheckpoint, checkpointDue, checkpointNotice, courseJudge, CourseWatch, firstCheckpoint, loopingNotice, loopingSteer, offTrackNotice, offTrackSteer, runCourseCheck, type Checkpoint,
+} from "./lib/course-check.ts";
 import { DEFAULT_TEAM_CONFIG, loadTeamConfig, type RunBudget, type TeamSettings } from "./lib/team.ts";
 import { codexQuotaText, readCodexUsageFor, sessionIdOf, usesCodex } from "./lib/codex-usage.ts";
 import { resolveTimeZone } from "./lib/session-signals.ts";
@@ -48,6 +56,8 @@ import { loadSlowStore, recordDuration, saveSlowStore, slowLine, slowResultNote,
 import { getAgentDir } from "@yunuspi/coding-agent";
 
 const RUN_STATE = Symbol.for("yunus-pi.run.v1");
+/** Set by goal.ts: true while a goal is active and owns the checkpoints. */
+const GOAL_ACTIVE = Symbol.for("yunus-pi.goal-active.v1");
 /** The pace note goes to the model only, like the facts line. */
 const PACE_NOTE_TYPE = "pace-note";
 /** The window is measured per extension runtime, which serves one session at a time. */
@@ -60,7 +70,7 @@ interface SubagentSpan extends PaceSubagent {
 	key: string;
 }
 const CUSTOM_TYPE = "session-facts";
-const BUDGET_NOTE_TYPE = "run-budget";
+const COURSE_NOTE_TYPE = "course-check";
 const HURRY_NOTE_TYPE = "session-hurry";
 const STEER_NOTE_TYPE = "session-steer-guides";
 /** Events further apart than this are idle time, not run time. */
@@ -557,20 +567,11 @@ export async function designExamplesLineFor(event: any, judge: JudgeFn | undefin
 	}
 }
 
-/** Spend in a budget note; `$?` when no price is known. */
-const noteSpend = (usd: number | undefined): string => (usd === undefined ? "$?" : money(usd) || "$0");
-
 /** Only the limits that are switched on. */
 export const limitText = (limits: RunBudget, joiner: string): string =>
 	[limits.softMinutes > 0 ? `${limits.softMinutes} min` : "", limits.softUsd > 0 ? `$${Math.round(limits.softUsd * 100) / 100 === limits.softUsd ? limits.softUsd.toFixed(2) : limits.softUsd}` : ""]
 		.filter(Boolean)
 		.join(joiner);
-
-/** The one note per budget level; level 2 is twice the budget. */
-export function runBudgetNote(level: 1 | 2, minutes: number, usd: number | undefined, limits: RunBudget): string {
-	if (level === 2) return `[run budget] ${minutes} min and ${noteSpend(usd)} since the user's last message, twice the soft budget. Focus on the remaining requested work and the checks it needs. Reuse current evidence and report any genuine blocker.`;
-	return `[run budget] You do not have much time left: this run has worked for ${minutes} min and spent ${noteSpend(usd)} since the user's last message (budget: ${limitText(limits, " or ")}). Take the midway look: is this still what was asked, and is it clear where the result must land (the repository, another machine, the caches in front of it)? Finish the item in hand, complete and verify every demand of the user that is still open, start nothing new that was not asked for, and report what is done, what is not and the next step.`;
-}
 
 interface Run {
 	/** Session spend when the user's message arrived; 0 before anything was priced. */
@@ -580,8 +581,14 @@ interface Run {
 	lastEventAt: number;
 	/** Spend of this run as last measured. */
 	usd: number | undefined;
-	/** Budget level already noted: 0 none, 1 first limit, 2 twice the budget. */
-	noted: 0 | 1 | 2;
+	/** The user's message, which a course check judges the run against. */
+	request: string;
+	/** What the run has done lately, for the course check. */
+	watch: CourseWatch;
+	/** When the next course check is due, in this run's spend and minutes. */
+	checkpoint: Checkpoint;
+	/** A course check is in flight; at most one at a time. */
+	checking: boolean;
 	/** True between the end of the agent's work and its next start: waiting for the user is not run time. */
 	resting: boolean;
 }
@@ -591,7 +598,6 @@ export default function sessionFacts(pi: ExtensionAPI): void {
 
 	let run: Run | undefined;
 	let runOwner: object | undefined;
-	let measured: { manager: object; revision: number; usd?: number } | undefined;
 	let lastRun: { minutes: number; usd?: number } | undefined;
 	/**
 	 * True while the last input was a human message that no run has started
@@ -679,20 +685,7 @@ export default function sessionFacts(pi: ExtensionAPI): void {
 		}
 	};
 	/** Measured session spend; undefined when the price or the plan makes it unknown. */
-	const sessionUsd = (ctx: any, entries?: any[]): number | undefined => {
-		try {
-			const manager = ctx?.sessionManager;
-			if (manager?.isAccountingIncomplete?.()) return undefined;
-			const revision = manager?.getAccountingEntriesRevision?.();
-			if (measured && measured.manager === manager && measured.revision === revision) return measured.usd;
-			const cost = collectSessionCost(entries ?? entriesOf(ctx));
-			const usd = cost.seen ? cost.total : undefined;
-			if (Number.isSafeInteger(revision)) measured = { manager, revision, usd };
-			return usd;
-		} catch {
-			return undefined;
-		}
-	};
+	const sessionUsd = createSpendMeter();
 	const refreshUsd = (total: number | undefined): number | undefined => {
 		if (!run) return undefined;
 		run.usd = total === undefined || run.startedUsd === undefined ? undefined : Math.max(0, total - run.startedUsd);
@@ -722,7 +715,6 @@ export default function sessionFacts(pi: ExtensionAPI): void {
 	const reset = (): void => {
 		run = undefined;
 		runOwner = undefined;
-		measured = undefined;
 		lastRun = undefined;
 		pending = undefined;
 		hurrySent = false;
@@ -861,7 +853,7 @@ export default function sessionFacts(pi: ExtensionAPI): void {
 				team = config.team;
 			} catch { /* use defaults */ }
 			hurrySent = false;
-			run = { startedUsd: ctx?.sessionManager?.isAccountingIncomplete?.() ? undefined : spend ?? 0, limits, activeMs: 0, lastEventAt: Date.now(), usd: undefined, noted: 0, resting: false };
+			run = { startedUsd: ctx?.sessionManager?.isAccountingIncomplete?.() ? undefined : spend ?? 0, limits, activeMs: 0, lastEventAt: Date.now(), usd: undefined, request: goalRequestText(typeof event?.prompt === "string" ? event.prompt : ""), watch: new CourseWatch(), checkpoint: firstCheckpoint(limits), checking: false, resting: false };
 			runOwner = ctx?.sessionManager;
 			const usage = typeof ctx?.getContextUsage === "function" ? ctx.getContextUsage() : undefined;
 			const window = Number(ctx?.model?.contextWindow);
@@ -951,37 +943,37 @@ export default function sessionFacts(pi: ExtensionAPI): void {
 			if (note) return { content: [...(event.content ?? []), { type: 'text' as const, text: note }] };
 		} catch { /* advisory */ }
 	});
-	pi.on("tool_result", (_event: any, ctx: any) => {
+	pi.on("tool_result", async (event: any, ctx: any) => {
 		try {
 			pace.working(PACE_SESSION);
 			if (!run) return undefined;
 			touch();
-			const limits = run.limits;
-			if (limits.softMinutes <= 0 && limits.softUsd <= 0) return undefined;
-			if (run.noted >= 2) return undefined;
-			const activeMs = run.activeMs;
-			const minutes = wholeMinutes(run.activeMs);
-			const usd = limits.softUsd > 0 || activeMs >= limits.softMinutes * 60_000
-				? refreshUsd(sessionUsd(ctx))
-				: run.usd;
-			const passed = (factor: number): boolean =>
-				(limits.softMinutes > 0 && activeMs >= limits.softMinutes * factor * 60_000) ||
-				(limits.softUsd > 0 && usd !== undefined && usd >= limits.softUsd * factor);
-			let level: 1 | 2 | undefined;
-			if (passed(2)) level = 2;
-			else if (passed(1)) level = 1;
-			// Each level is noted once. A run that passes both thresholds before
-			// its next tool result gets the closing note only; the first note
-			// would be out of date already.
-			if (!level || level <= run.noted) return undefined;
-			run.noted = level;
-			void Promise.resolve(
-				pi.sendMessage({ customType: BUDGET_NOTE_TYPE, content: runBudgetNote(level, minutes, usd, limits), display: true }, { deliverAs: "steer" }),
-			).catch(() => {
-				/* a note that could not be queued changes nothing about the run */
-			});
+			run.watch.record(String(event?.toolName ?? ""), event?.input, event?.isError === true);
+			// An active goal runs its own checkpoints, ceiling and pause (goal.ts).
+			if (typeof (globalThis as any)[GOAL_ACTIVE] === "function" && (globalThis as any)[GOAL_ACTIVE]()) return undefined;
+			if (run.checking) return undefined;
+			const usd = refreshUsd(sessionUsd(ctx));
+			run.watch.begin(0);
+			const minutes = run.activeMs / 60_000;
+			const spiral = run.watch.spiral(usd);
+			if (!checkpointDue(run.checkpoint, usd, minutes) && !spiral) return undefined;
+			const checking = run;
+			checking.checking = true;
+			try {
+				const result = await runCourseCheck(courseJudge(ctx, pi), {
+					request: checking.request, openCriteria: [], calls: checking.watch.recentCalls(), usd, minutes, trigger: spiral?.reason,
+					facts: checking.watch.facts(),
+				}, ctx?.signal);
+				if (run !== checking) return undefined;
+				checking.checkpoint = advanceCheckpoint(checking.checkpoint, checking.limits, usd, minutes);
+				checking.watch.checked(spiral?.spend);
+				const steer = (content: string) => void Promise.resolve(pi.sendMessage({ customType: COURSE_NOTE_TYPE, content, display: true }, { deliverAs: "steer" })).catch(() => { /* the notice reached the user */ });
+				if (result.verdict === "off_track") { ctx?.ui?.notify?.(offTrackNotice(usd, minutes, result.reason), "warning"); steer(offTrackSteer(result.reason)); }
+				else if (result.verdict === "looping") { ctx?.ui?.notify?.(loopingNotice(usd, minutes, result.reason), "warning"); steer(loopingSteer(result.reason)); }
+				else ctx?.ui?.notify?.(checkpointNotice(usd, minutes, result), "info");
+			} finally { checking.checking = false; }
 		} catch {
-			/* the budget is advisory */
+			/* a course check is advisory; the run goes on */
 		}
 		return undefined;
 	});

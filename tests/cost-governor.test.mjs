@@ -298,7 +298,8 @@ test('soft budget turns on economy mode, adds one concise notice and tightens ca
 		const ctx = fakeCtx();
 		hooks.get('session_start').forEach((handler) => handler({ type: 'session_start' }, ctx));
 		hooks.get('message_end')[0]({ message: { role: 'assistant', usage: { input: 1000, output: 100, cacheRead: 0, cacheWrite: 0, reasoning: 0, cost: { total: 0.002 } } } }, ctx);
-		assert.match(ctx.notifications.at(-1)?.text ?? '', /Economy mode is on/);
+		assert.match(ctx.notifications.at(-1)?.text ?? '', /past the .* budget you set/);
+		assert.doesNotMatch(ctx.notifications.at(-1)?.text ?? '', /stop|wrap/i, 'the toast never reads like a stop');
 		const messages = syntheticConversation();
 		const folded = hooks.get('context')[0]({ type: 'context', messages }, ctx);
 		assert.ok(folded?.messages);
@@ -311,6 +312,62 @@ test('soft budget turns on economy mode, adds one concise notice and tightens ca
 			content: [{ type: 'text', text: long }], isError: false, details: {},
 		}, ctx);
 		assert.ok(cap.content[0].text.length < long.length, 'economy tool cap is lower than the result length');
+	} finally {
+		for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
+		Object.assign(process.env, saved);
+		fs.rmSync(temp, { recursive: true, force: true });
+	}
+});
+
+test('a cold resume keeps a history that costs pennies to re-read and folds one that does not', async () => {
+	const saved = { ...process.env };
+	const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-cost-governor-'));
+	process.env.PI_CONTEXT_BUDGET = '100000';
+	process.env.PI_COST_BUDGET_USD = 'off';
+	process.env.PI_CODING_AGENT_DIR = temp;
+	try {
+		const { default: register } = await import(extensionUrl);
+		const messages = syntheticConversation(220);
+		const tokens = estimateMessagesTokens(messages);
+		assert.ok(tokens > 60_000 && tokens < 100_000);
+		const resumeWith = (input) => {
+			const { pi, hooks } = fakePi();
+			register(pi);
+			const branch = [{ type: 'message', message: { role: 'assistant', usage: { input: 100, output: 10, cacheRead: 0, cacheWrite: 0, reasoning: 0, cost: { total: 0.0001 } } } }];
+			const ctx = fakeCtx({ model: { ...fakeCtx().model, cost: { input } }, sessionManager: { getSessionId: () => 'cold-resume', getBranch: () => branch } });
+			hooks.get('session_start').forEach((handler) => handler({ type: 'session_start' }, ctx));
+			return hooks.get('context')[0]({ type: 'context', messages }, ctx);
+		};
+		assert.equal(resumeWith(0.3), undefined, `${tokens} tokens at $0.30 per 1M cost under $0.05: kept whole`);
+		assert.ok(resumeWith(3)?.messages, `${tokens} tokens at $3 per 1M cost over $0.05: folded`);
+	} finally {
+		for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
+		Object.assign(process.env, saved);
+		fs.rmSync(temp, { recursive: true, force: true });
+	}
+});
+
+test('economy mode is off unless the user sets a budget', async () => {
+	const saved = { ...process.env };
+	const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-cost-governor-'));
+	delete process.env.PI_COST_BUDGET_USD;
+	process.env.PI_CODING_AGENT_DIR = temp;
+	try {
+		const { default: register } = await import(extensionUrl);
+		const { pi, hooks, commands } = fakePi();
+		register(pi);
+		const ctx = fakeCtx();
+		hooks.get('session_start').forEach((handler) => handler({ type: 'session_start' }, ctx));
+		hooks.get('message_end')[0]({ message: { role: 'assistant', usage: { input: 1000, output: 100, cacheRead: 0, cacheWrite: 0, reasoning: 0, cost: { total: 12 } } } }, ctx);
+		assert.equal(ctx.notifications.length, 0, 'spend alone never starts economy mode');
+		const folded = hooks.get('context')[0]({ type: 'context', messages: syntheticConversation() }, ctx);
+		assert.equal((folded?.messages ?? []).some((m) => m.customType === 'cost-governor-notice'), false);
+		await commands.get('budget').handler('', ctx);
+		assert.match(ctx.notifications.at(-1).text, /\/ off/);
+		assert.doesNotMatch(ctx.notifications.at(-1).text.split('\n')[0], /economy mode/);
+		await commands.get('budget').handler('5', ctx);
+		hooks.get('message_end')[0]({ message: { role: 'assistant', usage: { input: 1000, output: 100, cacheRead: 0, cacheWrite: 0, reasoning: 0, cost: { total: 1 } } } }, ctx);
+		assert.match(ctx.notifications.at(-1).text, /budget you set/, '/budget <usd> turns it on');
 	} finally {
 		for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
 		Object.assign(process.env, saved);
@@ -346,7 +403,7 @@ test('resume uses the lower first-call budget so a retained prefix is not re-bil
 		register(pi);
 		const messages = syntheticConversation(220);
 		const branch = [{ type: 'message', message: { role: 'assistant', usage: { input: 100, output: 10, cacheRead: 0, cacheWrite: 0, reasoning: 0, cost: { total: 0.0001 } } } }];
-		const ctx = fakeCtx({ sessionManager: { getSessionId: () => 'resume-session', getBranch: () => branch } });
+		const ctx = fakeCtx({ model: { ...fakeCtx().model, cost: { input: 3 } }, sessionManager: { getSessionId: () => 'resume-session', getBranch: () => branch } });
 		hooks.get('session_start').forEach((handler) => handler({ type: 'session_start' }, ctx));
 		const first = hooks.get('context')[0]({ type: 'context', messages }, ctx);
 		assert.ok(first?.messages, 'a large retained prefix folds on the first call after resume');
@@ -681,7 +738,7 @@ test('recent same-model DeepSeek resume preserves the prefix; cold, route switch
 	try {
 		const { default: register } = await import(extensionUrl);
 		const messages = syntheticConversation(220);
-		const model = { provider: 'deepseek', id: 'deepseek-flash', contextWindow: 384000 };
+		const model = { provider: 'deepseek', id: 'deepseek-flash', contextWindow: 384000, cost: { input: 1 } };
 		assert.ok(estimateMessagesTokens(messages) > 60000 && estimateMessagesTokens(messages) < 100000);
 		const evaluate = (age, id, event = 'session_start', hit = 70000) => {
 			const { pi, hooks } = fakePi();
