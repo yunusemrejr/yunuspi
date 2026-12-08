@@ -433,7 +433,7 @@ export const HARNESS_CAPABILITIES: readonly HarnessCapability[] = Object.freeze(
 			option("PI_CONTEXT_GOVERNOR", "Set to off to disable folding, tool caps and the budget."),
 			option("PI_CONTEXT_BUDGET|PI_CONTEXT_KEEP", "Explicit fold threshold and verbatim recent-tail tokens. Unset, DeepSeek routes fold near 80% of the model window and other routes at 100000; the tail defaults to 20000."),
 			option("PI_TOOL_RESULT_MAX", "Bash/search result cap in characters; default 24000."),
-			option("PI_COST_BUDGET_USD", "Soft USD budget; default 0.10, off disables economy mode."),
+			option("PI_COST_BUDGET_USD", "Soft USD budget that turns on economy mode when spend passes it; unset by default (economy off). Goals are watched by course checks and run.hardUsd instead."),
 			option("PI_ADAPTIVE_EFFORT", "Set to off to keep the configured thinking level in economy mode."),
 			option("PIJEV_EFFORT", "Set to off to disable Jev-backed per-turn thinking-level routing. Jev may only lower effort below the configured ceiling, never to off, and only when the cache miss fits the switch budget."),
 		],

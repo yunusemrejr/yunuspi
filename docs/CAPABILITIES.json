@@ -841,7 +841,7 @@
         },
         {
           "name": "PI_COST_BUDGET_USD",
-          "summary": "Soft USD budget; default 0.10, off disables economy mode."
+          "summary": "Soft USD budget that turns on economy mode when spend passes it; unset by default (economy off). Goals are watched by course checks and run.hardUsd instead."
         },
         {
           "name": "PI_ADAPTIVE_EFFORT",
@@ -2854,7 +2854,7 @@
       {
         "name": "budget",
         "source": "agent/extensions/cost-governor.ts",
-        "line": 998
+        "line": 1030
       },
       {
         "name": "catalog-status",
@@ -2899,7 +2899,7 @@
       {
         "name": "goal",
         "source": "agent/extensions/goal.ts",
-        "line": 497
+        "line": 640
       },
       {
         "name": "google-account",
@@ -3119,7 +3119,7 @@
       {
         "name": "team",
         "source": "agent/extensions/team-command.ts",
-        "line": 569
+        "line": 579
       },
       {
         "name": "used",
@@ -3139,7 +3139,7 @@
           "registerCommand() receives a computed name"
         ],
         "lines": [
-          511
+          654
         ]
       },
       {
@@ -3465,7 +3465,7 @@
       {
         "name": "read_many",
         "source": "agent/extensions/cost-governor.ts",
-        "line": 262,
+        "line": 269,
         "kind": "literal"
       },
       {
@@ -3847,7 +3847,7 @@
       {
         "name": "read_many",
         "source": "agent/extensions/cost-governor.ts",
-        "line": 262,
+        "line": 269,
         "kind": "literal"
       },
       {
@@ -4195,7 +4195,7 @@
       }
     ],
     "coverage": {
-      "sourceFiles": 745,
+      "sourceFiles": 749,
       "registrationSites": 68,
       "indirectRegistrationSites": 21,
       "stableRegistrationRows": 84,
