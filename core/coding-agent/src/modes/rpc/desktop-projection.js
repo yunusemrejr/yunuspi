@@ -214,9 +214,10 @@ export function desktopEvent(event) {
     if (event.type === 'turn_end') return { type: 'turn_end' };
     if (event.type === 'message_start' || event.type === 'message_end') {
         // A provider's shared assistant partial can already contain updates
-        // queued behind its start. The live desktop builds content from deltas.
+        // queued behind its start. The live desktop builds content from deltas,
+        // and a message that has only started has no stop reason or error yet.
         const message = event.type === 'message_start' && event.message?.role === 'assistant'
-            ? { ...event.message, content: [] }
+            ? { ...event.message, content: [], stopReason: 'pending', errorMessage: undefined }
             : event.message;
         return { ...event, message: desktopMessage(message) };
     }

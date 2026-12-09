@@ -177,8 +177,12 @@ function lastToolResult(request) {
 	if (!reply?.tool_calls || result?.role !== "tool") return undefined;
 	return { name: reply.tool_calls.find((call) => call.id === result.tool_call_id)?.function.name, text: String(result.content) };
 }
-/** What the model last saw, so a goal that cannot close shows why. */
-const modelView = () => `${seen.length} requests; the last tool results ${JSON.stringify(seen.slice(-3).map(lastToolResult).map((result) => result && { name: result.name, text: result.text.slice(0, 600) }))}`;
+/** What the model was told by its tools, each distinct answer once, so a goal that cannot close shows why. */
+const modelView = () => {
+	const answers = new Map();
+	for (const result of seen.map(lastToolResult)) if (result) answers.set(`${result.name}: ${result.text.slice(0, 700)}`, true);
+	return `${seen.length} requests; tool results seen ${JSON.stringify([...answers.keys()].slice(-8))}`;
+};
 /** The text of every message after the model's last reply. */
 const sinceLastReply = (request) => {
 	const at = request.messages.findLastIndex((entry) => entry.role === "assistant");
