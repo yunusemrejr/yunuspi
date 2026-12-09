@@ -671,7 +671,7 @@ function parseAdd(words: string[]): { kind: string; url: string; id?: string; na
 }
 
 function describe(runtime: LocalModelsRuntime, server: LocalServer): string[] {
-  const where = server.implicit ? 'detected on this computer' : server.baseUrl;
+  const where = server.implicit ? 'looked for on this computer' : server.baseUrl;
   const header = `${server.name} [${server.id}, ${server.kind}, ${where}]`;
   if (!server.enabled) return [`${header}: turned off`];
   const status = runtime.status.get(server.id);

@@ -424,7 +424,7 @@ test('/local-models adds, lists and removes servers and writes only the localMod
 
       await handler('', ctx);
       assert.match(last().text, /vLLM on box \[box-vllm.*1 model/);
-      assert.match(last().text, /LM Studio \[lmstudio, lmstudio, detected on this computer\]: /);
+      assert.match(last().text, /LM Studio \[lmstudio, lmstudio, looked for on this computer\]: /);
 
       await handler('auto off', ctx);
       assert.equal(saved.at(-1).autoDetect, false);
