@@ -1,0 +1,391 @@
+/**
+ * Yunus bridge: live YunusPi, yunusclaude and yunusantigravity sessions in one workspace see
+ * each other and exchange short text messages. The protocol is docs/BRIDGE.md. Each harness
+ * implements it on its own (Python, Node), so directory names, file layout, atomic writes and
+ * the liveness rules here must stay identical to that document.
+ *
+ * Nothing here talks to the model: the caller turns a received message into a session message.
+ */
+import { randomBytes } from "node:crypto";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { renameReplacing } from "@yunuspi/coding-agent/platform-fs";
+
+export const HARNESSES = ["yunuspi", "yunusclaude", "yunusantigravity"] as const;
+export type Harness = (typeof HARNESSES)[number];
+export type BridgeStatus = "busy" | "idle";
+
+export interface BridgeRecord {
+	v: 1;
+	id: string;
+	harness: Harness;
+	name: string;
+	workspace: string;
+	cwd: string;
+	pid: number;
+	/** Field 22 of /proc/<pid>/stat where /proc exists, else "". */
+	procStart: string;
+	started: number;
+	heartbeat: number;
+	/** CLOCK_MONOTONIC ms at the last heartbeat on Linux, else 0 (empty). */
+	awake: number;
+	/** /proc/sys/kernel/random/boot_id on Linux, else "". */
+	boot: string;
+	status: BridgeStatus;
+	wakes: boolean;
+	shared: boolean;
+}
+
+export interface BridgeMessage {
+	v: 1;
+	id: string;
+	from: { id: string; harness: Harness; name: string };
+	to: string;
+	workspace: string;
+	text: string;
+	sent: number;
+}
+
+export const MAX_TEXT = 8000;
+/** A claimed file left this long is delivered again. */
+export const REDELIVER_AFTER_MS = 2 * 60_000;
+/** A shared process counts as live while its heartbeat is this recent (awake time). */
+export const SHARED_LIVE_MS = 2 * 3600_000;
+const INBOX_LIMIT = 128;
+const RECORD_MAX_BYTES = 16 * 1024;
+const MESSAGE_MAX_BYTES = 128 * 1024;
+const DELIVERED_MEMORY = 1024;
+const ID = /^[a-z0-9-]{4,64}$/;
+const MESSAGE_FILE = /^(\d{10,16}-[0-9a-f]{8})\.json$/;
+const SESSION_FILE = /^([a-z0-9-]{4,64})\.json$/;
+const hasProc = process.platform === "linux";
+
+/** `$YUNUSBRIDGE_DIR`, else `$XDG_RUNTIME_DIR/yunusbridge`, else `<tmp>/yunusbridge-<uid>`. */
+export function bridgeRoot(env: NodeJS.ProcessEnv = process.env): string {
+	if (env.YUNUSBRIDGE_DIR) return path.resolve(env.YUNUSBRIDGE_DIR);
+	if (env.XDG_RUNTIME_DIR) return path.join(env.XDG_RUNTIME_DIR, "yunusbridge");
+	const user = typeof process.getuid === "function" ? process.getuid() : os.userInfo().username;
+	return path.join(os.tmpdir(), `yunusbridge-${user}`);
+}
+
+/** The root must be a real directory of this user that nobody else can enter. */
+function ensureRoot(root: string): void {
+	fs.mkdirSync(root, { recursive: true, mode: 0o700 });
+	const info = fs.lstatSync(root);
+	if (!info.isDirectory() || info.isSymbolicLink()) throw new Error(`bridge directory is not a plain directory: ${root}`);
+	if (typeof process.getuid === "function" && info.uid !== process.getuid()) throw new Error(`bridge directory belongs to another user: ${root}`);
+	if (process.platform !== "win32" && (info.mode & 0o077) !== 0) fs.chmodSync(root, 0o700);
+}
+
+const privateDir = (dir: string): void => void fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+
+/** A temporary name in the same directory, then a rename: a reader never sees half a file. */
+function writeAtomic(file: string, data: string): void {
+	const temporary = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+	try {
+		fs.writeFileSync(temporary, data, { flag: "wx", mode: 0o600 });
+		renameReplacing(temporary, file);
+	} catch (error) {
+		try { fs.unlinkSync(temporary); } catch { /* never created */ }
+		throw error;
+	}
+}
+
+/** Small regular files of this user only: a FIFO, a link or a huge file is not read. */
+function readJson(file: string, maxBytes: number): unknown {
+	let fd: number | undefined;
+	try {
+		fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0));
+		const info = fs.fstatSync(fd);
+		if (!info.isFile() || info.size > maxBytes) return undefined;
+		if (typeof process.getuid === "function" && info.uid !== process.getuid()) return undefined;
+		return JSON.parse(fs.readFileSync(fd, "utf8"));
+	} catch {
+		return undefined;
+	} finally {
+		if (fd !== undefined) fs.closeSync(fd);
+	}
+}
+
+const isHarness = (value: unknown): value is Harness => HARNESSES.includes(value as Harness);
+const isText = (value: unknown, max: number): value is string => typeof value === "string" && value.length > 0 && value.length <= max;
+const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
+const codePoints = (text: string): number => { let n = 0; for (const _ of text) n++; return n; };
+
+function parseRecord(value: any, expectedId?: string): BridgeRecord | undefined {
+	if (!value || value.v !== 1 || typeof value.id !== "string" || !ID.test(value.id) || (expectedId && value.id !== expectedId)) return undefined;
+	if (!isHarness(value.harness) || !isText(value.name, 80) || !isText(value.workspace, 4096) || !isText(value.cwd, 4096)) return undefined;
+	if (!Number.isInteger(value.pid) || value.pid <= 0 || !finite(value.started) || !finite(value.heartbeat)) return undefined;
+	if (value.status !== "busy" && value.status !== "idle") return undefined;
+	if (typeof value.wakes !== "boolean" || typeof value.shared !== "boolean") return undefined;
+	return {
+		v: 1, id: value.id, harness: value.harness, name: value.name, workspace: value.workspace, cwd: value.cwd, pid: value.pid,
+		procStart: typeof value.procStart === "string" ? value.procStart : "", started: value.started, heartbeat: value.heartbeat,
+		awake: finite(value.awake) && value.awake > 0 ? value.awake : 0, boot: typeof value.boot === "string" ? value.boot : "",
+		status: value.status, wakes: value.wakes, shared: value.shared,
+	};
+}
+
+function parseMessage(value: any, expectedId: string, self: { id: string; workspace: string }): BridgeMessage | undefined {
+	if (!value || value.v !== 1 || value.id !== expectedId || value.to !== self.id || value.workspace !== self.workspace) return undefined;
+	const from = value.from;
+	if (!from || typeof from.id !== "string" || !ID.test(from.id) || !isHarness(from.harness) || !isText(from.name, 80)) return undefined;
+	if (typeof value.text !== "string" || !finite(value.sent)) return undefined;
+	const length = codePoints(value.text);
+	if (length < 1 || length > MAX_TEXT) return undefined;
+	return { v: 1, id: value.id, from: { id: from.id, harness: from.harness, name: from.name }, to: value.to, workspace: value.workspace, text: value.text, sent: value.sent };
+}
+
+/** Field 22 of /proc/<pid>/stat, parsed after the LAST ")" because the command name may hold one. */
+export function procStartOf(pid: number): string {
+	if (!hasProc) return "";
+	try {
+		const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
+		return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19] ?? "";
+	} catch {
+		return "";
+	}
+}
+
+let cachedBoot: string | undefined;
+/** The boot id on Linux; "" elsewhere. */
+export function bootId(): string {
+	if (cachedBoot === undefined) {
+		try { cachedBoot = hasProc ? fs.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim() : ""; } catch { cachedBoot = ""; }
+	}
+	return cachedBoot;
+}
+
+/** Awake time: CLOCK_MONOTONIC in ms, which does not advance while the machine is suspended. */
+export function awakeNow(): { awake: number; boot: string } {
+	const boot = bootId();
+	return boot ? { awake: Number(process.hrtime.bigint() / 1000000n), boot } : { awake: 0, boot: "" };
+}
+
+function pidExists(pid: number): boolean {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (error) {
+		// EPERM: the process exists but is not ours. Where /proc exists the start time rules it out.
+		return (error as NodeJS.ErrnoException).code === "EPERM";
+	}
+}
+
+/** The process exists and, where /proc exists, is still the one that wrote the record. */
+export function isLive(record: BridgeRecord, now = Date.now()): boolean {
+	if (!pidExists(record.pid)) return false;
+	if (hasProc && record.procStart && procStartOf(record.pid) !== record.procStart) return false;
+	if (!record.shared) return true;
+	// A shared process outlives the conversation, so its record also needs a recent heartbeat.
+	const here = awakeNow();
+	if (here.boot && record.boot === here.boot && record.awake > 0) return here.awake - record.awake <= SHARED_LIVE_MS;
+	return now - record.heartbeat <= SHARED_LIVE_MS;
+}
+
+export interface SessionEntry { record: BridgeRecord; file: string }
+
+/** Every well-formed record in `sessions/`, live or not. */
+export function readSessions(root: string): SessionEntry[] {
+	const directory = path.join(root, "sessions");
+	let names: string[];
+	try { names = fs.readdirSync(directory); } catch { return []; }
+	const entries: SessionEntry[] = [];
+	for (const name of names) {
+		const match = SESSION_FILE.exec(name);
+		if (!match) continue;
+		const file = path.join(directory, name);
+		const record = parseRecord(readJson(file, RECORD_MAX_BYTES), match[1]);
+		if (record) entries.push({ record, file });
+	}
+	return entries;
+}
+
+const removeInbox = (root: string, id: string): void => fs.rmSync(path.join(root, "inbox", id), { recursive: true, force: true });
+
+/**
+ * Deletes the record and inbox of every session that is not live, stale temporary files, and
+ * inboxes that no record claims (after a grace period, since a starting session writes its
+ * record first and then its inbox).
+ */
+export function sweep(root: string, now = Date.now()): void {
+	const known = new Set<string>();
+	for (const { record, file } of readSessions(root)) {
+		if (isLive(record, now)) { known.add(record.id); continue; }
+		try { fs.unlinkSync(file); } catch { /* another participant swept it */ }
+		try { removeInbox(root, record.id); } catch { /* removed under us */ }
+	}
+	const stale = (file: string, ageMs: number): boolean => {
+		try { return now - fs.lstatSync(file).mtimeMs > ageMs; } catch { return false; }
+	};
+	for (const name of safeList(path.join(root, "sessions"))) {
+		const file = path.join(root, "sessions", name);
+		if (name.endsWith(".tmp") && stale(file, 10 * 60_000)) try { fs.unlinkSync(file); } catch { /* gone */ }
+	}
+	for (const name of safeList(path.join(root, "inbox"))) {
+		if (known.has(name)) continue;
+		const directory = path.join(root, "inbox", name);
+		if (stale(directory, REDELIVER_AFTER_MS)) try { fs.rmSync(directory, { recursive: true, force: true }); } catch { /* gone */ }
+	}
+}
+
+function safeList(directory: string): string[] {
+	try { return fs.readdirSync(directory); } catch { return []; }
+}
+
+/** Live sessions of this workspace other than `self`, by name. */
+export function listPeers(root: string, self: { id: string; workspace: string }, now = Date.now()): BridgeRecord[] {
+	return readSessions(root)
+		.map(({ record }) => record)
+		.filter((record) => record.id !== self.id && record.workspace === self.workspace && isLive(record, now))
+		.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+}
+
+export interface Received {
+	message: BridgeMessage;
+	/** Delivered: delete the claimed file and remember the id so it is never handed over twice. */
+	done(): void;
+	/** Not delivered: the claimed file stays and is offered again after two minutes. */
+	abandon(): void;
+}
+
+export type SendResult = { ok: true; id: string; to: BridgeRecord } | { ok: false; error: string };
+
+export interface OpenOptions {
+	harness: Harness;
+	id: string;
+	name: string;
+	cwd: string;
+	/** The git top level of the folder, else its real path. */
+	workspace: string;
+	wakes: boolean;
+	shared?: boolean;
+	pid?: number;
+	root?: string;
+}
+
+export interface BridgeSession {
+	readonly id: string;
+	readonly name: string;
+	readonly workspace: string;
+	readonly root: string;
+	/** The inbox directory, for a file watcher. */
+	readonly inbox: string;
+	setStatus(status: BridgeStatus): void;
+	/** Refreshes the record (heartbeat, awake clock) and sweeps dead sessions. */
+	heartbeat(): void;
+	peers(): BridgeRecord[];
+	send(to: string, text: string): SendResult;
+	/** New messages (claimed now) and claimed ones left unfinished; `startup` offers all of the latter. */
+	receive(options?: { startup?: boolean }): Received[];
+	/** Deletes this session's record and inbox. */
+	close(): void;
+}
+
+export function openSession(options: OpenOptions): BridgeSession {
+	const root = options.root ?? bridgeRoot();
+	if (!ID.test(options.id)) throw new Error(`invalid bridge session id: ${options.id}`);
+	ensureRoot(root);
+	privateDir(path.join(root, "sessions"));
+	privateDir(path.join(root, "inbox"));
+	const pid = options.pid ?? process.pid;
+	const recordFile = path.join(root, "sessions", `${options.id}.json`);
+	const inbox = path.join(root, "inbox", options.id);
+	const taken = path.join(inbox, ".taken");
+	const self = { id: options.id, workspace: options.workspace };
+	const delivered = new Set<string>();
+	const inflight = new Set<string>();
+	const started = Date.now();
+	let status: BridgeStatus = "idle";
+
+	const write = (now = Date.now()): void => {
+		const clock = awakeNow();
+		const record: BridgeRecord = {
+			v: 1, id: options.id, harness: options.harness, name: options.name, workspace: options.workspace, cwd: options.cwd, pid,
+			procStart: procStartOf(pid), started, heartbeat: now, awake: clock.awake, boot: clock.boot, status,
+			wakes: options.wakes, shared: options.shared ?? false,
+		};
+		writeAtomic(recordFile, JSON.stringify(record));
+	};
+	write();
+	privateDir(taken);
+	sweep(root);
+
+	const remember = (id: string): void => {
+		delivered.add(id);
+		if (delivered.size > DELIVERED_MEMORY) delivered.delete(delivered.values().next().value!);
+	};
+	const offer = (file: string, name: string): Received | undefined => {
+		const id = MESSAGE_FILE.exec(name)![1]!;
+		if (inflight.has(id)) return undefined;
+		if (delivered.has(id)) { try { fs.unlinkSync(file); } catch { /* gone */ } return undefined; }
+		const message = parseMessage(readJson(file, MESSAGE_MAX_BYTES), id, self);
+		if (!message) { try { fs.unlinkSync(file); } catch { /* gone */ } return undefined; }
+		inflight.add(id);
+		return {
+			message,
+			done: () => { inflight.delete(id); remember(id); try { fs.unlinkSync(file); } catch { /* gone */ } },
+			abandon: () => { inflight.delete(id); },
+		};
+	};
+	const messageFiles = (directory: string): string[] => safeList(directory).filter((name) => MESSAGE_FILE.test(name)).sort();
+
+	return {
+		id: options.id, name: options.name, workspace: options.workspace, root, inbox,
+		setStatus(next) {
+			if (next === status) return;
+			status = next;
+			write();
+		},
+		heartbeat() {
+			write();
+			sweep(root);
+		},
+		peers: () => listPeers(root, self),
+		send(to, text) {
+			if (typeof text !== "string") return { ok: false, error: "The message must be text." };
+			const length = codePoints(text);
+			if (length < 1 || length > MAX_TEXT) return { ok: false, error: `The message must be 1 to ${MAX_TEXT} characters; this one has ${length}.` };
+			const matches = listPeers(root, self).filter((peer) => peer.id === to || peer.name === to);
+			if (matches.length === 0) return { ok: false, error: `No live session called ${JSON.stringify(to)} in this workspace.` };
+			if (matches.length > 1) return { ok: false, error: `${JSON.stringify(to)} names ${matches.length} sessions; use one of their ids: ${matches.map((peer) => peer.id).join(", ")}.` };
+			const peer = matches[0]!;
+			const directory = path.join(root, "inbox", peer.id);
+			privateDir(directory);
+			if (messageFiles(directory).length >= INBOX_LIMIT) return { ok: false, error: `The inbox of ${peer.name} is full (${INBOX_LIMIT} messages).` };
+			const sent = Date.now();
+			const id = `${sent}-${randomBytes(4).toString("hex")}`;
+			const message: BridgeMessage = { v: 1, id, from: { id: options.id, harness: options.harness, name: options.name }, to: peer.id, workspace: options.workspace, text, sent };
+			writeAtomic(path.join(directory, `${id}.json`), JSON.stringify(message));
+			return { ok: true, id, to: peer };
+		},
+		receive({ startup = false } = {}) {
+			const out: Received[] = [];
+			const now = Date.now();
+			privateDir(taken);
+			// Left-over claims first: the ones claimed below must not be offered twice.
+			for (const name of messageFiles(taken)) {
+				const file = path.join(taken, name);
+				let age = Infinity;
+				try { age = now - fs.lstatSync(file).mtimeMs; } catch { continue; }
+				if (!startup && age <= REDELIVER_AFTER_MS) continue;
+				const item = offer(file, name);
+				if (item) out.push(item);
+			}
+			for (const name of messageFiles(inbox)) {
+				const file = path.join(taken, name);
+				try { fs.renameSync(path.join(inbox, name), file); } catch { continue; }
+				// A rename keeps the old modification time; the claim time starts the two minutes.
+				try { fs.utimesSync(file, now / 1000, now / 1000); } catch { /* the claim still holds */ }
+				const item = offer(file, name);
+				if (item) out.push(item);
+			}
+			return out;
+		},
+		close() {
+			try { fs.unlinkSync(recordFile); } catch { /* already gone */ }
+			try { removeInbox(root, options.id); } catch { /* already gone */ }
+		},
+	};
+}
