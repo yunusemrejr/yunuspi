@@ -41,7 +41,7 @@ Every file is written to a temporary name in the same directory and renamed into
 - `harness`: `yunuspi`, `yunusclaude` or `yunusantigravity`.
 - `name`: what people and models type; `<harness>-<4 hex>`.
 - `workspace`: the git top level of the session's folder, else the real path of the folder. Two sessions are peers when their `workspace` strings are equal.
-- `pid`: the long-lived process of the session (the agent process, the Claude Code process, the MCP server of the agy session). `procStart` is field 22 of `/proc/<pid>/stat` where `/proc` exists, else empty.
+- `pid`: the long-lived process of the session (the YunusPi agent process, the yunusclaude launcher, the agy CLI or the Antigravity app's language server that hosts the conversation). `procStart` is field 22 of `/proc/<pid>/stat` where `/proc` exists, else empty.
 - `heartbeat`: wall-clock ms, refreshed at least every 60 s while the process runs (yunusantigravity refreshes on each hook call instead). A laptop suspend stops it, so an old heartbeat alone never means the session is gone.
 - `awake`, `boot`: on Linux, `CLOCK_MONOTONIC` in ms at the last heartbeat and `/proc/sys/kernel/random/boot_id`. That clock does not advance during suspend, so `now_monotonic - awake` is the time the machine was awake since the heartbeat, comparable across processes of one boot. Empty elsewhere.
 - `status`: `busy` while a turn runs, `idle` otherwise.
@@ -78,7 +78,7 @@ How each harness delivers:
 
 - YunusPi: an extension injects the message into the session; while a turn runs it is steered in, when idle it starts a turn.
 - yunusclaude: while Claude works, hooks add waiting messages to the context; when Claude's turn has ended, a background Stop hook waits for the inbox and wakes the model when a message arrives.
-- yunusantigravity: the MCP server reports waiting messages in the result of every bridge tool call; the model reads them with `bridge_inbox`.
+- yunusantigravity: the PreInvocation hook adds waiting messages before each model call; when the agent stops with messages waiting, the Stop hook keeps it going once to answer them. An idle conversation reads them at its next turn.
 
 ## Tools the model sees
 
