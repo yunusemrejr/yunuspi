@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, ipcMain, dialog, shell, screen, nativeTheme, clipboard } from 'electron';
+import { app, BrowserWindow, Menu, ipcMain, dialog, shell, screen, nativeTheme, clipboard, powerMonitor } from 'electron';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -712,7 +712,7 @@ function createWindow() {
   const saved = store.data.window || {}, display = screen.getPrimaryDisplay().workArea;
   const bounds = { width: Math.min(Math.max(Number(saved.width) || 1320, 560), display.width), height: Math.min(Math.max(Number(saved.height) || 860, 420), display.height) };
   if (Number.isFinite(saved.x) && Number.isFinite(saved.y) && screen.getAllDisplays().some(d => saved.x >= d.workArea.x && saved.y >= d.workArea.y && saved.x + 160 < d.workArea.x + d.workArea.width && saved.y + 80 < d.workArea.y + d.workArea.height)) Object.assign(bounds, { x: saved.x, y: saved.y });
-  window = new BrowserWindow({ ...bounds, minWidth: 560, minHeight: 420, title: 'YunusPi', icon: path.join(directory, 'renderer/assets/app-icon.png'), backgroundColor: nativeTheme.shouldUseDarkColors ? '#17191f' : '#f8f9fc', autoHideMenuBar: true, show: false, webPreferences: { preload: path.join(directory, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, spellcheck: false } });
+  window = new BrowserWindow({ ...bounds, minWidth: 560, minHeight: 420, title: 'YunusPi', icon: path.join(directory, 'renderer/assets/app-icon.png'), backgroundColor: nativeTheme.shouldUseDarkColors ? '#17191f' : '#f8f9fc', autoHideMenuBar: true, show: false, webPreferences: { preload: path.join(directory, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, spellcheck: false, backgroundThrottling: false } });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   const view = window;
   let hangTimer, recovered = false, reported = false;
@@ -779,6 +779,11 @@ function createWindow() {
 
 if (!app.requestSingleInstanceLock(launchContext)) app.quit();
 else {
+  // A hidden window keeps its timers and frames (backgroundThrottling), and the renderer is told when the machine wakes.
+  app.whenReady().then(() => {
+    powerMonitor.on('suspend', () => diagnostics.write('power-suspend', 'The machine is going to sleep.'));
+    powerMonitor.on('resume', () => { diagnostics.write('power-resume', 'The machine woke up.'); send({ type: 'power_resume' }); });
+  });
   app.on('child-process-gone', (_event, details) => diagnostics.write('child-process-gone', `${details.type}${details.name ? ` ${details.name}` : ''}: ${details.reason}, exit code ${details.exitCode}`));
   app.on('second-instance', (_event, _argv, _cwd, context) => {
     try { receiveLaunch(context); }

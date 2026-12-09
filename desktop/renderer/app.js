@@ -390,9 +390,11 @@ async function refreshRecoveredInput(id) {
   }
   return entries;
 }
+// One frame at a time: while the window cannot paint, queued frames would pile up and all draw on return.
+let framePending = false;
 function scheduleRender() {
-  if (renderTimer) return;
-  renderTimer = setTimeout(() => { renderTimer = null; requestAnimationFrame(() => { renderMessages(); renderChrome(); renderActivity(); }); }, 60);
+  if (renderTimer || framePending) return;
+  renderTimer = setTimeout(() => { renderTimer = null; framePending = true; requestAnimationFrame(() => { framePending = false; renderMessages(); renderChrome(); renderActivity(); }); }, 60);
 }
 function imageNodes(images) {
   const group = element('div', 'message-images');
@@ -1638,6 +1640,7 @@ function celebrateTurn() {
 api.onEvent(value => {
   switch (value.type) {
     case 'workspace': syncWorkspace(value.data); break;
+    case 'power_resume': refreshMeta(); scheduleMeta(); scheduleRender(); break;
     case 'update_status': updateStatus = value.status; $('update-available').hidden = !(updateStatus?.status === 'ok' && updateStatus.available); updateDraw?.(); break;
     case 'update_progress': updateProgress = ({ downloading: 'Downloading…', installing: 'Installing & restarting…', restarting: 'Installing & restarting…', error: value.message || 'Update failed.' })[value.stage] || ''; updateDraw?.(); break;
     case 'update_result': toast(value.result?.ok ? `Updated to ${String(value.result.sha || '').slice(0, 8)}.` : `Update failed: ${value.result?.error || 'Unknown error'}`, value.result?.ok ? 'info' : 'error'); break;
