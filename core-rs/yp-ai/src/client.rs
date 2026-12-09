@@ -273,26 +273,82 @@ fn stall(request: &Request, turn: &Turn, started: Instant) -> Option<(Instant, S
     })
 }
 
-/// How far the wall clock may outrun the monotonic one between two checks before the machine
+/// How much longer than the machine was awake a stretch of time may last before the machine
 /// counts as having slept.
 const SLEEP_GAP_MS: f64 = 30_000.0;
 const SLEEP_CHECK: Duration = Duration::from_secs(5);
+const ASLEEP: &str = "Connection lost: the computer was asleep";
 
-/// The monotonic clock stops while the machine is suspended and the wall clock does not.
-fn machine_slept(wall_ms: f64, monotonic: Duration) -> bool {
-    wall_ms - monotonic.as_secs_f64() * 1000.0 > SLEEP_GAP_MS
+/// The clocks at one moment. The monotonic clock stops while the machine is suspended.
+#[derive(Clone, Copy)]
+struct Clocks {
+    wall_ms: f64,
+    /// Time since `slept` started, on the monotonic clock.
+    monotonic: Duration,
+    /// Linux only: `CLOCK_BOOTTIME`, which keeps running through a suspend and is not moved by
+    /// a change of the wall clock.
+    boot: Option<Duration>,
+}
+
+impl Clocks {
+    fn read(base: Instant) -> Self {
+        Self {
+            wall_ms: js::now_ms(),
+            monotonic: base.elapsed(),
+            boot: boottime(),
+        }
+    }
+
+    /// Milliseconds the machine spent suspended between two readings: the time a clock that
+    /// counts a suspend ran beyond the one that does not. Linux has such a clock apart from the
+    /// wall clock, so an NTP step is not mistaken for a sleep. Elsewhere the wall clock stands
+    /// in for it, and a forward step of more than 30 s there still looks like a suspend.
+    fn suspended_ms(self, later: Self) -> f64 {
+        let awake = later.monotonic.saturating_sub(self.monotonic).as_secs_f64() * 1000.0;
+        let elapsed = match (self.boot, later.boot) {
+            (Some(before), Some(after)) => after.saturating_sub(before).as_secs_f64() * 1000.0,
+            _ => later.wall_ms - self.wall_ms,
+        };
+        elapsed - awake
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn clock(id: libc::clockid_t) -> Option<Duration> {
+    let mut now = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: `now` is a valid timespec for the call to fill in.
+    let read = unsafe { libc::clock_gettime(id, &mut now) };
+    (read == 0).then(|| Duration::new(now.tv_sec as u64, now.tv_nsec as u32))
+}
+
+#[cfg(target_os = "linux")]
+fn boottime() -> Option<Duration> {
+    clock(libc::CLOCK_BOOTTIME)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn boottime() -> Option<Duration> {
+    None
+}
+
+fn machine_slept(suspended_ms: f64) -> bool {
+    suspended_ms > SLEEP_GAP_MS
 }
 
 /// Resolves once the machine has slept: the connection did not survive it.
 async fn slept() {
-    let (mut wall, mut monotonic) = (js::now_ms(), Instant::now());
+    let base = Instant::now();
+    let mut before = Clocks::read(base);
     loop {
         sleep(SLEEP_CHECK).await;
-        let (now_wall, now_monotonic) = (js::now_ms(), Instant::now());
-        if machine_slept(now_wall - wall, now_monotonic.duration_since(monotonic)) {
+        let now = Clocks::read(base);
+        if machine_slept(before.suspended_ms(now)) {
             return;
         }
-        (wall, monotonic) = (now_wall, now_monotonic);
+        before = now;
     }
 }
 
@@ -312,7 +368,7 @@ async fn guard<T>(
         biased;
         () = abort.cancelled() => Err(aborted()),
         () = expired => Err(Failure::cut(limit.map(|(_, message)| message).unwrap_or_default())),
-        () = slept() => Err(Failure::cut("Connection lost: the computer was asleep")),
+        () = slept() => Err(Failure::cut(ASLEEP)),
         value = work => Ok(value),
     }
 }
@@ -507,16 +563,158 @@ fn truncated(text: &str) -> String {
 mod tests {
     use super::*;
 
+    fn at(wall_s: f64, monotonic_s: f64, boot_s: Option<f64>) -> Clocks {
+        Clocks {
+            wall_ms: wall_s * 1000.0,
+            monotonic: Duration::from_secs_f64(monotonic_s),
+            boot: boot_s.map(Duration::from_secs_f64),
+        }
+    }
+
     #[test]
-    fn a_suspend_is_the_wall_clock_outrunning_the_monotonic_one() {
-        let seconds = Duration::from_secs;
-        assert!(!machine_slept(5_000.0, seconds(5)), "an ordinary tick");
+    fn a_suspend_is_time_the_boot_clock_counted_and_the_monotonic_one_did_not() {
+        let start = at(1_000.0, 0.0, Some(500.0));
+        let slept = |later: Clocks| machine_slept(start.suspended_ms(later));
+        assert!(!slept(at(1_005.0, 5.0, Some(505.0))), "an ordinary tick");
         assert!(
-            !machine_slept(5_400.0, seconds(5)),
+            !slept(at(1_005.4, 5.0, Some(505.0))),
             "a small clock adjustment"
         );
-        assert!(machine_slept(65_000.0, seconds(5)), "a minute of sleep");
-        assert!(!machine_slept(0.0, seconds(5)), "the wall clock set back");
+        assert!(slept(at(1_065.0, 5.0, Some(565.0))), "a minute of suspend");
+        assert!(
+            !slept(at(1_065.0, 5.0, Some(505.0))),
+            "the wall clock stepped forward (NTP) while the machine ran"
+        );
+        assert!(
+            !slept(at(940.0, 5.0, Some(505.0))),
+            "the wall clock set back"
+        );
+    }
+
+    #[test]
+    fn without_a_boot_clock_the_wall_clock_stands_in() {
+        let start = at(1_000.0, 0.0, None);
+        let slept = |later: Clocks| machine_slept(start.suspended_ms(later));
+        assert!(!slept(at(1_005.0, 5.0, None)), "an ordinary tick");
+        assert!(slept(at(1_065.0, 5.0, None)), "a minute of suspend");
+        assert!(!slept(at(940.0, 5.0, None)), "the wall clock set back");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_boot_clock_is_read_and_is_never_behind_the_monotonic_one() {
+        let boot = boottime().expect("CLOCK_BOOTTIME is readable");
+        let monotonic = clock(libc::CLOCK_MONOTONIC).expect("CLOCK_MONOTONIC is readable");
+        assert!(boot >= monotonic, "{boot:?} < {monotonic:?}");
+        let later = Clocks::read(Instant::now());
+        assert!(later.boot.is_some());
+        assert!(!machine_slept(
+            later.suspended_ms(Clocks::read(Instant::now()))
+        ));
+    }
+
+    /// What a failed attempt leaves for the retry layer: `Client::send` stores the failure message as
+    /// `errorMessage` next to the stop reason and, for an answered request, the `providerRetry` advice.
+    fn reply(stop_reason: &str, text: &str, advice: Value) -> Message<'static> {
+        let mut fields = json!({ "role": "assistant", "stopReason": stop_reason, "content": [], "errorMessage": text });
+        if !advice.is_null() {
+            fields["providerRetry"] = advice;
+        }
+        Message::new(fields.as_object().unwrap().clone())
+    }
+
+    /// A request to a port nothing listens on.
+    fn refused_request() -> Request {
+        let model = serde_json::from_value(
+            json!({ "api": "openai-completions", "provider": "custom", "id": "m", "baseUrl": "http://127.0.0.1:1" }),
+        );
+        let options = serde_json::from_value(json!({ "apiKey": "test-key-1234" }));
+        crate::request::prepare(&model.unwrap(), &Default::default(), &options.unwrap()).unwrap()
+    }
+
+    const POLICY: yp_policy::retry::RetryPolicy = yp_policy::retry::RetryPolicy {
+        enabled: true,
+        max_retries: 3,
+        network_retries: 6,
+        base_delay_ms: 2000.0,
+        max_retry_delay_ms: None,
+    };
+
+    #[test]
+    fn every_way_the_connection_can_fail_is_retried_as_a_network_failure() {
+        let request = refused_request();
+        let mut sink = |_: &Event, _: &Value| {};
+        let turn = Turn::new(json!({}), &mut sink);
+        let stalled = stall(&request, &turn, Instant::now())
+            .expect("a budget applies")
+            .1;
+        for (case, text) in [
+            (
+                "a refused or dropped connection",
+                Api::Completions.unreachable().message,
+            ),
+            (
+                "a refused or dropped Codex connection",
+                Api::Codex.unreachable().message,
+            ),
+            (
+                "no answer in time",
+                Api::Completions.timed_out(1000).message,
+            ),
+            (
+                "no answer in time (Codex)",
+                Api::Codex.timed_out(1000).message,
+            ),
+            ("the machine slept", ASLEEP.to_owned()),
+            ("the stream went quiet", stalled),
+        ] {
+            let mut message = reply("error", &text, Value::Null);
+            assert!(
+                yp_policy::retry::is_retryable_assistant_error(&mut message),
+                "{case}: {text}"
+            );
+            assert_eq!(POLICY.max_attempts_for(&message), 6, "{case}: {text}");
+        }
+    }
+
+    #[test]
+    fn a_response_with_a_status_or_an_abort_is_not_a_network_failure() {
+        let mut answered = reply(
+            "error",
+            "Connection error.",
+            json!({ "status": 400.0, "retryAllowed": false }),
+        );
+        assert!(!yp_policy::retry::is_retryable_assistant_error(
+            &mut answered
+        ));
+        let mut gone = reply("aborted", &aborted().message, Value::Null);
+        assert!(!yp_policy::retry::is_retryable_assistant_error(&mut gone));
+    }
+
+    #[test]
+    fn a_stream_cut_in_the_middle_of_the_body_is_retried() {
+        // What both decoders report when the connection breaks while the answer is arriving.
+        let mut cut = reply(
+            "error",
+            "terminated",
+            json!({ "responseBodyInterrupted": true }),
+        );
+        assert!(yp_policy::retry::is_retryable_assistant_error(&mut cut));
+    }
+
+    #[tokio::test]
+    async fn a_real_refused_connection_is_reported_as_a_retryable_network_failure() {
+        let request = refused_request();
+        let (_aborter, abort) = abort_pair();
+        let outcome = Client::new()
+            .unwrap()
+            .send(&request, abort, |_: &Event, _: &Value| {})
+            .await;
+        assert_eq!(outcome.message["stopReason"], "error");
+        let mut message = Message::new(outcome.message.as_object().unwrap().clone());
+        assert_eq!(message.fields()["errorMessage"], "Connection error.");
+        assert!(yp_policy::retry::is_retryable_assistant_error(&mut message));
+        assert_eq!(POLICY.max_attempts_for(&message), 6);
     }
 
     #[test]
