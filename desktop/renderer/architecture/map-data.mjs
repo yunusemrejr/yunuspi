@@ -216,6 +216,8 @@ export const extensions = [
     'Admits or refuses provider requests, then accounts for the response.'),
   standalone('health-log', 'Health log', 'health-log.ts', 'runtime', 'result',
     'Records hook, call and inference outcomes.', ['agent/extensions/lib/health-log.ts']),
+  standalone('keep-awake', 'Keep awake', 'keep-awake.ts', 'runtime', 'ask',
+    'Keeps the machine from sleeping while a turn runs.'),
   standalone('continuation-notice', 'Continuation notice', 'continuation-notice.ts', 'goals', 'context',
     'Adds a short footer when pending work will carry on.', ['agent/extensions/lib/continuation-notice.ts']),
   standalone('cost-governor', 'Cost governor', 'cost-governor.ts', 'runtime', 'model',

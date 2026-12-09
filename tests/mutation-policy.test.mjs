@@ -35,6 +35,8 @@ const safety = await load("filesystem-safety.ts", [
 ]);
 const home = os.homedir();
 const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "pi-policy-"));
+// Enough "../" to leave the temporary root however deep the suite puts it; a fixed count can land inside it.
+const climb = "../".repeat(cwd.split(path.sep).length + 1);
 fs.mkdirSync(path.join(cwd, "work"));
 const env = {
   HOME: home,
@@ -411,7 +413,7 @@ test("a loop variable bound to literal words is read as each of them, and unknow
   ];
   for (const command of clear) assert.equal(risk(command), undefined, command);
   // Every word is read, so one that reaches a protected place still blocks.
-  for (const command of ['for d in build /etc; do rm -rf "$d"; done', 'for d in tmp-a /; do rm -rf $d; done', 'for f in ok.txt ../../../etc/hosts; do rm -f "$f"; done'])
+  for (const command of ['for d in build /etc; do rm -rf "$d"; done', 'for d in tmp-a /; do rm -rf $d; done', `for f in ok.txt ${climb}etc/hosts; do rm -f "$f"; done`])
     assert.equal(risk(command)?.level, "block", command);
   // Anything else about the operand, or the loop, stays unknown.
   for (const command of [
@@ -443,7 +445,7 @@ test("a variable the line sets once to literal words, or a literal map walked by
   for (const command of clear) assert.equal(risk(command), undefined, command);
   for (const command of [
     'declare -A M=([a]=ok [b]=/etc/passwd); for k in "${!M[@]}"; do rm -f "${M[$k]}"; done',
-    'declare -A M=([a]=ok [b]=../../../etc/hosts); for k in "${!M[@]}"; do rm -f "public/${M[$k]}"; done',
+    `declare -A M=([a]=ok [b]=${climb}etc/hosts); for k in "\${!M[@]}"; do rm -f "public/\${M[$k]}"; done`,
     'n=/etc/hosts; for f in a b; do rm -f "$n"; done',
     'n=/etc; for f in a b; do rm -rf "$n/$f"; done',
   ]) assert.equal(risk(command)?.level, "block", command);
