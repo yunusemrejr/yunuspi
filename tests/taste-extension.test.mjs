@@ -572,7 +572,7 @@ test('a taste launch after REVISE carries the open items and a short bound; a fi
   assert.equal(boundTasteLaunch(first, undefined), TASTE_FIRST_RUN_MS);
   assert.equal(first.timeoutMs, TASTE_FIRST_RUN_MS);
   assert.equal(first.toolBudget, undefined);
-  assert.match(first.task, /about 6 minutes/);
+  assert.match(first.task, new RegExp(`about ${TASTE_FIRST_RUN_MS / 60_000} minutes`));
   const afterPass = { agent: 'taste', task: 'x' };
   boundTasteLaunch(afterPass, { mode: 'verdict', verdict: 'PASS', mustFix: [], scope: ['hero'] });
   assert.doesNotMatch(afterPass.task, /re-check/i);
@@ -583,7 +583,7 @@ test('a mixed launch only bounds the taste row and leaves the call timeout alone
   assert.equal(boundTasteLaunch(mixed, undefined), undefined);
   assert.equal(mixed.timeoutMs, undefined);
   assert.equal(mixed.tasks[0].task, 'a');
-  assert.match(mixed.tasks[1].task, /about 6 minutes/);
+  assert.match(mixed.tasks[1].task, new RegExp(`about ${TASTE_FIRST_RUN_MS / 60_000} minutes`));
   assert.equal(boundTasteLaunch({ agent: 'worker', task: 'a' }, undefined), undefined);
   const noTask = { agent: 'taste' };
   assert.equal(boundTasteLaunch(noTask, undefined), TASTE_FIRST_RUN_MS);

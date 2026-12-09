@@ -177,7 +177,8 @@ export default function checkGate(pi: ExtensionAPI, getReach?: (cwd: string) => 
 			// A stopped, interrupted or still-running session is not a finish.
 			if (finalTurn.stop !== "stop" || isSessionStopped(ctx) || ctx?.signal?.aborted || ctx?.hasPendingMessages?.() || resumesElsewhere(ctx?.sessionManager)) return;
 			// The UI/SVG verification owner asks for the look itself, with its own bounded rounds.
-			const lookOwned = collectVerificationReceipts(8, ctx.sessionManager).some(receipt => receipt.source === "creative" || receipt.source === "taste");
+			// A taste outage owns nothing: with the taste agent down, this gate asks for the look itself.
+			const lookOwned = collectVerificationReceipts(8, ctx.sessionManager).some(receipt => receipt.source === "creative" || (receipt.source === "taste" && receipt.state !== "outage"));
 			// One continuation per settle: the review waits until the gate itself has nothing to say.
 			let reach: ReachFacts = { root: null, remote: null, unpushed: null, liveSigns: [], cacheLayers: [] };
 			try { reach = getReach ? await getReach(ctx.cwd) : (await import("./lib/bearings.ts")).reachFacts(ctx.cwd); } catch { /* keep the existing check and review gates available */ }

@@ -560,9 +560,9 @@ export function registerTasteChild(
 }
 
 /** A first taste run has no turn limit of its own; the measured live runs took 443 s and 675 s. */
-export const TASTE_FIRST_RUN_MS = 360_000;
+export const TASTE_FIRST_RUN_MS = 600_000;
 /** A re-check confirms listed fixes, so it gets a fraction of that. */
-export const TASTE_RECHECK_MS = 150_000;
+export const TASTE_RECHECK_MS = 240_000;
 /** A re-check does not research: web tools are blocked once the budget is spent, and it is asked to wrap up at the soft limit. */
 export const TASTE_RECHECK_BUDGET = { soft: 10, hard: 14, block: ["web_search", "fetch_content", "get_search_content", "web_research"] };
 const RECHECK_MARK = "Taste re-check, not a fresh review.";
