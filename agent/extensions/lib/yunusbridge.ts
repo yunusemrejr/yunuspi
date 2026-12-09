@@ -50,6 +50,8 @@ export interface BridgeMessage {
 export const MAX_TEXT = 8000;
 /** A claimed file left this long is delivered again. */
 export const REDELIVER_AFTER_MS = 2 * 60_000;
+/** An inbox that no record claims is removed once it is this old: its receiver is gone. */
+export const ORPHAN_INBOX_MS = 60_000;
 /** A shared process counts as live while its heartbeat is this recent (awake time). */
 export const SHARED_LIVE_MS = 2 * 3600_000;
 const INBOX_LIMIT = 128;
@@ -69,16 +71,30 @@ export function bridgeRoot(env: NodeJS.ProcessEnv = process.env): string {
 	return path.join(os.tmpdir(), `yunusbridge-${user}`);
 }
 
+/** A directory of the bridge must be a real one (not a link) that belongs to this user. */
+function checkDirectory(dir: string): fs.Stats {
+	const info = fs.lstatSync(dir);
+	if (info.isSymbolicLink() || !info.isDirectory()) throw new Error(`bridge directory is not a plain directory: ${dir}`);
+	if (typeof process.getuid === "function" && info.uid !== process.getuid()) throw new Error(`bridge directory belongs to another user: ${dir}`);
+	return info;
+}
+
 /** The root must be a real directory of this user that nobody else can enter. */
 function ensureRoot(root: string): void {
 	fs.mkdirSync(root, { recursive: true, mode: 0o700 });
-	const info = fs.lstatSync(root);
-	if (!info.isDirectory() || info.isSymbolicLink()) throw new Error(`bridge directory is not a plain directory: ${root}`);
-	if (typeof process.getuid === "function" && info.uid !== process.getuid()) throw new Error(`bridge directory belongs to another user: ${root}`);
+	const info = checkDirectory(root);
 	if (process.platform !== "win32" && (info.mode & 0o077) !== 0) fs.chmodSync(root, 0o700);
 }
 
-const privateDir = (dir: string): void => void fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+/** Creates a folder inside the root when it is missing; one that exists must pass the same checks. */
+function privateDir(dir: string): void {
+	try {
+		fs.mkdirSync(dir, { mode: 0o700 });
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+	}
+	checkDirectory(dir);
+}
 
 /** A temporary name in the same directory, then a rename: a reader never sees half a file. */
 function writeAtomic(file: string, data: string): void {
@@ -92,7 +108,13 @@ function writeAtomic(file: string, data: string): void {
 	}
 }
 
-/** Small regular files of this user only: a FIFO, a link or a huge file is not read. */
+/** Returned by `readJson` when the read itself failed: the file may be fine, so it is kept. */
+const UNREADABLE = Symbol("unreadable");
+
+/**
+ * Small regular files of this user only: a FIFO, a link, a huge file or text that is not JSON
+ * gives `undefined`; an I/O error (permissions, descriptors, a disk fault) gives `UNREADABLE`.
+ */
 function readJson(file: string, maxBytes: number): unknown {
 	let fd: number | undefined;
 	try {
@@ -100,9 +122,12 @@ function readJson(file: string, maxBytes: number): unknown {
 		const info = fs.fstatSync(fd);
 		if (!info.isFile() || info.size > maxBytes) return undefined;
 		if (typeof process.getuid === "function" && info.uid !== process.getuid()) return undefined;
-		return JSON.parse(fs.readFileSync(fd, "utf8"));
-	} catch {
-		return undefined;
+		const text = fs.readFileSync(fd, "utf8");
+		try { return JSON.parse(text); } catch { return undefined; }
+	} catch (error) {
+		// A link (O_NOFOLLOW) is not a file of ours; everything else is trouble with the read.
+		const code = (error as NodeJS.ErrnoException).code;
+		return code === "ELOOP" || code === "EMLINK" ? undefined : UNREADABLE;
 	} finally {
 		if (fd !== undefined) fs.closeSync(fd);
 	}
@@ -206,8 +231,8 @@ const removeInbox = (root: string, id: string): void => fs.rmSync(path.join(root
 
 /**
  * Deletes the record and inbox of every session that is not live, stale temporary files, and
- * inboxes that no record claims (after a grace period, since a starting session writes its
- * record first and then its inbox).
+ * inboxes that no record claims (after a grace period: a starting session makes its inbox
+ * first and writes its record right after).
  */
 export function sweep(root: string, now = Date.now()): void {
 	const known = new Set<string>();
@@ -226,7 +251,7 @@ export function sweep(root: string, now = Date.now()): void {
 	for (const name of safeList(path.join(root, "inbox"))) {
 		if (known.has(name)) continue;
 		const directory = path.join(root, "inbox", name);
-		if (stale(directory, REDELIVER_AFTER_MS)) try { fs.rmSync(directory, { recursive: true, force: true }); } catch { /* gone */ }
+		if (stale(directory, ORPHAN_INBOX_MS)) try { fs.rmSync(directory, { recursive: true, force: true }); } catch { /* gone */ }
 	}
 }
 
@@ -251,6 +276,16 @@ export interface Received {
 }
 
 export type SendResult = { ok: true; id: string; to: BridgeRecord } | { ok: false; error: string };
+
+/**
+ * The id of a session for the protocol: the harness prefix, the first 8 letters or digits of the
+ * harness's own session id and the process id in base 36. Two processes that open the same saved
+ * session at once get different ids, so neither deletes the other's record or inbox.
+ */
+export function bridgeId(prefix: string, sessionId: string, pid = process.pid): string {
+	const stem = sessionId.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 8);
+	return `${prefix}-${stem}-${pid.toString(36)}`;
+}
 
 export interface OpenOptions {
 	harness: Harness;
@@ -308,8 +343,11 @@ export function openSession(options: OpenOptions): BridgeSession {
 		};
 		writeAtomic(recordFile, JSON.stringify(record));
 	};
-	write();
+	// The receiver makes its own inbox before it is visible: a sender never creates one, so a
+	// missing inbox means the peer is gone.
+	privateDir(inbox);
 	privateDir(taken);
+	write();
 	sweep(root);
 
 	const remember = (id: string): void => {
@@ -320,7 +358,10 @@ export function openSession(options: OpenOptions): BridgeSession {
 		const id = MESSAGE_FILE.exec(name)![1]!;
 		if (inflight.has(id)) return undefined;
 		if (delivered.has(id)) { try { fs.unlinkSync(file); } catch { /* gone */ } return undefined; }
-		const message = parseMessage(readJson(file, MESSAGE_MAX_BYTES), id, self);
+		const content = readJson(file, MESSAGE_MAX_BYTES);
+		// The read failed, not the message: it stays claimed and is offered again later.
+		if (content === UNREADABLE) return undefined;
+		const message = parseMessage(content, id, self);
 		if (!message) { try { fs.unlinkSync(file); } catch { /* gone */ } return undefined; }
 		inflight.add(id);
 		return {
@@ -352,7 +393,7 @@ export function openSession(options: OpenOptions): BridgeSession {
 			if (matches.length > 1) return { ok: false, error: `${JSON.stringify(to)} names ${matches.length} sessions; use one of their ids: ${matches.map((peer) => peer.id).join(", ")}.` };
 			const peer = matches[0]!;
 			const directory = path.join(root, "inbox", peer.id);
-			privateDir(directory);
+			try { checkDirectory(directory); } catch { return { ok: false, error: `${peer.name} has no inbox to receive it; the session has probably just ended.` }; }
 			if (messageFiles(directory).length >= INBOX_LIMIT) return { ok: false, error: `The inbox of ${peer.name} is full (${INBOX_LIMIT} messages).` };
 			const sent = Date.now();
 			const id = `${sent}-${randomBytes(4).toString("hex")}`;
@@ -363,6 +404,7 @@ export function openSession(options: OpenOptions): BridgeSession {
 		receive({ startup = false } = {}) {
 			const out: Received[] = [];
 			const now = Date.now();
+			privateDir(inbox);
 			privateDir(taken);
 			// Left-over claims first: the ones claimed below must not be offered twice.
 			for (const name of messageFiles(taken)) {

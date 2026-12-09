@@ -31,10 +31,12 @@ function startYunusPi(directory, cwd, sessionId) {
 		appendEntry: () => {},
 		events: { emit: () => {}, on: () => () => {} },
 	}, { directory });
-	const ctx = { cwd, sessionManager: { getSessionId: () => sessionId, getSessionFile: () => undefined, getBranch: () => [] } };
+	const session = { id: sessionId };
+	const ctx = { cwd, sessionManager: { getSessionId: () => session.id, getSessionFile: () => undefined, getBranch: () => [] } };
 	let calls = 0;
 	return {
 		messages,
+		switchTo: (id) => { session.id = id; },
 		fire: (name, event = {}) => hooks.get(name)?.(event, ctx),
 		invoke: (input) => tools.get("session_coordinate").execute(`call-${++calls}`, input, undefined, undefined, ctx),
 	};
@@ -54,7 +56,7 @@ test("a started session is registered for the other harnesses and removed when i
 	await pi.fire("session_start");
 	const [file] = fs.readdirSync(path.join(root, "sessions"));
 	const record = JSON.parse(fs.readFileSync(path.join(root, "sessions", file), "utf8"));
-	assert.equal(record.id, "yp-4c3d2a1b0f99");
+	assert.equal(record.id, `yp-0193f2a4-${process.pid.toString(36)}`, "the first 8 characters of the session id and the process id");
 	assert.match(record.name, /^yunuspi-[0-9a-f]{4}$/);
 	assert.deepEqual([record.harness, record.wakes, record.shared, record.pid, record.workspace, record.status], ["yunuspi", true, false, process.pid, cwd, "idle"]);
 	await pi.fire("agent_start");
@@ -99,5 +101,21 @@ test("status lists the other harnesses' sessions and send reaches them by name",
 	const unknown = await pi.invoke({ action: "send", to: "yunusclaude-0000", message: "hello" });
 	assert.equal(unknown.isError, true);
 	assert.match(unknown.content[0].text, /No live session/);
+	await pi.fire("session_shutdown");
+});
+
+test("a session that starts with the same first 8 characters is a new bridge session, the same session entered again is not", async () => {
+	const { root, pi } = fixture();
+	const records = () => fs.readdirSync(path.join(root, "sessions")).map((file) => JSON.parse(fs.readFileSync(path.join(root, "sessions", file), "utf8")));
+	await pi.fire("session_start");
+	const [first] = records();
+	await pi.fire("session_tree");
+	assert.deepEqual(records(), [{ ...first, heartbeat: records()[0].heartbeat }], "tree navigation keeps the registration");
+	pi.switchTo("0193f2a4-0000-7d0a-9b1e-ffffffffffff");
+	await pi.fire("session_start");
+	const [second] = records();
+	assert.equal(records().length, 1, "the old registration is gone");
+	assert.equal(second.id, first.id, "the same first 8 characters and process give the same id");
+	assert.notEqual(second.name, first.name, "but it is the new session");
 	await pi.fire("session_shutdown");
 });

@@ -69,7 +69,7 @@ const DEFAULT_DIR = path.join(os.homedir(), ".pi", "sibling-bridge");
 import { choices } from "./lib/tool-schema.ts";
 import { redactSecrets } from "./lib/memory-redaction.ts";
 import { acceptReceipt, claimFiles, closeReceipts, discardReceipt, getReceipt, liveClaims, pruneReceipts, publishReceipt, queueReceipt, releaseClaims, RECEIPT_TTL_MS, withSiblingState } from './lib/sibling-state.ts';
-import { openSession, type BridgeSession, type Received } from "./lib/yunusbridge.ts";
+import { bridgeId, openSession, type BridgeSession, type Received } from "./lib/yunusbridge.ts";
 import { sessionObservability } from "./lib/session-observability.ts";
 const PEER_MESSAGE_TTL_MS = RECEIPT_TTL_MS;
 const peerEpoch = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f-]{36}$/.test(value);
@@ -876,7 +876,7 @@ export default function siblingsExtension(pi: ExtensionAPI, options: {directory?
 	};
 	// Live sessions of the other harnesses in this workspace (docs/BRIDGE.md). YunusPi to YunusPi
 	// stays on the epoch inbox above; the bridge record only lets the other harnesses see this session.
-	let bridge: BridgeSession | undefined, bridgeWatcher: fs.FSWatcher | undefined, bridgeTimers: NodeJS.Timeout[] = [], turnRunning = false;
+	let bridge: BridgeSession | undefined, bridgeSid: string | undefined, bridgeWatcher: fs.FSWatcher | undefined, bridgeTimers: NodeJS.Timeout[] = [], turnRunning = false;
 	const bridgeHealth = (decision: "sent" | "received", peerHarness: string, chars: number) => {
 		try { sessionObservability()[Symbol.for("yunus-pi.health.v1")]?.("bridge.message", { decision, owner: peerHarness, count: chars }); } catch { /* visibility only */ }
 	};
@@ -905,16 +905,16 @@ export default function siblingsExtension(pi: ExtensionAPI, options: {directory?
 		bridgeTimers = [];
 		bridgeWatcher?.close(); bridgeWatcher = undefined;
 		try { bridge?.close(); } catch { /* the record is swept once the process is gone */ }
-		bridge = undefined; turnRunning = false;
+		bridge = undefined; bridgeSid = undefined; turnRunning = false;
 	};
 	const startBridge = (sid: string, cwd: string, root: boolean) => {
-		const wanted = `yp-${sid.toLowerCase().replace(/[^a-z0-9]/g, "").slice(-12)}`;
-		if (bridge?.id === wanted) return; // the same session re-entered (tree navigation): its inbox stays
+		if (bridge && bridgeSid === sid) return; // the same session re-entered (tree navigation): its inbox stays
 		stopBridge();
 		if (!root) return;
 		try {
+			bridgeSid = sid;
 			bridge = openSession({
-				harness: "yunuspi", id: wanted, name: `yunuspi-${createHash("sha1").update(sid).digest("hex").slice(0, 4)}`,
+				harness: "yunuspi", id: bridgeId("yp", sid), name: `yunuspi-${createHash("sha1").update(sid).digest("hex").slice(0, 4)}`,
 				cwd: fs.realpathSync(cwd), workspace: checkoutRoot(cwd), wakes: true, shared: false,
 				...(options.directory ? { root: path.join(DIR, "yunusbridge") } : {}),
 			});
