@@ -3257,7 +3257,7 @@
       {
         "name": "browser_session",
         "source": "agent/extensions/lib/browser-session.ts",
-        "line": 293,
+        "line": 295,
         "kind": "literal"
       },
       {
@@ -3560,13 +3560,13 @@
       {
         "name": "taste_notes",
         "source": "agent/extensions/taste.ts",
-        "line": 467,
+        "line": 527,
         "kind": "literal"
       },
       {
         "name": "taste_verdict",
         "source": "agent/extensions/taste.ts",
-        "line": 441,
+        "line": 495,
         "kind": "literal"
       },
       {
@@ -3707,7 +3707,7 @@
       {
         "name": "browser_session",
         "source": "agent/extensions/lib/browser-session.ts",
-        "line": 293,
+        "line": 295,
         "kind": "literal"
       },
       {
@@ -3905,13 +3905,13 @@
       {
         "name": "taste_notes",
         "source": "agent/extensions/taste.ts",
-        "line": 467,
+        "line": 527,
         "kind": "literal"
       },
       {
         "name": "taste_verdict",
         "source": "agent/extensions/taste.ts",
-        "line": 441,
+        "line": 495,
         "kind": "literal"
       },
       {
@@ -4142,7 +4142,7 @@
           "registerTool() receives a computed or indirect definition; the runtime name is not inferred"
         ],
         "lines": [
-          407
+          459
         ],
         "knownNames": [
           "taste_notes",
