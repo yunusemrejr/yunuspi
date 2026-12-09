@@ -1158,7 +1158,7 @@ Tool names come from literal registrations and source-owned factory definitions,
 - `sandbox_run` — [`agent/extensions/sandbox.ts`](../agent/extensions/sandbox.ts) (line 58; literal)
 - `scratchpad` — [`agent/extensions/pi-memory/tools-write.ts`](../agent/extensions/pi-memory/tools-write.ts) (line 112; literal)
 - `seo_toolkit` — [`agent/extensions/pi-web-access/seo-toolkit.ts`](../agent/extensions/pi-web-access/seo-toolkit.ts) (line 45; literal)
-- `session_coordinate` — [`agent/extensions/siblings.ts`](../agent/extensions/siblings.ts) (line 985; literal)
+- `session_coordinate` — [`agent/extensions/siblings.ts`](../agent/extensions/siblings.ts) (line 1053; literal)
 - `session_self` — [`agent/extensions/session-signals.ts`](../agent/extensions/session-signals.ts) (line 1218; literal)
 - `session_stop` — [`agent/extensions/checkpoints.ts`](../agent/extensions/checkpoints.ts) (line 388; literal)
 - `skill_review` — [`agent/extensions/lib/skill-review.ts`](../agent/extensions/lib/skill-review.ts) (line 94; literal)
@@ -1371,6 +1371,7 @@ The manifest is the source of truth for the shipped extension, library, fork, su
 - [`agent/extensions/harness-backup.ts`](../agent/extensions/harness-backup.ts)
 - [`agent/extensions/health-log.ts`](../agent/extensions/health-log.ts)
 - [`agent/extensions/http-tools.ts`](../agent/extensions/http-tools.ts)
+- [`agent/extensions/keep-awake.ts`](../agent/extensions/keep-awake.ts)
 - [`agent/extensions/live-models.ts`](../agent/extensions/live-models.ts)
 - [`agent/extensions/managed-bash.ts`](../agent/extensions/managed-bash.ts)
 - [`agent/extensions/media-tools.ts`](../agent/extensions/media-tools.ts)
@@ -1412,6 +1413,7 @@ The manifest is the source of truth for the shipped extension, library, fork, su
 - [`agent/extensions/lib/assurance-output.ts`](../agent/extensions/lib/assurance-output.ts)
 - [`agent/extensions/lib/audio-studio.ts`](../agent/extensions/lib/audio-studio.ts)
 - [`agent/extensions/lib/authored-review.ts`](../agent/extensions/lib/authored-review.ts)
+- [`agent/extensions/lib/awake-clock.ts`](../agent/extensions/lib/awake-clock.ts)
 - [`agent/extensions/lib/bash-routing.ts`](../agent/extensions/lib/bash-routing.ts)
 - [`agent/extensions/lib/basics.ts`](../agent/extensions/lib/basics.ts)
 - [`agent/extensions/lib/bearings.ts`](../agent/extensions/lib/bearings.ts)
@@ -1620,6 +1622,7 @@ The manifest is the source of truth for the shipped extension, library, fork, su
 - [`agent/extensions/lib/workspace-write-lease.ts`](../agent/extensions/lib/workspace-write-lease.ts)
 - [`agent/extensions/lib/worktree-checkpoint.ts`](../agent/extensions/lib/worktree-checkpoint.ts)
 - [`agent/extensions/lib/xml-lite.ts`](../agent/extensions/lib/xml-lite.ts)
+- [`agent/extensions/lib/yunusbridge.ts`](../agent/extensions/lib/yunusbridge.ts)
 
 ### Local forks
 
@@ -1806,6 +1809,7 @@ The historical core transforms were deleted after the owned-core migration (see 
 - [`docs/ART-DIRECTION.md`](ART-DIRECTION.md)
 - [`docs/ASYNC-AND-STUDIO.md`](ASYNC-AND-STUDIO.md)
 - [`docs/AUTONOMOUS-ORCHESTRATION.md`](AUTONOMOUS-ORCHESTRATION.md)
+- [`docs/BRIDGE.md`](BRIDGE.md)
 - [`docs/CODE-AUDIT.md`](CODE-AUDIT.md)
 - [`docs/CODE-QUALITY.md`](CODE-QUALITY.md)
 - [`docs/COMPETENCE-CONTROL.md`](COMPETENCE-CONTROL.md)

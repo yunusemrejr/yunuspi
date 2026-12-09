@@ -3481,7 +3481,7 @@
       {
         "name": "session_coordinate",
         "source": "agent/extensions/siblings.ts",
-        "line": 985,
+        "line": 1053,
         "kind": "literal"
       },
       {
@@ -3863,7 +3863,7 @@
       {
         "name": "session_coordinate",
         "source": "agent/extensions/siblings.ts",
-        "line": 985,
+        "line": 1053,
         "kind": "literal"
       },
       {
@@ -4181,7 +4181,7 @@
       }
     ],
     "coverage": {
-      "sourceFiles": 748,
+      "sourceFiles": 751,
       "registrationSites": 68,
       "indirectRegistrationSites": 21,
       "stableRegistrationRows": 84,
@@ -4278,6 +4278,10 @@
       },
       {
         "path": "agent/extensions/http-tools.ts",
+        "exists": true
+      },
+      {
+        "path": "agent/extensions/keep-awake.ts",
         "exists": true
       },
       {
@@ -4432,6 +4436,10 @@
       },
       {
         "path": "agent/extensions/lib/authored-review.ts",
+        "exists": true
+      },
+      {
+        "path": "agent/extensions/lib/awake-clock.ts",
         "exists": true
       },
       {
@@ -5264,6 +5272,10 @@
       },
       {
         "path": "agent/extensions/lib/xml-lite.ts",
+        "exists": true
+      },
+      {
+        "path": "agent/extensions/lib/yunusbridge.ts",
         "exists": true
       }
     ],
@@ -7023,6 +7035,10 @@
       {
         "name": "AUTONOMOUS-ORCHESTRATION.md",
         "path": "docs/AUTONOMOUS-ORCHESTRATION.md"
+      },
+      {
+        "name": "BRIDGE.md",
+        "path": "docs/BRIDGE.md"
       },
       {
         "name": "CODE-AUDIT.md",
