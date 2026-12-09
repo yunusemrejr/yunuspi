@@ -257,9 +257,28 @@ fn retry_policy(settings: &Value) -> Option<RetryPolicy> {
             .as_u64()
             .and_then(|n| u32::try_from(n).ok())
             .unwrap_or(3),
+        network_retries: retry["networkMaxRetries"]
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .unwrap_or(6),
         base_delay_ms: retry["baseDelayMs"].as_f64().unwrap_or(2000.0),
         max_retry_delay_ms: retry["provider"]["maxRetryDelayMs"].as_f64(),
     })
+}
+
+#[cfg(test)]
+mod retry_policy_tests {
+    use super::retry_policy;
+    use serde_json::json;
+
+    #[test]
+    fn network_failures_get_six_tries_unless_settings_say_otherwise() {
+        let policy = retry_policy(&json!({})).unwrap();
+        assert_eq!((policy.max_retries, policy.network_retries), (3, 6));
+        let policy =
+            retry_policy(&json!({"retry": {"maxRetries": 2, "networkMaxRetries": 9}})).unwrap();
+        assert_eq!((policy.max_retries, policy.network_retries), (2, 9));
+    }
 }
 
 fn compaction_settings(settings: &Value) -> CompactionSettings {

@@ -171,6 +171,7 @@ async fn retry_loop(case: &Value) -> Result<Value, Error> {
             .get("maxRetries")
             .and_then(Value::as_u64)
             .unwrap_or(0) as u32,
+        network_retries: 0,
         base_delay_ms: policy
             .get("baseDelayMs")
             .and_then(Value::as_f64)

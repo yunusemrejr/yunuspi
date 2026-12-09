@@ -69,7 +69,15 @@ pub struct Client(reqwest::Client);
 
 impl Client {
     pub fn new() -> Result<Self, reqwest::Error> {
-        let builder = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none());
+        // Keepalives let a connection that died while the machine slept fail in under a minute
+        // instead of hanging until the idle budget runs out.
+        let builder = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(15))
+            .tcp_keepalive(Duration::from_secs(30))
+            .http2_keep_alive_interval(Duration::from_secs(30))
+            .http2_keep_alive_timeout(Duration::from_secs(20))
+            .http2_keep_alive_while_idle(true);
         builder.build().map(Self)
     }
 
@@ -265,6 +273,29 @@ fn stall(request: &Request, turn: &Turn, started: Instant) -> Option<(Instant, S
     })
 }
 
+/// How far the wall clock may outrun the monotonic one between two checks before the machine
+/// counts as having slept.
+const SLEEP_GAP_MS: f64 = 30_000.0;
+const SLEEP_CHECK: Duration = Duration::from_secs(5);
+
+/// The monotonic clock stops while the machine is suspended and the wall clock does not.
+fn machine_slept(wall_ms: f64, monotonic: Duration) -> bool {
+    wall_ms - monotonic.as_secs_f64() * 1000.0 > SLEEP_GAP_MS
+}
+
+/// Resolves once the machine has slept: the connection did not survive it.
+async fn slept() {
+    let (mut wall, mut monotonic) = (js::now_ms(), Instant::now());
+    loop {
+        sleep(SLEEP_CHECK).await;
+        let (now_wall, now_monotonic) = (js::now_ms(), Instant::now());
+        if machine_slept(now_wall - wall, now_monotonic.duration_since(monotonic)) {
+            return;
+        }
+        (wall, monotonic) = (now_wall, now_monotonic);
+    }
+}
+
 async fn guard<T>(
     abort: &mut Abort,
     limit: Option<(Instant, String)>,
@@ -281,6 +312,7 @@ async fn guard<T>(
         biased;
         () = abort.cancelled() => Err(aborted()),
         () = expired => Err(Failure::cut(limit.map(|(_, message)| message).unwrap_or_default())),
+        () = slept() => Err(Failure::cut("Connection lost: the computer was asleep")),
         value = work => Ok(value),
     }
 }
@@ -474,6 +506,18 @@ fn truncated(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_suspend_is_the_wall_clock_outrunning_the_monotonic_one() {
+        let seconds = Duration::from_secs;
+        assert!(!machine_slept(5_000.0, seconds(5)), "an ordinary tick");
+        assert!(
+            !machine_slept(5_400.0, seconds(5)),
+            "a small clock adjustment"
+        );
+        assert!(machine_slept(65_000.0, seconds(5)), "a minute of sleep");
+        assert!(!machine_slept(0.0, seconds(5)), "the wall clock set back");
+    }
 
     #[test]
     fn credentials_are_removed_and_hidden_reasoning_waits_longer() {

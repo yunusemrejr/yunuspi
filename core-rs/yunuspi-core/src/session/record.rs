@@ -208,7 +208,7 @@ impl Recorder {
         !is_context_overflow(&last, window)
             && is_retryable_assistant_error(&mut last)
             && (uses_provider_cooldown(&last)
-                || lock(&self.notes).retry_attempt < policy.max_retries)
+                || lock(&self.notes).retry_attempt < policy.max_attempts_for(&last))
     }
 
     /// Writes a custom message as an entry; the host learns which held message it was.

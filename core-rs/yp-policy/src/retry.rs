@@ -114,6 +114,26 @@ static COOLDOWN: LazyLock<Pattern> = LazyLock::new(|| {
     ])
 });
 
+/// The request never got an answer: a timeout, a lost or refused connection, a failed lookup.
+/// Wi-Fi often returns 10 to 30 seconds after the machine wakes, so these get a longer series.
+static NETWORK: LazyLock<Pattern> = LazyLock::new(|| {
+    Pattern::any(&[
+        "ETIMEDOUT|timed? out|timeout",
+        "network.?error|connection.?(?:error|refused|lost|reset)|ECONNRESET",
+        "fetch failed|getaddrinfo|ENOTFOUND|EAI_AGAIN|(?-u:\\b)dns(?-u:\\b)",
+        "other side closed|socket hang up|socket connection was closed|reset before headers",
+        "upstream.?connect|h2 protocol error|http2 request did not get a response",
+    ])
+});
+
+/// The longest wait between two tries of a network failure.
+const NETWORK_RETRY_CAP_MS: f64 = 30_000.0;
+
+/// A failure before the provider answered; a response with an HTTP status is not one.
+fn is_network_failure(message: &Message<'_>) -> bool {
+    status(message).is_none() && NETWORK.is_match(error_message(message))
+}
+
 fn error_message<'a>(message: &'a Message<'_>) -> &'a str {
     let text = message.fields().get("errorMessage").and_then(Value::as_str);
     text.unwrap_or_default()
@@ -239,8 +259,21 @@ pub fn assistant_cooldown_retry_delay(
 pub struct RetryPolicy {
     pub enabled: bool,
     pub max_retries: u32,
+    /// Tries for a network failure when that is more than `max_retries`.
+    pub network_retries: u32,
     pub base_delay_ms: f64,
     pub max_retry_delay_ms: Option<f64>,
+}
+
+impl RetryPolicy {
+    /// How many tries a failed response is given: a network failure gets the longer series.
+    pub fn max_attempts_for(&self, response: &Message<'_>) -> u32 {
+        if is_network_failure(response) {
+            self.max_retries.max(self.network_retries)
+        } else {
+            self.max_retries
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -279,7 +312,6 @@ pub async fn retry_assistant_call<H: RetryHost, E>(
     host: &mut H,
 ) -> Result<Message<'static>, E> {
     let policy = policy.filter(|policy| policy.enabled);
-    let max_attempts = policy.map_or(0, |policy| policy.max_retries);
     let mut attempt = 0;
     let mut window_until = None;
     let finished = |host: &mut H, success, attempt, final_error: Option<&str>| {
@@ -308,6 +340,7 @@ pub async fn retry_assistant_call<H: RetryHost, E>(
         };
         let retryable = empty.unwrap_or_else(|| is_retryable_assistant_error(&mut response));
         let cooling = uses_provider_cooldown(&response);
+        let max_attempts = policy.max_attempts_for(&response);
         // The ordinary cap applies after classification, or the cooldown window is unreachable.
         let delay = if !retryable || (attempt >= max_attempts && !cooling) {
             None
@@ -324,7 +357,10 @@ pub async fn retry_assistant_call<H: RetryHost, E>(
             )
         } else {
             window_until = None;
-            let backoff = policy.base_delay_ms * 2f64.powf(f64::from(attempt));
+            let mut backoff = policy.base_delay_ms * 2f64.powf(f64::from(attempt));
+            if is_network_failure(&response) {
+                backoff = backoff.min(NETWORK_RETRY_CAP_MS);
+            }
             assistant_retry_delay(&response, backoff, policy.max_retry_delay_ms)
         };
         let Some(delay_ms) = delay else {
