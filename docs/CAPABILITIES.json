@@ -2854,7 +2854,7 @@
       {
         "name": "budget",
         "source": "agent/extensions/cost-governor.ts",
-        "line": 1094
+        "line": 1131
       },
       {
         "name": "catalog-status",
@@ -3104,7 +3104,7 @@
       {
         "name": "task-state",
         "source": "agent/extensions/task-state.ts",
-        "line": 215
+        "line": 275
       },
       {
         "name": "tasks",
@@ -3196,7 +3196,7 @@
       {
         "name": "bash",
         "source": "agent/extensions/managed-bash.ts",
-        "line": 763,
+        "line": 794,
         "kind": "sdk-factory",
         "evidence": "createBashToolDefinition() supplies the builtin bash definition"
       },
@@ -3397,7 +3397,7 @@
       {
         "name": "micro_status",
         "source": "agent/extensions/micro-intelligence.ts",
-        "line": 415,
+        "line": 430,
         "kind": "literal"
       },
       {
@@ -3427,7 +3427,7 @@
       {
         "name": "process",
         "source": "agent/extensions/managed-bash.ts",
-        "line": 871,
+        "line": 902,
         "kind": "literal"
       },
       {
@@ -3451,7 +3451,7 @@
       {
         "name": "read_many",
         "source": "agent/extensions/cost-governor.ts",
-        "line": 273,
+        "line": 300,
         "kind": "literal"
       },
       {
@@ -3554,7 +3554,7 @@
       {
         "name": "task_state",
         "source": "agent/extensions/task-state.ts",
-        "line": 156,
+        "line": 203,
         "kind": "literal"
       },
       {
@@ -3791,7 +3791,7 @@
       {
         "name": "micro_status",
         "source": "agent/extensions/micro-intelligence.ts",
-        "line": 415,
+        "line": 430,
         "kind": "literal"
       },
       {
@@ -3809,7 +3809,7 @@
       {
         "name": "process",
         "source": "agent/extensions/managed-bash.ts",
-        "line": 871,
+        "line": 902,
         "kind": "literal"
       },
       {
@@ -3833,7 +3833,7 @@
       {
         "name": "read_many",
         "source": "agent/extensions/cost-governor.ts",
-        "line": 273,
+        "line": 300,
         "kind": "literal"
       },
       {
@@ -3899,7 +3899,7 @@
       {
         "name": "task_state",
         "source": "agent/extensions/task-state.ts",
-        "line": 156,
+        "line": 203,
         "kind": "literal"
       },
       {
@@ -4012,7 +4012,7 @@
           "registration receives the SDK createBashToolDefinition() for the active cwd"
         ],
         "lines": [
-          766
+          797
         ],
         "knownNames": [
           "bash",
@@ -4181,7 +4181,7 @@
       }
     ],
     "coverage": {
-      "sourceFiles": 754,
+      "sourceFiles": 758,
       "registrationSites": 68,
       "indirectRegistrationSites": 21,
       "stableRegistrationRows": 84,
@@ -4639,6 +4639,10 @@
         "exists": true
       },
       {
+        "path": "agent/extensions/lib/durable-fs.ts",
+        "exists": true
+      },
+      {
         "path": "agent/extensions/lib/effort-judge.ts",
         "exists": true
       },
@@ -4995,6 +4999,10 @@
         "exists": true
       },
       {
+        "path": "agent/extensions/lib/reckless-guard.ts",
+        "exists": true
+      },
+      {
         "path": "agent/extensions/lib/reminders-state.ts",
         "exists": true
       },
@@ -5012,6 +5020,10 @@
       },
       {
         "path": "agent/extensions/lib/research-evidence.ts",
+        "exists": true
+      },
+      {
+        "path": "agent/extensions/lib/resume-snapshot.ts",
         "exists": true
       },
       {
@@ -5188,6 +5200,10 @@
       },
       {
         "path": "agent/extensions/lib/svg-inspect.ts",
+        "exists": true
+      },
+      {
+        "path": "agent/extensions/lib/system-pressure.ts",
         "exists": true
       },
       {

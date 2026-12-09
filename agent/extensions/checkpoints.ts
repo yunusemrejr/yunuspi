@@ -27,7 +27,6 @@
  * disables. Default: live.
  */
 import * as fs from "node:fs";
-import { randomUUID } from "node:crypto";
 import * as os from "node:os";
 import * as path from "node:path";
 import type {
@@ -38,6 +37,7 @@ import type {
 import { Type } from "typebox";
 import { StringEnum } from "@yunuspi/ai";
 import { readRemindersRestore } from "./lib/reminders-state.ts";
+import { writeFileAtomicDurable } from "./lib/durable-fs.ts";
 import { safeOwnerRecall, recallKey, recallPreviews } from "./lib/owner-recall.ts";
 import {
 	checkpointPath,
@@ -592,19 +592,17 @@ export function readState(sid: string): CheckpointState {
 let lastStateWriteWarnAt = 0;
 
 export function writeState(st: CheckpointState): void {
-	const tmp = `${stateFile(st.sid)}.${process.pid}.${randomUUID()}.tmp`;
 	try {
 		fs.mkdirSync(STATE_DIR, { recursive: true, mode: 0o700 });
 		fs.chmodSync(STATE_DIR, 0o700);
-		fs.writeFileSync(tmp, JSON.stringify(st), { mode: 0o600, flag: "wx" });
-		fs.renameSync(tmp, stateFile(st.sid));
+		writeFileAtomicDurable(stateFile(st.sid), JSON.stringify(st));
 	} catch (error) {
 		// Checkpoints must never break a session, but a lost restore point
 		// must leave a trace: shadow log first, throttled stderr warn when
 		// even the shadow write is impossible.
 		shadowLog(st.sid, "state-write-failed", errorCode(error));
 		warnStateWriteFailed(st.sid, error);
-	} finally { try { fs.unlinkSync(tmp); } catch {} }
+	}
 }
 
 function warnStateWriteFailed(sid: string, error: unknown): void {

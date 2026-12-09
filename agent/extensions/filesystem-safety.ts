@@ -22,11 +22,19 @@ import {
 import {
 	canonicalMutationPath,
 	containsPath,
+	detectSelfEditContext,
+	selfEditTargetWarning,
 	selfMutationDenial,
 	HARNESS_SOURCE_GUIDANCE,
 	SELF_MUTATION_ALLOWED,
 	SELF_MUTATION_GUIDANCE,
 } from "./lib/self-mutation-guard.ts";
+import {
+	detectRecklessShellCommand,
+	detectRecklessWrite,
+	formatRecklessWarnings,
+	type RecklessWarning,
+} from "./lib/reckless-guard.ts";
 
 const HOME = os.homedir();
 const HOME_PREFIX = path.sep === "\\" ? /^~(?=[\\/]|$)/ : /^~(?=\/|$)/;
@@ -2195,13 +2203,19 @@ export default function filesystemSafetyExtension(pi: ExtensionAPI) {
 		maintenanceReminded = false;
 	});
 	const maintenanceGuidance = SELF_MUTATION_ALLOWED ? SELF_MUTATION_GUIDANCE : HARNESS_SOURCE_GUIDANCE;
-	pi.on("before_agent_start", (event) => {
-		if (!maintenanceGuidance || maintenanceReminded || isDirectReplyPrompt(event.prompt)) return;
+	pi.on("before_agent_start", (event, ctx) => {
+		if (maintenanceReminded || isDirectReplyPrompt(event.prompt)) return;
+		const guidance =
+			maintenanceGuidance ??
+			(process.env.PI_SUBAGENT_CHILD === "1"
+				? undefined
+				: detectSelfEditContext(ctx?.cwd ?? process.cwd())?.guidance);
+		if (!guidance) return;
 		maintenanceReminded = true;
 		return {
 			message: {
 				customType: "harness-maintenance-safety",
-				content: maintenanceGuidance,
+				content: guidance,
 				display: false,
 			},
 		};
@@ -2213,6 +2227,19 @@ export default function filesystemSafetyExtension(pi: ExtensionAPI) {
 	const pending = new Map<string, Promise<Approval>>();
 	/** What to tell the model about a snapshot taken before its command ran. */
 	const snapshotNotes = new Map<string, string>();
+	/** Deduplicated non-blocking reckless-action & self-edit warnings queued for tool_result. */
+	const warningNotes = new Map<string, string>();
+	const seenRecklessKeys = new Set<string>();
+	const queueRecklessWarnings = (toolCallId: string | undefined, warnings: RecklessWarning[]) => {
+		if (!toolCallId || !warnings.length) return;
+		const fresh = warnings.filter((w) => !seenRecklessKeys.has(w.dedupeKey));
+		if (!fresh.length) return;
+		for (const w of fresh) seenRecklessKeys.add(w.dedupeKey);
+		const formatted = formatRecklessWarnings(fresh);
+		if (!formatted) return;
+		const existing = warningNotes.get(toolCallId);
+		warningNotes.set(toolCallId, existing ? `${existing}\n${formatted}` : formatted);
+	};
 	let generation = 0;
 	/** One approval opens the desktop tool for the rest of the session: a screenshot loop cannot wait for a click per call. */
 	let desktopApproval: Promise<Approval> | undefined;
@@ -2225,6 +2252,8 @@ export default function filesystemSafetyExtension(pi: ExtensionAPI) {
 		pending.clear();
 		pendingWaiters.clear();
 		snapshotNotes.clear();
+		warningNotes.clear();
+		seenRecklessKeys.clear();
 	};
 	pi.on("session_start", reset);
 	pi.on("session_shutdown", reset);
@@ -2435,10 +2464,19 @@ export default function filesystemSafetyExtension(pi: ExtensionAPI) {
 	});
 
 	pi.on("tool_result", (event) => {
+		const chunks: string[] = [];
 		const note = snapshotNotes.get(event.toolCallId);
-		if (note === undefined) return;
-		snapshotNotes.delete(event.toolCallId);
-		return { content: [...(event.content ?? []), { type: "text" as const, text: note }] };
+		if (note !== undefined) {
+			snapshotNotes.delete(event.toolCallId);
+			chunks.push(note);
+		}
+		const warning = warningNotes.get(event.toolCallId);
+		if (warning !== undefined) {
+			warningNotes.delete(event.toolCallId);
+			chunks.push(warning);
+		}
+		if (!chunks.length) return;
+		return { content: [...(event.content ?? []), ...chunks.map((text) => ({ type: "text" as const, text }))] };
 	});
 
 	pi.on("tool_result", (event, ctx) => {
@@ -2610,6 +2648,56 @@ export default function filesystemSafetyExtension(pi: ExtensionAPI) {
 					};
 			}
 		}
+	});
+	// Non-blocking reckless-action & self-edit warnings: runs only after all security checks pass.
+	pi.on("tool_call", (event, ctx) => {
+		if (!event.toolCallId) return undefined;
+		if (event.toolName === "bash" || event.toolName === "bg_run") {
+			const command = event.input.command;
+			if (typeof command === "string" && command) {
+				queueRecklessWarnings(event.toolCallId, detectRecklessShellCommand(command, ctx.cwd));
+			}
+			return undefined;
+		}
+		if (event.toolName === "write" || event.toolName === "edit") {
+			const filePath = (event.input.file_path || event.input.path) as string | undefined;
+			if (typeof filePath !== "string" || !filePath) return undefined;
+			const warnings: RecklessWarning[] = [];
+			let existingBytes: number | undefined;
+			if (event.toolName === "write") {
+				const target = mutationPath(filePath, ctx.cwd);
+				if (target) {
+					try {
+						const stat = fs.statSync(target);
+						if (stat.isFile()) existingBytes = stat.size;
+					} catch {
+						/* missing file has no existingBytes */
+					}
+				}
+			}
+			const content = [event.input.content, event.input.newText, event.input.new_string]
+				.find((v): v is string => typeof v === "string") ?? "";
+			warnings.push(
+				...detectRecklessWrite(filePath, content, {
+					...(existingBytes !== undefined ? { existingBytes } : {}),
+					cwd: ctx.cwd,
+				}),
+			);
+			const selfEditWarning = selfEditTargetWarning(filePath, ctx.cwd);
+			if (selfEditWarning) {
+				const resolved = mutationPath(filePath, ctx.cwd) ?? filePath;
+				warnings.push({
+					id: "self-edit-target",
+					category: "self-edit",
+					severity: "warn",
+					hazard: selfEditWarning,
+					saferAlternative: "Edit the source checkout file and sync cleanly after testing.",
+					dedupeKey: `self-edit:${resolved}`,
+				});
+			}
+			queueRecklessWarnings(event.toolCallId, warnings);
+		}
+		return undefined;
 	});
 }
 

@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { checkForUpdates, stageUpdateFromGitHub, writeDetachedUpdaterScript, readInstalledVersion, DEFAULT_UPDATE_REPO, DEFAULT_UPDATE_BRANCH } from '../core/coding-agent/src/core/updater.js';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { SessionStore, rememberedThinkingLevel } from './session-store.mjs';
 import { AgentWorker } from './agent-worker.mjs';
 import { readHistory, closeHistoryReaders, cancelPendingHistoryReads } from './history-reader.mjs';
@@ -546,7 +546,21 @@ async function dispatch(action, input = {}) {
       const { turnReason, turnNote } = store.session(id);
       saveTurnState(id, 'running');
       try {
-        return await worker.request('prompt', { message: 'Continue the interrupted turn. Check whether unfinished tools took effect before repeating them.' });
+        let message = 'Continue the interrupted turn. Check whether unfinished tools took effect before repeating them.';
+        try {
+          const base = process.env.PI_TASK_STATE_DIR || path.join(os.homedir(), '.pi', 'task-state');
+          const file = path.join(base, 'resume', `${createHash('sha256').update(id).digest('hex')}.json`);
+          const state = JSON.parse(fs.readFileSync(file, 'utf8'));
+          const project = store.project(store.session(id).projectId);
+          if (state.version === 1 && state.sessionId === id && state.cwd === project.path && ['active', 'paused'].includes(state.status) && Number.isFinite(state.updatedAt) && state.updatedAt <= Date.now() && Date.now() - state.updatedAt < 7 * 86400_000) {
+            const safeList = (value, limit) => Array.isArray(value) ? value.filter(item => typeof item === 'string').slice(0, limit).join(', ').slice(0, 200) : '';
+            const objective = typeof state.objective === 'string' ? state.objective.slice(0, 240) : '';
+            const files = safeList(state.modifiedFiles, 8);
+            const checks = Array.isArray(state.verification) ? state.verification.filter(item => item && typeof item.command === 'string' && ['passed', 'failed', 'pending'].includes(item.status)).slice(0, 4).map(item => `${item.command.slice(0, 100)} (${item.status})`).join('; ').slice(0, 240) : '';
+            message += [objective && `Objective: ${objective}`, files && `Files: ${files}`, checks && `Checks: ${checks}`].filter(Boolean).map(line => `\n${line}`).join('');
+          }
+        } catch { /* absent or corrupt snapshot: use the ordinary continuation */ }
+        return await worker.request('prompt', { message });
       } catch (error) {
         if (!worker.busy) saveTurnState(id, 'interrupted', turnReason ?? 'worker', turnNote);
         throw error;

@@ -55,7 +55,7 @@ import {
 	levelRank,
 } from "./lib/effort-policy.mjs";
 import { isProviderPolicyRefusal, formatProviderRefusalGuidance } from "./lib/provider-refusal.ts";
-import { thinkingChangeBreaksPromptCache } from "./lib/adaptive-execution.ts";
+import { classifyExecution, thinkingChangeBreaksPromptCache } from "./lib/adaptive-execution.ts";
 import { sessionObservability } from "./lib/session-observability.ts";
 import { createCacheSentinel, describeCacheMisses } from "./lib/cache-sentinel.ts";
 import { cacheProfileFor } from "./lib/lean-policy.ts";
@@ -264,6 +264,33 @@ function writeSpill(text: string, ctx: any): string | undefined {
 	}
 }
 
+/**
+ * Deterministic Tier-0/1 fast-path for effort routing.
+ * Returns `"easy"` only for short, single-shot, bounded mechanical requests
+ * with zero failures and no code blocks or multi-item lists, allowing
+ * `judgeEffort()` to step down without an auxiliary model round-trip.
+ */
+export function deterministicFastEffortTier(
+	prompt: string,
+	options?: { failures?: number; fastPathEnabled?: boolean },
+): "easy" | undefined {
+	if (options?.fastPathEnabled === false) return undefined;
+	if (options?.fastPathEnabled === undefined) {
+		const flag = String(process.env.PI_EFFORT_FAST_PATH ?? "").trim().toLowerCase();
+		if (flag === "0" || flag === "off" || flag === "false" || flag === "no") return undefined;
+	}
+	if (typeof prompt !== "string") return undefined;
+	if (/^(?: {4}|\t)/m.test(prompt)) return undefined;
+	const trimmed = prompt.trim();
+	if (!trimmed || trimmed.length > 420) return undefined;
+	if ((options?.failures ?? 0) !== 0) return undefined;
+	if (trimmed.includes("```") || trimmed.includes("~~~")) return undefined;
+	if (/\n\s*(?:[-*+]|\d+[.)])\s+/.test(trimmed)) return undefined;
+	const profile = classifyExecution({ task: trimmed, scope: "task" });
+	if (profile.tier === "direct" && profile.reasons.includes("bounded mechanical work")) return "easy";
+	return undefined;
+}
+
 export default function costGovernorExtension(pi: ExtensionAPI): void {
 	if (!enabled()) return;
 
@@ -370,7 +397,7 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 	let effortAuto: string | undefined;
 	/** Who applied `effortAuto`: economy step-downs restore at the next human
 	 * turn; a Jev decision is re-judged at the next turn instead. */
-	let effortAutoSource: "economy" | "jev" | "restore" | "overrun" | "routine" | undefined;
+	let effortAutoSource: "economy" | "jev" | "fast-path" | "restore" | "overrun" | "routine" | undefined;
 	let effortNoticeSent = false;
 	let lastUserText = "";
 	/** Level used for the current turn's requests, and the prompt size last seen
@@ -511,7 +538,7 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 	/** The level a route really runs: the core clamps one its model lacks. */
 	const levelInForce = (level: string, model: any): string => (model ? clampThinkingLevel(model, level as any) : level);
 
-	const applyEffort = (level: string | undefined, ctx?: any, reason?: string, source: "economy" | "jev" | "restore" | "overrun" | "routine" = "economy") => {
+	const applyEffort = (level: string | undefined, ctx?: any, reason?: string, source: "economy" | "jev" | "fast-path" | "restore" | "overrun" | "routine" = "economy") => {
 		if (!level) return;
 		let current = "";
 		try {
@@ -661,7 +688,7 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 		// A new human turn starts from the configured level for an economy
 		// step-down. A Jev decision is re-judged in before_agent_start instead:
 		// pre-restoring it would move the level twice and break the prefix cache.
-		if (effortAuto && effortCeiling && effortAutoSource !== "jev") applyEffort(effortCeiling, ctx, "configured thinking level restored", "restore");
+		if (effortAuto && effortCeiling && effortAutoSource !== "jev" && effortAutoSource !== "fast-path") applyEffort(effortCeiling, ctx, "configured thinking level restored", "restore");
 		// The prompt the run will judge is the text this handler sees unless a later handler rewrites it; then the run asks directly.
 		try { startEffortPrefetch(event, typeof event?.text === "string" ? event.text : "", ctx); } catch { dropEffortPrefetch(); }
 	});
@@ -773,6 +800,7 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 		if (!start) return;
 		const kind = classifyEffortRequest(text, { assignment: false }).kind;
 		if (kind === "ceiling" || kind === "inherit") return;
+		if (deterministicFastEffortTier(text, { failures: effortTurnErrors }) === "easy") return;
 		const gates = effortGates(text, lastSystemChars, start);
 		if (gates.heldAtCeiling) return;
 		const controller = new AbortController();
@@ -837,6 +865,15 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 			dropEffortPrefetch();
 			const held = targets.find(target => target !== current);
 			if (held) reportHeld(held);
+			return;
+		}
+		if (deterministicFastEffortTier(prompt, { failures: effortTurnErrors }) === "easy") {
+			dropEffortPrefetch();
+			const target = targetFor("easy");
+			const gate = gateFor(target);
+			if (target !== current && gate.level === current) reportHeld(target);
+			if (gate.level === current) return;
+			applyEffort(gate.level, ctx, "fast-path: bounded mechanical request", "fast-path");
 			return;
 		}
 		const judged = await (takeEffortPrefetch(flat, ceiling, model, event?.signal)

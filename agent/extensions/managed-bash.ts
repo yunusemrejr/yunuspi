@@ -27,6 +27,7 @@ import { forceWindowsProcessTree } from "./pi-background-tasks/src/core/windows-
  */
 
 import { spawn } from "node:child_process";
+import { sampleSystemPressure, waitForSystemCapacity, formatPressureSummary } from "./lib/system-pressure.ts";
 import { guardedCommand } from "./lib/self-mutation-guard.ts";
 import { createMountedReadyParser } from "./lib/guard-readiness.ts";
 import { ownProcessGroup } from "./lib/process-owner.ts";
@@ -274,6 +275,41 @@ function activeJobCount(): number {
 	return count;
 }
 
+function pressureWaitMs(name: string, fallback: number): number {
+	const value = Number(process.env[name]);
+	return process.env[name] !== undefined && Number.isFinite(value) && value >= 0 ? Math.min(value, 2_147_483_647) : fallback;
+}
+
+let managedAdmissionReservations = 0;
+
+export async function waitForManagedBashCapacity(options: {
+	signal?: AbortSignal; activeCount?: () => number; pressureSampler?: typeof sampleSystemPressure;
+	pressureWaitMs?: number; queueWaitMs?: number; reserve?: boolean;
+} = {}): Promise<() => void> {
+	const { signal } = options;
+	if (signal?.aborted) throw new Error("aborted");
+	const sampler = options.pressureSampler ?? sampleSystemPressure;
+	if (process.env.PI_SYSTEM_PRESSURE !== "off" && sampler().level === "critical") {
+		const result = await waitForSystemCapacity({ signal, sampler, maxWaitMs: options.pressureWaitMs ?? pressureWaitMs("PI_BASH_PRESSURE_WAIT_MS", 10_000) });
+		if (!result.admitted) {
+			if (result.reason === "aborted") throw new Error("aborted");
+			throw new Error(`Managed bash timed out waiting for ${formatPressureSummary(result.snapshot)}.`);
+		}
+	}
+	const until = Date.now() + (options.queueWaitMs ?? pressureWaitMs("PI_BASH_QUEUE_WAIT_MS", 5_000));
+	while ((options.activeCount ?? activeJobCount)() + (options.reserve ? managedAdmissionReservations : 0) >= MAX_ACTIVE_JOBS) {
+		if (signal?.aborted) throw new Error("aborted");
+		const remaining = until - Date.now();
+		if (remaining <= 0) throw new Error(`Managed bash active-job limit reached (${String(MAX_ACTIVE_JOBS)}); inspect or stop a helper with process, or use bg_run for explicit background work.`);
+		try { await delay(Math.min(150, remaining), undefined, { signal }); }
+		catch (error) { if (signal?.aborted) throw new Error("aborted"); throw error; }
+	}
+	if (signal?.aborted) throw new Error("aborted");
+	if (options.reserve) managedAdmissionReservations++;
+	let released = false;
+	return () => { if (!released && options.reserve) { released = true; managedAdmissionReservations--; } };
+}
+
 function resolveTimeoutMs(timeout: number | undefined): number | undefined {
 	if (timeout === undefined) return undefined;
 	if (!Number.isFinite(timeout) || timeout <= 0) {
@@ -309,13 +345,8 @@ function createManagedBashOperations(graceMs = GRACE_MS, cancelGraceMs = 0) {
 			}
 			// A stop accepted during cwd admission must not launch a new process.
 			if (signal?.aborted) throw new Error("aborted");
-			const active = activeJobCount();
-			if (active >= MAX_ACTIVE_JOBS) {
-				throw new Error(
-					`Managed bash active-job limit reached (${String(MAX_ACTIVE_JOBS)}); ` +
-					`inspect or stop a helper with process, or use bg_run for explicit background work.`,
-				);
-			}
+			const releaseAdmission = await waitForManagedBashCapacity({ signal, reserve: true });
+			releaseAdmission();
 			const shellConfig = getShellConfig();
 			// WHY: an unbounded writer (ffmpeg apad) once filled the SSD; cap single files in-shell.
 			const diskLimits = getDiskLimits();

@@ -12,6 +12,9 @@
  * behavior with visible health status.
  */
 import type { ExtensionAPI, ExtensionContext } from "@yunuspi/coding-agent";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import { execFileSync } from "node:child_process";
 import { Type } from "typebox";
 import { StringEnum } from "@yunuspi/ai";
 import {
@@ -36,6 +39,9 @@ import type { TaskEvent, TaskRefs } from "./lib/task-state/types.ts";
 import { readSessionLedger } from "./lib/requirement-ledger.ts";
 import { taskFileHashes, taskFileObservation, MAX_EVIDENCE_FILES } from "./lib/task-state/file-evidence.ts";
 import { classifyChildTerminal, type ChildTerminalFacts } from "./pi-subagents/src/runs/shared/group-reliability.ts";
+import { defaultTaskStateDir } from "./lib/task-state/store.ts";
+import { processIdentity } from "./lib/process-owner.ts";
+import { findLatestInterruptedSnapshot, readResumeSnapshot, reconcileResumeSnapshot, resumeSnapshotDigest, resumeSnapshotPath, writeResumeSnapshot, type ResumeSnapshot } from "./lib/resume-snapshot.ts";
 
 const DISABLED = process.env.PI_TASK_STATE === "0";
 
@@ -152,6 +158,47 @@ function childStatus(details: Record<string, unknown>, failed = false): "active"
 export default function taskStateExtension(pi: ExtensionAPI): void {
 	if (DISABLED) return;
 	let pendingInput: { sessionId: string; requestId: string; text: string; taskId: string; mode: string; hadTask: boolean } | undefined;
+	let resumeCandidate: ResumeSnapshot | undefined;
+	let resumeChecked = false;
+	let lastDigest = "";
+	let lastContext: ExtensionContext | undefined;
+	let interrupted = false;
+	let interruptedReason: string | undefined;
+	let resumeCleared = false;
+	const hasOpenWork = (service: TaskStateService | undefined): boolean => Boolean(
+		service?.completionBlockers().length
+		|| Object.values(service?.graph().entities ?? {}).some(e => ["requirement", "work", "child"].includes(e.kind) && ["proposed", "active", "blocked", "partially-verified"].includes(e.status)),
+	);
+	const gitHead = (cwd: string): string | undefined => {
+		try { return execFileSync("git", ["rev-parse", "HEAD"], { cwd, encoding: "utf8", timeout: 1500, stdio: ["ignore", "pipe", "ignore"] }).trim() || undefined; } catch { return undefined; }
+	};
+	const persistResume = (ctx: ExtensionContext, status: ResumeSnapshot["status"], reason?: string): void => {
+		try {
+			const service = serviceFor(ctx), sid = sidOf(ctx);
+			if (!service || !sid || resumeCleared) return;
+			const graph = service.graph();
+			if (!graph.objective && !Object.keys(graph.entities).length) return;
+			const entities = Object.values(graph.entities).sort((a, b) => b.updatedAt - a.updatedAt);
+			const openSteps = entities.filter(e => ["requirement", "work", "child"].includes(e.kind) && ["proposed", "active", "blocked", "partially-verified"].includes(e.status)).map(e => e.title).slice(0, 12);
+			const blockers = service.completionBlockers().slice(0, 6);
+			const snapshot: ResumeSnapshot = { version: 1, sessionId: sid, cwd: ctx.cwd, pid: process.pid, pidIdentity: processIdentity(process.pid) || undefined, host: os.hostname(), status, reason, objective: graph.objective || undefined, openSteps, modifiedFiles: Object.keys(graph.files).sort((a, b) => graph.files[b].ts - graph.files[a].ts).slice(0, 25), verification: entities.filter(e => e.refs?.testCommand && (e.kind === "evidence" || e.kind === "failure" || e.kind === "attempt" && e.status === "active")).slice(0, 8).map(e => ({ command: e.refs!.testCommand!, status: e.kind === "failure" ? "failed" : e.kind === "evidence" && !e.stale ? "passed" : "pending", at: e.updatedAt })), blockers, gitHead: gitHead(ctx.cwd), journalCursor: { taskSeq: graph.seq, updatedAt: graph.updatedAt }, updatedAt: Date.now() };
+			const digest = resumeSnapshotDigest(snapshot);
+			if (digest !== lastDigest) { writeResumeSnapshot(defaultTaskStateDir(), snapshot); lastDigest = digest; }
+		} catch (error) { serviceFor(ctx)?.noteFailure(`resume snapshot failed: ${error instanceof Error ? error.message : String(error)}`); }
+	};
+	const signals = new Map<NodeJS.Signals, () => void>();
+	const installSignals = (): void => {
+		if (signals.size) return;
+		for (const signal of ["SIGINT", "SIGTERM"] as const) {
+			const listener = () => {
+				interrupted = true;
+				interruptedReason = signal;
+				if (lastContext) persistResume(lastContext, "paused", signal);
+				if (process.listenerCount(signal) === 1) { process.removeListener(signal, listener); signals.delete(signal); process.kill(process.pid, signal); }
+			};
+			signals.set(signal, listener); process.on(signal, listener);
+		}
+	};
 
 	pi.registerTool({
 		name: "task_state",
@@ -159,10 +206,11 @@ export default function taskStateExtension(pi: ExtensionAPI): void {
 		description: "Inspect shared task state, retained implementation/evidence IDs, and requirement blockers. Use assess to bind one requirement to completed native implementation and current observed checks with a coverage reason. The main stream owns judgment; successful exits and child claims never automatically verify requirements.",
 		parameters: Type.Object({
 			action: Type.Optional(StringEnum([
-				"status", "requirements", "unresolved", "evidence", "work", "entity", "blockers", "failures", "decisions", "diagnostics", "assess",
+				"status", "requirements", "unresolved", "evidence", "work", "entity", "blockers", "failures", "decisions", "diagnostics", "assess", "resume",
 			])),
 			entityId: Type.Optional(Type.String({ description: "Entity id for action=entity." })),
 			limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 60 })),
+			clear: Type.Optional(Type.Boolean()),
 			requirementId: Type.Optional(Type.String({ maxLength: 160, description: "Current R# or full requirement entity ID for assess." })),
 			implementationIds: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 160 }), { minItems: 1, maxItems: 8, description: "Retained IDs from work; native edits, completed todo work or successful command attempts." })),
 			evidenceIds: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 160 }), { minItems: 1, maxItems: 8, description: "Retained IDs from evidence; current native check observations." })),
@@ -175,7 +223,19 @@ export default function taskStateExtension(pi: ExtensionAPI): void {
 			const action = params.action ?? "status";
 			const limit = Math.max(1, Math.min(60, params.limit ?? 12));
 			let text: string;
-			if (action === "assess") {
+			if (action === "resume") {
+				const dir = defaultTaskStateDir();
+				const ownSid = sidOf(ctx);
+				const snapshot = readResumeSnapshot(dir, ownSid) ?? resumeCandidate;
+				if (params.clear) {
+					const toClear = new Set([ownSid, resumeCandidate?.sessionId].filter((id): id is string => Boolean(id)));
+					for (const id of toClear) {
+						try { fs.unlinkSync(resumeSnapshotPath(dir, id)); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+					}
+					lastDigest = ""; resumeCandidate = undefined; resumeCleared = true;
+				}
+				text = params.clear ? "Resume snapshot cleared." : snapshot ? JSON.stringify(snapshot) : "No resume snapshot.";
+			} else if (action === "assess") {
 				const implementations = params.implementationIds ?? [];
 				const files = service.assessmentFiles(implementations);
 				const assessment = service.assessRequirement({ requirementId: params.requirementId ?? "", implementationIds: implementations,
@@ -240,6 +300,9 @@ export default function taskStateExtension(pi: ExtensionAPI): void {
 
 	pi.on("session_start", (_event, ctx) => {
 		pendingInput = undefined;
+		lastContext = ctx; lastDigest = ""; interrupted = false; interruptedReason = undefined; resumeChecked = false; resumeCleared = false;
+		resumeCandidate = findLatestInterruptedSnapshot(defaultTaskStateDir(), ctx.cwd, { sessionId: sidOf(ctx) });
+		installSignals();
 		try {
 			if (sidOf(ctx)) getTaskStateService(sidOf(ctx));
 		} catch {
@@ -248,6 +311,7 @@ export default function taskStateExtension(pi: ExtensionAPI): void {
 	});
 	const checkpoint = (_event: unknown, ctx: ExtensionContext): void => {
 		try {
+			lastContext = ctx; persistResume(ctx, "active");
 			serviceFor(ctx)?.checkpoint();
 		} catch {
 			/* snapshots must never break compaction or shutdown */
@@ -257,16 +321,43 @@ export default function taskStateExtension(pi: ExtensionAPI): void {
 	// The ledger's input hook may run after ours; adopt its persisted receipt
 	// after all input handlers, before the first model call of the request.
 	pi.on("before_agent_start", (_event, ctx) => {
+		lastContext = ctx;
 		try { serviceFor(ctx)?.syncRequirements(ledgerItemsFromBranch(ctx), pendingInput?.mode === "correction" ? "correction" : "followup"); }
 		catch { /* ledger synchronization never blocks a turn */ }
+		if (!resumeChecked) {
+			resumeChecked = true;
+			const snapshot = resumeCandidate ?? findLatestInterruptedSnapshot(defaultTaskStateDir(), ctx.cwd, { sessionId: sidOf(ctx) });
+			if (snapshot) {
+				const graph = serviceFor(ctx)?.graph();
+				const result = reconcileResumeSnapshot(snapshot, { liveTaskSeq: snapshot.sessionId === sidOf(ctx) ? graph?.seq : undefined, liveGitHead: gitHead(ctx.cwd) });
+				if (result.resumable) return { message: { customType: "session-resume", content: result.summary, display: false } };
+			}
+		}
 	});
-	pi.on("session_shutdown", () => {
+	pi.on("turn_end", (event, ctx) => { lastContext = ctx; const stop = (event.message as any)?.stopReason; const stopped = stop === "aborted" || stop === "error"; if (stopped) { interrupted = true; interruptedReason = stop; } persistResume(ctx, interrupted ? "paused" : "active", interrupted ? (interruptedReason ?? stop) : undefined); });
+	pi.on("agent_end", (event, ctx) => {
+		lastContext = ctx;
+		const lastAssistant = [...(event.messages ?? [])].reverse().find((m: any) => m.role === "assistant") as any;
+		const failed = Boolean(event.aborted || lastAssistant?.stopReason === "error" || lastAssistant?.stopReason === "aborted");
+		if (failed) { interrupted = true; interruptedReason ??= "interrupted"; }
+		const open = hasOpenWork(serviceFor(ctx));
+		const nextStatus = interrupted || open ? "paused" : "completed";
+		persistResume(ctx, nextStatus, interrupted ? (interruptedReason ?? "interrupted") : undefined);
+		if (nextStatus === "completed" && resumeCandidate && resumeCandidate.sessionId !== sidOf(ctx)) {
+			try { fs.unlinkSync(resumeSnapshotPath(defaultTaskStateDir(), resumeCandidate.sessionId)); } catch { /* best-effort retirement */ }
+			resumeCandidate = undefined;
+		}
+	});
+	pi.on("session_shutdown", (_event, ctx) => {
 		pendingInput = undefined;
 		try {
+			const open = hasOpenWork(serviceFor(ctx));
+			persistResume(ctx, interrupted || open ? "paused" : "completed", interrupted ? (interruptedReason ?? "interrupted") : undefined);
 			currentTaskStateService()?.checkpoint();
 		} catch {
 			/* ignore */
 		} finally {
+			for (const [signal, listener] of signals) process.removeListener(signal, listener); signals.clear(); lastContext = undefined;
 			clearTaskStateServices();
 		}
 	});
@@ -276,6 +367,7 @@ export default function taskStateExtension(pi: ExtensionAPI): void {
 			// The user's own words, not text the harness wrapped around them (a goal kickoff adds criteria).
 			const words = typeof event.originalText === "string" ? event.originalText : event.text;
 			if (event.source === "extension" || typeof words !== "string" || !words.trim()) return;
+			resumeCleared = false;
 			const service = serviceFor(ctx);
 			if (!service) return;
 			const hadTask = !!service.graph().label;

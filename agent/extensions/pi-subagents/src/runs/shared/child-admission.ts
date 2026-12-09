@@ -5,6 +5,8 @@ import * as path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { processIdentity } from "../../../../lib/process-owner.ts";
 
+import { effectiveConcurrency, formatPressureSummary, sampleSystemPressure, waitForSystemCapacity, type SystemPressureSnapshot } from "../../../../lib/system-pressure.ts";
+
 const DEFAULT_CAPACITY = 4;
 const DEFAULT_WAIT_MS = 30_000;
 const LEGACY_LEASE = /^subagent-([1-9]\d*)-[a-z0-9]+\.lock$/;
@@ -164,6 +166,8 @@ export async function acquireChildAdmission(options: {
 	directory?: string;
 	capacity?: number;
 	waitMs?: number;
+	ignoreSystemPressure?: boolean;
+	pressureSampler?: () => SystemPressureSnapshot;
 } = {}): Promise<ChildAdmissionResult> {
 	const { signal, deadlineAt } = options;
 	const directory = options.directory ?? process.env.PI_SUBAGENT_ADMISSION_DIR ?? path.join(homedir(), ".pi", "inference-slots");
@@ -178,7 +182,21 @@ export async function acquireChildAdmission(options: {
 		if (deadlineAt !== undefined && Date.now() >= deadlineAt) return timedOut;
 		fs.mkdirSync(path.join(directory, ".subagent-admission-v1"), { recursive: true, mode: 0o700 });
 		for (;;) {
-			const available = availableSlots(directory, capacity);
+			if (signal?.aborted) return cancelled;
+			if (deadlineAt !== undefined && Date.now() >= deadlineAt) return timedOut;
+			const ignorePressure = options.ignoreSystemPressure || process.env.PI_SYSTEM_PRESSURE === "off";
+			let pressure = ignorePressure ? undefined : (options.pressureSampler ?? sampleSystemPressure)();
+			if (pressure?.level === "critical") {
+				const result = await waitForSystemCapacity({ signal, deadlineAt: Math.min(waitUntil, deadlineAt ?? Infinity), sampler: options.pressureSampler });
+				if (!result.admitted) {
+					if (result.reason === "aborted") return cancelled;
+					if (deadlineAt !== undefined && deadlineAt <= waitUntil) return timedOut;
+					return { kind: "capacity", error: `Subagent waiting for ${formatPressureSummary(result.snapshot)} timed out.` };
+				}
+				pressure = result.snapshot;
+			}
+			const effectiveCap = ignorePressure || !pressure ? capacity : Math.max(1, effectiveConcurrency(capacity, pressure.level));
+			const available = availableSlots(directory, effectiveCap);
 			for (let slot = 0; slot < available; slot++) {
 				const lease = claim(directory, slot);
 				if (lease) {

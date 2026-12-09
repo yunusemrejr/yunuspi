@@ -40,6 +40,21 @@ import { classifyExecution, currentExecutionProfile, adaptiveExecutionEnabled } 
 import { isPromptPivot } from "./lib/intent-context.ts";
 
 const HEALTH_SINK = Symbol.for("yunus-pi.health.v1");
+const DEFAULT_CONTEXT_WAIT_CAP_MS = 1500;
+const MAX_CONTEXT_WAIT_CAP_MS = 8000;
+
+/**
+ * Resolve the maximum time `context` will wait for an in-flight prompt
+ * analysis before failing open to the literal user prompt.
+ */
+export function resolveContextWaitCapMs(envValue: string | undefined = process.env.PI_PROMPT_ANALYSIS_CONTEXT_WAIT_MS): number {
+  if (envValue === undefined || envValue === null) return DEFAULT_CONTEXT_WAIT_CAP_MS;
+  const raw = typeof envValue === "string" ? envValue.trim() : String(envValue).trim();
+  if (!raw) return DEFAULT_CONTEXT_WAIT_CAP_MS;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed < 0) return DEFAULT_CONTEXT_WAIT_CAP_MS;
+  return Math.min(MAX_CONTEXT_WAIT_CAP_MS, parsed);
+}
 const PROMPT_ANALYSIS_EVENT = "guardian:prompt-analysis:v1";
 const MAX_RETAINED_ANALYSES = 256;
 const MAX_RETAINED_ANALYSIS_CHARS = 512 * 1024;
@@ -351,7 +366,7 @@ export default function (pi: any, deps: MicroDependencies = { warmup: needleWarm
    * post-resume prompt is classified with real context. */
   let resumedAnalysisContext: PromptAnalysisPrevious | undefined;
   let preflightChain: Promise<void> = Promise.resolve();
-  const inflightAnalyses = new Map<string, { settled: Promise<void>; controller: AbortController }>();
+  const inflightAnalyses = new Map<string, { settled: Promise<void>; controller: AbortController; timedOut?: boolean; settledDone?: boolean }>();
   /** Accepted requests no context pass has carried yet. A run that ends
    * without carrying one abandoned it: its analysis is not a prior task. */
   const unconsumed = new Map<string, AbortController>();
@@ -555,12 +570,15 @@ export default function (pi: any, deps: MicroDependencies = { warmup: needleWarm
     const controller = new AbortController();
     const job = previousPreflight.then(() => analyzeRequest(event, ctx, rawPrompt, arrivalGeneration, arrivalSessionId, arrivalOwnerId, eventSessionId, guardianOwnerId, controller.signal));
     const settled = job.catch(() => { /* analysis failures degrade to the literal prompt */ });
-    const entry = { settled, controller };
+    const entry: { settled: Promise<void>; controller: AbortController; timedOut?: boolean; settledDone?: boolean } = { settled, controller };
     preflightChain = settled;
     latestAnalysisChain = settled;
     inflightAnalyses.set(event.requestId, entry);
     unconsumed.set(event.requestId, controller);
-    void settled.then(() => { if (inflightAnalyses.get(event.requestId) === entry) inflightAnalyses.delete(event.requestId); });
+    void settled.then(() => {
+      entry.settledDone = true;
+      if (inflightAnalyses.get(event.requestId) === entry) inflightAnalyses.delete(event.requestId);
+    });
   });
 
   const analyzeRequest = async (event: any, ctx: any, rawPrompt: string, arrivalGeneration: number, arrivalSessionId: string, arrivalOwnerId: string, eventSessionId: string, guardianOwnerId: string, turnSignal: AbortSignal): Promise<void> => {
@@ -765,20 +783,45 @@ export default function (pi: any, deps: MicroDependencies = { warmup: needleWarm
     if (!Array.isArray(event?.messages) || !Array.isArray(event.requestMessages) || ctx.signal?.aborted) return;
     // The analysis started at input time; wait only for requests in this
     // payload that are still being analysed (bounded by the route timeouts).
-    const waiting = event.requestMessages.map((request: any) => inflightAnalyses.get(request?.requestId) ?? (unconsumed.get(request?.requestId) ? { settled: Promise.resolve(), controller: unconsumed.get(request?.requestId)! } : undefined))
-      .filter((entry: any): entry is { settled: Promise<void>; controller: AbortController } => Boolean(entry));
+    const waiting = event.requestMessages.map((request: any) => {
+      const inflight = inflightAnalyses.get(request?.requestId);
+      if (inflight) return inflight.timedOut ? undefined : inflight;
+      const pendingController = unconsumed.get(request?.requestId);
+      return pendingController ? { settled: Promise.resolve(), controller: pendingController, settledDone: true } : undefined;
+    }).filter((entry: any): entry is { settled: Promise<void>; controller: AbortController; timedOut?: boolean; settledDone?: boolean } => Boolean(entry));
     if (waiting.length) {
-      const signal: AbortSignal | undefined = ctx.signal;
-      let onAbort: (() => void) | undefined;
-      await Promise.race([
-        Promise.all(waiting.map((entry) => entry.settled)),
-        new Promise<void>((resolve) => { onAbort = resolve; signal?.addEventListener?.("abort", onAbort, { once: true }); }),
-      ]);
-      if (onAbort) signal?.removeEventListener?.("abort", onAbort);
-      if (signal?.aborted) for (const entry of waiting) entry.controller.abort(new Error("The turn awaiting this prompt analysis was aborted"));
+      const waitCapMs = resolveContextWaitCapMs();
+      if (waitCapMs > 0) {
+        const signal: AbortSignal | undefined = ctx.signal;
+        let onAbort: (() => void) | undefined;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let timedOut = false;
+        try {
+          await Promise.race([
+            Promise.all(waiting.map((entry) => entry.settled)),
+            new Promise<void>((resolve) => { onAbort = resolve; signal?.addEventListener?.("abort", onAbort, { once: true }); }),
+            new Promise<void>((resolve) => {
+              timer = setTimeout(() => { timedOut = true; resolve(); }, waitCapMs);
+              (timer as { unref?: () => void }).unref?.();
+            }),
+          ]);
+        } finally {
+          if (timer !== undefined) clearTimeout(timer);
+          if (onAbort) signal?.removeEventListener?.("abort", onAbort);
+        }
+        if (signal?.aborted) {
+          for (const entry of waiting) entry.controller.abort(new Error("The turn awaiting this prompt analysis was aborted"));
+        } else if (timedOut) {
+          const pendingEntries = waiting.filter((entry) => !entry.settledDone);
+          for (const entry of pendingEntries) entry.timedOut = true;
+          noteHealth("ml.prompt.context_wait_timeout", { waitCapMs, pending: pendingEntries.length || waiting.length, count: 1 });
+        }
+      }
     }
     if (ctx.signal?.aborted) return;
-    for (const request of event.requestMessages) unconsumed.delete(request?.requestId);
+    for (const request of event.requestMessages) {
+      if (!inflightAnalyses.has(request?.requestId)) unconsumed.delete(request?.requestId);
+    }
     // The advisory goes after the newest message, never beside the user message it describes: a
     // note inside the history would vanish from the next turn's request and the provider would
     // re-read everything after it. Order follows the user messages they answer.

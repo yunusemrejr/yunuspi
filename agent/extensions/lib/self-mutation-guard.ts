@@ -276,6 +276,170 @@ const MAINTENANCE_RULES = `Harness maintenance: inspect ${maintenanceSkill ? JSO
 export const SELF_MUTATION_GUIDANCE = SELF_MUTATION_ALLOWED && maintenanceNote ? `${MAINTENANCE_RULES} ${maintenanceNote}` : MAINTENANCE_RULES;
 /** A session that cannot write the install but runs in its source checkout still gets the maintenance note. Children never do: they have no maintenance authority. */
 export const HARNESS_SOURCE_GUIDANCE = SELF_MUTATION_ALLOWED || process.env.PI_SUBAGENT_CHILD === "1" ? undefined : maintenanceNote;
+
+export type SelfEditMode = "source-checkout" | "live-install" | "runtime-share" | "none";
+
+export interface SelfEditContext {
+  mode: SelfEditMode;
+  cwd: string;
+  sourceRoot?: string;
+  installRoot: string;
+  agentRoot: string;
+  shareRoot: string;
+  configRoot: string;
+  guidance?: string;
+}
+
+const RUNTIME_DATA_DIRS = new Set([
+  "memory",
+  "sessions",
+  "task-state",
+  "checkpoints",
+  "reminders",
+]);
+
+function safeCanonicalPath(input: string, cwd = process.cwd()): string {
+  try {
+    return canonicalMutationPath(input, cwd);
+  } catch {
+    return path.resolve(cwd, input);
+  }
+}
+
+function isSourceCheckoutDir(dir: string): boolean {
+  return SOURCE_CHECKOUT_MARKERS.every((marker) =>
+    fs.existsSync(path.join(dir, marker)),
+  );
+}
+
+export function discoverHarnessSourceRoot(
+  cwd: string,
+  options?: { agentRoot?: string; installRoot?: string; home?: string },
+): string | undefined {
+  const canonicalCwd = safeCanonicalPath(cwd);
+  const direct = harnessSourceRoot(canonicalCwd);
+  if (direct) return direct;
+
+  const home = safeCanonicalPath(options?.home ?? homedir());
+  const agentRoot = safeCanonicalPath(options?.agentRoot ?? AGENT_ROOT);
+  const installRoot = safeCanonicalPath(options?.installRoot ?? HARNESS_ROOT);
+
+  for (const base of [agentRoot, installRoot]) {
+    for (const metaName of ["install-meta.json", "source-meta.json", "installation.json"]) {
+      const metaPath = path.join(base, metaName);
+      try {
+        if (!fs.existsSync(metaPath)) continue;
+        const parsed = JSON.parse(fs.readFileSync(metaPath, "utf8"));
+        if (!parsed || typeof parsed !== "object") continue;
+        for (const key of ["sourceDir", "sourcePath", "sourceRepo"] as const) {
+          const candidate = parsed[key];
+          if (typeof candidate !== "string" || !candidate.trim()) continue;
+          const resolved = safeCanonicalPath(candidate.replace(HOME_PREFIX, home), base);
+          if (isSourceCheckoutDir(resolved)) return resolved;
+        }
+      } catch {
+        /* ignore unreadable or invalid metadata */
+      }
+    }
+  }
+
+  const sibling = path.join(home, "yunuspi");
+  if (isSourceCheckoutDir(sibling)) return safeCanonicalPath(sibling);
+  return undefined;
+}
+
+export function detectSelfEditContext(
+  cwd: string,
+  options?: { agentRoot?: string; installRoot?: string; home?: string; allowed?: boolean },
+): SelfEditContext {
+  const canonicalCwd = safeCanonicalPath(cwd);
+  const home = safeCanonicalPath(options?.home ?? homedir());
+  const agentRoot = safeCanonicalPath(options?.agentRoot ?? AGENT_ROOT);
+  const installRoot = safeCanonicalPath(options?.installRoot ?? HARNESS_ROOT);
+  const shareRoot = safeCanonicalPath(path.join(home, ".local/share/yunuspi"));
+  const configRoot = safeCanonicalPath(path.join(home, ".config/YunusPi"));
+
+  const checkout = harnessSourceRoot(canonicalCwd);
+  let mode: SelfEditMode = "none";
+  if (checkout) {
+    mode = "source-checkout";
+  } else if (containsPath(installRoot, canonicalCwd) || containsPath(agentRoot, canonicalCwd)) {
+    mode = "live-install";
+  } else if (containsPath(shareRoot, canonicalCwd) || containsPath(configRoot, canonicalCwd)) {
+    mode = "runtime-share";
+  }
+
+  const sourceRoot = checkout ?? discoverHarnessSourceRoot(canonicalCwd, { agentRoot, installRoot, home });
+  let guidance: string | undefined;
+  if (mode !== "none") {
+    const checkoutRef = sourceRoot ?? "<checkout>";
+    const syncCmd = `node scripts/install.mjs --apply or ${path.join(agentRoot, "bin/yunuspi")} update --source ${checkoutRef}`;
+    guidance =
+      `Self-edit mode=${mode}; sourceRoot=${sourceRoot ?? "not-detected"}; installRoot=${installRoot}. ` +
+      `Workflow: edit in source checkout -> build (npm run build:core) -> test -> public-check (node scripts/check-public.mjs) -> sync (${syncCmd}). ` +
+      `Caution: avoid breaking live running hooks mid-session.`;
+  }
+
+  return {
+    mode,
+    cwd: canonicalCwd,
+    ...(sourceRoot ? { sourceRoot } : {}),
+    installRoot,
+    agentRoot,
+    shareRoot,
+    configRoot,
+    ...(guidance ? { guidance } : {}),
+  };
+}
+
+export function selfEditTargetWarning(
+  targetPath: string,
+  cwd: string,
+  options?: { agentRoot?: string; installRoot?: string; home?: string },
+): string | undefined {
+  const home = safeCanonicalPath(options?.home ?? homedir());
+  const agentRoot = safeCanonicalPath(options?.agentRoot ?? AGENT_ROOT);
+  const installRoot = safeCanonicalPath(options?.installRoot ?? HARNESS_ROOT);
+  const shareRoot = safeCanonicalPath(path.join(home, ".local/share/yunuspi"));
+
+  let resolved: string;
+  try {
+    resolved = canonicalMutationPath(
+      targetPath.replace(/^@/, "").replace(HOME_PREFIX, home),
+      cwd,
+    );
+  } catch {
+    return undefined;
+  }
+
+  const relativeNonRuntime = (root: string): string | undefined => {
+    if (!containsPath(root, resolved)) return undefined;
+    const rel = path.relative(root, resolved);
+    if (!rel) return undefined;
+    const first = rel.split(path.sep)[0];
+    if (RUNTIME_DATA_DIRS.has(first)) return undefined;
+    return rel;
+  };
+
+  const agentRel = relativeNonRuntime(agentRoot);
+  const shareRel = agentRel === undefined ? relativeNonRuntime(shareRoot) : undefined;
+  if (agentRel === undefined && shareRel === undefined) return undefined;
+
+  const sourceRoot = discoverHarnessSourceRoot(cwd, { agentRoot, installRoot, home });
+  if (!sourceRoot || containsPath(sourceRoot, resolved)) return undefined;
+
+  if (agentRel !== undefined) {
+    const checkoutTarget = path.join(sourceRoot, "agent", agentRel);
+    return `Self-edit warning: ${resolved} is inside live agentRoot (${agentRoot}); edits here will be lost on the next install. Edit ${checkoutTarget} in the source checkout instead, then build, test, and sync.`;
+  }
+
+  if (shareRel !== undefined) {
+    const checkoutTarget = path.join(sourceRoot, shareRel);
+    return `Self-edit warning: ${resolved} is inside runtime shareRoot (${shareRoot}); edits here may be lost on sync. Edit ${checkoutTarget} in the source checkout instead, then build, test, and sync.`;
+  }
+
+  return undefined;
+}
 export function selfMutationDenial(
   target: string,
   cwd: string,

@@ -10,6 +10,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
+import { writeFileAtomicDurable } from "../durable-fs.ts";
 import { TASK_ENTITY_KINDS, TASK_PROVENANCE, TASK_STATUSES } from "./types.ts";
 import { applyEvent, emptyGraph } from "./reducer.ts";
 import type { TaskEvent, TaskGraph } from "./types.ts";
@@ -172,6 +173,7 @@ export function appendTaskEvents(paths: TaskStatePaths, events: readonly TaskEve
 		// Preserve the broken record for diagnostics, but don't concatenate the
 		// next good event onto it after an interrupted append.
 		fs.writeFileSync(fd, (interrupted ? "\n" : "") + payload, "utf8");
+		fs.fsyncSync(fd);
 	} finally {
 		fs.closeSync(fd);
 	}
@@ -180,7 +182,6 @@ export function appendTaskEvents(paths: TaskStatePaths, events: readonly TaskEve
 /** Write materialized snapshot via tmp + rename. */
 export function writeTaskSnapshot(paths: TaskStatePaths, graph: TaskGraph): void {
 	fs.mkdirSync(paths.dir, { recursive: true, mode: 0o700 });
-	const tmp = `${paths.snapshot}.tmp-${process.pid}`;
 	let replayCursor: ReplayCursor | undefined;
 	try {
 		const log = fs.readFileSync(paths.events);
@@ -188,14 +189,9 @@ export function writeTaskSnapshot(paths: TaskStatePaths, graph: TaskGraph): void
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
 	}
+	writeFileAtomicDurable(paths.snapshot, JSON.stringify({ ...graph, ...(replayCursor ? { replayCursor } : {}) }));
 	try {
-		fs.writeFileSync(tmp, JSON.stringify({ ...graph, ...(replayCursor ? { replayCursor } : {}) }), { encoding: "utf8", mode: 0o600 });
-		fs.renameSync(tmp, paths.snapshot);
-	} finally {
-		fs.rmSync(tmp, { force: true });
-	}
-	try {
-		fs.writeFileSync(paths.meta, JSON.stringify({
+		writeFileAtomicDurable(paths.meta, JSON.stringify({
 			sessionId: graph.sessionId,
 			taskId: graph.taskId,
 			label: graph.label,
@@ -205,7 +201,7 @@ export function writeTaskSnapshot(paths: TaskStatePaths, graph: TaskGraph): void
 			updatedAt: graph.updatedAt,
 			degraded: graph.health.degraded,
 			quarantined: graph.health.quarantined,
-		}), "utf8");
+		}));
 	} catch {
 		/* meta is a convenience; the snapshot is authoritative */
 	}

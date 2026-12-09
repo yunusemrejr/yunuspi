@@ -185,11 +185,11 @@ function writeStateFile(file: string, st: ReminderState, commit: (rename: () => 
 	let tmp: string | undefined;
 	try {
 		tmp = `${file}.${process.pid}.${randomUUID()}.tmp`;
-		fs.writeFileSync(tmp, JSON.stringify(st), { flag: "wx", mode: 0o600, flush: !!st.pendingDelivery });
+		fs.writeFileSync(tmp, JSON.stringify(st), { flag: "wx", mode: 0o600, flush: true });
 		const staged = tmp;
 		commit(() => {
 			renameReplacing(staged, file);
-			if (st.pendingDelivery) syncDirectory(path.dirname(file));
+			syncDirectory(path.dirname(file));
 		});
 		tmp = undefined;
 	} finally {

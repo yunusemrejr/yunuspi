@@ -1,5 +1,7 @@
 import { adaptiveExecutionEnabled, classifyExecution, type ExecutionProfile } from '../../../../lib/adaptive-execution.ts';
 
+import { effectiveConcurrency, sampleSystemPressure, type SystemPressureSnapshot } from '../../../../lib/system-pressure.ts';
+
 interface ChildBrief { task?: string; count?: number }
 interface Group { parallel: ChildBrief[] | ChildBrief; concurrency?: number; expand?: { maxItems?: number } }
 interface DispatchRequest extends ChildBrief {
@@ -15,7 +17,7 @@ interface DispatchConfig { parallel?: { concurrency?: number }; globalConcurrenc
 /** Requested parallel work remains requested: tune only the absent scheduler
  * default. All items run, explicit per-group limits win, and human configured
  * capacity is preserved. A cheap independent pair need not be serialized. */
-export function adaptiveDispatchDefaults<T extends DispatchRequest>(request: T, config: DispatchConfig = {}, profile?: ExecutionProfile) {
+export function adaptiveDispatchDefaults<T extends DispatchRequest>(request: T, config: DispatchConfig = {}, profile?: ExecutionProfile, pressure?: SystemPressureSnapshot) {
   const enabled = adaptiveExecutionEnabled();
   const changes: { path: string; concurrency: number; source: 'adaptive' | 'configuration' }[] = [];
   const object = (value: unknown) => Boolean(value && typeof value === 'object' && !Array.isArray(value));
@@ -35,7 +37,9 @@ export function adaptiveDispatchDefaults<T extends DispatchRequest>(request: T, 
     // A configured global limit is an explicit capacity choice too. Retain
     // the established per-group default rather than add an adaptive ceiling.
     if (!enabled || config.globalConcurrencyLimit !== undefined) return undefined;
-    const concurrency = defaultWidth(children); changes.push({path,concurrency,source:'adaptive'}); return concurrency;
+    const computed = defaultWidth(children);
+    const activePressure = pressure ?? sampleSystemPressure();
+    const concurrency = Math.max(1, effectiveConcurrency(computed, activePressure.level)); changes.push({path,concurrency,source:'adaptive'}); return concurrency;
   };
   let params = request;
   if (request.tasks?.length) {
@@ -54,7 +58,9 @@ export function adaptiveDispatchDefaults<T extends DispatchRequest>(request: T, 
   if (enabled && (request.workflowScript !== undefined || request.workflowScriptPath !== undefined) && request.globalConcurrencyLimit === undefined && config.globalConcurrencyLimit === undefined) {
     // Script fan-out has no known item count until execution. Keep useful
     // parallelism with a bounded global default, never evaluate its source.
-    params = {...params,globalConcurrencyLimit:3}; changes.push({path:'workflow',concurrency:3,source:'adaptive'});
+    const activePressure = pressure ?? sampleSystemPressure();
+    const concurrency = Math.max(1, effectiveConcurrency(3, activePressure.level));
+    params = {...params,globalConcurrencyLimit:concurrency}; changes.push({path:'workflow',concurrency,source:'adaptive'});
   }
   return {params,changes};
 }
