@@ -35,6 +35,25 @@ export function holdCommand(platform: NodeJS.Platform, pid: number): { command: 
 	return undefined;
 }
 
+/**
+ * Starts the helper in its own process group and signals the whole group: on Linux the hold is
+ * `systemd-inhibit` running `tail`, and a signal to `systemd-inhibit` alone may leave `tail` behind.
+ * Where the group cannot be signalled the helper itself is.
+ */
+export function spawnHold(command: string, args: string[], spawn: typeof nodeSpawn = nodeSpawn): HoldProcess {
+	const child = spawn(command, args, { detached: true, stdio: "ignore" });
+	return {
+		kill(signal: NodeJS.Signals = "SIGTERM") {
+			if (process.platform !== "win32" && child.pid !== undefined) {
+				try { process.kill(-child.pid, signal); return true; } catch { /* no such group: fall back to the helper */ }
+			}
+			return child.kill(signal);
+		},
+		on: (event, listener) => (event === "error" ? child.on("error", listener) : child.on("exit", () => listener())),
+		unref: () => child.unref(),
+	};
+}
+
 export function createKeepAwake(deps: KeepAwakeDeps) {
 	let child: HoldProcess | undefined;
 	let timer: unknown;
@@ -90,7 +109,7 @@ export default function keepAwakeExtension(pi: any) {
 	const hold = createKeepAwake({
 		platform: process.platform,
 		pid: process.pid,
-		spawn: (command, args) => nodeSpawn(command, args, { detached: true, stdio: "ignore" }),
+		spawn: spawnHold,
 		setTimer: (callback, ms) => { const handle = setTimeout(callback, ms); handle.unref(); return handle; },
 		clearTimer: (handle) => clearTimeout(handle as NodeJS.Timeout),
 		unavailable: (reason) => {
