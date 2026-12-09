@@ -52,7 +52,7 @@ export function registerAskUser(pi: any): void {
 	pi.on?.("input", (event: any) => {
 		if (event?.source !== "extension") resetRun();
 	});
-	pi.on?.("session_switch", resetRun);
+	pi.on?.("session_start", resetRun);
 	pi.on?.("session_shutdown", resetRun);
 
 	pi.registerTool({
