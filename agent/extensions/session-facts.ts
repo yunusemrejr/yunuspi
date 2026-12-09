@@ -35,6 +35,7 @@ import { homedir } from "node:os";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { collectSessionMetrics } from "@yunuspi/coding-agent/session-accounting";
 import { createSpendMeter } from "./lib/session-spend.ts";
+import { machineLine, probeMachine } from "./lib/machine-facts.ts";
 import {
 	advanceCheckpoint, checkpointDue, checkpointNotice, courseJudge, CourseWatch, firstCheckpoint, loopingNotice, loopingSteer, offTrackNotice, offTrackSteer, runCourseCheck, type Checkpoint,
 } from "./lib/course-check.ts";
@@ -256,6 +257,8 @@ export interface SessionFactsInput {
 	/** The folder this session is in and what it is, computed from the machine. */
 	where?: string;
 	slow?: string;
+	/** The machine: OS, CPUs, memory, GPU, disk, display and key tools; sent once per session. */
+	machine?: string;
 	/** Installed guides that match the request; the line is left out when there are none. */
 	guides?: readonly CatalogSkill[];
 	/** The picked example libraries for visual work, as one complete sentence. */
@@ -293,6 +296,7 @@ export function sessionFactsText(input: SessionFactsInput): string {
 	}
 	if (input.quota) line += ` ${input.quota}.`;
 	if (input.where) line += `\n${input.where}`;
+	if (input.machine) line += `\n${input.machine}`;
 	if (input.slow) line += `\n${input.slow}`;
 	if (input.platformNote) line += `\n${input.platformNote}`;
 	const guides = input.guides?.length
@@ -658,6 +662,7 @@ export default function sessionFacts(pi: ExtensionAPI): void {
 	/** The Where line as last sent. Read from the machine on every prompt (branch and uncommitted files move), sent only when its text changed. */
 	let whereSent: string | undefined;
 	let slowSent = false;
+	let machineSent = false;
 	/** True once this project is known to have a slow command: only then is a quick command worth a look at the store. */
 	let slowKnown = false;
 	const roots = new Map<string, string>();
@@ -882,6 +887,11 @@ export default function sessionFacts(pi: ExtensionAPI): void {
 				slowSent = true;
 				try { slow = slowLine(loadSlowStore(slowStoreFile(getAgentDir())), projectKey(ctx?.cwd ?? process.cwd()), new Date()) || undefined; slowKnown ||= Boolean(slow); } catch { /* advisory */ }
 			}
+			let machine: string | undefined;
+			if (!machineSent) {
+				machineSent = true;
+				try { machine = machineLine(probeMachine(ctx?.cwd ?? process.cwd())); } catch { /* advisory */ }
+			}
 			const content = sessionFactsText({
 				now: new Date(),
 				zone: resolveTimeZone().zone,
@@ -891,6 +901,7 @@ export default function sessionFacts(pi: ExtensionAPI): void {
 				lastRun,
 				where: whereFor(ctx?.cwd ?? process.cwd()),
 				slow,
+				machine,
 				guides,
 				examples,
 				quota: refreshQuota(ctx, team) ? codexQuotaText(sessionIdOf(ctx)) : undefined,

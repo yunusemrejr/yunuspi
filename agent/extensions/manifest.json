@@ -1126,6 +1126,7 @@
     "scripts/browser-session-runner.mjs",
     "scripts/browser-session-lease.mjs",
     "scripts/computer-use-portal.py",
+    "scripts/computer-use-input.py",
     "scripts/browser-diagnostics.mjs",
     "scripts/browser-markers.mjs",
     "scripts/browser-page-tools.mjs",

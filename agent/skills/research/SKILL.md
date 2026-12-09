@@ -1,6 +1,6 @@
 ---
 name: research
-description: "Find things out on the web and report them so a reader can check: web_search, fetch_content, get_search_content, web_research, source_check, github_search; choosing sources, reading instead of trusting snippets, citing, numbers, disagreement, writing the answer, and diagnosing a network fault."
+description: "Find things out on the web and in academic papers and report them so a reader can check: web_search, fetch_content, get_search_content, web_research, source_check, github_search, papers (arXiv, OpenAlex, citations, reading a paper critically); choosing sources, reading instead of trusting snippets, citing, numbers, disagreement, writing the answer, and diagnosing a network fault."
 ---
 
 # Research
@@ -39,6 +39,23 @@ For a library's or service's current docs, try the machine-readable copy first: 
 - For a tool on this machine ask the machine first: `tool --version`, the config in use, `--help`.
 - Look for the case against the first answer with the same effort as the case for it. Claims the answer depends on need two independent sources (two documents from one author, or one copied from the other, do not count); where sources disagree, report both and the likely reason (version, date, setting, definition). A benchmark: who ran it, against what, how many runs.
 - Fact (linked source or your measured command), inference (say "so" and show the step), opinion (yours, with the reason), unknown (say what you tried and what would settle it). Never invent a source, quote, version or number.
+
+## Papers
+
+`node <this skill>/scripts/papers.mjs` searches arXiv and OpenAlex without a key (Semantic Scholar too when `S2_API_KEY` is set) and prints one line per paper:
+
+```bash
+papers.mjs search "speculative decoding" --since 2024 --limit 10
+papers.mjs paper 2410.03456          # abstract, counts, open PDF, linked code repo
+papers.mjs cites 2410.03456          # who built on it; refs = what it builds on
+papers.mjs read 2410.03456           # PDF to text, prints the section outline with line numbers
+```
+
+- On arXiv every word of the query must appear (`all:w1 AND all:w2`), so keep queries to the few words that define the topic; quote an exact term (`"KV cache"`). Search two or three phrasings, then follow citations both ways from the two or three best hits: the newest strong work is usually found through `cites`, the foundations through `refs`.
+- `read` prints the `.txt` path and each heading's line number: open only the sections the question needs (method, experiments, limitations) with `read` offset/limit, not the whole text.
+- The `code:` link comes from Hugging Face and is sometimes attached automatically to the wrong repo: open it and check it is the paper's before relying on it.
+- Reading a result critically: what exactly is claimed, on which data, against which baselines (current and tuned, or weak?), with how many seeds and what spread, which ablation isolates the claimed cause, what compute it took, whether test data could have leaked into training, and whether code and weights are released. A preprint is not peer reviewed; check its latest version and whether a later paper failed to reproduce it.
+- Cite the version you read (arXiv `v2`, DOI) with its date. OpenAlex shares a small daily budget per address without a key: search narrowly, and leave paging through thousands of results alone.
 
 ## Explaining a concept
 

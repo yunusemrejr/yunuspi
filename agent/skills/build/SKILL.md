@@ -1,6 +1,6 @@
 ---
 name: build
-description: "Code, systems, APIs, data and ML — one short method for building and verifying software."
+description: "Code, systems, APIs and data — one short method for building, debugging and verifying software, with a rigor checklist before reporting."
 ---
 
 # Build — code, systems, data, ML
@@ -31,7 +31,16 @@ Good code does what the person needs, the next reader understands it, and it fai
 - Run what the change can break; run the whole suite once before a commit or release. Rerun the check after the last edit and state what is unverified. The proof is the real thing running on real input.
 - Profile before optimizing; fix the algorithm, the query in a loop, the unbounded read first; report p95/p99, not averages alone.
 - Git: never commit, push or rewrite history unless asked. Databases: safe migrations, explicit transactions.
-- ML: leakage-safe splits, calibrated metrics, no silent model swaps.
+- ML experiments, training and evaluation: the `ml` skill.
+
+## Rigor before reporting
+- Name the invariant the change must keep and the one check that would show it broken; run that check, not only the happy path.
+- Pre-mortem: the likeliest way this fails in real use (a second writer, a retry, failure halfway, ten times the data, a caller relying on the old behavior). Handle or test that one.
+- Know the cost on real sizes: loops over the data, queries per request, what is loaded whole into memory.
+- A new dependency: last release, maintainers, licence, install scripts, size, and whether twenty lines would do.
+- Shared state: who else writes it (another process, a second tab, a retry). Write atomically: temp file and rename, a transaction, compare-and-set.
+- Read your own diff as a stranger before reporting: debug output, unrelated edits, a new branch without a test, an error path that swallows.
+- Stop and look when: a fix needs a special case for one input; a test passes at once for a bug never reproduced; a function grows a boolean flag; the same value is computed in two places; a sleep or retry is what makes it work; you cannot explain a line you wrote.
 
 ## Debugging: evidence before edits
 1. Read the whole error and logs (first error, full stack, timestamp, exact command and input). Check what is running (version, config, environment, data) and what changed since it last worked.

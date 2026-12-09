@@ -50,6 +50,7 @@ import { Type } from "typebox";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { choices } from "./lib/tool-schema.ts";
+import { CREDENTIAL_MASK, maskCredentials } from "./lib/memory-redaction.ts";
 import { createShellWatch, isHeavyCommand, shellWatchEnabled, type WatchJob } from "./lib/shell-watch.ts";
 /** Foreground grace period used by bounded internal capture helpers. */
 const GRACE_MS = 4000;
@@ -834,15 +835,27 @@ export default function (pi: ExtensionAPI) {
 		const inner = innerTimeoutSeconds(command);
 		event.input.timeout = positiveSeconds(event.input.timeout) ?? (inner > 0 ? Math.min(MAX_TIMEOUT_SECONDS, Math.max(fallback, inner + GRACE_AFTER_INNER_TIMEOUT_SECONDS)) : fallback);
 	});
-	// Two short notes ride on shell results. Every read is guarded: a failure
-	// here must leave the result exactly as the tool produced it.
+	// Short notes ride on shell results. Every read is guarded: a failure
+	// here must leave the result as the tool produced it, apart from the credential mask.
 	pi.on("tool_result", (event: any, ctx: any) => {
+		// A config dump or an env listing must not carry a credential into the model's context or the transcript,
+		// so the masked text is what the result keeps even when a note below fails.
+		let content: any[] | undefined = Array.isArray(event?.content) ? event.content : undefined;
+		let masked = false;
 		try {
 			const name = String(event?.toolName ?? "");
 			const lines: string[] = [];
+			if (name === "bash" && content)
+				content = content.map((block: any) => {
+					const text = block?.type === "text" && typeof block.text === "string" ? maskCredentials(block.text) : undefined;
+					if (text === undefined || text === block.text) return block;
+					masked = true;
+					return { ...block, text };
+				});
+			if (masked) lines.push(`[managed bash] Credential-like values in this output are shown as ${CREDENTIAL_MASK}; the files and variables themselves are unchanged.`);
 			const withLines = () =>
 				lines.length
-					? { content: [...(event.content ?? []), ...lines.map((text) => ({ type: "text" as const, text }))] }
+					? { content: [...(content ?? []), ...lines.map((text) => ({ type: "text" as const, text }))] }
 					: undefined;
 			if (name === "bash" && event?.isError === true) {
 				const command = typeof event?.input?.command === "string" ? event.input.command : "";
@@ -869,7 +882,7 @@ export default function (pi: ExtensionAPI) {
 			lines.push(...shellWatch.staleNotes({ now, jobs: watchJobs(), askedJobIds: asked }));
 			return withLines();
 		} catch {
-			return undefined;
+			return masked ? { content } : undefined;
 		}
 	});
 	pi.on("session_start", (_event, ctx) => {

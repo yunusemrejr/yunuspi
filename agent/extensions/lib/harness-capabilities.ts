@@ -849,7 +849,7 @@ export const HARNESS_CAPABILITIES: readonly HarnessCapability[] = Object.freeze(
 		tools: ["computer_use"],
 		options: [option("action", "Inspect availability, look at the desktop, or send input after approval.", ["status", "screenshot", "windows", "focus", "move", "click", "drag", "scroll", "type", "key", "wait", "batch"]), option("window|region", "Capture a window or rectangle; coordinates use the latest scaled screenshot."), option("steps|screenshot", "Run 1–10 ordered input steps, with an optional final screenshot.")],
 		related: ["web-and-media", "safety-bounds"],
-		sourceFiles: ["agent/extensions/computer-use.ts", "agent/extensions/lib/computer-use.ts", "agent/scripts/computer-use-portal.py"],
+		sourceFiles: ["agent/extensions/computer-use.ts", "agent/extensions/lib/computer-use.ts", "agent/scripts/computer-use-portal.py", "agent/scripts/computer-use-input.py"],
 		doc: "docs/COMPUTER-USE.md",
 	}),
 	capability({

@@ -935,7 +935,7 @@ Capture and operate the approved local Linux desktop. X11 covers window listing,
 
 **Related records:** `web-and-media`, `safety-bounds`
 
-**Source:** [`agent/extensions/computer-use.ts`](../agent/extensions/computer-use.ts), [`agent/extensions/lib/computer-use.ts`](../agent/extensions/lib/computer-use.ts), [`agent/scripts/computer-use-portal.py`](../agent/scripts/computer-use-portal.py)
+**Source:** [`agent/extensions/computer-use.ts`](../agent/extensions/computer-use.ts), [`agent/extensions/lib/computer-use.ts`](../agent/extensions/lib/computer-use.ts), [`agent/scripts/computer-use-portal.py`](../agent/scripts/computer-use-portal.py), [`agent/scripts/computer-use-input.py`](../agent/scripts/computer-use-input.py)
 
 **Documentation:** [`docs/COMPUTER-USE.md`](COMPUTER-USE.md)
 
@@ -1111,7 +1111,7 @@ Tool names come from literal registrations and source-owned factory definitions,
 - `audio_analyze` — [`agent/extensions/media-tools.ts`](../agent/extensions/media-tools.ts) (line 161; factory)
 - `audio_generate` — [`agent/extensions/video-studio.ts`](../agent/extensions/video-studio.ts) (line 105; factory)
 - `audio_mix` — [`agent/extensions/media-tools.ts`](../agent/extensions/media-tools.ts) (line 169; factory)
-- `bash` — [`agent/extensions/managed-bash.ts`](../agent/extensions/managed-bash.ts) (line 794; sdk-factory)
+- `bash` — [`agent/extensions/managed-bash.ts`](../agent/extensions/managed-bash.ts) (line 795; sdk-factory)
 - `bg_kill` — [`agent/extensions/pi-background-tasks/src/extension.ts`](../agent/extensions/pi-background-tasks/src/extension.ts) (line 905; literal)
 - `bg_logs` — [`agent/extensions/pi-background-tasks/src/extension.ts`](../agent/extensions/pi-background-tasks/src/extension.ts) (line 862; literal)
 - `bg_run` — [`agent/extensions/pi-background-tasks/src/extension.ts`](../agent/extensions/pi-background-tasks/src/extension.ts) (line 770; literal)
@@ -1149,7 +1149,7 @@ Tool names come from literal registrations and source-owned factory definitions,
 - `narration_tts` — [`agent/extensions/video-studio.ts`](../agent/extensions/video-studio.ts) (line 101; factory)
 - `obs_read` — [`agent/extensions/pi-observations.ts`](../agent/extensions/pi-observations.ts) (line 650; literal)
 - `office_doc` — [`agent/extensions/deliverables.ts`](../agent/extensions/deliverables.ts) (line 170; literal)
-- `process` — [`agent/extensions/managed-bash.ts`](../agent/extensions/managed-bash.ts) (line 902; literal)
+- `process` — [`agent/extensions/managed-bash.ts`](../agent/extensions/managed-bash.ts) (line 915; literal)
 - `project_intel` — [`agent/extensions/lib/project-intelligence-impl.ts`](../agent/extensions/lib/project-intelligence-impl.ts) (line 688; literal)
 - `project_tests` — [`agent/extensions/lib/project-tests.ts`](../agent/extensions/lib/project-tests.ts) (line 909; literal)
 - `quality_review` — [`agent/extensions/lib/quality-review.ts`](../agent/extensions/lib/quality-review.ts) (line 867; literal)
@@ -1196,7 +1196,7 @@ Tool names come from literal registrations and source-owned factory definitions,
 - [`agent/extensions/art-direction.ts`](../agent/extensions/art-direction.ts) — registration passes names through a local factory; literal factory call sites are enumerated; known tools: `asset_register`, `creative_direct`, `image_generate`, `svg_inspect`, `ui_explore`, `visual_review` (lines 480)
 - [`agent/extensions/blender-studio.ts`](../agent/extensions/blender-studio.ts) — registration passes names through a local factory; literal factory call sites are enumerated; known tools: `blender_inspect`, `blender_render`, `blender_run`, `blender_setup` (lines 63)
 - [`agent/extensions/design-studio.ts`](../agent/extensions/design-studio.ts) — registerTool() receives a computed or indirect definition; the runtime name is not inferred; known tools: `image_crop`, `image_understand` (lines 19)
-- [`agent/extensions/managed-bash.ts`](../agent/extensions/managed-bash.ts) — registration receives the SDK createBashToolDefinition() for the active cwd; known tools: `bash`, `process` (lines 797)
+- [`agent/extensions/managed-bash.ts`](../agent/extensions/managed-bash.ts) — registration receives the SDK createBashToolDefinition() for the active cwd; known tools: `bash`, `process` (lines 798)
 - [`agent/extensions/media-tools.ts`](../agent/extensions/media-tools.ts) — registration passes names through a local factory; literal factory call sites are enumerated; known tools: `audio_analyze`, `audio_mix`, `media_info`, `music_compose`, `video_frames` (lines 149)
 - [`agent/extensions/pi-lens/context-tools.ts`](../agent/extensions/pi-lens/context-tools.ts) — registration loops over definitions; literal definition names are enumerated; known tools: `context_slice` (lines 10)
 - [`agent/extensions/pi-subagents/src/extension/fanout-child.ts`](../agent/extensions/pi-subagents/src/extension/fanout-child.ts) — registration receives the source-owned subagent definition; known tools: `subagent` (lines 192)
@@ -1699,6 +1699,7 @@ The manifest is the source of truth for the shipped extension, library, fork, su
 - [`agent/scripts/browser-session-lease.mjs`](../agent/scripts/browser-session-lease.mjs)
 - [`agent/scripts/browser-session-runner.mjs`](../agent/scripts/browser-session-runner.mjs)
 - [`agent/scripts/compatibility/hook-lifecycle-integrity-test.mjs`](../agent/scripts/compatibility/hook-lifecycle-integrity-test.mjs)
+- [`agent/scripts/computer-use-input.py`](../agent/scripts/computer-use-input.py)
 - [`agent/scripts/computer-use-portal.py`](../agent/scripts/computer-use-portal.py)
 - [`agent/scripts/core-update.mjs`](../agent/scripts/core-update.mjs)
 - [`agent/scripts/effort-audit.mjs`](../agent/scripts/effort-audit.mjs)

@@ -27,6 +27,8 @@ For a filterable inventory, search results, or a confirmation step, open [Equipm
 
 For navigation, footer and call-to-action references, open [pattern galleries](references/patterns.md). For how real products write out a complete system of colour, type, spacing and radius, read the style systems at [Refero](https://styles.refero.design/). For a specific colour or token question, the measured tokens of 84 real brands as DESIGN.md files: `https://github.com/VoltAgent/awesome-design-md` (never a source for another brand's palette).
 
+To learn from a reference instead of describing it from memory, measure it: `node <this skill>/scripts/design-dna.mjs <url>` prints its palette in OKLCH with each colour's share, the type families and scale, the spacing unit, radii, shadows and motion, with screenshots at phone and desktop width. Take the logic (how many colours, the scale ratio, the rhythm), never the brand's values.
+
 ## While building
 
 - **Real content only.** No invented numbers, logos, testimonials or status. A figure with no source is a labelled placeholder or it is not there.

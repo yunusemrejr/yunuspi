@@ -1,3 +1,15 @@
+## 0.71.0 — ML on Kaggle, paper search, measured design references, a machine line, masked credentials and Wayland input
+
+- `ml` is a real skill again: where an experiment runs (this machine, a Kaggle kernel, a Colab notebook handed to the user), the experiment loop (baseline, one change per run, seeds, run table), leakage-safe data and evaluation, LLM fine-tuning and RAG. `skills/ml/scripts/kaggle-run.mjs` checks the CLI and login (`doctor`), writes the kernel metadata (`init`, CPU unless an accelerator is named), and pushes, waits with backoff and fetches outputs and the log tail in one background command (`run`, `wait`, `fetch`), so a GPU job no longer costs a model turn per poll.
+- Papers: `skills/research/scripts/papers.mjs` searches arXiv and OpenAlex without a key (Semantic Scholar with `S2_API_KEY`), shows one paper with its abstract and code link, follows citations both ways, and turns an open PDF into text with a section outline; the research skill says how to read a result critically.
+- Design references are measured, not recalled: `skills/ui-design/scripts/design-dna.mjs <url>` prints a page's palette in OKLCH with shares, contrast, type families and scale, spacing unit, radii, shadows, motion and tokens, with screenshots at phone and desktop width. Godly, Land-book, Siteinspire and Mobbin join the gallery list.
+- The first facts line of a session names the machine: OS, CPUs, free memory, GPU (or none), free disk, display and which key tools are installed, read in milliseconds without a shell.
+- Shell output masks credentials (token prefixes, JWTs, private keys, URL passwords, values of keys named like tokens and passwords) before the model or the session file sees them; hashes, UUIDs, paths and code survive.
+- `computer_use` drives native Wayland windows through the RemoteDesktop portal: the person at the machine allows it once, the consent is remembered, and `status` names the input path.
+- `build` gains a rigor checklist (invariant, pre-mortem, cost on real sizes, dependency vetting, shared state, reading one's own diff); `browser` says which tool fits and what to do for each failure reply.
+- Task recipes name the live skill hubs instead of merged stubs, so the model is no longer sent to read a redirect; a test keeps it so.
+- Tests: the declined-check tests pin the decision route they script (they failed in CI since 0.70.0).
+
 ## 0.70.0 — The user's word decides, checks ask only for what can be done, and a session log that shows what happened
 
 - Whose word counts is stated in every session: the user's messages first (the latest over an earlier one), then the user's own notes and the project's instruction files, then the harness notes, then skills and guides, then messages the harness adds during a run. A check the user explicitly declined (the rendered-page check, the project tests, a review) is lifted with one line saying so; the decision model reads only the user's typed messages for it, and without a clear answer the check stays. Safety blocks and the taste verdict are never lifted this way.

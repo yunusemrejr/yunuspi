@@ -2158,7 +2158,8 @@
       "sourceFiles": [
         "agent/extensions/computer-use.ts",
         "agent/extensions/lib/computer-use.ts",
-        "agent/scripts/computer-use-portal.py"
+        "agent/scripts/computer-use-portal.py",
+        "agent/scripts/computer-use-input.py"
       ],
       "doc": "docs/COMPUTER-USE.md",
       "commands": []
@@ -3196,7 +3197,7 @@
       {
         "name": "bash",
         "source": "agent/extensions/managed-bash.ts",
-        "line": 794,
+        "line": 795,
         "kind": "sdk-factory",
         "evidence": "createBashToolDefinition() supplies the builtin bash definition"
       },
@@ -3427,7 +3428,7 @@
       {
         "name": "process",
         "source": "agent/extensions/managed-bash.ts",
-        "line": 902,
+        "line": 915,
         "kind": "literal"
       },
       {
@@ -3809,7 +3810,7 @@
       {
         "name": "process",
         "source": "agent/extensions/managed-bash.ts",
-        "line": 902,
+        "line": 915,
         "kind": "literal"
       },
       {
@@ -4012,7 +4013,7 @@
           "registration receives the SDK createBashToolDefinition() for the active cwd"
         ],
         "lines": [
-          797
+          798
         ],
         "knownNames": [
           "bash",
@@ -4181,7 +4182,7 @@
       }
     ],
     "coverage": {
-      "sourceFiles": 758,
+      "sourceFiles": 759,
       "registrationSites": 68,
       "indirectRegistrationSites": 21,
       "stableRegistrationRows": 84,
@@ -5566,6 +5567,10 @@
       },
       {
         "path": "agent/scripts/compatibility/hook-lifecycle-integrity-test.mjs",
+        "exists": true
+      },
+      {
+        "path": "agent/scripts/computer-use-input.py",
         "exists": true
       },
       {

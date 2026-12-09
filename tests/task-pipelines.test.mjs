@@ -223,7 +223,7 @@ test('required UI and hosting tools are available immediately while explicit wor
 test('3D, SEO, LLM-application and API-automation work get their own evidence-staged pipelines', () => {
   const blender = selected('Model a low-poly lighthouse in Blender and export a glTF for the web');
   assert.ok(blender.ids.includes('blender-3d'));
-  assert.deepEqual(blender.skills.filter(name => name.startsWith('blender') || name === '3d-cad'), ['3d-cad']);
+  assert.deepEqual(blender.skills.filter(name => name.startsWith('blender') || name === 'create'), ['create']);
   assert.ok(blender.tools.includes('blender'));
   assert.ok(!blender.tools.includes('project_tests'), 'a render task is judged on frames, not on project tests');
   const ledger = createPipelineLedger();
@@ -429,4 +429,15 @@ test('upstream UI and hybrid media verification survive advanced routing without
   assert.ok(film.stages.some(stage=>stage.id==='video-art'&&stage.evidenceKinds.includes('pixels')));
   assert.ok(film.stages.some(stage=>stage.id==='video-playback'&&stage.tools.includes('video_qa')));
   assert.ok(!selected('Build scroll animations for a Three.js website').ids.includes('video'));
+});
+
+test('recipe guides name installed skills the model can read, never a merged stub', () => {
+  const source = fs.readFileSync(path.join(agent, 'extensions/lib/task-pipelines.ts'), 'utf8');
+  const named = new Set([...source.matchAll(/skills: \[([^\]]*)\]/g)].flatMap(match => [...match[1].matchAll(/'([a-z0-9-]+)'/g)].map(m => m[1])));
+  assert.ok(named.size > 5);
+  for (const name of named) {
+    const file = path.join(agent, 'skills', name, 'SKILL.md');
+    assert.ok(fs.existsSync(file), `${name}: no skills/${name}/SKILL.md`);
+    assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /^# Merged$/m, `${name} is a merged stub; name its hub instead`);
+  }
 });

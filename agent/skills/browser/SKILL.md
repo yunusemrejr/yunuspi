@@ -17,6 +17,26 @@ description: "Operate a live website with browser_session: open, read, click, fi
 
 Evidence when something is wrong: `screenshot`, `logs` (console), `network`. A native dialog must be armed before the click that triggers it (`dialog` with `mode` `accept` or `dismiss`).
 
+## Which tool
+
+A web page: `browser_session`. A static page or PDF to read: `fetch_content`. A local page to look at: `render_see`. A native desktop window or dialog: `computer_use` (Linux; under Wayland it sees the whole screen but drives XWayland windows only, and `status` says so). A shell command beats all of them when one exists.
+
+## When a step fails
+
+| Reply | Do |
+| --- | --- |
+| stale or unknown `ref` | `find` the control by its words, or a new `snapshot`; never reuse refs across a navigation |
+| `ambiguous-target` | add `role` + exact `name`, or pick the ref from `find` |
+| invalid selector | address by ref or role + name; CSS from memory is a guess |
+| `unknown-session` | the session idled out (ten minutes) or the host restarted: `open` again, then navigate back |
+| `evaluate` or `batch` timeout | split it; `evaluate` returns a small value (cap with `maxChars`); `wait` on the state you need instead of sleeping |
+| empty `read` on a filled page | the content is in a frame (pass its frame id) or loads on scroll: `scroll`, then `read` with `query` |
+| a click "did nothing" | `observe` for an overlay, a cookie banner or a disabled control; close it, then retry once |
+
+Two failures of the same step mean the approach is wrong: read the page again, or take another route (the site's API, a direct URL, `fetch_content`), instead of a third try.
+
+To learn from a reference site's design rather than operate it, the `ui-design` skill's `design-dna` script measures its palette, type scale and spacing.
+
 ## The user's accounts
 
 - A private session starts signed out. When the task needs the user's signed-in state, say so and use `connectionMode:"user"`, which attaches to their running browser or copies that site's cookies into the session. Use it only for the site the user asked about.
