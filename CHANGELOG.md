@@ -1,3 +1,10 @@
+## Unreleased
+
+- Sessions of YunusPi, yunusclaude and yunusantigravity in one workspace see each other and send each other messages ([docs/BRIDGE.md](docs/BRIDGE.md)).
+- The machine stays awake while a turn runs.
+- A laptop sleep no longer fails a turn, stops a child process or reads as silence.
+- The desktop keeps working while it is hidden.
+
 ## 0.69.1 — Subagents start on the Rust core again, and messages the harness sends are not lost
 
 - `--model provider/id:level` resolves, so subagents, the taste agent and master-of-design start (they failed with "Model not found"). `max` is no longer lowered to `high`, refused routes and retired model ids behave as on the JavaScript core, and runs with options the Rust core does not take (`--continue`, `--resume`, `--skill` and others) use the JavaScript core.
