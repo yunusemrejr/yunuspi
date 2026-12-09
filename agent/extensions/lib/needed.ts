@@ -1,7 +1,8 @@
 /**
  * The needed check: while an agent works, its recent tool calls are held
- * against the request it was given (the person's last typed message for the
- * main agent, the brief for a worker). When a cheap local sign says the work
+ * against the request it was given (the live goal's text, else the person's
+ * task message, with what they added since, for the main agent; the brief for
+ * a worker). When a cheap local sign says the work
  * may have left the request, the decision model is asked one question: is
  * this a detour? Only a confident yes gives the agent one short note. The
  * check never blocks a tool call and stays quiet when the model is unsure,
@@ -68,6 +69,13 @@ const COOLDOWN_MS = [5, 10, 20].map((minutes) => minutes * 60_000);
 /** After a question that got no usable answer the agent's next question waits this long. */
 const UNANSWERED_WAIT_MS = 5 * 60_000;
 const MAX_REQUEST = 1_200;
+/** Later messages from the person that the check keeps with the task, and how much of each the judge and the agent's note read. */
+const MAX_ADDED = 5;
+const ADDED_CHARS = 160;
+const NOTE_ADDED = 3;
+const NOTE_ADDED_CHARS = 120;
+/** Heads the later messages in the request the judge reads: the person's latest word wins where messages conflict. */
+const LATER_MESSAGES = "Later messages from the user, oldest first; a later one overrides the task above and any earlier message wherever they conflict:";
 /** A message of at most this many words that only agrees or says go on is not a new request. */
 const ACK_WORDS_AT = 4;
 const ACK_WORDS = new Set([
@@ -236,13 +244,14 @@ const SIGN_WORDS: Record<SignName, (n: number) => string> = {
 	long: (n) => `${n} steps since the last check of direction`,
 };
 
-/** The note, exactly as the agent reads it. */
-export function neededNote(worker: boolean, request: string, steps: readonly Step[], sign: Sign): string {
+/** The note, exactly as the agent reads it. `added` is what the person said after the request. */
+export function neededNote(worker: boolean, request: string, steps: readonly Step[], sign: Sign, added: readonly string[] = []): string {
 	const last = steps.slice(-RECENT_IN_NOTE).map((step) => step.label).join("; ");
 	const words = SIGN_WORDS[sign.sign](sign.n);
+	const since = added.length ? `, with the person's later messages: ${added.slice(-NOTE_ADDED).map((text) => `«${plain(text, NOTE_ADDED_CHARS)}»`).join(" ")}` : "";
 	return worker
 		? `Is this needed? Your brief: «${plain(request, NOTE_CHARS)}». Your last steps: ${last} (${words}). If they serve the brief, say why in one line and carry on. If not, leave this direction: do what the brief asks next, or hand back what blocks you.`
-		: `Is this needed? The request: «${plain(request, NOTE_CHARS)}». Your last steps: ${last} (${words}). If they serve the request, say why in one line and carry on. If not, leave this direction and take the next step the request itself needs.`;
+		: `Is this needed? The request: «${plain(request, NOTE_CHARS)}»${since}. Your last steps: ${last} (${words}). If they serve the request, say why in one line and carry on. If not, leave this direction and take the next step the request itself needs.`;
 }
 
 const LINE_PREFIX: Record<StepKind, (step: Step) => string> = {
@@ -253,11 +262,16 @@ const LINE_PREFIX: Record<StepKind, (step: Step) => string> = {
 	other: (step) => step.tool,
 };
 
-/** What the model reads: the request, the last steps as numbered lines, the sign in words. */
-export function detourState(request: string, steps: readonly Step[], sign: Sign): { request: string; recentSteps: string; sign: string } {
+/** What the model reads: the request, the last steps as numbered lines, the sign in words.
+ * A step that came up more than once in the window carries its count: a long run of one command
+ * reads the same as a few from the lines alone. */
+export function detourState(request: string, steps: readonly Step[], sign: Sign, added: readonly string[] = []): { request: string; recentSteps: string; sign: string } {
+	const times = new Map<string, number>();
+	for (const step of steps) times.set(step.key, (times.get(step.key) ?? 0) + 1);
+	const repeats = (step: Step) => (times.get(step.key)! > 1 ? ` (${times.get(step.key)} of the last ${steps.length} steps)` : "");
 	return {
-		request: plain(request, MAX_REQUEST),
-		recentSteps: steps.slice(-RECENT_FOR_MODEL).map((step, index) => `${index + 1}. ${LINE_PREFIX[step.kind](step)}: ${step.label}${step.failed ? " (failed)" : ""}`).join("\n"),
+		request: [plain(request, MAX_REQUEST), ...(added.length ? [LATER_MESSAGES, ...added.map((text) => `- "${plain(text, ADDED_CHARS)}"`)] : [])].join("\n"),
+		recentSteps: steps.slice(-RECENT_FOR_MODEL).map((step, index) => `${index + 1}. ${LINE_PREFIX[step.kind](step)}: ${step.label}${step.failed ? " (failed)" : ""}${repeats(step)}`).join("\n"),
 		sign: SIGN_WORDS[sign.sign](sign.n),
 	};
 }
@@ -277,6 +291,12 @@ export class Needed {
 	private readonly ask: DetourAsk;
 	private readonly now: () => number;
 	private requestText = "";
+	/** The live goal's text, while the session has one: it is then the request. */
+	private goalText: string | undefined;
+	/** How long the standing task was before it was clipped, to tell a longer task from a shorter message. */
+	private requestSize = 0;
+	/** What the person said after the request that is not a task of its own. */
+	private added: string[] = [];
 	private survey = false;
 	private steps: Step[] = [];
 	private count = 0;
@@ -295,13 +315,34 @@ export class Needed {
 		this.now = options.now ?? Date.now;
 	}
 
-	/** The person's typed message: it replaces the request and starts the check over, unless it only says ok or go on. A worker keeps its first brief. */
+	/** The person's typed message. It says nothing when it only agrees or says go on, or is a `/goal` line (the goal's own text arrives through `standing`).
+	 * With a live goal, or when it is no longer than the request it follows, it is added to that request (a hint, a correction, an answer);
+	 * a longer one is a new task: it replaces the request and starts the check over. A worker keeps its first brief. */
 	request(message: string): void {
-		const request = plain(message, MAX_REQUEST);
-		if (!request || isAcknowledgement(request) || (this.worker && this.requestText)) return;
+		const whole = plain(message);
+		const request = plain(whole, MAX_REQUEST);
+		if (!request || isAcknowledgement(request) || /^\/goal\b/i.test(request) || (this.worker && this.requestText)) return;
+		if (this.requestText && (this.goalText !== undefined || whole.length <= this.requestSize)) {
+			this.added = [...this.added, plain(request, ADDED_CHARS)].slice(-MAX_ADDED);
+			this.survey ||= isSurveyRequest(request);
+			return;
+		}
 		this.reset();
 		this.requestText = request;
+		this.requestSize = whole.length;
 		this.survey = isSurveyRequest(request);
+	}
+
+	/** The live goal's text, or undefined when the session has none. A goal is the standing task: a new one starts the check over, and a goal that ends leaves its text as the request. */
+	standing(goal: string | undefined): void {
+		if (this.worker) return;
+		const text = goal ? plain(goal, MAX_REQUEST) : undefined;
+		if (text && text !== this.goalText) {
+			this.reset();
+			this.requestText = text;
+			this.survey = isSurveyRequest(text);
+		}
+		this.goalText = text;
 	}
 
 	/** Forget everything: the session ended or switched. */
@@ -311,6 +352,9 @@ export class Needed {
 
 	private reset(): void {
 		this.requestText = "";
+		this.goalText = undefined;
+		this.requestSize = 0;
+		this.added = [];
 		this.survey = false;
 		this.steps = [];
 		this.count = 0;
@@ -350,14 +394,15 @@ export class Needed {
 		this.askedAtMs = now;
 		this.judgedAt = this.count;
 		const request = this.requestText;
+		const added = this.added;
 		const steps = [...this.steps];
-		const probability = await this.askOnce(detourState(request, steps, sign));
-		if (request !== this.requestText) return "";
+		const probability = await this.askOnce(detourState(request, steps, sign, added));
+		if (request !== this.requestText || added !== this.added) return "";
 		if (probability === undefined) {
 			this.quietUntilMs = Math.max(this.quietUntilMs, now + UNANSWERED_WAIT_MS);
-			return (sign.sign === "failing" || sign.sign === "rerun") && sign.n >= BARE_NOTE_AT ? this.give(request, steps, sign) : "";
+			return (sign.sign === "failing" || sign.sign === "rerun") && sign.n >= BARE_NOTE_AT ? this.give(request, steps, sign, added) : "";
 		}
-		if (probability >= neededThreshold()) return this.give(request, steps, sign);
+		if (probability >= neededThreshold()) return this.give(request, steps, sign, added);
 		this.mutedUntil.set(sign.sign, this.count + MUTE_STEPS);
 		return "";
 	}
@@ -373,10 +418,10 @@ export class Needed {
 		}
 	}
 
-	private give(request: string, steps: readonly Step[], sign: Sign): string {
+	private give(request: string, steps: readonly Step[], sign: Sign, added: readonly string[]): string {
 		this.quietUntilStep = this.count + COOLDOWN_STEPS;
 		this.quietUntilMs = Math.max(this.quietUntilMs, this.now() + COOLDOWN_MS[Math.min(this.notes, COOLDOWN_MS.length - 1)]);
 		this.notes++;
-		return neededNote(this.worker, request, steps, sign);
+		return neededNote(this.worker, request, steps, sign, added);
 	}
 }

@@ -17,6 +17,7 @@ import {
   MAX_LOG_BYTES,
   deriveCompletionDeliveryGuidance,
   deriveTaskNameFromCommand,
+  formatDuration,
   formatSnapshotList,
   normalizeMaxBytes,
   normalizeTaskName,
@@ -66,6 +67,7 @@ import {
 
 const STATUS_INTERVAL_MS = 1000;
 const COMMAND_PREVIEW_CHARS = 90;
+const COMMAND_HEAD_CHARS = 60;
 
 const packageInfo = readPackageInfo(
   new URL("../package.json", import.meta.url),
@@ -101,6 +103,15 @@ interface BgToolArgumentRecord {
   readonly service?: unknown;
   readonly notifyOnCompletion?: unknown;
   readonly triggerOnCompletion?: unknown;
+}
+
+/** One line naming a task this session already has running, so a second heavy
+ * command is a decision and not an accident. Information only: nothing blocks. */
+export function runningTaskNote(running: ReadonlyArray<Pick<BgTask, "command" | "startTime">>, now: number): string {
+  const [oldest] = [...running].sort((a, b) => a.startTime - b.startTime);
+  if (!oldest) return "";
+  const more = running.length > 1 ? ` (+${String(running.length - 1)} more)` : "";
+  return `Still running from this session: ${JSON.stringify(truncateChars(oldest.command, COMMAND_HEAD_CHARS))}, ${formatDuration(now - oldest.startTime)} so far${more}.`;
 }
 
 function optionalTrimmed(value: string): string | undefined {
@@ -787,7 +798,10 @@ export default function backgroundTasksExtension(pi: ExtensionAPI): void {
         taskOptions.description = params.description;
       if (params.timeoutSeconds !== undefined)
         taskOptions.timeoutSeconds = params.timeoutSeconds;
+      const ownerSessionId = ctx.sessionManager.getSessionId();
+      const alreadyRunning = registry.allTasks().filter((other) => other.ownerSessionId === ownerSessionId && other.status === "running" && other.service !== true);
       const task = await startTask(ctx, params.command, taskOptions);
+      const runningNote = runningTaskNote(alreadyRunning, Date.now());
       const completionDelivery = serviceNotificationOnly(task)
         ? { text: `Persistent service${task.port ? ` on port ${String(task.port)}` : ""}: its exit is recorded in task status and the UI only; no agent turn will start. Continue without waiting for it; stop it with bg_kill ${JSON.stringify(taskDisplayName(task))} (never pkill/kill).` }
         : ctx.hasUI
@@ -795,7 +809,7 @@ export default function backgroundTasksExtension(pi: ExtensionAPI): void {
           : { text: `If this turn needs the result and bg_wait is available, call bg_wait({ id: ${JSON.stringify(task.id)} }). Session shutdown stops unfinished tasks.` };
       return {
         content: textContent(
-          `Started background task ${taskDisplayName(task)} (${task.id})\nStatus: ${task.status}\nPID: ${String(task.pid ?? "unknown")}\nOutput: ${task.outputPath}\n${completionDelivery.text}`,
+          `Started background task ${taskDisplayName(task)} (${task.id})\nStatus: ${task.status}\nPID: ${String(task.pid ?? "unknown")}\nOutput: ${task.outputPath}\n${runningNote ? `${runningNote}\n` : ""}${completionDelivery.text}`,
         ),
         details: { task: registry.snapshot(task) },
       };

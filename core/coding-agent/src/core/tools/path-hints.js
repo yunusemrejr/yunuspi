@@ -19,6 +19,8 @@ import nodePath from "node:path";
 /** Build and dependency trees only add noise to a "same name elsewhere" search. */
 const SKIP_DIRECTORIES = new Set(["node_modules", ".git", ".hg", ".svn", "__pycache__", ".venv", "venv", ".cache", ".next", "target", "dist", "build"]);
 const MAX_LISTED_ENTRIES = 14;
+/** A directory with more entries than this is counted, not listed: its names would be noise. */
+const MAX_NAMED_DIRECTORY_ENTRIES = 40;
 const MAX_SUGGESTIONS = 3;
 const SEARCH_ENTRY_BUDGET = 3500;
 const SEARCH_TIME_BUDGET_MS = 150;
@@ -176,14 +178,25 @@ function sharedTail(a, b) {
         shared++;
     return shared;
 }
-function entryNames(directory) {
-    const entries = listDirectory(directory)
+function entryNames(entries) {
+    const names = entries
         .map((entry) => entry.name + (entry.isDirectory() ? "/" : ""))
         .sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
-    if (!entries.length)
+    if (!names.length)
         return "(empty)";
-    const shown = entries.slice(0, MAX_LISTED_ENTRIES).join(", ");
-    return entries.length > MAX_LISTED_ENTRIES ? `${shown}, … (+${entries.length - MAX_LISTED_ENTRIES} more)` : shown;
+    const shown = names.slice(0, MAX_LISTED_ENTRIES).join(", ");
+    return names.length > MAX_LISTED_ENTRIES ? `${shown}, … (+${names.length - MAX_LISTED_ENTRIES} more)` : shown;
+}
+/**
+ * What a directory holds, as the end of a sentence about it: `contains: a, b` for a small one,
+ * `contains 3990 entries.` for a busy one, whose names would only show files that have nothing to do with the request.
+ */
+function contents(directory) {
+    const entries = listDirectory(directory);
+    if (entries.length <= MAX_NAMED_DIRECTORY_ENTRIES)
+        return `contains: ${entryNames(entries)}`;
+    const atLeast = entries.length >= MAX_ENTRIES_READ_PER_DIRECTORY ? "at least " : "";
+    return `contains ${atLeast}${entries.length} entries.`;
 }
 /**
  * Hint lines for a path that does not exist. `requested` is the model's own
@@ -220,7 +233,7 @@ export function missingPathHint(requested, resolved, cwd) {
             lines.push(`Did you mean: ${suggestions.slice(0, MAX_SUGGESTIONS).join(" | ")}`);
         }
         else if (anchor.isDirectory) {
-            lines.push(`It contains: ${entryNames(anchor.path)}`);
+            lines.push(`It ${contents(anchor.path)}`);
         }
         return lines.join("\n");
     }
@@ -233,7 +246,7 @@ export function directoryReadHint(resolved) {
     try {
         if (!statOf(resolved)?.isDirectory())
             return "";
-        return `${resolved} is a directory, not a file. Use ls to list it, or read one of its files. It contains: ${entryNames(resolved)}`;
+        return `${resolved} is a directory, not a file. Use ls to list it, or read one of its files. It ${contents(resolved)}`;
     }
     catch {
         return "";
@@ -246,7 +259,7 @@ export function fileWhereDirectoryExpectedHint(resolved) {
         if (!stat || stat.isDirectory())
             return "";
         const folder = nodePath.dirname(resolved);
-        return `${resolved} is a file (${stat.size} bytes), not a directory. Use read to view it. Its folder ${folder} contains: ${entryNames(folder)}`;
+        return `${resolved} is a file (${stat.size} bytes), not a directory. Use read to view it. Its folder ${folder} ${contents(folder)}`;
     }
     catch {
         return "";

@@ -443,7 +443,7 @@ export function buildUsedSummary(entries: unknown, liveModel?: UsedLiveModel, li
   }
   for (const entry of list) {
     const receipt = (entry as any)?.type === "custom" && (entry as any).customType === "jev-usage-v1" ? (entry as any).data : undefined;
-    if (receipt?.cached === false && typeof receipt.model === "string" && receipt.model.length <= 256 && receipt.model.trim())
+    if (receipt?.cached === false && (receipt.outcome ?? "ok") === "ok" && typeof receipt.model === "string" && receipt.model.length <= 256 && receipt.model.trim())
       observedModel(receipt.model, "JEV / KEV judge");
   }
   const modelUsageRows = [...usedIdentities].map(([route, scopes]) => ({ route, scopes: [...scopes].sort() })).sort((a, b) => a.route.localeCompare(b.route));

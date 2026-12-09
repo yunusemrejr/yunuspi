@@ -34,7 +34,7 @@ Long located grep/ripgrep matches receive bounded excerpts with emitted source p
 
 Shell-write observations happen after the command and are labeled post-write audits. The verified-read guard accepts native `read` and supported Lens source-reading tools; shell `cat`, `sed` and `grep` do not establish guard coverage. Rejection text explains that requirement. These wording changes do not weaken read-before-edit or atomic preflight checks.
 
-See [native delegation and independent file checks](SUBAGENT-CONTRACTS.md), [session metrics](SESSION-METRICS.md), and the [execution boundary](SECURITY.md). Restart Pi and resume an existing session to load the updated extension and core modules.
+See [native delegation and independent file checks](SUBAGENT-CONTRACTS.md), [session metrics](SESSION-METRICS.md), the [session log](SESSION-LOG.md), and the [execution boundary](SECURITY.md). Restart Pi and resume an existing session to load the updated extension and core modules.
 
 Fresh installations expose Pi's built-in `grep`, `find` and `ls` alongside file
 editing and bash, so searches and listings can use structured arguments. A child

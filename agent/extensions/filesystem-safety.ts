@@ -125,6 +125,10 @@ type ShellState = {
 	cwd: string | undefined;
 	environment: NodeJS.ProcessEnv;
 	allocated: Set<string>;
+	/** Names the line can write in a way this model does not follow: never read as a literal. */
+	unsafe?: (name: string) => boolean;
+	/** `IFS` is set somewhere on the line, so an unquoted expansion may split anywhere. */
+	splits?: boolean;
 };
 type ShellToken = { raw: string; operator: boolean };
 
@@ -301,19 +305,27 @@ function shellValue(
 		if (c === "$") {
 			const tail = raw.slice(i);
 			const match =
-				/^\$([A-Za-z_]\w*)|^\$\{([A-Za-z_]\w*)(?:(:-|-|:\?|\?)([^{}]*))?\}/.exec(
+				/^\$([A-Za-z_]\w*)|^\$\{([A-Za-z_]\w*)(?:\[([^\]]+)\])?(?:(:-|-|:\?|\?)([^{}]*))?\}/.exec(
 					tail,
 				);
 			if (!match) return;
-			let value = variable(match[1] ?? match[2]);
+			let name = match[1] ?? match[2];
+			// A map element is kept under `NAME[key]`; its key is read like any word.
+			if (match[3] !== undefined) {
+				const key = shellValue(match[3], state, depth + 1);
+				if (key === undefined) return;
+				name += `[${key}]`;
+			}
+			if (state.unsafe?.(name.replace(/\[.*$/s, ""))) return;
+			let value = variable(name);
 			const missing =
-				value === undefined || (match[3]?.startsWith(":") && value === "");
-			if (missing && match[3]?.endsWith("-"))
-				value = shellValue(match[4], state, depth + 1);
-			if (missing && match[3]?.endsWith("?")) return; // shell aborts; no inferred target
+				value === undefined || (match[4]?.startsWith(":") && value === "");
+			if (missing && match[4]?.endsWith("-"))
+				value = shellValue(match[5], state, depth + 1);
+			if (missing && match[4]?.endsWith("?")) return; // shell aborts; no inferred target
 			if (value === undefined) return;
 			// Unquoted expansion can produce several operands or inject rm options.
-			if (!quote && /\s/.test(value)) return;
+			if (!quote && (state.splits || /\s/.test(value))) return;
 			out += value;
 			i += match[0].length - 1;
 			continue;
@@ -401,11 +413,24 @@ function substitutionValue(
 	}
 }
 
+/** Whether a glob fixes part of a name (`report-*.png`) and so picks entries
+ * out of its directory, as against `*`, `.*`, `?` or `[a-z]*`, which take the
+ * whole directory. Only a glob that ends the path selects: one followed by
+ * more components (a name glob, a slash and a star; or a slash and `..`) reaches
+ * into or back out of what it matched. */
+function globSelectsByName(expanded: string, cut: number): boolean {
+	const [name, ...below] = expanded.slice(expanded.lastIndexOf("/", cut) + 1).split("/");
+	return below.every((part) => part === "") && /[A-Za-z0-9]/.test(name.replace(/\[[^\]]*\]?/g, "").replace(/[*?]/g, ""));
+}
+
+/** `selects`: the path is the directory of a glob that picks entries by name,
+ * which is not the directory itself, so the scratch roots stay open to it. */
 function isPathProtected(
 	targetPath: string,
 	cwd: string,
 	followLeaf = true,
 	recursive = false,
+	selects = false,
 ): boolean {
 	let resolved: string, normalizedCwd: string;
 	try {
@@ -419,7 +444,8 @@ function isPathProtected(
 		return true;
 	}
 	// A launch at / or home never grants those whole trees as destructive scope.
-	if (isProtectedDirectory(resolved) || resolved === "/tmp" || resolved === "/var/tmp" || isWindowsSystemPath(resolved, recursive)) return true;
+	const scratchRoot = resolved === "/tmp" || resolved === "/var/tmp";
+	if (isProtectedDirectory(resolved) || scratchRoot && !selects || isWindowsSystemPath(resolved, recursive)) return true;
 	// Memory ownership precedes workspace and temporary-directory allowances.
 	// A configured root can live in either; those locations never grant tree
 	// deletion. Preserve safe unlinking of a leaf symlink via followLeaf above.
@@ -430,7 +456,7 @@ function isPathProtected(
 	if (!scopeTooBroad(normalizedCwd) && containsPath(normalizedCwd, resolved))
 		return false;
 	if (process.platform === "win32" && sensitiveExternalPath(resolved)) return true;
-	if (resolved.startsWith("/tmp/") || resolved.startsWith("/var/tmp/"))
+	if (scratchRoot || resolved.startsWith("/tmp/") || resolved.startsWith("/var/tmp/"))
 		return false;
 	return PROTECTED_DIRS.some(
 		(root) => root !== "/" && containsPath(root, resolved),
@@ -552,6 +578,54 @@ function configuredGitAlias(dir: string, verb: string): string | undefined {
 
 /** The one answer the guard acts on: a block, or the first review with every
  * further one behind it. */
+/** More text or more assignments than this and a line resolves no variable at all. */
+const MAX_VARIABLE_TEXT = 16_000;
+const MAX_ASSIGNMENTS = 256;
+/** A bare name (not a `$` read, not a flag or a path part), with a subscript and `=` or `+=` when it is written. */
+const NAME_WORD = /(?<![\w$\-./\[]|\$\{[!#]?)([A-Za-z_]\w*)(?!\w)(\[[^\]\s]*\])?(\+?=(?!=))?/g;
+const LOOP_HEAD = /(?<![\w$\-./])for\s+([A-Za-z_]\w*)\s+in(?!\w)/g;
+/** Arithmetic and `${x:=…}` write a name without looking like an assignment. */
+const HIDDEN_WRITE = /\(\(([^)]*)\)\)|(?<![\w$\-./])let\s+([^;&|\n]*)|\$\{([A-Za-z_]\w*)(?:\[[^\]]*\])?:?=/g;
+/** Code that runs where the line does not show it, or renames a variable. */
+const HIDDEN_CODE = /(?<![\w$\-./])(?:trap|alias|coproc)(?!\w)|(?<![\w$])function\s+[\w.-]+|(?<![\w$])[\w.-]+\s*\(\s*\)\s*[{(]|(?:declare|typeset|local|export)\s+-[A-Za-z]*n/;
+
+/** What one pass over a line shows about its variables. A name is read as its
+ * literal only when every occurrence of it is a plain `NAME=` write (or a
+ * `for NAME in` head the loop model follows): `NAME+=`, `read NAME`,
+ * `unset NAME`, `printf -v NAME`, `mapfile NAME`, `getopts … NAME` and the like
+ * leave a bare name that is not a write the model sees, so the name is
+ * unsafe, and so is every name when the line defines functions, sets traps or
+ * aliases, or is too large to read. */
+function variableFacts(command: string) {
+	const bare = new Map<string, number>(), assigned = new Map<string, number>(), heads = new Map<string, number>();
+	const tainted = new Set<string>();
+	let oversized = command.length > MAX_VARIABLE_TEXT, writes = 0;
+	if (!oversized) {
+		for (const [, name, subscript, write] of command.matchAll(NAME_WORD)) {
+			bare.set(name, (bare.get(name) ?? 0) + 1);
+			if (write === "=" && !subscript) {
+				assigned.set(name, (assigned.get(name) ?? 0) + 1);
+				if (++writes > MAX_ASSIGNMENTS) { oversized = true; break; }
+			}
+		}
+		for (const [, name] of command.matchAll(LOOP_HEAD)) heads.set(name, (heads.get(name) ?? 0) + 1);
+		for (const [, arithmetic, letWords, expansion] of command.matchAll(HIDDEN_WRITE)) {
+			for (const [word] of (arithmetic ?? letWords ?? "").matchAll(/[A-Za-z_]\w*/g)) tainted.add(word);
+			if (expansion) tainted.add(expansion);
+		}
+	}
+	const hiddenCode = !oversized && HIDDEN_CODE.test(command);
+	const unsafe = (name: string) => oversized || hiddenCode || tainted.has(name) ||
+		(bare.get(name) ?? 0) !== (assigned.get(name) ?? 0) + (heads.get(name) ?? 0);
+	return {
+		oversized,
+		unsafe,
+		splits: /(?<![\w$])IFS(?!\w)/.test(command),
+		/** The name occurs once in the whole line, as its only write. */
+		once: (name: string) => !unsafe(name) && bare.get(name) === 1,
+	};
+}
+
 function assessShellMutation(
 	command: string,
 	cwd: string,
@@ -584,11 +658,14 @@ function assessShell(
 				resolved: false,
 			}],
 		};
+	const variables = variableFacts(command);
 	const state: ShellState = {
 		vars: new Map(),
 		cwd,
 		environment,
 		allocated: new Set(),
+		unsafe: variables.unsafe,
+		splits: variables.splits,
 	};
 	const exported = new Set(Object.keys(environment));
 	const branches: Array<{
@@ -600,6 +677,15 @@ function assessShell(
 	/** The literal words a loop variable takes: `for f in a b; do rm "$f"; done`
 	 * reads each one as an operand instead of calling the variable unknown. */
 	const loops = new Map<string, string[]>();
+	/** Names the line gives one literal value and writes nowhere else: a loop or
+	 * branch body reads them as they were set, so they survive the reset a body
+	 * otherwise gets. A line that can run code it does not show (`eval`, `source`)
+	 * fixes nothing. */
+	const fixed = new Set<string>();
+	const hidden = /(?:^|[\s;&|(){}])(?:eval|source|\.)(?=\s)/.test(command);
+	const writtenOnce = (name: string) => !hidden && variables.once(name);
+	/** The keys of each literal `declare -A` map, for a loop over `"${!NAME[@]}"`. */
+	const maps = new Map<string, string[]>();
 	/** Variables holding what a PID lookup (`lsof -t`, `pgrep`, `pidof`) returned. */
 	const pidLookups = new Set<string>();
 	let conditionalCd: string | undefined;
@@ -769,7 +855,7 @@ function assessShell(
 			state.cwd ?? cwd,
 			followLeaf,
 		);
-		if (harnessDenial || isPathProtected(physical, cwd, followLeaf, recursive || broad)) {
+		if (harnessDenial || isPathProtected(physical, cwd, followLeaf, recursive || broad, glob && globSelectsByName(expanded, cut))) {
 			const canReview = !harnessDenial && !isWindowsSystemPath(physical, recursive || broad);
 			if (canReview && copySource && mutationCwd && !glob && !expanded.endsWith("/") && physical === path.resolve(mutationCwd, expanded)) {
 				const copy = externalCopyReview(copySource, physical, mutationCwd, cwd);
@@ -918,14 +1004,17 @@ function assessShell(
 			if (shellSubstitutions(m[2]).map(substituted).some(isPidLookup)) pidLookups.add(m[1]);
 			else pidLookups.delete(m[1]);
 			assignments.push([m[1], value]);
-			state.vars.set(m[1], value);
+			// A line past the size bound resolves no variable, so none is kept (the copies a long line would make are what cost the time).
+			if (!variables.oversized) state.vars.set(m[1], value);
 			loops.delete(m[1]);
 			i++;
 		}
 		if (i === args.length) {
 			for (const [key, value] of assignments) {
+				if (variables.oversized) break;
 				state.vars.set(key, value);
 				loops.delete(key);
+				if (value !== undefined && writtenOnce(key)) fixed.add(key);
 				if (exportsVariables) exported.add(key);
 			}
 			return;
@@ -1259,7 +1348,7 @@ function assessShell(
 				if (state.cwd && inner.cwd !== state.cwd) state.cwd = inner.cwd;
 			}
 			// No inference of branch or sourced assignments; dependent targets need review.
-			for (const key of state.vars.keys()) state.vars.set(key, undefined);
+			for (const key of state.vars.keys()) if (!fixed.has(key)) state.vars.set(key, undefined);
 			if (name === "for" || name === "read")
 				for (const key of operands)
 					if (/^[A-Za-z_]\w*$/.test(key)) {
@@ -1267,7 +1356,8 @@ function assessShell(
 						loops.delete(key);
 					}
 			// `for f in a b c`: the variable takes exactly these words, one at a time.
-			const words = values.slice(2);
+			const walked = operands.length === 3 ? /^"?\$\{!([A-Za-z_]\w*)\[@\]\}"?$/.exec(operands[2]) : null;
+			const words = walked ? maps.get(walked[1]) ?? [] : values.slice(2);
 			if (name === "for" && operands[1] === "in" && /^[A-Za-z_]\w*$/.test(operands[0]) && words.length && words.length <= MAX_LOOP_COMBINATIONS && words.every((word) => word)) {
 				loops.set(operands[0], words as string[]);
 				branches.at(-1)!.loop = operands[0];
@@ -1528,7 +1618,40 @@ function assessShell(
 			if (fed && run) consequential(substitutionConsequence(fed.name, [run]), fed.name);
 		}
 	};
-	for (const token of shellTokens(stripShellData(command, "paths"))) {
+	const text = stripShellData(command, "paths");
+	/** `declare -A M=([a]=x [b]=y)` as a command of its own, every key and value literal and the name written nowhere else: the map is
+	 * defined from this point on. Returns where its closing parenthesis is, or nothing when the statement is anything else. */
+	const literalMap = (words: ShellToken[], list: ShellToken[], open: number): number | undefined => {
+		if (words.length !== 3 || words.some((word) => word.operator) || !/^(?:declare|typeset)$/.test(words[0].raw) || !/^-[gA]*A[gA]*$/.test(words[1].raw)) return;
+		const name = /^([A-Za-z_]\w*)=$/.exec(words[2].raw)?.[1];
+		if (!name || !writtenOnce(name)) return;
+		const entries: Array<readonly [string, string]> = [];
+		let at = open + 1;
+		for (; at < list.length && !(list[at].operator && list[at].raw === ")"); at++) {
+			const element = list[at].operator ? null : /^\[([\w.,:@%+-]+)\]=(.*)$/s.exec(list[at].raw);
+			const value = element ? shellValue(element[2], state) : undefined;
+			if (value === undefined) return;
+			entries.push([element![1], value]);
+		}
+		if (at >= list.length || !entries.length) return;
+		for (const [key, value] of entries) {
+			state.vars.set(`${name}[${key}]`, value);
+			fixed.add(`${name}[${key}]`);
+		}
+		maps.set(name, [...new Set(entries.map(([key]) => key))]);
+		return at;
+	};
+	const tokens = shellTokens(text);
+	for (let index = 0; index < tokens.length; index++) {
+		const token = tokens[index];
+		if (token.operator && token.raw === "(") {
+			const closed = literalMap(segment, tokens, index);
+			if (closed !== undefined) {
+				segment = [];
+				index = closed;
+				continue;
+			}
+		}
 		if (token.operator && /^[;\n|&()]|^&&$|^\|\|$/.test(token.raw)) {
 			const before = snapshot();
 			endSegment(token.raw);

@@ -109,13 +109,13 @@ export class CourseWatch {
 		if (kind === "evidence") this.evidence += 1;
 		else this.checks += 1;
 		this.sinceProgress = 0;
-		this.progressUsd = usd;
+		this.progressUsd = validUsd(usd) ? usd : undefined;
 		this.spendTrigger = SPIRAL_USD;
 	}
 
 	/** Remember the spend the run started from, so "since the last progress" means something before any progress. */
 	begin(usd: number | undefined): void {
-		this.progressUsd ??= usd;
+		if (!validUsd(this.progressUsd) && validUsd(usd)) this.progressUsd = usd;
 	}
 
 	facts(): CourseFacts {
@@ -134,7 +134,7 @@ export class CourseWatch {
 		if (this.errorStreak - this.errorBase >= SPIRAL_ERRORS) return { reason: `${this.errorStreak - this.errorBase} tool errors in a row`, spend: false };
 		const repeated = this.facts().repeated;
 		if (repeated && repeated.count >= SPIRAL_REPEATS) return { reason: `the same call failed ${repeated.count} times`, spend: false };
-		if (usd !== undefined && this.progressUsd !== undefined && usd - this.progressUsd >= this.spendTrigger) {
+		if (validUsd(usd) && validUsd(this.progressUsd) && usd - this.progressUsd >= this.spendTrigger) {
 			return { reason: `${money(usd - this.progressUsd)} spent since the last verified progress`, spend: true };
 		}
 		return undefined;
@@ -257,6 +257,8 @@ export async function runCourseCheck(judge: JudgeFn | undefined, input: CourseIn
 		return failOpen(error instanceof Error ? error.message : String(error));
 	}
 }
+
+const validUsd = (usd: number | undefined): usd is number => typeof usd === "number" && Number.isFinite(usd) && usd >= 0;
 
 /** Two decimals, four below a cent so a small spend never reads as $0.00. */
 export const money = (usd: number): string => `$${usd > 0 && usd < 0.01 ? usd.toFixed(4) : usd.toFixed(2)}`;

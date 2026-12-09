@@ -27,7 +27,7 @@ const judgeWith = (answers, usage = { inputTokens: 12, cached: false, costUsd: 0
 test("registry names every decision type with owners", () => {
   const ids = Object.keys(TYPED_DECISIONS).sort();
   assert.deepEqual(ids, [
-    "assignment-tier", "claim-verification", "command-request", "course-check", "delegation-topology", "design-examples", "detour", "effort-tier", "evidence-relevance",
+    "assignment-tier", "claim-verification", "command-request", "course-check", "delegation-topology", "design-examples", "detour", "effort-tier", "evidence-declined", "evidence-relevance",
     "memory-admission", "observer-admission", "observer-focus",
     "recovery-strategy", "review-aspects",
     "tool-skill-shortlist", "ui-work",
@@ -178,6 +178,24 @@ test("command-request clears a consequence only on a clear answer, and refuses o
     assert.deepEqual((await ask({ requested: 0.9, unrequested: 0.1 })).verdict, { intent: "requested" });
     assert.equal((await ask({ requested: 0.6, unrequested: 0.4 })).ok, false, "a narrow yes is not a yes");
     assert.deepEqual((await ask({ requested: 0.45, unrequested: 0.55 })).verdict, { intent: "unrequested" });
+  } finally {
+    metricsMod.resetMicroMetrics();
+  }
+});
+
+test("evidence-declined lifts a demand only on a clear explicit refusal, and keeps it in force otherwise", async () => {
+  metricsMod.resetMicroMetrics();
+  try {
+    const state = { evidence: "rendered-page evidence", userMessages: ["build the report, no screenshots please"] };
+    const ask = (probabilities) => askTypedDecision("evidence-declined", { state },
+      { judge: judgeWith({ stance: { choice: Object.entries(probabilities).sort((a, b) => b[1] - a[1])[0][0], probabilities } }) });
+    assert.deepEqual((await ask({ declined: 0.92, required: 0.08 })).verdict, { stance: "declined" });
+    const narrow = await ask({ declined: 0.6, required: 0.4 });
+    assert.equal(narrow.ok, false, "a narrow yes is not a refusal");
+    assert.equal(narrow.verdict, undefined);
+    assert.deepEqual((await ask({ declined: 0.1, required: 0.9 })).verdict, { stance: "required" });
+    assert.equal((await askTypedDecision("evidence-declined", { state }, { judge: undefined })).ok, false, "no decision model leaves the demand in force");
+    assert.equal((await askTypedDecision("evidence-declined", { state }, { judge: async () => ({ ok: false, skipped: "disabled" }) })).ok, false);
   } finally {
     metricsMod.resetMicroMetrics();
   }

@@ -1,4 +1,6 @@
 /** The optional qmd search engine: availability, collection, indexing and queries. */
+import type { ChildProcess } from "node:child_process";
+import { sessionObservability } from "../lib/session-observability.ts";
 import { execQmd, launchQmdDetached, resetQmdBinary } from "./qmd-spawn.ts";
 import { paths, positiveIntOr } from "./store.ts";
 
@@ -107,6 +109,13 @@ export function checkCollection(name: string): Promise<boolean> {
 
 let embedInFlight = false;
 let embedPending = false;
+let embedChild: ChildProcess | undefined;
+let embedStopRequested = false;
+/** A current index embeds in about a second and qmd resumes an interrupted
+ * run where it stopped, so a run that overruns is stopped for the next trigger
+ * to continue. The old ten-minute limit, repeated for a queued request, held
+ * the process for 1222 s after a session ended. */
+const EMBED_TIMEOUT_MS = 2 * 60 * 1000;
 
 /**
  * Ensure a background `qmd embed` is running so semantic/deep search stays
@@ -122,16 +131,36 @@ export function ensureQmdEmbed(): boolean {
 		return true;
 	}
 	embedInFlight = true;
-	// Incremental (sub-second when current); the first run ever may download the
-	// embedding model, hence the generous timeout.
-	execQmd(["embed"], 10 * 60 * 1000, () => {
+	embedStopRequested = false;
+	const startedAt = Date.now();
+	embedChild = execQmd(["embed"], EMBED_TIMEOUT_MS, (error) => {
 		embedInFlight = false;
-		if (embedPending) {
+		embedChild = undefined;
+		// execFile marks a child it killed (timeout or stopQmdEmbed).
+		const stopped = error?.killed === true;
+		if (stopped) {
+			try {
+				sessionObservability()[Symbol.for("yunus-pi.health.v1")]?.("ml.memory.embed-stopped", {
+					count: 1, reason: embedStopRequested ? "shutdown" : "timeout", durationMs: Date.now() - startedAt,
+				});
+			} catch { /* optional visibility */ }
+		}
+		// A stopped run resumes at the next trigger; queuing it again would only repeat the overrun.
+		if (embedPending && !stopped) {
 			embedPending = false;
 			ensureQmdEmbed();
 		}
+		if (stopped) embedPending = false;
 	});
 	return true;
+}
+
+/** Session end: stop an embed still running and drop the queued one, so exit never waits for it. */
+export function stopQmdEmbed(): void {
+	embedPending = false;
+	if (!embedChild) return;
+	embedStopRequested = true;
+	embedChild.kill();
 }
 
 async function ensureQmdAvailableForUpdate(): Promise<boolean> {

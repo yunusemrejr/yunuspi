@@ -47,6 +47,8 @@ These live in the core and move to Rust, each with a test:
 - OpenRouter host failover, provider speeds, rate-limit waits and the model-id aliases
 - dialogs that close on timeout (`extension_ui_closed`) and the approval wait in session metrics
 - messages delivered during a run reaching the next request of that run
+- the active tools, the system prompt, the model and the thinking level read at every request of a run, so a tool an extension activates, or a model it selects, is used from the next request
+- within one assistant message, `bash`, `write`, `edit` and `powershell` run alone and in the order given, while the read-only built-ins (`read`, `grep`, `find`, `ls`) and extension tools overlap; an extension tool that declares `executionMode: "sequential"` runs alone too
 - the transient provider wordings that are retried, and the two that ask for compaction (`tests/provider-error-retry.test.mjs`)
 - searches ignoring the user's ripgrep config (`rg --no-config`)
 

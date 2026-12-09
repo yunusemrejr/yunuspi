@@ -14,6 +14,7 @@ import { isSessionStopped } from './session-stop.ts';
 import { canonicalPath } from './path-safety.ts';
 import { attributeWorkspacePath, recordWorkspaceMutation } from './workspace-write-lease.ts';
 import { containsPath } from './path-safety.ts';
+import { createSnapshotWriter } from './snapshot-writer.ts';
 
 import { choices, clipRationale, RATIONALE_INTAKE } from "./tool-schema.ts";
 const ENTRY = 'project-test-checkpoint-v1';
@@ -148,14 +149,14 @@ function sanitizeRestoredAttribution(value: unknown, changed: string[]): Record<
  * Every rejection carries a specific reason so the caller learns the rule in
  * one round trip instead of guessing across retries. */
 type CheckVerdict = { check: { key: string; label: string } } | { reason: string };
-/** Split only unquoted AND operators. A literal test argument may itself
+/** Split only unquoted AND operators (or `;`). A literal test argument may itself
  * contain &&; changing it changes the exact command receipt, not its shape. */
-function checkSegments(command: string): string[] {
+function checkSegments(command: string, separator: '&&' | ';' = '&&'): string[] {
   const parts: string[] = [];
   let start = 0;
-  for (const match of command.matchAll(/"(?:\\[\s\S]|[^"\\])*"|'[^']*'|\\[\s\S]|&&/g)) {
-    if (match[0] !== '&&') continue;
-    parts.push(command.slice(start, match.index)); start = match.index! + 2;
+  for (const match of command.matchAll(separator === ';' ? /"(?:\\[\s\S]|[^"\\])*"|'[^']*'|\\[\s\S]|;/g : /"(?:\\[\s\S]|[^"\\])*"|'[^']*'|\\[\s\S]|&&/g)) {
+    if (match[0] !== separator) continue;
+    parts.push(command.slice(start, match.index)); start = match.index! + separator.length;
   }
   parts.push(command.slice(start));
   return parts;
@@ -171,7 +172,7 @@ function checkCommandInner(command: unknown, cwd: string, declared: boolean): Ch
   const parts = checkSegments(bodyCommand);
   if (parts.length === 2) {
     const prefix = tokenizeSimple(parts[0].trim());
-    if (prefix?.length !== 2 || prefix[0] !== 'cd') return { reason: 'only `cd <dir> && <command>` composition is supported (no pipes, ;, || or trailing echo)' };
+    if (prefix?.length !== 2 || prefix[0] !== 'cd') return { reason: `only \`cd <dir> && <command>\` composition is supported; declare the bare test command. ${COUNTED_RUN}` };
     directory = path.resolve(cwd, prefix[1]); bodyCommand = parts[1].trim();
     if (!containsPath(path.resolve(cwd), directory)) return { reason: 'cd escapes the project working directory' };
     try {
@@ -259,6 +260,54 @@ export function checkInvocation(command: unknown): { body: string; pipefail: boo
   const body = joinCheckBody(peeled, remainder);
   return body && body !== command.trim() ? { body, pipefail, pipefailSet: peeled.pipefail } : undefined;
 }
+/** `<check> [redirects]; echo "…$?…" [; tail|head|cat|grep …]`: the echo prints the check's own exit
+ * status (`$?` is the status of the command just before it), so the run is the check even though the
+ * shell's own exit is the last viewer's. Anything between the check and the echo, a pipe or `|| true`
+ * on the check, an echo that is redirected or does not expand `$?` alone, or a trailing command that is
+ * not a plain reader of a file loses or blurs that status and is not accepted. `status` is the pattern
+ * of the echoed line, with the status as its one capture. */
+export function echoedStatusInvocation(command: unknown): { body: string; status: string; at: 'first' | 'last' } | undefined {
+  // A line break can put the echo's argument on a line of its own, or hide a second command.
+  if (typeof command !== 'string' || command.length > 2000 || /[\r\n]/.test(command)) return undefined;
+  const parts = checkSegments(command, ';').map(part => part.trim());
+  const echoAt = parts.findIndex(part => /^echo[ \t]/.test(part));
+  if (echoAt < 1) return undefined;
+  const echoed = /^echo[ \t]+(?:"([^"$`\\]*)\$\?([^"$`\\]*)"|([\w=:./-]*)\$\?([\w=:./-]*))$/.exec(parts[echoAt]);
+  if (!echoed) return undefined;
+  const run = parts.slice(0, echoAt).join('; ');
+  const shaped = checkInvocation(run);
+  if (shaped?.pipefail) return undefined;
+  const viewers = parts.slice(echoAt + 1);
+  for (const viewer of viewers) {
+    const argv = /[$`]/.test(viewer) ? null : commandArgv(viewer);
+    if (!argv?.length || !/^(?:tail|head|cat|grep)$/.test(argv[0])) return undefined;
+  }
+  // Where the echo's line lands in the result. All of the run's output in a file: it is the first line. None of it: it is the last,
+  // so nothing may follow it. Output split between the two leaves it somewhere in the middle, which names no line.
+  let at: 'first' | 'last' = 'last';
+  if (/>/.test(run.replace(/\s2>&1(?=\s|$)/g, ''))) {
+    const stdout = /(?:^|\s)(?:1?>>?)\s*[^\s&]\S*/.test(run), stderr = /(?:^|\s)&>>?\s*\S/.test(run)
+      || /(?:^|\s)1?>>?\s*[^\s&]\S*\s+2>&1(?=\s|$)/.test(run) || /(?:^|\s)2>>?\s*[^\s&]\S*/.test(run);
+    if (!(stdout && stderr) && !/(?:^|\s)&>>?\s*\S/.test(run)) return undefined;
+    at = 'first';
+  } else if (viewers.length) return undefined;
+  const [before, after] = echoed[1] !== undefined ? [echoed[1], echoed[2]] : [echoed[3], echoed[4]];
+  const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return { body: shaped?.body ?? run, status: `^${literal(before)}(\\d{1,3})${literal(after)}$`, at };
+}
+/** A notice that a result was cut: what is missing may be the echo, or whatever the echo was beside. */
+const CUT_RESULT = /middle output omitted|chars omitted from this|payload truncated|\[Showing (?:lines|last|first)\b|Full output(?::| unavailable)|\[truncated/i;
+/** The status an echoed `$?` line carries. The echo is a whole line, the first of the result when the run's output went to a file and
+ * the last when it did not; a line like it anywhere else (a log that prints `exit=0`), text glued to it, or a result that was cut says nothing. */
+function echoedStatus(output: string, pattern: string, at: 'first' | 'last'): number | undefined {
+  if (CUT_RESULT.test(output)) return undefined;
+  const lines = output.replace(/\s+$/, '').split('\n');
+  const match = new RegExp(pattern).exec((at === 'first' ? lines[0] : lines[lines.length - 1]).replace(/\r$/, ''));
+  return match ? Number(match[1]) : undefined;
+}
+/** The one sentence every "that run did not count" message ends with. */
+const COUNTED_RUN = 'A run counts as the test command alone, its output sent to a file if you like (`> file 2>&1`), or that command followed by `; echo "exit=$?"`; `|| true`, a pipe into anything else or an echo without `$?` hides its exit status.';
+
 /** Read-only reconnaissance proves nothing about behavior: never evidence. */
 const RECON = /^(?:ls|ll|cat|head|tail|less|more|find|fd|grep|rg|ag|wc|stat|file|du|df|tree|pwd|which|type|whereis|realpath|readlink|basename|dirname|date|whoami|uname|id|env|printenv|sed|awk|sort|uniq|cut|tr|diff|cmp|md5sum|sha256sum|jq|curl|wget|ps|pgrep|lsof|ss|netstat)$/;
 function reconCommand(command: string): boolean {
@@ -394,7 +443,7 @@ export function createProjectTestLifecycle(pi: any, options: { shadow?: boolean;
   let hashes: Record<string, string> = {};
   const sourceDigests: SourceDigests = new Map();
   let lastCtx: any;
-  const starts = new Map<string, { revision: number; tree?: string; check: { key: string; label: string }; epoch: number; observeOnly?: boolean; chain?: { key: string; label: string; observeOnly: boolean }[] }>();
+  const starts = new Map<string, { revision: number; tree?: string; check: { key: string; label: string }; epoch: number; observeOnly?: boolean; echo?: { status: string; at: 'first' | 'last' }; chain?: { key: string; label: string; observeOnly: boolean }[] }>();
   const earlyTerminals = new Map<string, any>();
   // Recent commands that LOOK like a planned check (same executable) but did
   // not match any receipt key: the usual cause is composition (trailing echo,
@@ -411,7 +460,8 @@ export function createProjectTestLifecycle(pi: any, options: { shadow?: boolean;
   const discover = options.discover ?? projectTestFacts;
   const enabled = () => (process.env.PI_PROJECT_TESTS ?? 'on').toLowerCase() !== 'off';
   const capable = () => pi.getActiveTools?.().includes('project_tests') && pi.getActiveTools?.().some((t: string) => ['bash', 'bg_run'].includes(t));
-  const save = () => { try { pi.appendEntry?.(ENTRY, { ...state, changed: state.changed.slice(-128), attribution: Object.fromEntries(state.changed.slice(-128).map(file => [file, state.attribution[file]]).filter(([, value]) => value)), checks: state.checks.slice(-32),
+  const snapshots = createSnapshotWriter(ENTRY);
+  const save = () => { try { snapshots.write(pi, { ...state, changed: state.changed.slice(-128), attribution: Object.fromEntries(state.changed.slice(-128).map(file => [file, state.attribution[file]]).filter(([, value]) => value)), checks: state.checks.slice(-32),
     hashes: Object.fromEntries(Object.entries(hashes).filter(([file]) => state.changed.includes(file)).slice(-128)) }); } catch { /* history persistence is best effort */ } };
   const changed = (files: string[], ctx?: any, nativeWriter?: string, token = `change:${++scanSequence}`) => {
     if (!files.length) return;
@@ -517,7 +567,9 @@ export function createProjectTestLifecycle(pi: any, options: { shadow?: boolean;
     if (state.assessment?.disposition === 'blocked') return { id: 'blocked', state: 'blocked', text: `Blocked: ${state.assessment.reason}`, brief: `project tests blocked: ${state.assessment.reason.replace(/\s+/g, ' ').slice(0, 80)}` };
     const need = projectTestNeed(state);
     if (!need) return undefined;
-    return { id: `need:${need}`, state: 'unresolved', text: `Current checks unresolved (${need}); command exits do not establish user-visible behavior.`, brief: `project tests: ${TEST_NEED_BRIEF[need] ?? need}` };
+    // The gate prints 160 characters of this line: for the two needs a run that was not read causes, what counts goes in them.
+    const counts = need === 'assessment' || need === 'missing';
+    return { id: `need:${need}`, state: 'unresolved', text: `Current checks unresolved (${need}); ${counts ? 'a run counts as the test command alone (output to a file is fine) or followed by echo "exit=$?".' : 'command exits do not establish user-visible behavior.'}`, brief: `project tests: ${TEST_NEED_BRIEF[need] ?? need}` };
   };
   const projectTestsVerificationLine = (): string[] => {
     const item = projectTestsVerification();
@@ -531,12 +583,12 @@ export function createProjectTestLifecycle(pi: any, options: { shadow?: boolean;
     const need = projectTestNeed(state);
     if (!need || need === 'running') return '';
     const message = need === 'assessment'
-      ? 'Run the known focused check directly: current test-runner receipts are adopted automatically, so inspect/assess is not a prerequisite. Use project_tests({action:"inspect"}) only when the test setup or remaining evidence is unclear. Add regression coverage for changed contracts or demonstrated defects; avoid redundant runs and tests that mirror implementation. Use assess only to declare a different verification scope or record not_needed/blocked with a concrete reason.'
+      ? 'Run the known focused check directly: current test-runner receipts are adopted automatically, so inspect/assess is not a prerequisite. Use project_tests({action:"inspect"}) only when the test setup or remaining evidence is unclear. Add regression coverage for changed contracts or demonstrated defects; avoid redundant runs and tests that mirror implementation. Use assess only to declare a different verification scope or record not_needed/blocked with a concrete reason. ' + COUNTED_RUN
       : need === 'failed'
         ? 'A planned check failed. Inspect its actual failure, repair the cause or outdated test, then rerun the focused check. Preserve unrelated/baseline failures in a blocked assessment with a reason; do not suppress tests just to obtain green output.'
-        : 'Planned verification evidence is missing, unknown or older than the latest change. Inspect plannedChecks in project_tests; rerun only missing, failed or stale checks using bash/bg_run, and evaluate their actual results. Use a simple command without pipes, trailing echo, or status-masking shell composition so its exit status is observable; literal environment assignments and cd into the project with && are supported. Reassess after changing code/tests. A readback, linter or successful echo does not establish behavioral test coverage.'
+        : 'Planned verification evidence is missing, unknown or older than the latest change. Inspect plannedChecks in project_tests; rerun only missing, failed or stale checks using bash/bg_run, and evaluate their actual results. ' + COUNTED_RUN + ' Literal environment assignments and cd into the project with && are supported. Reassess after changing code/tests. A readback, linter or successful echo does not establish behavioral test coverage.'
           + (unmatched.revision === state.revision && unmatched.commands.length
-            ? ` These ran but matched no planned check (composition such as trailing echo or pipes changes the receipt key; run the planned command exactly): ${unmatched.commands.map(c => JSON.stringify(c)).join('; ')}.`
+            ? ` These ran but matched no planned check (other composition changes the receipt key; run the planned command exactly): ${unmatched.commands.map(c => JSON.stringify(c)).join('; ')}.`
             : '');
     return `[project tests] ${state.changed.length} observed source/config change(s), revision ${state.revision}. ${message} Inspect scripts and configuration before running them; respect user scope and permissions, use existing dependencies and avoid unrelated installs. No scripts are automatically executed.`;
   };
@@ -616,7 +668,7 @@ export function createProjectTestLifecycle(pi: any, options: { shadow?: boolean;
       sourceDigests.clear();
       disposeContinuationNotice();
       disposeContinuationNotice = registerContinuationSource({ session: ctx.sessionManager, name: 'project tests', verification: () => projectTestsVerificationLine(), verificationReceipts: () => projectTestsVerificationReceipt(), pending: () => enabled() && active && !options.shadow && capable() && !isSessionStopped(ctx) && state.followups < MAX_FOLLOWUPS && advice() ? ['resolve pending verification scope and current execution evidence'] : [] });
-      epoch++; deliveryVersion++; active = true; state = fresh(); hashes = {}; pauseReason = undefined; facts = undefined; baseline = undefined; notedRevision = -1; delivered = ''; deliveryInFlight = ''; starts.clear(); earlyTerminals.clear(); unmatched = { revision: -1, commands: [] };
+      snapshots.reset(); epoch++; deliveryVersion++; active = true; state = fresh(); hashes = {}; pauseReason = undefined; facts = undefined; baseline = undefined; notedRevision = -1; delivered = ''; deliveryInFlight = ''; starts.clear(); earlyTerminals.clear(); unmatched = { revision: -1, commands: [] };
       const ticket = epoch;
       let restoredTree: string | undefined, restoredChecks = false;
       // The session branch remains the only durable owner, and a reload
@@ -695,22 +747,27 @@ export function createProjectTestLifecycle(pi: any, options: { shadow?: boolean;
       // planned check with its output shaped. Bind it to the plan's receipt;
       // pipefail keeps the check's own exit status observable.
       const shaped = candidate ? undefined : checkInvocation(event.input?.command);
-      if (shaped) {
-        const bare = projectCheckCommand(shaped.body, ctx.cwd, true);
-        if (bare && (state.assessment?.checks.some(c => c.key === bare.key) || projectCheckCommand(shaped.body, ctx.cwd))) {
+      // `check > log 2>&1; echo "exit=$?"; tail log`: the echoed status is the check's own.
+      const echoed = candidate || shaped ? undefined : echoedStatusInvocation(event.input?.command);
+      const shape = shaped ?? echoed;
+      if (shape) {
+        const bare = projectCheckCommand(shape.body, ctx.cwd, true);
+        if (bare && (state.assessment?.checks.some(c => c.key === bare.key) || projectCheckCommand(shape.body, ctx.cwd))) {
           candidate = bare;
         }
+      }
+      if (shaped) {
         // A runner the goal gate recognises (ruff, a bounded pytest) earns its receipt only when its exit is
         // observable, planned or not.
         if (shaped.pipefail && !shaped.pipefailSet && (candidate || isTestLikeCommand(shaped.body)) && typeof event.input?.command === 'string') event.input.command = `set -o pipefail; ${event.input.command}`;
       }
-      const check = candidate && (state.assessment?.checks.some(c => c.key === candidate!.key) ? candidate : projectCheckCommand(shaped && candidate ? shaped.body : event.input?.command, ctx.cwd));
+      const check = candidate && (state.assessment?.checks.some(c => c.key === candidate!.key) ? candidate : projectCheckCommand(shape && candidate ? shape.body : event.input?.command, ctx.cwd));
       if (candidate && (check || !reconCommand(candidate.label))) {
         // Only checks need a pre-command source identity. Other shell calls are still scanned on their result
         // to observe mutations; scanning both sides of every rg/git/read-only probe added no verification.
         await scan(ctx);
         if (starts.size >= 64) starts.delete(starts.keys().next().value!);
-        starts.set(event.toolCallId, { revision: state.revision, tree: state.tree, check: candidate, epoch, observeOnly: !check });
+        starts.set(event.toolCallId, { revision: state.revision, tree: state.tree, check: candidate, epoch, observeOnly: !check, ...(echoed ? { echo: { status: echoed.status, at: echoed.at } } : {}) });
       } else if (!candidate && (chain = andChainChecks(event.input?.command, ctx.cwd, c => !!state.assessment?.checks.some(p => p.key === c.key) || !!projectCheckCommand(c.label, ctx.cwd)))) {
         await scan(ctx);
         if (chain.pipefail && typeof event.input?.command === 'string' && !/^\s*set -o pipefail\b/.test(event.input.command)) event.input.command = `set -o pipefail; ${event.input.command}`;
@@ -783,8 +840,11 @@ export function createProjectTestLifecycle(pi: any, options: { shadow?: boolean;
           // The bash timeout cutting a run off is no verdict: it neither passed nor failed the check.
           // The notice closes the result, so a test that merely prints these words is not read as cut off.
           const cutOff = /Command timed out after \d+ seconds and was stopped\./.test(text.slice(-600));
-          const failed = !cutOff && (event.isError || typeof exit === 'number' && exit !== 0 || !!(event.details?.execution?.signal ?? event.details?.signal));
-          receipt(start, event.toolCallId, failed ? 'failed' : noTests || facts?.unavailable || event.isError !== false ? 'unknown' : 'passed', undefined, testDiagnostics(text));
+          // The shell's exit is the last command's; the echoed line carries the check's own.
+          const echoed = start.echo ? echoedStatus(text, start.echo.status, start.echo.at) : undefined;
+          const failed = start.echo ? echoed !== undefined && echoed !== 0
+            : !cutOff && (event.isError || typeof exit === 'number' && exit !== 0 || !!(event.details?.execution?.signal ?? event.details?.signal));
+          receipt(start, event.toolCallId, failed ? 'failed' : noTests || facts?.unavailable || event.isError !== false || start.echo && echoed === undefined ? 'unknown' : 'passed', undefined, testDiagnostics(text));
           if (!start.observeOnly) planPassedBy(event.toolCallId, [start.check.key]);
         }
       }

@@ -18,6 +18,7 @@ import { refreshWorkerCatalogs } from './catalog-refresh.mjs';
 import { createUpstreamCatalog } from './openrouter-upstreams.mjs';
 import { createModelSpeeds } from './model-speed.mjs';
 import { createDiagnosticsLog } from './diagnostics-log.mjs';
+import { machineState } from './machine-state.mjs';
 import { workerCommand, installedLauncher } from './launch.mjs';
 import { selectAutoModel, isAutoModelSelector } from '../core/coding-agent/src/core/auto-model.js';
 
@@ -722,8 +723,9 @@ function createWindow() {
     diagnostics.write('renderer-recovery-failed', 'Automatic reload exhausted.');
     dialog.showErrorBox('YunusPi window did not recover', 'Your sessions were not stopped. If the window stays blank or frozen, restart YunusPi to reopen them.');
   };
+  const rendererState = () => { try { return machineState({ metrics: app.getAppMetrics(), pid: view.webContents.getOSProcessId() }); } catch { return machineState(); } };
   view.on('unresponsive', () => {
-    diagnostics.write('window-unresponsive', 'The window stopped answering.');
+    diagnostics.write('window-unresponsive', `The window stopped answering (${rendererState()}).`);
     if (hangTimer || reported || quitting) return;
     hangTimer = setTimeout(() => {
       hangTimer = undefined;
@@ -737,7 +739,7 @@ function createWindow() {
   view.once('closed', clearHang);
   view.webContents.on('render-process-gone', (_event, details) => {
     clearHang();
-    diagnostics.write('render-process-gone', `${details.reason}, exit code ${details.exitCode}`);
+    diagnostics.write('render-process-gone', `${details.reason}, exit code ${details.exitCode} (${rendererState()})`);
     if (quitting || view.isDestroyed() || details.reason === 'clean-exit') return;
     if (recovered) { recoveryFailed(); return; }
     recovered = true;

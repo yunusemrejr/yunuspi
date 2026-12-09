@@ -2844,17 +2844,17 @@
       {
         "name": "bg",
         "source": "agent/extensions/pi-background-tasks/src/extension.ts",
-        "line": 634
+        "line": 645
       },
       {
         "name": "bg-clear",
         "source": "agent/extensions/pi-background-tasks/src/extension.ts",
-        "line": 668
+        "line": 679
       },
       {
         "name": "budget",
         "source": "agent/extensions/cost-governor.ts",
-        "line": 1032
+        "line": 1042
       },
       {
         "name": "catalog-status",
@@ -2894,7 +2894,7 @@
       {
         "name": "goal",
         "source": "agent/extensions/goal.ts",
-        "line": 640
+        "line": 666
       },
       {
         "name": "google-account",
@@ -2914,67 +2914,67 @@
       {
         "name": "hook-audit",
         "source": "agent/extensions/lib/session-telemetry.ts",
-        "line": 81
+        "line": 86
       },
       {
         "name": "kill",
         "source": "agent/extensions/pi-background-tasks/src/extension.ts",
-        "line": 723
+        "line": 734
       },
       {
         "name": "lens-allow-edit",
         "source": "agent/extensions/pi-lens/dist/index.js",
-        "line": 114130
+        "line": 114183
       },
       {
         "name": "lens-context-toggle",
         "source": "agent/extensions/pi-lens/dist/index.js",
-        "line": 113834
+        "line": 113887
       },
       {
         "name": "lens-drift",
         "source": "agent/extensions/pi-lens/dist/index.js",
-        "line": 113891
+        "line": 113944
       },
       {
         "name": "lens-health",
         "source": "agent/extensions/pi-lens/dist/index.js",
-        "line": 113926
+        "line": 113979
       },
       {
         "name": "lens-map",
         "source": "agent/extensions/pi-lens/dist/index.js",
-        "line": 113903
+        "line": 113956
       },
       {
         "name": "lens-perf",
         "source": "agent/extensions/pi-lens/dist/index.js",
-        "line": 114045
+        "line": 114098
       },
       {
         "name": "lens-tdi",
         "source": "agent/extensions/pi-lens/dist/index.js",
-        "line": 113859
+        "line": 113912
       },
       {
         "name": "lens-toggle",
         "source": "agent/extensions/pi-lens/dist/index.js",
-        "line": 113827
+        "line": 113880
       },
       {
         "name": "lens-tools",
         "source": "agent/extensions/pi-lens/dist/index.js",
-        "line": 114064
+        "line": 114117
       },
       {
         "name": "lens-widget-toggle",
         "source": "agent/extensions/pi-lens/dist/index.js",
-        "line": 113841
+        "line": 113894
       },
       {
         "name": "logs",
         "source": "agent/extensions/pi-background-tasks/src/extension.ts",
-        "line": 691
+        "line": 702
       },
       {
         "name": "memory-prime",
@@ -2984,7 +2984,7 @@
       {
         "name": "metrics",
         "source": "agent/extensions/lib/session-telemetry.ts",
-        "line": 62
+        "line": 67
       },
       {
         "name": "models",
@@ -3109,7 +3109,7 @@
       {
         "name": "tasks",
         "source": "agent/extensions/pi-background-tasks/src/extension.ts",
-        "line": 660
+        "line": 671
       },
       {
         "name": "team",
@@ -3134,7 +3134,7 @@
           "registerCommand() receives a computed name"
         ],
         "lines": [
-          654
+          680
         ]
       },
       {
@@ -3172,7 +3172,7 @@
       {
         "name": "asset_register",
         "source": "agent/extensions/art-direction.ts",
-        "line": 623,
+        "line": 685,
         "kind": "factory"
       },
       {
@@ -3203,25 +3203,25 @@
       {
         "name": "bg_kill",
         "source": "agent/extensions/pi-background-tasks/src/extension.ts",
-        "line": 891,
+        "line": 905,
         "kind": "literal"
       },
       {
         "name": "bg_logs",
         "source": "agent/extensions/pi-background-tasks/src/extension.ts",
-        "line": 848,
+        "line": 862,
         "kind": "literal"
       },
       {
         "name": "bg_run",
         "source": "agent/extensions/pi-background-tasks/src/extension.ts",
-        "line": 759,
+        "line": 770,
         "kind": "literal"
       },
       {
         "name": "bg_status",
         "source": "agent/extensions/pi-background-tasks/src/extension.ts",
-        "line": 820,
+        "line": 834,
         "kind": "literal"
       },
       {
@@ -3287,7 +3287,7 @@
       {
         "name": "creative_direct",
         "source": "agent/extensions/art-direction.ts",
-        "line": 454,
+        "line": 516,
         "kind": "factory"
       },
       {
@@ -3343,7 +3343,7 @@
       {
         "name": "image_generate",
         "source": "agent/extensions/art-direction.ts",
-        "line": 669,
+        "line": 731,
         "kind": "factory"
       },
       {
@@ -3439,19 +3439,19 @@
       {
         "name": "project_tests",
         "source": "agent/extensions/lib/project-tests.ts",
-        "line": 849,
+        "line": 909,
         "kind": "literal"
       },
       {
         "name": "quality_review",
         "source": "agent/extensions/lib/quality-review.ts",
-        "line": 865,
+        "line": 867,
         "kind": "literal"
       },
       {
         "name": "read_many",
         "source": "agent/extensions/cost-governor.ts",
-        "line": 269,
+        "line": 270,
         "kind": "literal"
       },
       {
@@ -3542,7 +3542,7 @@
       {
         "name": "svg_inspect",
         "source": "agent/extensions/art-direction.ts",
-        "line": 588,
+        "line": 650,
         "kind": "factory"
       },
       {
@@ -3578,13 +3578,13 @@
       {
         "name": "tool_search",
         "source": "agent/extensions/lib/tool-discovery.ts",
-        "line": 580,
+        "line": 588,
         "kind": "literal"
       },
       {
         "name": "ui_explore",
         "source": "agent/extensions/art-direction.ts",
-        "line": 558,
+        "line": 620,
         "kind": "factory"
       },
       {
@@ -3620,7 +3620,7 @@
       {
         "name": "visual_review",
         "source": "agent/extensions/art-direction.ts",
-        "line": 501,
+        "line": 563,
         "kind": "factory"
       },
       {
@@ -3683,25 +3683,25 @@
       {
         "name": "bg_kill",
         "source": "agent/extensions/pi-background-tasks/src/extension.ts",
-        "line": 891,
+        "line": 905,
         "kind": "literal"
       },
       {
         "name": "bg_logs",
         "source": "agent/extensions/pi-background-tasks/src/extension.ts",
-        "line": 848,
+        "line": 862,
         "kind": "literal"
       },
       {
         "name": "bg_run",
         "source": "agent/extensions/pi-background-tasks/src/extension.ts",
-        "line": 759,
+        "line": 770,
         "kind": "literal"
       },
       {
         "name": "bg_status",
         "source": "agent/extensions/pi-background-tasks/src/extension.ts",
-        "line": 820,
+        "line": 834,
         "kind": "literal"
       },
       {
@@ -3821,19 +3821,19 @@
       {
         "name": "project_tests",
         "source": "agent/extensions/lib/project-tests.ts",
-        "line": 849,
+        "line": 909,
         "kind": "literal"
       },
       {
         "name": "quality_review",
         "source": "agent/extensions/lib/quality-review.ts",
-        "line": 865,
+        "line": 867,
         "kind": "literal"
       },
       {
         "name": "read_many",
         "source": "agent/extensions/cost-governor.ts",
-        "line": 269,
+        "line": 270,
         "kind": "literal"
       },
       {
@@ -3917,7 +3917,7 @@
       {
         "name": "tool_search",
         "source": "agent/extensions/lib/tool-discovery.ts",
-        "line": 580,
+        "line": 588,
         "kind": "literal"
       },
       {
@@ -3967,7 +3967,7 @@
           "registration passes names through a local factory; literal factory call sites are enumerated"
         ],
         "lines": [
-          418
+          480
         ],
         "knownNames": [
           "asset_register",
@@ -4181,7 +4181,7 @@
       }
     ],
     "coverage": {
-      "sourceFiles": 751,
+      "sourceFiles": 753,
       "registrationSites": 68,
       "indirectRegistrationSites": 21,
       "stableRegistrationRows": 84,
@@ -4608,6 +4608,10 @@
       },
       {
         "path": "agent/extensions/lib/decision-models.ts",
+        "exists": true
+      },
+      {
+        "path": "agent/extensions/lib/declined-evidence.ts",
         "exists": true
       },
       {
@@ -5148,6 +5152,10 @@
       },
       {
         "path": "agent/extensions/lib/small-tools.ts",
+        "exists": true
+      },
+      {
+        "path": "agent/extensions/lib/snapshot-writer.ts",
         "exists": true
       },
       {
@@ -7191,6 +7199,10 @@
       {
         "name": "SECURITY.md",
         "path": "docs/SECURITY.md"
+      },
+      {
+        "name": "SESSION-LOG.md",
+        "path": "docs/SESSION-LOG.md"
       },
       {
         "name": "SESSION-METRICS.md",

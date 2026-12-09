@@ -587,6 +587,7 @@ export function calculateCost(model, usage, requestAt = Date.now()) {
         longRate = rates.cacheWrite1h ?? (valid(rates.input) ? rates.input * 2 : undefined);
         if (valid(longRate)) cost.cacheWrite += longWrite * longRate / 1e6;
         else complete = false;
+        if (rates.cacheWrite1h == null && base.missing?.includes('input')) complete = false;
     }
     cost.total = buckets.reduce((sum, k) => sum + cost[k], 0);
     // Zero-filled catalog placeholders cannot establish a free route.

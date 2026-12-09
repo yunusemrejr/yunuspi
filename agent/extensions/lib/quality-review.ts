@@ -8,6 +8,7 @@ import { isProjectReviewSource, statFingerprint } from '../../scripts/workspace-
 import { canonicalPath, containsPath, realRoot } from './path-safety.ts';
 import { registerContinuationSource, resumesElsewhere } from './continuation-notice.ts';
 import { isSessionStopped } from './session-stop.ts';
+import { createSnapshotWriter } from './snapshot-writer.ts';
 import { authoredReviewSnippets, authoredReviewSignals } from './authored-review.ts';
 import { UI_DESIGN_POLICY, UI_POLICY_KEYS } from './slop-guidance-signals.ts';
 import { sharedTasteLedger } from './taste-ledger.ts';
@@ -302,7 +303,8 @@ export function createQualityReviewLifecycle(pi: any, options: { shadow?: boolea
   const shadowPlane = createInterventionSession();
   try { registerShadowSource("review", () => shadowPlane.audit()); } catch { /* diagnostics only */ }
   const testsPending = () => { const tests = options.tests(); return !tests?.disabled && !!tests?.need; };
-  const save = () => { try { pi.appendEntry?.(ENTRY, { root, revision, changed, task, rounds, refunded, followups, reports, reviewed, disposition, reason, scopeOverflow, dispatchGap, reviewedEvidence, reviewedEvidencePaths, evidenceRejected, reviewUnavailable, policyFindings,
+  const snapshots = createSnapshotWriter(ENTRY);
+  const save = () => { try { snapshots.write(pi, { root, revision, changed, task, rounds, refunded, followups, reports, reviewed, disposition, reason, scopeOverflow, dispatchGap, reviewedEvidence, reviewedEvidencePaths, evidenceRejected, reviewUnavailable, policyFindings,
     hashes: Object.fromEntries(Object.entries(hashes).filter(([file]) => changed.includes(file)).slice(-128)) }); } catch {} };
   const invalidate = (files: string[], token = `quality:${++changeSequence}`): boolean => {
     if (!files.length) return false;
@@ -684,7 +686,7 @@ export function createQualityReviewLifecycle(pi: any, options: { shadow?: boolea
       return invalidated;
     },
     restore(ctx: any) {
-      policyContext = ctx; explicitReview = false;
+      policyContext = ctx; explicitReview = false; snapshots.reset();
       disposeContinuationNotice();
       disposeContinuationNotice = registerContinuationSource({session:ctx.sessionManager,name:'quality review',verification:() => qualityVerificationLine(),verificationReceipts:() => qualityVerificationReceipt(),pending:() => enabled() && capable() && active && !paused && !isSessionStopped(ctx) && followups < 3 && automaticAdvice() ? ['complete bounded quality review and assess remaining evidence gaps'] : []});
       releaseShared();

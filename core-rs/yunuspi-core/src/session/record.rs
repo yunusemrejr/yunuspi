@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
-use yp_agent::{AgentEvent, BoxFuture, Listener, Message, ProviderRequest, Signal};
+use yp_agent::{Agent, AgentEvent, BoxFuture, Listener, Message, ProviderRequest, Signal};
 use yp_policy::overflow::is_context_overflow;
 use yp_policy::retry::{RetryPolicy, is_retryable_assistant_error, uses_provider_cooldown};
 use yp_protocol::NewEntry;
@@ -36,6 +36,8 @@ struct Notes {
     answered: bool,
     /// Messages the desktop app sent, by text, until they start.
     inputs: Vec<(String, String)>,
+    /// Context messages sent during a turn, kept until its tool results are in (see `hold`).
+    held: Vec<Message>,
 }
 
 pub struct Recorder {
@@ -209,6 +211,31 @@ impl Recorder {
             && is_retryable_assistant_error(&mut last)
             && (uses_provider_cooldown(&last)
                 || lock(&self.notes).retry_attempt < policy.max_attempts_for(&last))
+    }
+
+    /// Keeps a custom message that arrived during a turn: recorded at once, it would sit between
+    /// a tool call and its result, which providers reject on replay.
+    pub fn hold(&self, message: Message) {
+        lock(&self.notes).held.push(message);
+    }
+
+    /// Puts the messages `hold` kept on the transcript, as the JavaScript core does at the end
+    /// of each turn and of the run.
+    pub fn record_held(&self, agent: &Agent) {
+        let held = std::mem::take(&mut lock(&self.notes).held);
+        for message in held {
+            // A failed save is kept in `State::save_error`, which ends the run with it.
+            let _saved = self.record_custom(agent, message);
+        }
+    }
+
+    /// A custom message that joins the transcript where it stands: shown, sent to the model with
+    /// its next request, and saved.
+    pub fn record_custom(&self, agent: &Agent, message: Message) -> Result<(), String> {
+        self.emit(&json!({ "type": "message_start", "message": *message }));
+        agent.append_message(message.clone());
+        self.emit(&json!({ "type": "message_end", "message": *message }));
+        self.save_custom(&message)
     }
 
     /// Writes a custom message as an entry; the host learns which held message it was.

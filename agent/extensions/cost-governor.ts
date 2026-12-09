@@ -67,6 +67,7 @@ import { isReasoningOverrun, lowerThinking, MAX_OVERRUN_RECOVERIES, OVERRUN_FOLL
 import { ownBrief } from "./pi-subagents/src/runs/shared/session-siblings.ts";
 import {
 	applyFold,
+	capReadText,
 	capText,
 	createFold,
 	estimateMessagesTokens,
@@ -124,7 +125,7 @@ const positiveUsd = (value: string | undefined, fallback: number): number => {
 	if (value === undefined || value === "") return fallback;
 	if (/^(?:off|none|disabled)$/i.test(value)) return 0;
 	const parsed = Number(value);
-	return Number.isFinite(parsed) && parsed >= 0 && parsed <= 100 ? parsed : fallback;
+	return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
 };
 
 const configuredContextBudget = (): number | undefined => {
@@ -414,8 +415,8 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 	const effectiveToolMax = (toolName: string): number => {
 		const base = economy ? Math.min(toolResultMax(), ECONOMY_TOOL_MAX) : toolResultMax();
 		if (toolName === "grep" || toolName === "find" || toolName === "ls") return Math.min(base, 10_000);
-		if (toolName === "read" || toolName === "read_many") return Math.min(base, economy ? 8_000 : 16_000);
-		if (toolName === "bash" || toolName === "powershell") return base;
+		// A read gets what a shell command gets: with less, paging a file through the shell is the better reader.
+		if (toolName === "read" || toolName === "read_many" || toolName === "bash" || toolName === "powershell") return base;
 		return 0; // write/edit/test and structured MCP tools keep their contracts
 	};
 
@@ -1017,6 +1018,15 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 		if (["read", "read_many"].includes(String(event?.toolName ?? "")) && textBlocks.length !== content.length) return undefined;
 		const fullText = textBlocks.map((part: any) => part.text).join("\n\n");
 		if (fullText.length <= cap) return undefined;
+		if (event?.toolName === "read") {
+			const first = Number(event.input?.offset);
+			const lines = capReadText(fullText, cap, Number.isSafeInteger(first) && first > 0 ? first : 1);
+			if (lines.capped) {
+				toolCaps += 1;
+				toolCharsSaved += fullText.length - lines.text.length;
+				return { content: [{ type: "text", text: lines.text }] };
+			}
+		}
 		let fullPath: string | undefined = typeof event.details?.fullOutputPath === "string" ? event.details.fullOutputPath : undefined;
 		if (!fullPath) fullPath = writeSpill(fullText, ctx);
 		if (!fullPath && ["read", "read_many"].includes(String(event?.toolName ?? ""))) return undefined;

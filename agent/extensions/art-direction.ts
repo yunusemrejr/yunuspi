@@ -31,6 +31,8 @@ import { normalizeAssetInput, inspectAsset, readRegistry, recordAssetUsage, regi
 import { buildGenerationBrief, imageEditRun, imageGenerateRun, imageRecoverRun, imageBackendStatus, imageBackendEnvironment } from "./lib/image-generate.ts";
 import { registerContinuationSource, resumesElsewhere } from "./lib/continuation-notice.ts";
 import { createCreativeEvidence } from "./lib/creative-evidence.ts";
+import { declinedKinds } from "./lib/declined-evidence.ts";
+import { sessionObservability } from "./lib/session-observability.ts";
 import { uiFileCue, uiPromptCue } from "./lib/ui-doctrine.ts";
 import { createContextAnchor } from "./lib/context-anchor.ts";
 import { isSessionStopped } from "./lib/session-stop.ts";
@@ -42,6 +44,8 @@ import { branchHasMessage, stickyHeadText } from "./lib/wire-warmth.ts";
 const localPath = Type.String({ minLength: 1, maxLength: 4096 });
 const strList = (maxItems: number, maxLength: number) => Type.Array(Type.String({ maxLength }), { maxItems });
 const IMAGE_ATTACH_CAP = 1_100_000;
+/** The tools that meet the creative obligations; whoever raises an obligation puts them on the wire (svg_inspect only for SVG work). */
+const CREATIVE_TOOLS = ['render_see', 'ui_explore', 'visual_review', 'image_understand', 'browser_session', 'creative_direct'];
 const FILE_DIGEST_LIMIT = 640; // 512 loaded dependencies, 64 changed surfaces, and recent observations.
 type SourceKind = 'ui' | 'svg';
 type FileDigests = Map<string, { key: string; hash: string; kind?: SourceKind | null }>;
@@ -67,6 +71,16 @@ interface SessionCreative {
   mediaReviewed?: boolean;
   /** Latched once a strong UI prompt activates the UI system-prompt block so follow-ups keep the same prompt prefix. */
   uiPromptActive?: boolean;
+  /** The obligations the reminder last spelled out; it speaks again only when they change. */
+  said?: string;
+  /** Digests of the reminder texts already recorded in the session log. */
+  heard?: Set<string>;
+  /** The revision for which the creative tools were last put on the wire. */
+  requestedAt?: string;
+  /** Tools whose absence retired an obligation, once told to the user. */
+  unavailableTold?: string;
+  /** The user's own messages declined the rendered-page check. */
+  declined?: boolean;
 }
 
 const isChild = () => process.env.PI_SUBAGENT_CHILD === "1";
@@ -112,6 +126,8 @@ export default function artDirection(pi: any) {
   const sessions = new Map<string, SessionCreative>();
   let active: any, activeKey = '', epoch = 0, disposeNotice: (() => void) | undefined;
   const owner = Symbol('creative-session-owner');
+  // A tool this host does not register cannot be demanded; a host that cannot list its tools demands as before.
+  const evidenceTools = { available: (tool: string) => { try { const all = pi.getAllTools?.(); return !Array.isArray(all) || all.some((row: any) => row?.name === tool); } catch { return true; } } };
   const assertOwner = (ctx: any) => { if (ctx[owner] !== undefined && ctx[owner] !== epoch) throw Error('Creative tool session changed; the late result cannot approve another session.'); };
   let observationTail = Promise.resolve();
   const anchor = createContextAnchor();
@@ -136,19 +152,43 @@ export default function artDirection(pi: any) {
     if (!isChild()) unsubscribeTaste ??= sharedTasteLedger().onDirection(applyTasteDirection);
     const sid = JSON.stringify([path.resolve(ctx.cwd), ctx?.sessionManager?.getSessionId?.() ?? '']);
     let state = sessions.get(sid);
-    if (!state) { state = { receipts: [], blockingRuns: new Map(), evidence: createCreativeEvidence(), followups: 0, browserOrigins: new Map(), verifiedHashes: new Map(), fileDigests: new Map() }; sessions.set(sid, state); }
+    if (!state) { state = { receipts: [], blockingRuns: new Map(), evidence: createCreativeEvidence(evidenceTools), followups: 0, browserOrigins: new Map(), verifiedHashes: new Map(), fileDigests: new Map() }; sessions.set(sid, state); }
     while (sessions.size > 8) sessions.delete(sessions.keys().next().value!);
     if (activeKey !== sid || active?.sessionManager !== ctx.sessionManager) {
       disposeNotice?.(); active = ctx; activeKey = sid; epoch++;
       observationTail = Promise.resolve();
       const own = state;
       disposeNotice = registerContinuationSource({ name: 'creative', session: ctx.sessionManager,
-        pending: () => automatic() && own.followups < 2 && own.evidence.gaps().length && !isSessionStopped(ctx) ? ['finish current UI and SVG verification'] : [],
-        verification: () => [...(automatic() ? own.evidence.gaps() : []), ...creativeVerificationLines(own.receipts, own.direction, own.mediaReviewed), ...own.blockingRuns.values()],
-        verificationReceipts: () => [...(automatic() ? own.evidence.verification() : []), ...[...creativeVerificationLines(own.receipts, own.direction, own.mediaReviewed), ...own.blockingRuns.values()].map(line => ({ id: line, revision: own.evidence.stamp(), state: 'unresolved', line }))].slice(0, 10).map(row => ({ source: 'creative', ...row, brief: row.line })),
+        pending: () => automatic() && own.followups < 2 && obligationsOf(own, ctx).length && !isSessionStopped(ctx) ? ['finish current UI and SVG verification'] : [],
+        verification: () => [...(automatic() ? obligationsOf(own, ctx).map(row => row.line) : []), ...creativeVerificationLines(own.receipts, own.direction, own.mediaReviewed), ...own.blockingRuns.values()],
+        verificationReceipts: () => [...(automatic() ? obligationsOf(own, ctx) : []), ...[...creativeVerificationLines(own.receipts, own.direction, own.mediaReviewed), ...own.blockingRuns.values()].map(line => ({ id: line, revision: own.evidence.stamp(), state: 'unresolved', line }))].slice(0, 10).map(row => ({ source: 'creative', ...row, brief: row.line })),
       });
     }
     return { sid, state };
+  };
+  // The obligations this session can meet and the user has not declined. Whoever raises one also puts the tools that
+  // meet it on the wire through the shared activation event, so the model never has to discover a tool to satisfy the harness.
+  const obligationsOf = (state: SessionCreative, ctx: any) => {
+    if (state.declined) return [];
+    const rows = state.evidence.verification();
+    const stamp = state.evidence.stamp();
+    let active: unknown;
+    try { active = pi.getActiveTools?.(); } catch { /* an unreadable wire is requested again on the next look */ }
+    if (rows.length && Array.isArray(active) && state.requestedAt !== stamp) {
+      const wanted = [...CREATIVE_TOOLS, ...(state.evidence.changed().some(row => row.kind === 'svg') ? ['svg_inspect'] : [])].filter(name => !active.includes(name) && evidenceTools.available(name));
+      if (wanted.length) { state.requestedAt = stamp; pi.events?.emit?.('adaptive-pipeline-selection', { sessionManager: ctx.sessionManager, names: wanted }); }
+    }
+    return rows;
+  };
+  // The user's own messages may have declined the rendered-page check; the decision model reads them once per set of messages.
+  const settleDeclined = async (state: SessionCreative, ctx: any) => {
+    if (state.evidence.verification().length) state.declined = (await declinedKinds(ctx, pi, ['rendered-page'])).has('rendered-page');
+  };
+  const tellUnavailable = (state: SessionCreative, ctx: any) => {
+    const missing = state.evidence.unavailable().join(', ');
+    if (!missing || state.unavailableTold === missing) return;
+    state.unavailableTold = missing;
+    try { ctx.ui?.notify?.(`Skipped part of the rendered-page check: this session has no ${missing}.`, 'warning'); } catch { /* the notice is a courtesy */ }
   };
   // A page on the public web has nothing from the workspace behind it. A host that is, or resolves to, a loopback or
   // private-range address may be this workspace's own server, and so may one that cannot be resolved.
@@ -268,7 +308,7 @@ export default function artDirection(pi: any) {
     if (ticket !== epoch) return;
     const changed = state.evidence.changed();
     const svgs = changed.filter(row => row.kind === 'svg').slice(0, 8);
-    if (changed.length) pi.events?.emit?.('adaptive-pipeline-selection', { sessionManager: ctx.sessionManager, names: ['render_see', 'ui_explore', 'visual_review', 'image_understand', 'browser_session', 'creative_direct', ...(svgs.length ? ['svg_inspect'] : [])] }); // svg_inspect only where an SVG changed: every wire addition re-bills the cached transcript
+    if (changed.length) pi.events?.emit?.('adaptive-pipeline-selection', { sessionManager: ctx.sessionManager, names: [...CREATIVE_TOOLS, ...(svgs.length ? ['svg_inspect'] : [])].filter(evidenceTools.available) }); // svg_inspect only where an SVG changed: every wire addition re-bills the cached transcript
     if (svgs.length) {
       const stamp = state.evidence.stamp();
       if (state.autoSvgStamp === stamp) return state;
@@ -298,10 +338,12 @@ export default function artDirection(pi: any) {
     if (event.source === 'extension' || !ctx?.cwd) return;
     const { state } = sessionOf(ctx);
     state.followups = 0;
+    state.declined = false;
     if (!state.evidence.gaps().length && !state.blockingRuns.size && !creativeVerificationLines(state.receipts, state.direction, state.mediaReviewed).length) {
       for (const row of state.evidence.changed()) state.verifiedHashes.set(row.file, row.hash);
       while (state.verifiedHashes.size > 64) state.verifiedHashes.delete(state.verifiedHashes.keys().next().value!);
-      state.evidence = createCreativeEvidence();
+      state.evidence = createCreativeEvidence(evidenceTools);
+      state.said = undefined;
       state.fileDigests = new Map();
       state.browserOrigins.clear();
       state.uiPromptActive = false;
@@ -313,7 +355,7 @@ export default function artDirection(pi: any) {
     if (uiPromptCue(String(event.prompt ?? '')).strength === 'strong') state.uiPromptActive = true;
     const carried = stickyHeadText(ctx, 'art-direction:ui-brief', undefined);
     if (!state.uiPromptActive) return carried === undefined ? undefined : { systemPrompt: `${event.systemPrompt ?? ''}\n${carried}` };
-    const brief = `UI work: before the first design decision, run the taste agent (subagent agent:"taste", direction mode) and build from its direction. Inspect the existing product, real content, user tasks, tokens and component states. Use render_see for 320px/mobile/tablet/desktop captures and browser_session for keyboard/focus and the representative task; tool_search enables them. Repair observed defects. After the last visual change, run the taste agent in verdict mode: only its recorded PASS closes the look. On text-only routes use the render_see capture; report unavailable vision explicitly. Measurements and clean source cannot prove appearance.`;
+    const brief = `UI work: before the first design decision, run the taste agent (subagent agent:"taste", direction mode) and build from its direction. Inspect the existing product, real content, user tasks, tokens and component states. Use render_see for 320px/mobile/tablet/desktop captures and browser_session for keyboard/focus and the representative task. Repair observed defects. After the last visual change, run the taste agent in verdict mode: only its recorded PASS closes the look. On text-only routes use the render_see capture; report unavailable vision explicitly. Measurements and clean source cannot prove appearance.`;
     const head = stickyHeadText(ctx, 'art-direction:ui-brief', brief);
     if (head !== undefined) return { systemPrompt: `${event.systemPrompt ?? ''}\n${head}` };
     // A warm session keeps its cached head: the same brief rides one persisted message instead, once per branch
@@ -326,11 +368,28 @@ export default function artDirection(pi: any) {
     const ticket = epoch;
     await observationTail;
     if (ticket !== epoch) return;
-    const state = await refresh(ctx), gaps = state.evidence.gaps();
+    const state = await refresh(ctx);
     if (ticket !== epoch) return;
+    await settleDeclined(state, ctx);
+    if (ticket !== epoch) return;
+    const rows = obligationsOf(state, ctx), gaps = rows.map(row => row.line);
+    tellUnavailable(state, ctx);
     const messages = event.messages.filter((m: any) => m.customType !== 'creative-verification-context');
-    if (!gaps.length) return messages.length !== event.messages.length ? { messages } : undefined;
-    return { messages: anchor(messages, { role: 'custom', customType: 'creative-verification-context', content: `[UI verification on the current revision]\n${gaps.join('\n')}\nUse current captures; fix actual defects. Do not repeat unchanged checks or substitute source analysis for pixels. If a required route is unavailable, disclose the specific limit.`, display: false }, state.evidence.stamp()) };
+    // The obligation is said when it arises and again when its state changes (part met, edited after its evidence), not on every request.
+    const said = rows.map(row => `${row.id}|${row.state}`).sort().join('\n');
+    if (!gaps.length || state.said === said) {
+      if (!gaps.length) state.said = undefined;
+      return messages.length !== event.messages.length ? { messages } : undefined;
+    }
+    state.said = said;
+    const content = `[UI verification on the current revision]\n${gaps.join('\n')}\nUse current captures; fix actual defects. Do not repeat unchanged checks or substitute source analysis for pixels. If a required route is unavailable, disclose the specific limit.`;
+    // Said through the context hook, it is not in the transcript: the session log keeps one record per distinct text.
+    const digest = createHash('sha256').update(content).digest('hex');
+    if (!(state.heard ??= new Set()).has(digest)) {
+      state.heard.add(digest);
+      try { sessionObservability()[Symbol.for('yunus-pi.health.v1')]?.('notice', { type: 'creative-verification-context', chars: content.length, shown: false }); } catch { /* the log is optional */ }
+    }
+    return { messages: anchor(messages, { role: 'custom', customType: 'creative-verification-context', content, display: false }, state.evidence.stamp()) };
   });
   pi.on?.('tool_call', async (event: any, ctx: any) => {
     if (!automatic() || !ctx?.cwd || typeof event.toolCallId !== 'string') return;
@@ -407,8 +466,11 @@ export default function artDirection(pi: any) {
     const ticket = epoch;
     await observationTail;
     if (ticket !== epoch) return;
-    const state = await refresh(ctx), gaps = state.evidence.gaps();
+    const state = await refresh(ctx);
     if (ticket !== epoch || isSessionStopped(ctx)) return;
+    await settleDeclined(state, ctx);
+    if (ticket !== epoch) return;
+    const gaps = obligationsOf(state, ctx).map(row => row.line);
     if (!gaps.length || state.followups >= 2) return;
     state.followups++;
     await pi.sendMessage?.({ customType: 'creative-verification-followup', content: `Complete current UI/SVG verification (${state.followups}/2 bounded follow-ups):\n${gaps.join('\n')}\nRepair demonstrated defects; retain current evidence. If vision, browser or serving access is unavailable, report the exact gap and stop retrying unchanged failures.`, display: false }, { deliverAs: 'followUp', triggerTurn: true });

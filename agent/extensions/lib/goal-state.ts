@@ -248,6 +248,13 @@ export function goalCompletionReceipts(goal: GoalState, context: Pick<Completion
 	return receipts;
 }
 
+/** A review that could not run (the taste child failed to start twice) is an outage, not a verdict or unfinished work: it is
+ * reported in the goal's report and never enforced by the gate. A state this does not know is enforced as before. */
+export function setAsideOutages<T extends Pick<GateReceipt, "source" | "state" | "line">>(receipts: readonly T[]): { enforced: T[]; outages: string[] } {
+	const outage = (receipt: T) => receipt.source === "taste" && receipt.state === "outage";
+	return { enforced: receipts.filter((receipt) => !outage(receipt)), outages: receipts.filter(outage).map((receipt) => receipt.line) };
+}
+
 /** Completion is refused once per distinct set of gaps; the same call repeated is a recorded waiver so the user is never deadlocked. */
 export function goalCompletionGate(goal: GoalState, context: CompletionContext): GateDecision {
 	const receipts = [...goalCompletionReceipts(goal, context), ...(context.verification ?? [])];

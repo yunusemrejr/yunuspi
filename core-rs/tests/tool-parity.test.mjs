@@ -205,6 +205,13 @@ test("read: text, ranges, limits, spills and errors", async () => {
   }
 });
 
+test("read: a busy directory is counted in the hint and one of forty entries is listed", async () => {
+  const filled = (name, count) => Object.fromEntries(Array.from({ length: count }, (_, at) => [`${name}/item-${String(at).padStart(4, "0")}.log`, ""]));
+  await same({ ...filled("busy", 41), ...filled("forty", 40) }, [
+    read("busy"), read("busy/none/report.csv"), read("busy/item-0000.log/deeper"), read("forty"), read("forty/none/report.csv"),
+  ]);
+});
+
 function bmp(width, height) {
   const row = Math.ceil((width * 3) / 4) * 4;
   const buffer = Buffer.alloc(54 + row * height, 0x40);

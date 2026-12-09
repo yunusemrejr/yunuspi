@@ -5,6 +5,9 @@ import { StringDecoder } from "node:string_decoder";
 import { flushRawStdout, takeOverStdout } from "../../core/coding-agent/src/core/output-guard.js";
 import { ExtensionHost } from "./host.mjs";
 
+// Extensions and their logs can tell which core they serve.
+process.env.YUNUSPI_CORE_KIND = "rust";
+
 // An extension that prints would corrupt the protocol: from here console output goes to standard error.
 takeOverStdout();
 

@@ -14,7 +14,7 @@ const { registerToolDiscovery } = await import(
 // is covered by the dedicated mocked test at the end of this file.
 process.env.PI_JEV = "off";
 process.env.PI_NEEDLE = "off";
-function fixture(extraTools = []) {
+function fixture(extraTools = [], { drop = [] } = {}) {
  const hooks = {}, events = {},
   entries = [],
   defs = new Map();
@@ -90,7 +90,7 @@ function fixture(extraTools = []) {
   getActiveTools: () => active,
   getCommands: () => commands.slice(),
   setActiveTools: (names) => {
-   active = names;
+   active = names.filter((name) => !drop.includes(name));
   },
   appendEntry: (customType, data) =>
    entries.push({ type: "custom", customType, data }),
@@ -755,7 +755,9 @@ test('a delayed rerank cannot activate old tools after a session switch',async()
   assert.equal(result.isError,true);
   f.hooks.turn_end();
   assert.ok(!f.active().includes('bravo_tool'));
-  assert.ok(!f.entries.some(e=>['harness-tool-activation-v1','jev-usage-v1'].includes(e.customType)));
+  assert.ok(!f.entries.some(e=>e.customType==='harness-tool-activation-v1'));
+  // The abandoned request was sent, so the ledger may note it; it is no answer and no priced call.
+  assert.ok(f.entries.filter(e=>e.customType==='jev-usage-v1').every(e=>e.data.outcome==='cancelled'&&e.data.inputTokens===0&&e.data.costUsd===undefined));
  }finally{process.env.PI_JEV='off';if(oldKey===undefined)delete process.env.OPENROUTER_API_KEY;else process.env.OPENROUTER_API_KEY=oldKey;resetJevClient();configureJevClient({fetchImpl:(...args)=>globalThis.fetch(...args)});}
 });
 
@@ -968,6 +970,35 @@ test('tool detail explains inputs, actions and staged status without execution o
  const live=await f.call({names:['structured_probe'],enable:false,detail:true});
  assert.equal(live.details.tools[0].active,true);assert.equal(live.details.tools[0].staged,false);
  assert.equal(f.executed(),0);
+});
+
+test('a tool the request leaves out is neither staged nor reported as available', async () => {
+ const f=fixture(['ui_recipe','image_generate'].map(name=>({name,description:name.replaceAll('_',' '),parameters:{type:'object'}})));
+ f.events['adaptive-pipeline-selection']({sessionManager:f.ctx.sessionManager,scope:'task',task:'Build a scroll interface. No image generation.',tier:'complex',names:['ui_recipe'],beforeStart:true});
+ const answer=await f.call({names:['image_generate','ui_recipe']});
+ const [left,kept]=['image_generate','ui_recipe'].map(name=>answer.details.tools.find(tool=>tool.name===name));
+ assert.equal(left.active,false);assert.equal(left.staged,false);
+ assert.match(left.unavailable,/leave this tool out/);
+ assert.equal(kept.unavailable,undefined,'a tool the request allows carries no refusal');
+ f.hooks.turn_end();
+ assert.ok(!f.active().includes('image_generate'),'the next request does not offer what the answer called unavailable');
+});
+
+test('a tool the host did not take is reported from the host\'s own active set, not as staged', async () => {
+ const f=fixture(['takes_hold','host_refuses'].map(name=>({name,description:name.replaceAll('_',' '),parameters:{type:'object'}})),{drop:['host_refuses']});
+ const asked=await f.call({names:['takes_hold','host_refuses']});
+ assert.deepEqual(asked.details.tools.map(tool=>[tool.name,tool.active,tool.staged]),[['takes_hold',false,true],['host_refuses',false,true]],'both wait for the next turn');
+ f.hooks.turn_end();
+ assert.ok(f.active().includes('takes_hold'));assert.ok(!f.active().includes('host_refuses'));
+ const [taken]=(await f.call({names:['takes_hold'],enable:false})).details.tools;
+ assert.deepEqual([taken.active,taken.staged,taken.unavailable],[true,false,undefined]);
+ for(const enable of [false,true]){
+  const refusal=await f.call({names:['takes_hold','host_refuses'],enable});
+  assert.equal(refusal.isError,true,'what the host holds is the answer: the refused tool is not reported as staged or active');
+  assert.deepEqual(refusal.details.names,['host_refuses']);
+  assert.match(refusal.details.unavailable.host_refuses,/host did not take this tool/);
+ }
+ assert.ok(!f.active().includes('host_refuses'),'asking again does not put back what the host refused');
 });
 
 test('restored authored routing survives the first synthetic continuation and yields to new user work', async () => {

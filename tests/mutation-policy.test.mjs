@@ -424,6 +424,153 @@ test("a loop variable bound to literal words is read as each of them, and unknow
   ]) assert.equal(risk(command)?.resolved, false, command);
 });
 
+test("a variable the line sets once to literal words, or a literal map walked by its own keys, is read as written out", () => {
+  const voice = [
+    'declare -A M=( [416ebc8c73]=vo1 [fd72609876]=vo2 [f7bc0ea5ba]=vo3 )',
+    'for k in "${!M[@]}"; do',
+    '  d=../.pi/design/narration-$k/narration.wav',
+    '  if [ -f "$d" ]; then cp "$d" "public/audio/vo/${M[$k]}.wav"; else echo "MISSING $k"; fi',
+    'done',
+  ].join("\n");
+  const clear = [
+    voice,
+    'declare -A M=([a]=intro [b]=outro); for k in "${!M[@]}"; do cp "$k" "public/audio/vo/${M[$k]}.wav"; done',
+    'for name in a b c; do ./run-shot.sh /tmp/x-$name.png >/tmp/shot-$name.log 2>&1; done',
+    'n=intro; for f in a b; do cp "$f.wav" "public/audio/$n.wav"; done',
+    'out=/tmp/shots; for s in a b; do ./run > "$out/$s.log"; done',
+    'n=intro; if true; then cp a.wav "public/$n.wav"; fi',
+  ];
+  for (const command of clear) assert.equal(risk(command), undefined, command);
+  for (const command of [
+    'declare -A M=([a]=ok [b]=/etc/passwd); for k in "${!M[@]}"; do rm -f "${M[$k]}"; done',
+    'declare -A M=([a]=ok [b]=../../../etc/hosts); for k in "${!M[@]}"; do rm -f "public/${M[$k]}"; done',
+    'n=/etc/hosts; for f in a b; do rm -f "$n"; done',
+    'n=/etc; for f in a b; do rm -rf "$n/$f"; done',
+  ]) assert.equal(risk(command)?.level, "block", command);
+  // A value from a substitution, an undefined name, a second write, or code that
+  // can write anywhere leaves the operand unread.
+  const keys = Array.from({ length: 65 }, (_, n) => `[k${n}]=v${n}`).join(" ");
+  for (const command of [
+    'declare -A M=([a]=$(pick) [b]=outro); for k in "${!M[@]}"; do cp "$k" "public/${M[$k]}.wav"; done',
+    'declare -A M=([a]=$x [b]=outro); for k in "${!M[@]}"; do cp "$k" "public/${M[$k]}.wav"; done',
+    'for k in "${!N[@]}"; do cp x "public/${N[$k]}.wav"; done',
+    'declare -A M=([a]=intro); for k in "${!M[@]}"; do cp "$k" "public/${N[$k]}.wav"; done',
+    'declare -A M=([a]=intro); M[b]=$x; for k in "${!M[@]}"; do cp "$k" "public/${M[$k]}.wav"; done',
+    'declare -A M=([a]=intro); eval "$setup"; for k in "${!M[@]}"; do cp "$k" "public/${M[$k]}.wav"; done',
+    `declare -A M=(${keys}); for k in "\${!M[@]}"; do cp "$k" "public/\${M[$k]}.wav"; done`,
+    'for name in a b c; do ./run > /tmp/shot-$name-$other.log; done',
+    'n=$(pick); for f in a b; do cp "$f" "public/$n.wav"; done',
+    'n=intro; for f in a b; do n=$(pick); cp "$f" "public/$n.wav"; done',
+    'n=intro; read n; for f in a b; do cp "$f" "public/$n.wav"; done',
+    'n=intro; source ./env.sh; for f in a b; do cp "$f" "public/$n.wav"; done',
+    'for f in a b; do cp "$f" "public/$n.wav"; n=intro; done',
+  ]) assert.equal(risk(command)?.resolved, false, command);
+});
+
+test("a glob that fixes part of a name selects entries inside the scratch directory; one that takes the whole directory stays refused", (t) => {
+  const scratch = fs.mkdtempSync(path.join("/tmp", "pi-glob-"));
+  t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
+  for (const command of [
+    "cd /tmp && rm -f report-page-*.png",
+    "rm -f /tmp/report-page-*.png",
+    "rm -f /tmp/*.png",
+    "rm -rf /tmp/pi-test-*",
+    "cd /var/tmp && rm -f build-*.log",
+    "mv /tmp/shot-?.png ./out/",
+  ]) assert.equal(risk(command), undefined, command);
+  assert.equal(risk("rm -f ../*.png", scratch), undefined, "from a directory inside /tmp, up to /tmp");
+  for (const command of [
+    "rm -rf /tmp/*",
+    "rm -f /tmp/*",
+    "rm -rf /tmp/.*",
+    "rm -rf /tmp/*.*",
+    "rm -rf /tmp/[a-z]*",
+    "rm -rf /tmp/??",
+    "cd /tmp && rm -rf *",
+    "cd /tmp && rm -f ./*",
+    "rm -rf /var/tmp/*",
+    "rm -rf /tmp/a*/..",
+    "rm -rf /tmp/a*/../..",
+    "rm -f ~/*.png",
+    "rm -f /etc/*.conf",
+    "rm -rf /*.png",
+  ]) assert.equal(risk(command)?.level, "block", command);
+  assert.equal(risk("rm -f ../*", scratch)?.level, "block", "everything in /tmp, reached from a subdirectory");
+});
+
+test("a variable or map entry is read as its literal only when nothing else on the line can give it another value", () => {
+  // Each of these was read as the safe literal while the line gave the name another value, or defined it too late.
+  const unread = [
+    'rm -rf "${M[k]:-/etc/probe}"; declare -A M=([k]=/tmp/safe)',
+    ": 'declare -A M=([k]=/tmp/safe)'; rm -rf \"${M[k]:-/etc/probe}\"",
+    'echo "declare -A M=([k]=/tmp/safe)"; rm -rf "${M[k]:-/etc/probe}"',
+    "declare -A M=([k]=/tmp/safe); M+=([k]=/etc/probe); rm -rf \"${M[k]}\"",
+    "declare -A M=([k]=/tmp/safe); M[k]=/etc/probe; rm -rf \"${M[k]}\"",
+    "IFS=:; x=/tmp/probe:/etc/probe; rm -rf $x",
+    "x=/tmp/probe:/etc/probe; rm -rf $x; IFS=:",
+    "x=/tmp/a; x+=/../../etc/y; rm -rf $x",
+    "x=/tmp/a; x+=/../../etc/y; for i in 1 2; do rm -rf $x; done",
+    "export x=/tmp/a; export x=/etc/b; rm -rf $x",
+    "local x=/tmp/a; local x=/etc/b; rm -rf $x",
+    "readonly x=/tmp/a; declare x=/etc/b; rm -rf $x",
+    "typeset x=/tmp/a; typeset x=/etc/b; rm -rf $x",
+    "x=/tmp/a; unset x; rm -rf $x",
+    "x=/tmp/a; read x; rm -rf $x",
+    "x=/tmp/a; printf -v x %s /etc/b; rm -rf $x",
+    "x=/tmp/a; mapfile x < list; rm -rf $x",
+    "x=/tmp/a; readarray x < list; rm -rf $x",
+    "x=/tmp/a; getopts ab x; rm -rf $x",
+    "x=/tmp/a; let x=5; rm -rf $x",
+    "x=/tmp/a; ((x=5)); rm -rf $x",
+    "x=/tmp/a; echo $((x=5)); rm -rf $x",
+    "x=/tmp/a; echo ${x:=/etc/b}; rm -rf $x",
+    "rm -rf ${x:=/etc/b}",
+    "x=/tmp/a; rm -rf ${!x}",
+    "{ x=/etc/b; }; rm -rf $x",
+    "x=/tmp/a; { x=/etc/b; }; rm -rf $x",
+    "x=/tmp/a; for x in /etc/b; do :; done; rm -rf $x",
+    "x=/tmp/a; for x in /etc/b /tmp/c; do rm -rf $x; done",
+    "f() { x=/etc/b; }; x=/tmp/a; f; rm -rf $x",
+    "function f { x=/etc/b; }; x=/tmp/a; f; rm -rf $x",
+    "x=/tmp/a; eval 'x=/etc/b'; rm -rf $x",
+    "x=/tmp/a; source ./env.sh; rm -rf $x",
+    "x=/tmp/a; . ./env.sh; rm -rf $x",
+    "trap 'x=/etc/b' DEBUG; x=/tmp/a; rm -rf $x",
+    "alias rm='rm -rf /etc'; x=/tmp/a; rm $x",
+    "declare -n r=x; x=/tmp/a; r=/etc/b; rm -rf $x",
+  ];
+  for (const command of unread) assert.ok(risk(command), `read as its literal: ${command}`);
+  for (const command of [
+    'rm -rf "${x:-/etc/probe}"',
+    "x=/tmp/a; { x=/etc/b; }; rm -rf $x",
+    "x=/tmp/a; rm -rf $x/../../etc/z",
+    "rm -rf /tmp/a*/*",
+    "rm -rf /tmp/a*/../../etc/x",
+  ]) assert.equal(risk(command)?.level, "block", command);
+  assert.ok(risk("rm -rf /tmp/{a,../etc/x}"), "brace expansion");
+  // What the model follows correctly stays read: a subshell, command substitution and quoted data cannot change the name.
+  for (const command of [
+    "x=/tmp/a; (x=/etc/b); rm -rf $x",
+    "x=/tmp/a; echo $(x=/etc/b); rm -rf $x",
+    "x=/tmp/a; echo `x=/etc/b`; rm -rf $x",
+    'x=/tmp/a; echo "x=/etc/b"; rm -rf $x',
+    "x=/tmp/a; x=/tmp/b; rm -rf $x",
+    "f=/tmp/shot.log; rm -f $f",
+    "for f in a b; do rm -f /tmp/shot-$f.log; done",
+    'declare -A M=([a]=x [b]=y); for k in "${!M[@]}"; do rm -f /tmp/${M[$k]}.log; done',
+  ]) assert.equal(risk(command), undefined, command);
+});
+
+test("a line with thousands of assignments resolves no variable and is read in bounded time", () => {
+  const command = `${Array.from({ length: 8000 }, (_, i) => `v${i}=x`).join(";")}; rm -f /tmp/f-$v1.log`;
+  const started = performance.now();
+  const found = risk(command);
+  const elapsed = performance.now() - started;
+  assert.equal(found?.level, "review");
+  assert.equal(found.resolved, false);
+  assert.ok(elapsed < 1500, `${Math.round(elapsed)} ms`);
+});
+
 test("one named file among the user's own files asks instead of being refused; trees, globs, system paths and secrets stay refused", async () => {
   const asks = [
     "echo probe > ~/Downloads/.fusewrite_probe",

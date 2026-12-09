@@ -114,6 +114,13 @@ impl Tool for HostTool {
     }
 }
 
+/// An extension tool runs alone, in the order the model gave it, only when its author declared
+/// `executionMode: "sequential"`, as in the JavaScript core. Any other extension tool overlaps
+/// with the calls around it.
+fn runs_alone(descriptor: &Value) -> bool {
+    descriptor["executionMode"] == "sequential"
+}
+
 /// The tools of a `hello` answer, which keep their order.
 pub fn host_tools(
     descriptors: &[Value],
@@ -129,7 +136,7 @@ pub fn host_tools(
                     name: name.to_owned(),
                     description: tool["description"].as_str().unwrap_or_default().to_owned(),
                     parameters: tool["parameters"].clone(),
-                    sequential: tool["executionMode"] == "sequential",
+                    sequential: runs_alone(tool),
                     // Extension schemas come from TypeBox, as the built-in ones do.
                     typebox: true,
                 },
@@ -171,5 +178,23 @@ impl Toolbox {
 
     pub fn contains(&self, name: &str) -> bool {
         self.all.iter().any(|tool| tool.definition().name == name)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::runs_alone;
+
+    #[test]
+    fn an_extension_tool_runs_alone_only_when_it_declares_sequential() {
+        assert!(runs_alone(
+            &json!({ "name": "x", "executionMode": "sequential" })
+        ));
+        assert!(!runs_alone(&json!({ "name": "undeclared" })));
+        assert!(!runs_alone(
+            &json!({ "name": "x", "executionMode": "parallel" })
+        ));
     }
 }

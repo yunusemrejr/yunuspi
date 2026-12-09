@@ -3,15 +3,23 @@ import {registerSessionTelemetry} from './lib/session-telemetry.ts';
 import {getAgentDir,guardianOwnerForSession,relayIntelligenceUsageFromChild} from '@yunuspi/coding-agent';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
-import {createHealthLog,HEALTH_SINK} from './lib/health-log.ts';
+import {createHealthLog,HEALTH_SINK,pruneHealthLogs} from './lib/health-log.ts';
 import {sharedCapabilityHealth} from './lib/capability-health.ts';
 import {createActivityIndicators,describeIntelligenceActivity,skillNameFromPath} from './lib/activity-indicators.ts';
 import {createHelperUsageLedger,HELPER_USAGE_ENTRY,HELPER_USAGE_VIEW} from './lib/helper-usage.ts';
+import {createSnapshotWriter} from './lib/snapshot-writer.ts';
 import {messageText,renderHarnessNotice} from './lib/harness-notice.ts';
 const childRelayNames:Record<string,'JEV'|'Needle3'|'FuzzyML'|'Kompress'|'retrieval'|'Neural ranker'|'Intent classifier'|'WASM source check'|'Deterministic selection'>={
  'JEV':'JEV','Needle3':'Needle3','Fuzzy matching':'FuzzyML','Kompress':'Kompress',
  'Retrieval intelligence':'retrieval','Neural ranker':'Neural ranker','Intent classifier':'Intent classifier','WASM source check':'WASM source check','Deterministic selection':'Deterministic selection',
 };
+const contentChars=(content:unknown):number=>typeof content==='string'?content.length:Array.isArray(content)?content.reduce((sum:number,part:any)=>sum+(typeof part?.text==='string'?part.text.length:0),0):0;
+const contentHead=(content:unknown):string|undefined=>{const text=typeof content==='string'?content:Array.isArray(content)?content.find((part:any)=>typeof part?.text==='string')?.text:undefined;return typeof text==='string'?text.slice(0,2400):undefined;};
+const argumentChars=(input:unknown):number|undefined=>{try{return JSON.stringify(input)?.length;}catch{return undefined;}};
+const modelFacts=(model:any)=>({provider:model?.provider,model:model?.id});
+/** A log line must never fail the session: a host that is not ready to answer yet leaves the level out. */
+const thinkingLevel=(pi:any):string|undefined=>{try{return pi.getThinkingLevel?.();}catch{return undefined;}};
+
 export default function healthLog(pi:any) {
  registerSessionTelemetry(pi);
  // Guardian speaks rarely; when it does the user sees what it told the agent and why.
@@ -29,8 +37,11 @@ export default function healthLog(pi:any) {
  let activeSessionId:string|undefined;
  let activeSessionOwner:object|undefined;
  let helperUsage:ReturnType<typeof createHelperUsageLedger>|undefined,helperView:any;
- const flushHelperUsage=()=>{try{helperUsage?.flush(data=>pi.appendEntry(HELPER_USAGE_ENTRY,data));}catch{/* Keep the ledger dirty for retry; diagnostics never interrupt lifecycle cleanup. */}};
+ // Each ledger is a new segment, so its first snapshot always differs from the last one written; only a timestamp tick is skipped.
+ const usageSnapshots=createSnapshotWriter(HELPER_USAGE_ENTRY,['updatedAt','at']);
+ const flushHelperUsage=()=>{try{helperUsage?.flush(data=>usageSnapshots.write(pi,data));}catch{/* Keep the ledger dirty for retry; diagnostics never interrupt lifecycle cleanup. */}};
  let epoch=0, sink:typeof emit|undefined;
+ let turnAt:number|undefined,streamAt:number|undefined;
  const childPending=new Map<string,Parameters<typeof relayIntelligenceUsageFromChild>[0]>();
  let childFlushPending=false;
  const relayChildUse=(kind:string,data:Record<string,unknown>)=>{
@@ -71,6 +82,7 @@ export default function healthLog(pi:any) {
   await flush(true);
   if(generation!==epoch)return;
   calls.clear();activity.reset();childPending.clear();childFlushPending=false;
+  const child=process.env.PI_SUBAGENT_CHILD==='1';
   const id=ctx.sessionManager?.getSessionId?.();
   activeSessionId=typeof id==='string'?id:undefined;
   activeSessionOwner=ctx.sessionManager;
@@ -78,26 +90,55 @@ export default function healthLog(pi:any) {
   sessionObservability()[HELPER_USAGE_VIEW]=helperView=(sessionId:string)=>sessionId===activeSessionId?helperUsage?.snapshot():undefined;
   warn=message=>ctx.ui?.notify?.(message,'warning');writeWarning=false;
   pulseUi=process.env.PI_SUBAGENT_CHILD==='1'||ctx.hasUI===false?undefined:ctx.ui;
-  log=createHealthLog(path.join(getAgentDir(),'logs/health'),activeSessionId??'unknown');
+  const directory=path.join(getAgentDir(),'logs/health');
+  log=createHealthLog(directory,activeSessionId??'unknown');
+  if(!child)void pruneHealthLogs(directory);
   sink=(kind,data={})=>{if(generation===epoch)emit(kind,data);};
   sessionObservability()[HEALTH_SINK]=sink;
   // Background reviewers can finish after agent_end; persist dirty accounting
   // on the existing health cadence without depending on another model turn.
-  emit('session.start');timer=setInterval(()=>{if(generation===epoch){flushHelperUsage();void flush();}},5000);timer.unref();
+  turnAt=streamAt=undefined;
+  emit('session.start',{pid:process.pid,child,mode:ctx.mode,core:process.env.YUNUSPI_CORE_KIND??'js',node:process.versions.node,platform:`${process.platform}-${process.arch}`,...modelFacts(ctx.model),thinking:thinkingLevel(pi)});
+  let tick=0,last=Date.now(),sampledRss=0;
+  timer=setInterval(()=>{
+   if(generation!==epoch)return;
+   // A late timer is a blocked event loop; memory is sampled each minute and logged when it moved.
+   const now=Date.now(),lagMs=now-last-5000;last=now;
+   const rssMb=Math.round(process.memoryUsage.rss()/1048576);
+   if(lagMs>=500||(++tick%12===0&&Math.abs(rssMb-sampledRss)>=Math.max(32,sampledRss*0.1))){sampledRss=rssMb;emit('proc',{rssMb,heapMb:Math.round(process.memoryUsage().heapUsed/1048576),...(lagMs>=500?{lagMs}:{})});}
+   flushHelperUsage();void flush();
+  },5000);timer.unref();
  };
  pi.on('session_start',start);
- for(const hook of ['agent_start','agent_end','turn_start','turn_end','session_compact','model_select'])pi.on(hook,()=>{emit('hook',{hook});if(hook==='agent_end')void flush();if(hook==='agent_end'||hook==='turn_end')flushHelperUsage();});
+ for(const hook of ['agent_start','agent_end','turn_start','turn_end'])pi.on(hook,()=>{emit('hook',{hook});if(hook==='turn_start'){turnAt=Date.now();streamAt=undefined;}if(hook==='agent_end')void flush();if(hook==='agent_end'||hook==='turn_end')flushHelperUsage();});
+ pi.on('model_select',(e:any)=>emit('model.change',{...modelFacts(e.model),source:e.source}));
+ pi.on('thinking_level_select',(e:any)=>emit('thinking.change',{from:e.previousLevel,to:e.level,automatic:e.automatic===true}));
+ pi.on('session_compact',(e:any)=>emit('compaction',{reason:e.reason,tokensBefore:e.compactionEntry?.tokensBefore,fromExtension:e.fromExtension===true}));
+ pi.on('message_start',(e:any)=>{if(e.message?.role==='assistant')streamAt=Date.now();});
  pi.on('session_before_switch',flushHelperUsage);pi.on('session_before_compact',flushHelperUsage);
- pi.on('tool_call',(e:any)=>{if(calls.size<1024)calls.set(e.toolCallId,Date.now());emit('tool.call',{tool:e.toolName});});
+ pi.on('tool_call',(e:any)=>{if(calls.size<1024)calls.set(e.toolCallId,Date.now());emit('tool.call',{tool:e.toolName,chars:argumentChars(e.input)});});
  pi.on('tool_result',(e:any)=>{
   const began=calls.get(e.toolCallId);calls.delete(e.toolCallId);
-  emit('tool.result',{tool:e.toolName,isError:!!e.isError,durationMs:began===undefined?undefined:Date.now()-began});
+  emit('tool.result',{tool:e.toolName,isError:!!e.isError,durationMs:began===undefined?undefined:Date.now()-began,chars:contentChars(e.content),...(e.isError?{error:contentHead(e.content)}:{})});
   // Shadow capability health: observations accumulate for audits; nothing gates yet.
   if(typeof e.toolName==='string'&&e.toolName)sharedCapabilityHealth().observe(`tool:${e.toolName}`,{ok:e.isError!==true});
   if(e.toolName==='read'&&typeof e.input?.path==='string'&&/SKILL\.md$/.test(e.input.path)){const skill=skillNameFromPath(e.input.path)??createHash('sha256').update(e.input.path).digest('hex').slice(0,16),partial=!!e.input.limit||e.input.offset>1||!!e.details?.truncation?.truncated;emit('skill.read',{skill,isError:!!e.isError,partial});sharedCapabilityHealth().observe(`skill:${skill}`,{ok:e.isError!==true,useful:e.isError!==true&&!partial});}
   if(e.toolName==='subagent')emit('subagent.result',{isError:!!e.isError,count:e.details?.results?.length??0});
  });
- pi.on('message_end',(e:any)=>{if(e.message?.role==='assistant')emit('inference.end',{outcome:e.message.stopReason,inputTokens:e.message.usage?.input,outputTokens:e.message.usage?.output});});
+ pi.on('message_end',(e:any)=>{
+  const message=e.message,now=Date.now();
+  if(message?.role==='assistant'){
+   const usage=message.usage??{},cost=usage.cost??{};
+   emit('inference.end',{outcome:message.stopReason,provider:message.provider,model:message.model,inputTokens:usage.input,outputTokens:usage.output,cacheRead:usage.cacheRead,cacheWrite:usage.cacheWrite,
+    costUsd:cost.total,costSource:cost.source,costComplete:cost.complete,
+    // waitMs: request accepted to first stream event (hooks, queueing, provider latency); durationMs: the stream itself.
+    waitMs:turnAt!==undefined&&streamAt!==undefined?streamAt-turnAt:undefined,durationMs:streamAt!==undefined?now-streamAt:undefined,
+    ...(message.stopReason==='error'||message.errorMessage?{error:String(message.errorMessage??'')}:{})});
+   streamAt=undefined;turnAt=now;
+  }else if(message?.role==='user')emit('user.message',{chars:contentChars(message.content)});
+  // What the harness itself put into the conversation: the kind and size, never the text.
+  else if(message?.role==='custom')emit('notice',{type:message.customType,chars:contentChars(message.content),shown:message.display!==false});
+ });
  pi.on('session_shutdown',async()=>{
   if(timer)clearInterval(timer);
   try{emit('session.end');flushHelperUsage();}finally{

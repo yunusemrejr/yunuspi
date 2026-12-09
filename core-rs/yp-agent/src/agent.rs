@@ -10,7 +10,7 @@ use crate::event::{AgentEvent, ProviderRequest};
 use crate::hooks::Hooks;
 use crate::message::{Message, contains, empty_usage, message, now_ms, role};
 use crate::queue::{CanDeliver, Queue, QueueMode, Selection};
-use crate::run::{Context, Env, Host, Result, Run, ToolExecution};
+use crate::run::{Context, Env, Host, Result, Run, Setup, ToolExecution};
 use crate::signal::{Aborter, Signal, abort_pair};
 use crate::stream::ModelStream;
 use crate::tool::Tool;
@@ -242,8 +242,18 @@ impl Host for RunHost {
     }
 
     fn take_appended(&self) -> Vec<Message> {
-        self.agent.0.hooks.flush_deferred_messages();
+        self.agent.0.hooks.flush_deferred_messages(&self.agent);
         self.agent.0.state().commit_appended()
+    }
+
+    fn setup(&self) -> Setup {
+        let state = self.agent.0.state();
+        Setup {
+            system_prompt: state.system_prompt.clone(),
+            tools: state.tools.clone(),
+            model: state.model.clone(),
+            thinking_level: state.thinking_level.clone(),
+        }
     }
 }
 

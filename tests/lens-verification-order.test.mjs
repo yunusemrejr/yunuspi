@@ -8,7 +8,7 @@ import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {parseExpressionAt} from 'acorn';
 import {configureDeferredMutationDrain,flushLensBeforeVerification} from '../agent/extensions/pi-lens/context-lsp.mjs';
-import {createProjectTestLifecycle,createWorkspaceRevision,projectCheckCommand,checkInvocation} from '../agent/extensions/lib/project-tests.ts';
+import {createProjectTestLifecycle,createWorkspaceRevision,projectCheckCommand,checkInvocation,echoedStatusInvocation} from '../agent/extensions/lib/project-tests.ts';
 import {createQualityReviewLifecycle} from '../agent/extensions/lib/quality-review.ts';
 import {isDeployCommand} from '../agent/extensions/lib/session-hooks.ts';
 import {GuardianSupervisor,tagGuardianRequestMessage} from '../core/coding-agent/dist/core/guardian/guardian-supervisor.js';
@@ -109,7 +109,7 @@ test('real deferred autofix/format settles before native check capture and stays
   const input={source:'interactive',text:'Fix the parser and verify the behavior'};api.input(input);quality.input(input);
   fs.writeFileSync(f.file,'export const value=1;\n');
   await api.result({toolName:'edit',toolCallId:'edit',input:{path:'range.js'},isError:false},f.ctx);
-  const hook=vm.runInNewContext(`(${nativeHook})`,{flushLensBeforeVerification,projectCheckCommand,checkInvocation,isDeployCommand,gateCompletion:()=>undefined,starts:new Map(),mutationVersion:0,batchOf:()=> 'scope',projectTests:api});
+  const hook=vm.runInNewContext(`(${nativeHook})`,{flushLensBeforeVerification,projectCheckCommand,checkInvocation,echoedStatusInvocation,isDeployCommand,gateCompletion:()=>undefined,starts:new Map(),mutationVersion:0,batchOf:()=> 'scope',projectTests:api});
   f.queue();
   await hook(event('project_tests'),f.ctx);
   assert.deepEqual(f.order,['autofix','mutation','format','mutation']);
@@ -157,6 +157,11 @@ test('a check the completion gate counts settles deferred source work first, wha
     await flushLensBeforeVerification(event('bash',command),f.ctx);
     assert.equal(f.order.length,0,command);assert.equal(f.runtime.pendingDeferredMutationCount,1,command);
   }
+});
+test('a declared check run with its output in a file and its exit echoed settles deferred source work first',async t=>{
+  const f=fixture(t);f.queue();
+  await flushLensBeforeVerification(event('bash','make test > out.txt 2>&1; echo "exit=$?"'),f.ctx,true);
+  assert.match(fs.readFileSync(f.file,'utf8'),/value = 1/);assert.equal(f.runtime.pendingDeferredMutationCount,0);
 });
 test('cancelled or replaced sessions leave deferred work unstarted',async t=>{
   const cancelled=fixture(t);cancelled.queue();cancelled.abort.abort();
@@ -213,10 +218,20 @@ test('native configured check plans flush custom runners before recording their 
   t.after(()=>api.shutdown());await api.restore(f.ctx);api.input({source:'interactive',text:'Verify the declared project check'});
   await tools.project_tests.execute('assess',{action:'assess',disposition:'required',reason:'The configured project runner exercises the changed behavior.',commands:['make test']},undefined,undefined,f.ctx);
   f.queue();
-  const hook=vm.runInNewContext(`(${nativeHook})`,{flushLensBeforeVerification,projectCheckCommand,checkInvocation,isDeployCommand,gateCompletion:()=>undefined,starts:new Map(),mutationVersion:0,batchOf:()=> 'scope',projectTests:api});
+  const hook=vm.runInNewContext(`(${nativeHook})`,{flushLensBeforeVerification,projectCheckCommand,checkInvocation,echoedStatusInvocation,isDeployCommand,gateCompletion:()=>undefined,starts:new Map(),mutationVersion:0,batchOf:()=> 'scope',projectTests:api});
   await hook(event('bash','make test'),f.ctx);
   assert.equal(f.order.filter(value=>value==='format').length,1);
   assert.equal(f.runtime.pendingDeferredMutationCount,0);
+});
+
+test('a declared check run with its output in a file and its exit echoed is still the declared check',async t=>{
+  const f=fixture(t),tools={},declared=[];
+  const api=createProjectTestLifecycle({registerTool:d=>tools[d.name]=d,getActiveTools:()=>['project_tests','bash'],appendEntry(){}});
+  t.after(()=>api.shutdown());await api.restore(f.ctx);api.input({source:'interactive',text:'Verify the declared project check'});
+  await tools.project_tests.execute('assess',{action:'assess',disposition:'required',reason:'The configured project runner exercises the changed behavior.',commands:['make test']},undefined,undefined,f.ctx);
+  const hook=vm.runInNewContext(`(${nativeHook})`,{flushLensBeforeVerification:async(_event,_ctx,flag)=>{declared.push(flag);},projectCheckCommand,checkInvocation,echoedStatusInvocation,isDeployCommand,gateCompletion:()=>undefined,starts:new Map(),mutationVersion:0,batchOf:()=> 'scope',projectTests:api});
+  for(const command of ['make test','make test > out.txt 2>&1','make test > out.txt 2>&1; echo "exit=$?"','make lint > out.txt 2>&1; echo "exit=$?"'])await hook(event('bash',command),f.ctx);
+  assert.deepEqual(declared,[true,true,true,false]);
 });
 
 test('the shipped debounce flush leaves another session pending for its own owner',async t=>{

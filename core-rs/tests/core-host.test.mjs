@@ -454,6 +454,85 @@ test("set_active_tools changes the tools the model is offered and asks for a new
 	assert.equal(requests[0].messages[0].content, "HOST PROMPT tools=read");
 });
 
+const callEach = (calls) =>
+	chunk({ role: "assistant", tool_calls: calls.map(([name, args], index) => ({ index, id: `call_${index + 1}`, type: "function", function: { name, arguments: JSON.stringify(args) } })) }) + chunk({}, "tool_calls") + usage;
+
+test("calls in one message run in the order given: a read of a file the bash before it creates finds it", async () => {
+	const make = ["bash", { command: "sleep 0.2 && echo made > made.txt" }];
+	const answers = (request, index) => (index === 0 ? callEach([make, ["read", { path: "made.txt" }], ["read", { path: "made.txt" }]]) : say("done"));
+	const result = await prompt({}, answers);
+	assert.equal(result.status, 0, result.stderr);
+	const results = requests[1].messages.filter((message) => message.role === "tool");
+	assert.equal(results.length, 3);
+	assert.deepEqual(results.map((message) => message.tool_call_id), ["call_1", "call_2", "call_3"]);
+	for (const message of results.slice(1)) assert.match(message.content, /made/);
+});
+
+test("extension tools that do not declare sequential overlap, and a bash before them finishes first", async () => {
+	const second = { ...shout, name: "whisper" };
+	const answers = (request, index) =>
+		index === 0 ? callEach([["bash", { command: "sleep 0.2" }], ["shout", { word: "a" }], ["whisper", { word: "b" }]]) : say("done");
+	const result = await prompt({ $hello: { tools: [shout, second] }, $tool_execute: { meet: 2 } }, answers);
+	assert.equal(result.status, 0, result.stderr);
+	const results = requests[1].messages.filter((message) => message.role === "tool");
+	assert.equal(results.length, 3);
+	assert.deepEqual(results.slice(1).map((message) => message.content), ["met", "met"]);
+	const log = result.events.map((event) => (event.t === "req" && event.m === "emit" ? `emit:${event.p.event.type}:${event.p.event.toolName ?? ""}` : event.m));
+	assert.ok(log.indexOf("emit:tool_execution_end:bash") < log.indexOf("tool_execute"), log.join("\n"));
+});
+
+test("an extension tool that declares sequential runs alone, after the call before it", async () => {
+	const alone = { ...shout, name: "alone", executionMode: "sequential" };
+	const answers = (request, index) => (index === 0 ? callEach([["shout", { word: "a" }], ["alone", { word: "b" }]]) : say("done"));
+	const result = await prompt({ $hello: { tools: [shout, alone] }, $tool_execute: { meet: 2 } }, answers);
+	assert.equal(result.status, 0, result.stderr);
+	assert.deepEqual(requests[1].messages.filter((message) => message.role === "tool").map((message) => message.content), ["alone", "alone"]);
+});
+
+test("a tool an extension activates during a run is offered and found from the run's next request", async () => {
+	const builtIn = ["bash", "edit", "read", "write"];
+	const script = {
+		$hello: { tools: [shout] },
+		$tool_execute: { echoArgs: true },
+		// The tool is off at the start of the run; an extension turns it on after the first tool result.
+		$send: {
+			session_start: [{ m: "set_active_tools", p: { names: builtIn }, once: true }],
+			tool_result: [{ m: "set_active_tools", p: { names: [...builtIn, "shout"] }, once: true }],
+		},
+	};
+	const answers = (request, index) => [callBash("true"), callTool("shout", { word: "hi" }), say("done")][index];
+	const result = await prompt(script, answers);
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(requests.length, 3);
+	assert.deepEqual(toolsOffered(requests[0]), builtIn);
+	assert.deepEqual(toolsOffered(requests[1]), [...builtIn, "shout"]);
+	assert.equal(systemOf(requests[1]), "HOST PROMPT tools=bash,edit,read,write,shout");
+	assert.equal(toolResultText(requests[2]), JSON.stringify({ word: "hi" }));
+});
+
+test("a tool an extension deactivates during a run is no longer offered from the next request", async () => {
+	const builtIn = ["bash", "edit", "read", "write"];
+	const script = {
+		$hello: { tools: [shout] },
+		$send: { tool_result: [{ m: "set_active_tools", p: { names: builtIn }, once: true }] },
+	};
+	const result = await prompt(script, toolThenDone("true"));
+	assert.equal(result.status, 0, result.stderr);
+	assert.deepEqual(toolsOffered(requests[0]), [...builtIn, "shout"]);
+	assert.deepEqual(toolsOffered(requests[1]), builtIn);
+	assert.equal(systemOf(requests[1]), "HOST PROMPT tools=bash,edit,read,write");
+});
+
+test("the same tool set sent again changes nothing and asks for no new system prompt", async () => {
+	const builtIn = ["bash", "edit", "read", "write"];
+	const script = { $send: { tool_result: [{ m: "set_active_tools", p: { names: [...builtIn].reverse() }, once: true }] } };
+	const result = await prompt(script, toolThenDone("true"));
+	assert.equal(result.status, 0, result.stderr);
+	assert.deepEqual(toolsOffered(requests[1]), toolsOffered(requests[0]));
+	assert.equal(systemOf(requests[1]), systemOf(requests[0]));
+	assert.equal(result.events.filter((event) => event.m === "system_prompt").length, 1);
+});
+
 test("set_model from the host switches the model the next request uses", async () => {
 	const setup = ({ agent }) => {
 		const models = [{ id: "m1", reasoning: true }, { id: "m2", reasoning: true }];
@@ -464,6 +543,18 @@ test("set_model from the host switches the model the next request uses", async (
 	assert.equal(result.status, 0, result.stderr);
 	assert.deepEqual(answered(result, "set_model").map((r) => r.v), [{ ok: true }]);
 	assert.equal(requests[0].model, "m2");
+});
+
+test("a model the host sets while a run is going answers the run's next request", async () => {
+	const setup = ({ agent }) => {
+		const models = [{ id: "m1", reasoning: true }, { id: "m2", reasoning: true }];
+		writeFileSync(join(agent, "models.json"), JSON.stringify({ providers: { fake: { baseUrl, api: "openai-completions", apiKey: "sk-test", models } } }), { mode: 0o600 });
+	};
+	const send = { tool_execution_end: [{ m: "set_model", p: { provider: "fake", modelId: "m2" }, once: true }] };
+	const result = await prompt({ $send: send }, (request, index) => (index === 0 ? callBash("true") : say("ok")), { setup });
+	assert.equal(result.status, 0, result.stderr);
+	assert.deepEqual(answered(result, "set_model").map((r) => r.v), [{ ok: true }]);
+	assert.deepEqual(requests.map((request) => request.model), ["m1", "m2"]);
 });
 
 test("a held message is delivered when delivery_check says so and skipped when it does not", async () => {
@@ -623,3 +714,18 @@ test("a message an extension sends as a run settles passes `input` and starts th
 	assert.match(JSON.stringify(requests[1]), /CONTINUE/);
 });
 
+
+// A background-task notice is sent `deliverAs: "followUp", triggerTurn: false`. The JavaScript core
+// records such a message at the end of the turn it arrived in; a follow-up queue would hold it
+// until the whole run ended, which for a long goal run is half an hour.
+test("a followUp message with triggerTurn false joins the transcript at the end of the turn, not the run", async () => {
+	const notice = { message: { customType: "bg-notice", content: "BG-NOTICE", display: true }, deliverAs: "followUp", triggerTurn: false };
+	const answers = (_request, index) => (index === 0 ? callBash("true") : say(`answer ${index}`));
+	const result = await prompt({ $send: { turn_end: [{ m: "send_message", p: notice, once: true }] } }, answers, { keepSession: true });
+	assert.equal(result.status, 0, result.stderr);
+	// The next request of the same run carries it; it starts no run of its own.
+	assert.equal(requests.length, 2);
+	assert.match(JSON.stringify(requests[1]), /BG-NOTICE/);
+	assert.equal(result.entries.filter((entry) => entry.customType === "bg-notice").length, 1);
+	assert.deepEqual(answered(result, "send_message").map((r) => r.ok), [true]);
+});

@@ -5,6 +5,7 @@ use std::sync::Arc;
 use futures_util::future::{BoxFuture, ready};
 use serde_json::Value;
 
+use crate::agent::Agent;
 use crate::message::{Message, role};
 use crate::signal::Signal;
 use crate::tool::Tool;
@@ -114,6 +115,7 @@ pub trait Hooks: Send + Sync {
         true
     }
 
-    /// Called before appended messages are taken, so a caller can append the ones it held.
-    fn flush_deferred_messages(&self) {}
+    /// Called before appended messages are taken, so a caller can append the ones it held to
+    /// `agent`.
+    fn flush_deferred_messages(&self, _agent: &Agent) {}
 }

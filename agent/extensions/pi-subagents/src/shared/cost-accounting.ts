@@ -5,6 +5,8 @@ const auxiliaryEvents = new WeakMap<Usage, Set<string>>();
 const auxiliaryReceipts = new WeakMap<Usage, { entries: any[]; aggregate?: Usage }>();
 const auxiliaryReceiptTypes = new Set(['auxiliary-model-usage-v1', 'jev-usage-v1', 'span-usage-v1']);
 const tokenFields = ['input', 'output', 'cacheRead', 'cacheWrite'] as const;
+/** A malformed count (a string, a negative, NaN) adds nothing: it must not corrupt or lower a total. */
+const tokenCount = (value: unknown): number => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0;
 
 /** Runs may switch models and retry. Carry facts from each actual response;
  * never multiply cumulative tokens by the final selected model's price. */
@@ -57,7 +59,7 @@ export function addAuxiliaryUsage(target: Usage, event: any): void {
   addUsageCost(target, usage, usage.cost?.provider);
   for (const key of tokenFields) {
     const value = usage[key];
-    if (typeof value === 'number' && Number.isFinite(value) && value >= 0) target[key] += value;
+    target[key] += tokenCount(value);
   }
 }
 
@@ -82,7 +84,7 @@ function aggregateAuxiliaryReceipts(entries: any[]): Usage {
   };
   for (const row of rows) {
     addRoute(row.route, row.evidence);
-    for (const field of tokenFields) aggregate[field] += row.usage[field] ?? 0;
+    for (const field of tokenFields) aggregate[field] += tokenCount(row.usage[field]);
   }
   // Jev/Span predate per-request auxiliary rows. Reuse their legacy
   // evidence handling and keep them out of the modern request fold.
@@ -90,7 +92,7 @@ function aggregateAuxiliaryReceipts(entries: any[]): Usage {
   if (legacy.length) {
     for (const { route, ...cost } of collectSessionCost(legacy).rows) addRoute(route, cost);
     for (const entry of legacy) if (entry.type === 'compaction') {
-      for (const field of tokenFields) aggregate[field] += entry.usage[field] ?? 0;
+      for (const field of tokenFields) aggregate[field] += tokenCount(entry.usage?.[field]);
     }
   }
   aggregate.costByModel = [...routes].map(([route, evidence]) => ({route, evidence}));

@@ -152,7 +152,10 @@ test('the first judge can win after the hedge starts and the loser is cancelled'
     assert.ok(jev.jevHealth().routes.every(route => route.active === 0 && route.state === 'ready'));
     assert.deepEqual(receipts.map(row => row.data.status), ['pending', 'pending', 'completed', 'cancelled']);
     assert.equal(receipts[1].data.id, receipts[3].data.id);
-    assert.equal(ledger.length, 1);
+    // The cancelled loser was sent too: it is a call, with no answer and no tokens.
+    assert.deepEqual(ledger.map(row => row.data.outcome).sort(), ['cancelled', 'ok']);
+    const loser = ledger.find(row => row.data.outcome === 'cancelled').data;
+    assert.deepEqual([loser.inputTokens, loser.costUsd, loser.billingReceiptId], [0, undefined, receipts[3].data.id]);
     assert.equal((await jev.askJev(...params, { pi })).usage.cached, true);
     assert.equal(requests.length, 2);
   } finally {
@@ -287,7 +290,8 @@ test('a caller deadline releases the waiter while a late physical charge keeps i
   assert.deepEqual(origin.receipts.map(row => row.data.status), ['pending', 'timeout']);
   assert.equal(origin.receipts[1].data.id, origin.receipts[0].data.id);
   assert.deepEqual(origin.receipts[1].data.usage.cost, { total: 0.037, source: 'provider-reported', complete: true });
-  assert.equal(origin.ledger.length, 0, 'a late charge is not a delivered judgment');
+  // A late charge is no delivered judgment, but the request was sent and the provider billed it.
+  assert.deepEqual(origin.ledger.map(row => [row.data.outcome, row.data.costUsd, row.data.billingReceiptId]), [['timeout', 0.037, origin.receipts[1].data.id]]);
   assert.equal(sends, 1);
   assert.ok(jev.jevHealth().routes.every(route => route.active === 0 && route.state === 'ready'));
 });
@@ -616,7 +620,7 @@ test('malformed billed answers and their fallback both reach the canonical ledge
   assert.equal((await jev.askJev(...params, { pi })).usage.cached, true);
   assert.equal(calls, 2);
   assert.deepEqual(receipts.map(row=>row.data.status), ['pending','failed','pending','completed']);
-  assert.equal(ledger[0].data.billingReceiptId, receipts[3].data.id);
+  assert.deepEqual(ledger.map(row => [row.data.outcome, row.data.billingReceiptId]), [['failed', receipts[1].data.id], ['ok', receipts[3].data.id], ['ok', undefined]]);
   const entries = [...receipts,...ledger].map(({ type, data })=>({ type:'custom', customType:type, data }));
   const cost = collectSessionCost(entries);
   assert.equal(cost.reported, .05);
@@ -625,7 +629,7 @@ test('malformed billed answers and their fallback both reach the canonical ledge
   const metrics = collectSessionMetrics(entries);
   assert.equal(metrics.jev.costUsd,.05);
   assert.equal(metrics.jev.tokens,20);
-  assert.deepEqual(metrics.jev.bySite['bill-before-validation'],{hits:2,tokens:20,costUsd:.05});
+  assert.deepEqual(metrics.jev.bySite['bill-before-validation'],{hits:3,tokens:20,costUsd:.05});
   const { addAuxiliaryUsage, snapshotChildUsage } = await import(pathToFileURL(path.join(agent, 'extensions/pi-subagents/src/shared/cost-accounting.ts')));
   const child = { input:0, output:0, cacheRead:0, cacheWrite:0, turns:0, cost:0 };
   for (const entry of entries) addAuxiliaryUsage(child,{ type:'entry_appended', entry });
@@ -642,7 +646,7 @@ test('last waiter cancellation settles the original billed response even when de
     return response.promise;
   });
   const rows = [];
-  const pi = { appendEntry(type, data) { rows.push(data); if (type === 'auxiliary-model-usage-v1' && data.status !== 'pending') settled.resolve(); } };
+  const pi = { appendEntry(type, data) { if (type !== 'auxiliary-model-usage-v1') return; rows.push(data); if (data.status !== 'pending') settled.resolve(); } };
   const params = ['abandoned-bill','same evidence',{ping:{type:'noul'}}];
   const first = jev.askJev(...params,{pi,signal:controller.signal});
   const networkSignal = await waitForGate(sent.promise, 'cancelled transport start');
@@ -666,7 +670,7 @@ test('an expired last caller records timeout and preserves unknown provider bill
     return new Promise((_resolve,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}));
   });
   const rows = [];
-  const pi = {appendEntry(type,data){rows.push(data);if(type==='auxiliary-model-usage-v1'&&data.status!=='pending')settled.resolve();}};
+  const pi = {appendEntry(type,data){if(type!=='auxiliary-model-usage-v1')return;rows.push(data);if(data.status!=='pending')settled.resolve();}};
   const answer = jev.askJev('timeout','synthetic',{ping:{type:'noul'}},{pi,signal:controller.signal});
   await waitForGate(sent.promise, 'expired transport start');
   controller.abort(new DOMException('Deadline expired','TimeoutError'));
@@ -1131,4 +1135,39 @@ test('every extension\'s copy of the client shares one cache, in-flight set and 
   other.resetJevClient();
   assert.equal((await jev.askJev('unit', 'shared evidence', questions)).usage.cached, false, 'a reset through any copy resets the one client');
   assert.equal(other.jevHealth().state, jev.jevHealth().state);
+});
+
+test('a request that never got an answer leaves a zero-token ledger entry that no total counts as priced', async () => {
+  let calls = 0;
+  const { pi, ledger, receipts } = harness(async () => {
+    if (++calls === 1) throw new TypeError('fetch failed');
+    return decisionsOk();
+  });
+  const { collectSessionCost, collectSessionMetrics } = await import('@yunuspi/coding-agent/session-accounting');
+  assert.equal((await jev.askJev('no-answer', 'synthetic evidence', { ping: { type: 'noul' } }, { pi })).ok, true);
+  assert.deepEqual(receipts.map(row => row.data.status).slice(0, 2), ['pending', 'failed']);
+  const failed = ledger[0].data;
+  assert.deepEqual([failed.site, failed.outcome, failed.inputTokens, failed.costUsd, failed.cached], ['no-answer', 'failed', 0, undefined, false]);
+  assert.equal(typeof failed.ms, 'number');
+  assert.equal(failed.billingReceiptId, receipts[1].data.id);
+  assert.equal(ledger.at(-1).data.outcome, 'ok');
+  // Without the receipt (no auxiliary accounting bound) the entry stands alone: still no price, no "unknown".
+  const alone = [{ type: 'custom', customType: 'jev-usage-v1', data: { ...failed, billingReceiptId: undefined } }];
+  assert.equal(collectSessionCost(alone).unknown, false);
+  assert.equal(collectSessionCost(alone).reported + collectSessionCost(alone).estimated, 0);
+  assert.deepEqual(collectSessionMetrics(alone).jev.bySite['no-answer'], { hits: 1, tokens: 0, costUsd: 0 });
+  // A failed call the provider did bill keeps its price and tokens.
+  const billed = [{ type: 'custom', customType: 'jev-usage-v1', data: { site: 'billed', model: 'jev', outcome: 'failed', inputTokens: 12, costUsd: 0.004, costSource: 'provider-reported', ms: 30, cached: false } }];
+  assert.equal(collectSessionCost(billed).reported, 0.004);
+});
+
+test('a failed call the provider billed carries its tokens and price into the ledger', async () => {
+  let calls = 0;
+  const { pi, ledger, receipts } = harness(async () => ++calls === 1
+    ? httpFail(500, JSON.stringify({ usage: { input_tokens: 12, cost: 0.004 } }))
+    : decisionsOk());
+  assert.equal((await jev.askJev('billed-failure', 'synthetic evidence', { ping: { type: 'noul' } }, { pi })).ok, true);
+  const failed = ledger.find(row => row.data.outcome === 'failed').data;
+  assert.deepEqual([failed.inputTokens, failed.costUsd, failed.costSource], [12, 0.004, 'provider-reported']);
+  assert.equal(failed.billingReceiptId, receipts.find(row => row.data.status === 'failed').data.id);
 });

@@ -1,7 +1,7 @@
 /** Adapters for existing Pi Lens clients and owned deferred source mutations. */
 import path from 'node:path';
 import fs from 'node:fs';
-import { projectCheckCommand, checkInvocation } from '../lib/project-tests.ts';
+import { projectCheckCommand, checkInvocation, echoedStatusInvocation } from '../lib/project-tests.ts';
 import { isTestLikeCommand } from '../lib/task-state/ingest.ts';
 let selectClients;
 export function configureContextLsp(selector) {selectClients=selector;}
@@ -35,7 +35,7 @@ export async function flushLensBeforeVerification(event, ctx, declaredCheck = fa
   // Every run the completion gate counts as a check, a chain included (`npm test | tail -5 && git diff`,
   // which the check owner runs under pipefail): source formatted after such a run would make it stale
   // and the same check would be asked for again.
-  const check = ['bash','bg_run'].includes(name) && (projectCheckCommand(checkInvocation(command)?.body ?? command,ctx.cwd,declaredCheck)
+  const check = ['bash','bg_run'].includes(name) && (projectCheckCommand((checkInvocation(command) ?? echoedStatusInvocation(command))?.body ?? command,ctx.cwd,declaredCheck)
     || isTestLikeCommand(command) || isTestLikeCommand(`set -o pipefail; ${command}`));
   try {
     let readbackPath;

@@ -1670,7 +1670,7 @@ test('an aliased ctx.cwd tracks native writes by project-relative name and resto
  });
  api.restore(ctx);
  await api.run(ctx);
- api.input({ source: 'interactive', text: 'Implement the behavior and verify quality' });
+ for (let i = 0; i < 3; i++) api.input({ source: 'interactive', text: 'Implement the behavior and verify quality' });
  fs.writeFileSync(path.join(realDir, 'app.js'), 'export const value = 1;');
  api.observe(await projectTestFacts(linkDir), true);
  // Receipt spells the path through the aliased root; tracking is by the
@@ -1685,6 +1685,9 @@ test('an aliased ctx.cwd tracks native writes by project-relative name and resto
  await api.settled({}, ctx);
  const accepted = api.snapshot();
  assert.equal(accepted.status, 'accepted', 'the clean review is accepted before reload');
+ const snapshots = branch.filter((entry) => entry.customType === 'quality-review-v1').map((entry) => JSON.stringify(entry.data));
+ assert.ok(snapshots.length >= 2, 'the review changed state more than once');
+ snapshots.forEach((snapshot, index) => { if (index) assert.notEqual(snapshot, snapshots[index - 1], `snapshot ${index} repeats the one before it`); });
  api.restore(ctx);
  const restored = api.snapshot();
  assert.deepEqual(restored.changed, ['app.js'], 'reload restores the persisted changed files instead of resetting');

@@ -204,11 +204,15 @@ impl Session {
                     .await?;
                 Ok(json!({}))
             }),
-            "set_active_tools" => Box::pin(async move {
-                let names = strings(&params["names"]);
-                this.set_active_tools(&names).await?;
-                Ok(json!({}))
-            }),
+            "set_active_tools" => {
+                let changed = self.apply_active_tools(&strings(&params["names"]));
+                Box::pin(async move {
+                    if changed {
+                        this.refresh_prompt("tools").await?;
+                    }
+                    Ok(json!({}))
+                })
+            }
             "tools_changed" => Box::pin(async move {
                 this.add_host_tools(params["tools"].as_array().map_or(&[][..], Vec::as_slice));
                 this.refresh_prompt("tools").await?;
@@ -314,7 +318,8 @@ impl Session {
             // arrives, as `sendCustomMessage` does in the JavaScript core, never queued as steering.
             let display_only =
                 params["message"]["excludeFromContext"] == true && params["triggerTurn"] == false;
-            if self.takes_messages() && !display_only {
+            let quiet = params["triggerTurn"] == false;
+            if self.takes_messages() && !quiet {
                 if params["deliverAs"] == "followUp" {
                     self.agent.follow_up(prompt, None);
                 } else {
@@ -322,21 +327,18 @@ impl Session {
                 }
             } else if params["triggerTurn"] == true {
                 self.start_background(prompt, false);
+            } else if self.takes_messages() && !display_only {
+                // `triggerTurn: false` asks for no model request, so the follow-up queue (which
+                // only drains when the whole run ends) is no place for it: it joins the
+                // transcript at the end of this turn, as in the JavaScript core.
+                self.recorder.hold(prompt);
             } else {
-                self.record_idle_message(prompt)?;
+                // No run to join and none to start, or a display-only line: it joins the
+                // transcript now.
+                self.recorder.record_custom(&self.agent, prompt)?;
             }
             Ok(json!({}))
         })
-    }
-
-    /// A message with no run to join and none to start, or a display-only line: it joins the transcript.
-    fn record_idle_message(&self, prompt: Message) -> Result<(), String> {
-        self.recorder
-            .emit(&json!({ "type": "message_start", "message": *prompt }));
-        self.agent.append_message(prompt.clone());
-        self.recorder
-            .emit(&json!({ "type": "message_end", "message": *prompt }));
-        self.recorder.save_custom(&prompt)
     }
 
     fn send_user_message(self: Rc<Self>, params: &Value) -> Reply {

@@ -362,6 +362,9 @@ export function collectSessionCost(entries, _legacySubscription = false, auxilia
       // A logical decision can be saved after navigation. Its source branch
       // owns the submitted request, so following the metric must not move cost.
       if (linkedAuxiliaryMetric(data)) continue;
+      // A request that was sent but never answered has no tokens and no price: it is a call made
+      // (the metrics below count it), not a priced one and not an unknown price.
+      if (data?.outcome && data.outcome !== 'ok' && !valid(data.costUsd) && !(data.inputTokens > 0)) continue;
       const known = valid(data?.costUsd) && (!span || data.costUsd > 0 || data.costSource === 'provider-reported');
       const cost = known ? data.costUsd : 0;
       const reported = span ? data?.costSource !== 'estimate' : data?.costSource === 'provider-reported';

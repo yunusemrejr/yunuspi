@@ -13,7 +13,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { closeSync, createWriteStream, existsSync, fstatSync, openSync, readSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { Api, Model } from "@yunuspi/ai";
 import type { ExtensionContext } from "@yunuspi/coding-agent";
 import { formatSize } from "@yunuspi/coding-agent";
@@ -181,7 +181,6 @@ export interface BackgroundTaskRegistryOptions {
 
 interface RuntimeDir {
   abs: string;
-  display: string;
 }
 interface BackgroundAdmissionRecord {
   fingerprint: string;
@@ -803,11 +802,11 @@ export class BackgroundTaskRegistry {
     const runtimeDirKey = `${ctx.cwd}\0${sessionId}`;
     if (this.runtimeDir && this.runtimeDirKey === runtimeDirKey) return this.runtimeDir;
     const runId = `${sessionId}-${String(process.pid)}`;
-    const runtimeDirAbs = join(ctx.cwd, ".pi", "tasks", runId);
-    const runtimeDirDisplay = join(".pi", "tasks", runId);
+    // Absolute: a result read from another working directory must still find the file.
+    const runtimeDirAbs = resolve(ctx.cwd, ".pi", "tasks", runId);
     await mkdir(runtimeDirAbs, { recursive: true });
     excludeFromGitStatus(ctx.cwd, [join(".pi", "tasks")], process.env);
-    this.runtimeDir = { abs: runtimeDirAbs, display: runtimeDirDisplay };
+    this.runtimeDir = { abs: runtimeDirAbs };
     this.runtimeDirKey = runtimeDirKey;
     return this.runtimeDir;
   }
@@ -944,7 +943,7 @@ export class BackgroundTaskRegistry {
     const id = this.makeTaskIdFn();
     const outputAbsPath = join(dir.abs, `${id}.output`);
     const metadataAbsPath = join(dir.abs, `${id}.json`);
-    const outputPath = join(dir.display, `${id}.output`);
+    const outputPath = outputAbsPath;
     const taskName =
       normalizeTaskName(options.name) ??
       normalizeTaskName(options.description) ??

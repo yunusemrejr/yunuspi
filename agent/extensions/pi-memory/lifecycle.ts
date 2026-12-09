@@ -7,7 +7,7 @@ import { addCompactionSalience } from "./context-salience.ts";
 import { injectedMemory, refreshMemorySnapshot } from "./context.ts";
 import { type ExitSummaryReason, isExitSummaryEnabled, shouldSkipExitSummaryForReason, writeExitSummary } from "./exit-summary.ts";
 import { acquireMemoryMutation, readMemoryForMutation } from "./mutation.ts";
-import { cancelQmdUpdate, refreshSearchIndex } from "./qmd.ts";
+import { cancelQmdUpdate, refreshSearchIndex, stopQmdEmbed } from "./qmd.ts";
 import { parseScratchpad } from "./scratchpad.ts";
 import {
 	appendMemoryEntry, dailyPath, ensureDirs, nowTimestamp, paths, projectDailyDir, projectMemoryFile, session,

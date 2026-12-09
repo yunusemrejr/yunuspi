@@ -252,9 +252,18 @@ test('extension folds on context, caps large bash results, reports spend and res
 		const longRead = 'header\n' + 'long path line\n'.repeat(2000) + 'footer';
 		const readEvent = { type: 'tool_result', toolName: 'read', toolCallId: 'r1', content: [{type:'text',text:longRead}] };
 		const read = await hooks.get('tool_result')[0](readEvent, ctx);
-		assert.ok(read.content[0].text.length < longRead.length / 1.5);
-		assert.match(read.content[0].text, /header[\s\S]*footer/);
-		assert.ok(fs.readdirSync(spillRoot).some(name => fs.readFileSync(path.join(spillRoot,name),'utf8') === longRead));
+		const [keptLines, note] = read.content[0].text.split('\n\n[');
+		assert.ok(read.content[0].text.length < longRead.length);
+		assert.ok(keptLines.startsWith('header\nlong path line\n') && keptLines.endsWith('long path line'), 'whole lines from the top, nothing from the end');
+		const shown = keptLines.split('\n').length;
+		assert.equal(note, `Showing lines 1-${shown} of 2002; the rest of this read was left out to keep the context small. Use offset=${shown + 1} to continue.]`);
+		const later = await hooks.get('tool_result')[0]({ ...readEvent, input: { path: 'big.txt', offset: 501 }, content: [{ type: 'text', text: `${longRead}\n\n[Showing lines 501-2502 of 9000. Use offset=2503 to continue.]` }] }, ctx);
+		const laterShown = later.content[0].text.split('\n\n[')[0].split('\n').length;
+		assert.match(later.content[0].text, new RegExp(`\\[Showing lines 501-${500 + laterShown} of 9000; [^\\]]* Use offset=${501 + laterShown} to continue\\.\\]$`), 'a later range continues from its own first line and replaces the tool\'s own note');
+		const oneLine = 'x'.repeat(longRead.length);
+		const flat = await hooks.get('tool_result')[0]({ ...readEvent, content: [{ type: 'text', text: oneLine }] }, ctx);
+		assert.match(flat.content[0].text, /^x+\n\n\[\.\.\. context governor/, 'a read with no line inside the budget is cut like any other text');
+		assert.ok(fs.readdirSync(spillRoot).some(name => fs.readFileSync(path.join(spillRoot,name),'utf8') === oneLine));
 		const image = { type: 'image', data: 'mock', mimeType: 'image/png' };
 		assert.equal(await hooks.get('tool_result')[0]({...readEvent,content:[...readEvent.content,image]}, ctx), undefined);
 
@@ -314,6 +323,29 @@ test('soft budget turns on economy mode, adds one concise notice and tightens ca
 			content: [{ type: 'text', text: long }], isError: false, details: {},
 		}, ctx);
 		assert.ok(cap.content[0].text.length < long.length, 'economy tool cap is lower than the result length');
+	} finally {
+		for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
+		Object.assign(process.env, saved);
+		fs.rmSync(temp, { recursive: true, force: true });
+	}
+});
+
+test('a budget above 100 dollars is honoured as set', async () => {
+	const saved = { ...process.env };
+	const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-cost-governor-'));
+	process.env.PI_COST_BUDGET_USD = '150';
+	process.env.PI_CODING_AGENT_DIR = temp;
+	try {
+		const { default: register } = await import(extensionUrl);
+		const { pi, hooks } = fakePi();
+		register(pi);
+		const ctx = fakeCtx();
+		hooks.get('session_start').forEach((handler) => handler({ type: 'session_start' }, ctx));
+		const spend = (total) => hooks.get('message_end')[0]({ message: { role: 'assistant', usage: { input: 1000, output: 100, cacheRead: 0, cacheWrite: 0, reasoning: 0, cost: { total } } } }, ctx);
+		spend(120);
+		assert.equal(ctx.notifications.some((note) => /budget you set/.test(note.text ?? '')), false, '$120 is inside a $150 budget');
+		spend(40);
+		assert.match(ctx.notifications.at(-1)?.text ?? '', /past the .* budget you set/);
 	} finally {
 		for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
 		Object.assign(process.env, saved);

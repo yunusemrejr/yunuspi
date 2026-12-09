@@ -32,7 +32,7 @@ test("a child that does not fork runs on its role's model, capped by the role's 
   const team = { helper: "inherit", legwork: "other/small", advisor: "off", roles: {}, maxThinking: { helper: "xhigh", legwork: "low" }, sideCalls: "legwork" };
   const available = [session, { provider: "other", id: "small" }].map((m) => ({ ...m, fullId: `${m.provider}/${m.id}` }));
   const route = (name, extra = {}) => resolveChildRoute({ agent: { name }, forked: false, parentModel: session, availableModels: available, cwd: repo, team, ...extra });
-  assert.deepEqual(route("scout"), { model: "other/small", shownRole: "legwork", maxThinking: "low" });
+  assert.deepEqual(route("scout"), { model: "other/small", routes: ["other/small", "deepseek/deepseek-flash"], shownRole: "legwork", maxThinking: "low" }, "the session's model is the fallback route");
   assert.deepEqual(route("worker"), { model: "deepseek/deepseek-flash", maxThinking: "xhigh" }, "an inheriting role runs on the session's model and shows no role");
   assert.deepEqual(route("oracle"), { model: "deepseek/deepseek-flash" });
   assert.equal(route("scout", { callRole: "main" }).model, "deepseek/deepseek-flash", "the call's role wins over the agent's");

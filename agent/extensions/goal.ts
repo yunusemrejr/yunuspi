@@ -22,6 +22,7 @@ import { StringEnum } from "@yunuspi/ai";
 import { RATIONALE_INTAKE } from "./lib/tool-schema.ts";
 import { isTestLikeCommand, uncountedCheck } from "./lib/task-state/ingest.ts";
 import { collectVerificationReceipts, resumesElsewhere } from './lib/continuation-notice.ts';
+import { withoutDeclined } from './lib/declined-evidence.ts';
 import { completionReport, createStaticCompletionCheck } from "./lib/completion-check.ts";
 import { isPromptAmendment, isPromptPivot, isReferentialFollowup } from "./lib/intent-context.ts";
 import { SELF_REVIEW, sharedSelfReview } from "./lib/self-review.ts";
@@ -35,8 +36,10 @@ import {
 import {
 	block, complete, createGoal, goalAnchor, goalCompletionGate, goalCompletionReceipts, goalIsLive, goalKickoff, goalRestoreNotice, goalStatusText, goalSummary,
 	parseGoalArgs, GOAL_USAGE, recordEvidence, recordEvidenceBatch, restoreGoal, setCriteria, stopGate, reopenRejectedGoal, MAX_CRITERIA, MAX_GOAL_TEXT, MAX_STALLS, type GoalState,
-	goalCeiling, goalResumeMessage, goalSpend, raiseCeiling, stalledContinuations, withSpendBaseline,
+	goalCeiling, goalResumeMessage, goalSpend, raiseCeiling, setAsideOutages, stalledContinuations, withSpendBaseline,
 } from "./lib/goal-state.ts";
+import { sessionObservability } from "./lib/session-observability.ts";
+import { createSnapshotWriter } from "./lib/snapshot-writer.ts";
 import {
 	addBoosts, boostedGoalNotice, chainCompletions, createBoostedGoal, createPresetChainGoal, extractPresetTokens, presetNotice, presetUserText, resolveStandards,
 	goalAssignment, standardsBrief, standardsInForce, standardsOffer, standardTools, CHAIN_SUMMARIES, PRESET_IDS, PRESET_LABELS, STANDARD_IDS, type PresetChain, type PresetId, type PresetTokens, type StandardId,
@@ -182,6 +185,8 @@ export default function goalExtension(pi: ExtensionAPI): void {
 	// (`/goal clear` would say "Goal cleared." and reopening would bring the goal back).
 	// Report it, and retry at the next turn boundary.
 	let unsaved: GoalState | undefined;
+	/** The goal holds its whole text and standards: only a change of state, not of the clock, is worth another copy in the session file. */
+	const snapshots = createSnapshotWriter(ENTRY, ["activeMs", "lastProgressAt", "updatedAt"]);
 	/** A finishing goal gets the one self-review of this prompt first; a child's caller reviews its work. */
 	const reviewFirst = () => process.env.PI_SUBAGENT_CHILD !== "1" && sharedSelfReview().take("goal");
 	const settledCount = (state: GoalState) => state.criteria.filter((criterion) => criterion.status !== "open").length;
@@ -195,15 +200,27 @@ export default function goalExtension(pi: ExtensionAPI): void {
 		watch.progress(evidence ? "evidence" : "check", goalSpend(next, spendSeen?.usd));
 		return { ...stamped, lastProgressAt: Date.now() };
 	};
+	/** The session log gets each change of a goal's state, and each criterion that settles: where a goal stood when a session went wrong is the first question asked of a log. */
+	const noteGoalChange = (previous: GoalState | undefined, next: GoalState | undefined) => {
+		const settled = next ? settledCount(next) : 0;
+		if (previous?.id === next?.id && previous?.status === next?.status && (!previous || settledCount(previous) === settled) && previous?.stalls === next?.stalls) return;
+		try {
+			sessionObservability()[Symbol.for("yunus-pi.health.v1")]?.("goal.state", {
+				status: next?.status ?? "cleared", from: !next || previous?.id === next.id ? previous?.status : undefined,
+				criteria: next?.criteria.length, settled: next ? settled : undefined, nudges: next?.nudges, stalls: next?.stalls, activeMs: next?.activeMs,
+			});
+		} catch { /* the log is optional */ }
+	};
 	const persist = (next: GoalState | undefined, ctx?: ExtensionContext) => {
 		// A finished or blocked goal silences automatic follow-ups; a goal that
 		// becomes active again (new, resumed, retried, reopened) lifts that.
 		if (next?.status === "active" && goal?.status !== "active" && ctx) unlockSessionStop(ctx);
 		if (next) next = stamp(goal, next);
+		noteGoalChange(goal, next);
 		goal = next;
 		sharedSelfReview().goal(next?.status === "active");
 		if (next) {
-			try { pi.appendEntry(ENTRY, next); unsaved = undefined; }
+			try { snapshots.write(pi, next); unsaved = undefined; }
 			catch (error) {
 				unsaved = next;
 				ctx?.ui?.notify?.(`Goal state could not be saved (${error instanceof Error ? error.message : String(error)}); it will not survive a restart.`, "warning");
@@ -214,7 +231,12 @@ export default function goalExtension(pi: ExtensionAPI): void {
 	};
 	const persistPending = () => {
 		if (!unsaved || !goal) return;
-		try { pi.appendEntry(ENTRY, goal); unsaved = undefined; } catch { /* retried at the next boundary */ }
+		try { snapshots.write(pi, goal); unsaved = undefined; } catch { /* retried at the next boundary */ }
+	};
+	/** Saves skipped for moving only the clock must not cost the session its final active time. */
+	const saveFinalTime = () => {
+		if (!goal) return;
+		try { snapshots.flush(pi, stamp(goal, goal)); } catch { /* the last saved time stands */ }
 	};
 	const show = (ctx?: ExtensionContext) => {
 		// A stalled goal stays visible too: it is waiting for /goal retry, not gone.
@@ -318,7 +340,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 		try { goal = restoreGoal(ctx.sessionManager.getBranch()); } catch { goal = undefined; }
 		sharedSelfReview().goal(goal?.status === "active");
 		resetChecks();
-		lastStop = undefined; unsaved = undefined; detour = false; authoredInputs.clear();
+		lastStop = undefined; unsaved = undefined; detour = false; authoredInputs.clear(); snapshots.reset();
 		resetCourse(ctx);
 		if (goal && goalIsLive(goal)) {
 			// A goal saved without a baseline counts from the session's spend now; a stored baseline survives the reopen.
@@ -334,6 +356,8 @@ export default function goalExtension(pi: ExtensionAPI): void {
 	};
 	pi.on("session_start", (_event, ctx) => restore(ctx));
 	pi.on("session_tree", (_event, ctx) => restore(ctx));
+	pi.on("session_before_switch", saveFinalTime);
+	pi.on("session_shutdown", saveFinalTime);
 	pi.on("context", (event) => {
 		const messages = event.messages.filter((message: any) => message.customType !== CONTEXT);
 		const anchor = detour ? undefined : goalAnchor(goal);
@@ -482,7 +506,9 @@ export default function goalExtension(pi: ExtensionAPI): void {
 				const closing = goal;
 				const verification = await checkStatic(ctx.cwd, ctx.signal);
 				if (goal !== closing || ctx.signal?.aborted || ctx.hasPendingMessages() || resumesElsewhere(ctx.sessionManager)) return;
-				const checked = goalCompletionGate(goal, { unverifiedWrites: 0, refused: new Set(), verification: [...currentVerification(ctx), ...verification] });
+				const lifted = await withoutDeclined(ctx, pi, [...currentVerification(ctx), ...verification], { signal: ctx.signal });
+				if (goal !== closing || ctx.signal?.aborted || ctx.hasPendingMessages() || resumesElsewhere(ctx.sessionManager)) return;
+				const checked = goalCompletionGate(goal, { unverifiedWrites: 0, refused: new Set(), verification: setAsideOutages(lifted).enforced });
 				if (!checked.block) {
 					if (reviewFirst()) {
 						await pi.sendMessage({ customType: "goal-self-review", content: SELF_REVIEW, display: false }, { deliverAs: "followUp", triggerTurn: true });
@@ -692,9 +718,12 @@ export default function goalExtension(pi: ExtensionAPI): void {
 					const checking = goal;
 					const verification = await checkStatic(ctx.cwd, signal);
 					if (goal !== checking) return text("Goal changed during the check. Use its current criteria.");
+					const { enforced, outages } = setAsideOutages(await withoutDeclined(ctx, pi, [...currentVerification(ctx), ...verification], { signal }));
+					if (goal !== checking) return text("Goal changed during the check. Use its current criteria.");
 					const receipts = goalCompletionReceipts(goal, { unverifiedWrites: debt(), writeRevision: goal.verification?.revision, uncounted })
 						.filter((receipt) => receipt.id === "writes");
-					const report = completionReport(goal.criteria, [...receipts, ...currentVerification(ctx), ...verification]);
+					const report = completionReport(goal.criteria, [...receipts, ...enforced]);
+					report.lines.push(...outages);
 					return text(`${report.lines.join("\n")}\n${report.clear ? "Every step is settled; call goal complete." : "Resolve the open steps and use goal complete with the observed evidence."}`);
 				}
 				case "criteria": {
@@ -751,7 +780,9 @@ export default function goalExtension(pi: ExtensionAPI): void {
 					if (goal !== closing || ctx.hasPendingMessages()) return text("Goal or queued input changed during completion. Use the current instructions.");
 					// Unopened intermediate files (stems, previews, QA builds) stay in the user's verification
 					// footer; gating on them paged three at a time through every refusal.
-					const gated = [...currentVerification(ctx), ...verification];
+					const { enforced: gated, outages } = setAsideOutages(await withoutDeclined(ctx, pi, [...currentVerification(ctx), ...verification], { signal }));
+					signal?.throwIfAborted();
+					if (goal !== closing || ctx.hasPendingMessages()) return text("Goal or queued input changed during completion. Use the current instructions.");
 					const decision = goalCompletionGate(goal, { unverifiedWrites: debt(), writeRevision: goal.verification?.revision, uncounted, refused, verification: gated });
 					const why = String(params.reason ?? "").trim();
 					if (decision.block) {
@@ -768,7 +799,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 					persist(done, ctx);
 					noteSessionStopped(ctx, `goal:${done.id}:achieved`);
 					ctx.ui?.notify?.(`Goal ${done.id} achieved${decision.waived ? " with recorded waiver" : ""}.`, "info");
-					return text(`Goal achieved${decision.waived ? " with a recorded waiver; name each unresolved item in the final report" : ""}. Give the user a short evidence-based summary.`);
+					return text(`Goal achieved${decision.waived ? " with a recorded waiver; name each unresolved item in the final report" : ""}. Give the user a short evidence-based summary.${outages.map((line) => `\n${line}`).join("")}`);
 				}
 				default: return text("Unknown goal action.");
 			}

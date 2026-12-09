@@ -56,8 +56,8 @@ export function createHelperUsageLedger() {
       if(described.status==='error')row.failed++;
       if(numeric(data.durationMs)){row.durationMs+=data.durationMs;row.timingSamples++;}
       if(kind==='ml.fuzzy.used'&&Number.isSafeInteger(data.count)&&data.count>=0)row.matches+=data.count;
-      if(typeof data.op==='string'&&/^[a-z-]{1,40}$/.test(data.op)&&Object.keys(row.operations).length<16)row.operations[data.op]=(row.operations[data.op]??0)+1;
-      if(typeof data.reason==='string'&&/^[a-z-]{1,48}$/.test(data.reason)&&Object.keys(row.reasons).length<16)row.reasons[data.reason]=(row.reasons[data.reason]??0)+1;
+      if(typeof data.op==='string'&&/^[a-z-]{1,40}$/.test(data.op)&&(Object.hasOwn(row.operations,data.op)||Object.keys(row.operations).length<16))row.operations[data.op]=(row.operations[data.op]??0)+1;
+      if(typeof data.reason==='string'&&/^[a-z-]{1,48}$/.test(data.reason)&&(Object.hasOwn(row.reasons,data.reason)||Object.keys(row.reasons).length<16))row.reasons[data.reason]=(row.reasons[data.reason]??0)+1;
       dirty=true;state.updatedAt=Date.now();
     },
     snapshot:()=>structuredClone(state),
@@ -96,7 +96,7 @@ export function collectHarnessUsage(entries:any[],live?:any) {
       if(!names.includes(name)||!value||typeof value!=='object')continue;
       const row=componentRows.get(name)??{name,...blank(),operations:{},reasons:{}};
       for(const key of fields)if(numeric(value[key]))row[key]+=value[key];
-      for(const group of ['operations','reasons'])for(const[key,count]of Object.entries(value[group]??{}))if(/^[a-z-]{1,48}$/.test(key)&&numeric(count)&&Object.keys(row[group]).length<32)row[group][key]=(row[group][key]??0)+count;
+      for(const group of ['operations','reasons'])for(const[key,count]of Object.entries(value[group]??{}))if(/^[a-z-]{1,48}$/.test(key)&&numeric(count)&&(Object.hasOwn(row[group],key)||Object.keys(row[group]).length<32))row[group][key]=(row[group][key]??0)+count;
       componentRows.set(name,row);
     }
     for(const[id,value]of Object.entries(segment.guardians??{}) as [string,any][])if(value&&numeric(value.at)&&(!guardians.has(id)||guardians.get(id).at<=value.at)){const row:any={at:value.at,state:clean(value.state,40),promptCoverage:clean(value.promptCoverage,40)};for(const key of guardianFields)if(numeric(value[key]))row[key]=value[key];guardians.set(id,row);}

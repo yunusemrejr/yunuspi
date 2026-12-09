@@ -44,7 +44,7 @@ import {
 	fileCheckpoints,
 	fileCheckpointText,
 } from "./lib/checkpoint-files.ts";
-import { createProjectTestLifecycle, createWorkspaceRevision, projectCheckCommand, checkInvocation } from "./lib/project-tests.ts";
+import { createProjectTestLifecycle, createWorkspaceRevision, projectCheckCommand, checkInvocation, echoedStatusInvocation } from "./lib/project-tests.ts";
 import { createQualityReviewLifecycle } from "./lib/quality-review.ts";
 import { flushLensBeforeVerification } from "./pi-lens/context-lsp.mjs";
 import { askJev } from "./lib/jev-client.ts";
@@ -785,7 +785,7 @@ export default function checkpointsExtension(pi: ExtensionAPI) {
 		// before reviewers inspect or accept the completed source. Owned bounded
 		// prose readbacks also settle their target before native hash evidence.
 		const candidate = ["bash", "bg_run"].includes(event.toolName)
-			? projectCheckCommand(checkInvocation(event.input?.command)?.body ?? event.input?.command, ctx.cwd, true) : null;
+			? projectCheckCommand((checkInvocation(event.input?.command) ?? echoedStatusInvocation(event.input?.command))?.body ?? event.input?.command, ctx.cwd, true) : null;
 		const declared = Boolean(candidate && projectTests.snapshot().assessment?.checks.some(check => check.key === candidate.key));
 		const deferred = await flushLensBeforeVerification(event, ctx, declared);
 		if (deferred) return deferred;

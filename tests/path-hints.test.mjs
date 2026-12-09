@@ -73,6 +73,26 @@ test('with no candidate the hint lists what the nearest directory holds', () => 
   assert.match(emptyHint, /It contains: \(empty\)/);
 });
 
+test('a busy directory is counted, not listed, while one of forty entries is still named', () => {
+  const root = fixture();
+  const fill = (name, count) => {
+    const directory = path.join(root, name);
+    fs.mkdirSync(directory);
+    for (let at = 0; at < count; at++) fs.writeFileSync(path.join(directory, `item-${String(at).padStart(4, '0')}.log`), '');
+    return directory;
+  };
+  const busy = fill('busy', 41);
+  const forty = fill('forty', 40);
+  const counted = missingPathHint('busy/zzz/report.csv', path.join(busy, 'zzz/report.csv'), root);
+  assert.ok(counted.endsWith('\nIt contains 41 entries.'), counted);
+  assert.ok(!counted.includes('item-0000'), 'no name from the busy directory is shown');
+  const named = missingPathHint('forty/zzz/report.csv', path.join(forty, 'zzz/report.csv'), root);
+  assert.match(named, /\nIt contains: item-0000\.log, .*… \(\+26 more\)$/);
+  assert.equal(directoryReadHint(busy), `${busy} is a directory, not a file. Use ls to list it, or read one of its files. It contains 41 entries.`);
+  const inside = path.join(busy, 'item-0000.log');
+  assert.equal(fileWhereDirectoryExpectedHint(inside), `${inside} is a file (0 bytes), not a directory. Use read to view it. Its folder ${busy} contains 41 entries.`);
+});
+
 test('a file in the way is named instead of listing a directory', () => {
   const root = fixture();
   const hint = missingPathHint('src/utils.ts/deeper.ts', path.join(root, 'src/utils.ts/deeper.ts'), root);

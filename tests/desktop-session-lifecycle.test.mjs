@@ -88,7 +88,7 @@ test('a renderer crash reloads once and a second crash reports failed recovery',
     store: { data: {} }, nativeTheme: {}, quitting: false, clearTimeout,
     screen: { getPrimaryDisplay: () => ({ workArea: { width: 1440, height: 900 } }) },
     dialog: { showErrorBox: (title, message) => errors.push({ title, message }) },
-    diagnostics: { write: kind => logs.push(kind) },
+    diagnostics: { write: kind => logs.push(kind) }, machineState: () => 'memory free 2.0 GB',
   });
   const crash = reason => view.webContents.emit('render-process-gone', {}, { reason, exitCode: 1 });
   crash('clean-exit');

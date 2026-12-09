@@ -242,7 +242,10 @@ export function createCompletionNotifier(
         timer.unref?.();
       };
       try {
-        const receipt = pi.sendMessage(recorded, { deliverAs: "followUp", triggerTurn: false, onAccepted: accepted });
+        // Steer, not followUp: a follow-up waits for the whole run to end (a long
+        // run held a finished task's result for 24 minutes), a steer joins the
+        // next request. An idle session records the receipt at once either way.
+        const receipt = pi.sendMessage(recorded, { deliverAs: "steer", triggerTurn: false, onAccepted: accepted });
         // A resolved send can already be in the host's pending-message queue.
         // Retry rejection only, before acceptance, to avoid a duplicate append.
         void Promise.resolve(receipt).catch(rejected);

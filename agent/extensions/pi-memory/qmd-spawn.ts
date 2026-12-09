@@ -1,5 +1,5 @@
 /** Finding the optional qmd binary and launching it on every platform. */
-import { type ExecFileException, type ExecFileOptions, execFile, spawn } from "node:child_process";
+import { type ChildProcess, type ExecFileException, type ExecFileOptions, execFile, spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
@@ -118,8 +118,8 @@ export function execQmd(
 	args: string[],
 	timeout: number,
 	done: (error: ExecFileException | null, stdout: string, stderr: string) => void,
-): void {
-	execFileFn(resolveQmdBinary(), args, { timeout }, done as any);
+): ChildProcess | undefined {
+	return execFileFn(resolveQmdBinary(), args, { timeout }, done as any);
 }
 
 /** Start qmd as its own process, which may outlive this one. */

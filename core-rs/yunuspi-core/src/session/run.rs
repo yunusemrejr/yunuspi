@@ -139,6 +139,8 @@ impl Session {
                 break;
             }
         }
+        // Held messages that came after the last turn ended, before the run is called settled.
+        self.recorder.record_held(&self.agent);
         let _settling = self.busy.settle();
         self.recorder.emit(&json!({ "type": "agent_settled" }));
         self.emit_event(json!({ "type": "agent_settled" })).await

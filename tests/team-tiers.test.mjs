@@ -143,7 +143,7 @@ test('the best free OpenRouter model leads a legwork child but never a nested le
   assert.equal(plain.model, route('a/one:free'), 'the free model leads a first-level legwork child');
   const nested = withEnv('PI_SUBAGENT_ROLE', 'legwork', () => childRoute({ team: on }));
   assert.equal(nested.model, 'openrouter/qwen/qwen3.8-flash');
-  assert.equal(nested.routes, undefined, 'no free routes lead or follow it');
+  assert.deepEqual(nested.routes, ['openrouter/qwen/qwen3.8-flash', 'openai-codex/gpt-6-sol'], 'no free route leads or follows it: only the session model stands behind it');
 });
 
 test('a helper on the ChatGPT subscription falls back to the legwork model once the root session is over its points', () => {

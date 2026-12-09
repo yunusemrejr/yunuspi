@@ -60,6 +60,8 @@ async function rerankWithJev<T>(
   }
 }
 const RECEIPT = 'harness-tool-activation-v1';
+const LEFT_OUT = 'Not activated: your request asks to leave this tool out.';
+const HOST_REFUSED = 'Not activated: the host did not take this tool when the tools were applied.';
 const RESUME_TOOLS = 6;
 const DISCOVERY_PAGE = 8;
 // Explicit activation belongs to this branch until the host revokes access.
@@ -347,6 +349,8 @@ export function registerToolDiscovery(pi: any) {
   let recordedSelections = new Set<string>();
   const sessionSelections = new Set<string>();
   let known = new Set<string>();
+  // Names the host did not take when the wire was applied, with the reason; a later tool_search reports it instead of "staged".
+  const refused = new Map<string, string>();
   let inputSequence = 0, acceptedInput = '', started = false;
   // The system prompt lists the active tools and the tools array precedes the conversation, so every wire
   // change re-bills the cached transcript. While that is expensive the wire only grows, and discretionary
@@ -373,7 +377,10 @@ export function registerToolDiscovery(pi: any) {
     // actually applied; a staged ghost name would otherwise read as an
     // external selection change and lock activation for the session.
     try { flushed = new Set(pi.getActiveTools()); } catch { flushed = new Set(next); }
-    for (const name of next) if (!flushed.has(name)) { expected.delete(name); allowed.delete(name); }
+    for (const name of next) {
+      if (flushed.has(name)) refused.delete(name);
+      else { expected.delete(name); allowed.delete(name); refused.set(name, HOST_REFUSED); }
+    }
   };
   // Other owners widen the wire too: Pi Lens's activation tool (and /goal
   // before 0.32) enabled registered tools, and the host auto-activates tools
@@ -390,6 +397,7 @@ export function registerToolDiscovery(pi: any) {
     const removed = [...flushed].filter(name => !live.has(name));
     if (removed.some(name => registered.has(name))) return false;
     for (const name of live) if (!flushed.has(name)) {
+      refused.delete(name);
       allowed.add(name);
       if (known.has(name)) { explicitSelections.add(name); expected.add(name); }
     }
@@ -467,7 +475,7 @@ export function registerToolDiscovery(pi: any) {
       ? new Set([...allowed].filter(name => available.has(name))) : new Set(current);
     owner = identity(ctx);
     manager = ctx.sessionManager;
-    sessionSelections.clear(); lastCtx = ctx;
+    sessionSelections.clear(); refused.clear(); lastCtx = ctx;
     pendingInput = undefined; acceptedInput = ''; started = false; routingTask = ''; authoredTask = ''; goalRun = false;
     const {recorded, resumed} = restoreToolSelection(ctx.sessionManager?.getBranch?.() ?? [], allowed);
     recordedSelections = recorded;
@@ -743,7 +751,11 @@ export function registerToolDiscovery(pi: any) {
       let matches: any[];
       if (explicit.length) {
         const unknown = explicit.filter(name => !catalog.some((tool: any) => tool.name===name));
-        if (unknown.length) return answer({error:'Unknown or unavailable tool names.',names:unknown},true);
+        if (unknown.length) {
+          // The host's own active set is the truth: a tool it did not take stays off the catalog, and the answer says why.
+          const unavailable = Object.fromEntries(unknown.flatMap(name => refused.has(name) ? [[name, refused.get(name)]] : []));
+          return answer({error:'Unknown or unavailable tool names.',names:unknown,...(Object.keys(unavailable).length ? {unavailable} : {})},true);
+        }
         matches = explicit.map(name => catalog.find((tool: any) => tool.name===name));
       } else {
         const query = typeof input.query==='string' ? input.query.trim() : '';
@@ -769,10 +781,13 @@ export function registerToolDiscovery(pi: any) {
       const limit = pageLimit(input.limit,explicit.length || 3);
       const selected = matches.slice(offset,offset+limit);
       const activate = input.enable === true || (explicit.length > 0 && input.enable !== false);
-      const added = activate ? stageSelected(selected.map(tool => tool.name)) : [];
-      const resultingActive = new Set(pi.getActiveTools());
+      // A tool the request leaves out is dropped from the wire again at the next event, so it is neither staged nor reported as available.
+      const left = new Set<string>(activate ? selected.filter(tool => excluded(tool.name)).map(tool => tool.name) : []);
+      const added = activate ? stageSelected(selected.filter(tool => !left.has(tool.name)).map(tool => tool.name)) : [];
+      const resultingActive = new Set<string>(pi.getActiveTools());
       const toolsJevRank = (matches as any).jevRank as { mark: string; top: string; confidence: number } | undefined;
-      return answer({tools:selected.map(tool=>({name:tool.name,description:String(tool.description??'').slice(0,input.detail === true ? 800 : 160),active:resultingActive.has(tool.name),staged:expected.has(tool.name) && !resultingActive.has(tool.name),
+      return answer({tools:selected.map(tool=>({name:tool.name,description:String(tool.description??'').slice(0,input.detail === true ? 800 : 160),active:resultingActive.has(tool.name) && !left.has(tool.name),staged:expected.has(tool.name) && !resultingActive.has(tool.name) && !left.has(tool.name),
+        ...(left.has(tool.name) ? {unavailable:LEFT_OUT} : {}),
         ...(input.detail === true || activate ? toolUsageMetadata(tool) : {})})),
         offset,limit,remaining:Math.max(0,matches.length-offset-selected.length),
         nextOffset:offset+selected.length<matches.length ? offset+selected.length : null,

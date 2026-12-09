@@ -74,3 +74,50 @@ fn a_command_reports_progress_and_stops_capturing_past_the_cap() {
     assert_eq!(again.content[0]["text"], "ok\n");
     std::fs::remove_dir_all(&context.cwd).unwrap();
 }
+
+/// The error message of a read that fails.
+fn read_error(context: &Context, path: &str) -> String {
+    let job = prepare("read", json!({ "path": path }), context).map_err(|error| error.message);
+    job.unwrap()
+        .run(&Abort::default(), &mut |_| {})
+        .unwrap_err()
+        .message
+}
+
+fn folder_with(name: &str, files: usize) -> Context {
+    let context = folder(name);
+    for number in 1..=files {
+        std::fs::write(context.cwd.join(format!("n{number:02}")), "x").unwrap();
+    }
+    context
+}
+
+#[test]
+fn a_missing_file_in_a_busy_directory_gets_its_size_and_no_names() {
+    let context = folder_with("busy-missing", 41);
+    let message = read_error(&context, "absent.rs");
+    let nearest = format!("Nearest existing directory: {}", context.cwd.display());
+    assert!(message.contains(&nearest), "{message}");
+    assert!(message.contains("It contains 41 entries."), "{message}");
+    assert!(!message.contains("n01"), "{message}");
+    std::fs::remove_dir_all(&context.cwd).unwrap();
+}
+
+#[test]
+fn a_missing_file_in_a_directory_of_forty_entries_still_lists_them() {
+    let context = folder_with("forty-missing", 40);
+    let message = read_error(&context, "absent.rs");
+    assert!(message.contains("It contains: n01, n02"), "{message}");
+    assert!(message.contains("(+26 more)"), "{message}");
+    std::fs::remove_dir_all(&context.cwd).unwrap();
+}
+
+#[test]
+fn reading_a_busy_directory_gets_its_size_and_no_names() {
+    let context = folder_with("busy-read", 41);
+    let message = read_error(&context, ".");
+    assert!(message.contains("is a directory, not a file."), "{message}");
+    assert!(message.contains("It contains 41 entries."), "{message}");
+    assert!(!message.contains("n01"), "{message}");
+    std::fs::remove_dir_all(&context.cwd).unwrap();
+}

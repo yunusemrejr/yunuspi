@@ -12,7 +12,8 @@ pub struct ToolDefinition {
     pub description: String,
     /// JSON Schema.
     pub parameters: Value,
-    /// Runs alone: a barrier among parallel calls.
+    /// Runs alone: a barrier among parallel calls. Calls before it have finished when it
+    /// starts and calls after it wait for it; consecutive tools without the flag overlap.
     pub sequential: bool,
     /// The schema was built with TypeBox, whose value conversion also applies.
     pub typebox: bool,

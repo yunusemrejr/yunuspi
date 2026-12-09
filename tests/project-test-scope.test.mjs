@@ -486,3 +486,25 @@ test('review discovery covers an ordinary repository nested past five levels wit
   const bounded=await projectTestFacts(dir,undefined,{maxEntries:200});
   assert.equal(bounded.truncated,true,'an explicit budget still truncates');
 });
+
+test('the checkpoint is appended only when it changed, and a resumed session restores from it',async t=>{
+ const cwd=fs.mkdtempSync(path.join(os.tmpdir(),'test-checkpoint-')),tools={},entries=[];
+ const pi={registerTool:d=>tools[d.name]=d,getActiveTools:()=>['project_tests','bash'],appendEntry:(customType,data)=>entries.push({type:'custom',customType,data:structuredClone(data)})};
+ const ctx={cwd,sessionManager:{getBranch:()=>entries}},api=createProjectTestLifecycle(pi);
+ t.after(()=>{api.shutdown();fs.rmSync(cwd,{recursive:true,force:true});});
+ await api.restore(ctx);api.input({source:'interactive',text:'Fix and verify the parser'});
+ fs.writeFileSync(path.join(cwd,'parser.js'),'export const value=1;');
+ await api.result({toolName:'write',toolCallId:'write',input:{path:'parser.js'},isError:false},ctx);
+ await tools.project_tests.execute('assess',{action:'assess',disposition:'required',reason:'The focused regression exercises the parser contract.',commands:['node --test']},undefined,undefined,ctx);
+ const run=async(id,exitCode)=>{const event={toolName:'bash',toolCallId:id,input:{command:'node --test'}};await api.call(event,ctx);await api.result({...event,isError:false,details:{execution:{exitCode}},content:[{type:'text',text:'1 test executed'}]},ctx);};
+ await run('pass',0);await run('fail',1);await run('pass-again',0);
+ for(let i=0;i<4;i++)api.input({source:'interactive',text:'Carry on with the parser'});
+ const snapshots=entries.filter(entry=>entry.customType==='project-test-checkpoint-v1').map(entry=>JSON.stringify(entry.data));
+ assert.ok(snapshots.length>=3,'the checks changed the state');
+ snapshots.forEach((snapshot,index)=>{if(index)assert.notEqual(snapshot,snapshots[index-1],`snapshot ${index} repeats the one before it`);});
+ const before=api.snapshot(),written=entries.length;
+ await api.restore(ctx);
+ const resumed=api.snapshot();
+ assert.equal(resumed.need,before.need);assert.deepEqual(resumed.changed,before.changed);
+ assert.ok(entries.length<=written+1,'resuming adds at most one snapshot');
+});

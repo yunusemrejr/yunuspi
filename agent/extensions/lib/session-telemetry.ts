@@ -4,7 +4,10 @@ import {buildSessionReport} from './session-report.ts';
 import {createMetricsPanel} from './metrics-panel.ts';
 import {createHookLedger} from './hook-ledger.ts';
 import {showRpcReport} from './rpc-report.ts';
+import {HEALTH_SINK} from './health-log.ts';
 export const METRICS_SINK=Symbol.for('yunus-pi.metrics.v1');
+const SLOW_HOOK_MS=250;
+const hookOwner=(owner:unknown)=>String(owner??'unknown').split(/[\\/]/).filter(Boolean).slice(-2).join('/').replace(/[^a-z0-9_.:/-]/gi,'_').slice(0,80);
 export const METRICS_VIEW=Symbol.for('yunus-pi.metrics-view.v1');
 /** Read-only ledger view; diagnostics only, never model-visible. */
 export const HOOK_LEDGER_VIEW=Symbol.for('yunus-pi.hook-ledger.v1');
@@ -23,6 +26,8 @@ export function registerSessionTelemetry(pi:any) {
   current={id:ctx.sessionManager.getSessionId(),revision:0,data:{version:2,segment:randomUUID(),startedAt:Date.now(),hooks:{},events:{}}};dirty=false;
   sink=(kind:string,data:any={})=>{
    if(epoch!==owner||!current)return;
+   // A handler that failed or held the turn for a quarter second is worth a line in the troubleshooting log.
+   if(kind==='hook'&&(data.error===true||data.ms>=SLOW_HOOK_MS))try{sessionObservability()[HEALTH_SINK]?.(data.error===true?'hook.error':'hook.slow',{hook:data.hook,owner:hookOwner(data.owner),durationMs:Math.round(data.ms),isError:data.error===true});}catch{/* diagnostics never interrupt a hook */}
    if(kind==='hook'&&typeof data.hook==='string'&&typeof data.owner==='string'){
     hookLedger.record({owner:data.owner,hook:data.hook,eventId:typeof data.eventId==='string'?data.eventId:'',seq:Number.isSafeInteger(data.seq)?data.seq:0,changed:data.changed===true,blocked:data.blocked===true,error:data.error===true,addedChars:data.addedChars,removedChars:data.removedChars});
    }

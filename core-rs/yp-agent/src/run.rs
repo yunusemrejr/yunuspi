@@ -33,6 +33,16 @@ pub(crate) trait Host: Send + Sync {
     fn consume(&self) -> Vec<Message>;
     fn has_interrupting_steering(&self) -> bool;
     fn take_appended(&self) -> Vec<Message>;
+    /// The system prompt, tools, model and thinking level the owner holds now.
+    fn setup(&self) -> Setup;
+}
+
+/// What a request is built from that the owner can change while a run is going.
+pub(crate) struct Setup {
+    pub system_prompt: String,
+    pub tools: Vec<Arc<dyn Tool>>,
+    pub model: Value,
+    pub thinking_level: String,
 }
 
 pub(crate) struct Context {
@@ -163,6 +173,15 @@ impl<'a> Run<'a> {
         if self.aborted() {
             return Ok(false);
         }
+        // A tool activated or dropped, a model chosen and the prompt rebuilt for them while the run
+        // was going reach the next request, as the JavaScript core's `prepareNextTurn` returns the
+        // agent's current prompt, tools, model and thinking level. An unchanged setup is the same
+        // bytes as before.
+        let held = self.env.host.setup();
+        self.context.system_prompt = held.system_prompt;
+        self.context.tools = held.tools;
+        self.model = held.model;
+        self.reasoning = (held.thinking_level != "off").then_some(held.thinking_level);
         if let Some(system_prompt) = next.system_prompt {
             self.context.system_prompt = system_prompt;
         }

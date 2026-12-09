@@ -475,6 +475,27 @@ export function createFold(messages: readonly GovernedMessage[], options: FoldOp
 }
 
 /** Cap a single text while retaining both ends; the marker should name the full-output path. */
+/**
+ * A file read over its budget keeps whole lines from the top and names the line to continue from. A cut out of the
+ * middle leaves the offsets to guess, and a model that has to guess pages the file with shell commands instead.
+ * Not capped when no line ends inside the budget: the caller cuts such a read like any other text.
+ */
+export function capReadText(text: string, maxChars: number, firstLine = 1): TextCapResult {
+	const whole = { text, capped: false, originalChars: text.length, keptChars: text.length };
+	if (!Number.isFinite(maxChars) || maxChars < 200 || text.length <= maxChars) return whole;
+	const own = /\n\n\[(?:Showing lines \d+-\d+ of (\d+)|(\d+) more lines in file)[^\]\n]*\]\s*$/.exec(text);
+	const body = own ? text.slice(0, own.index) : text;
+	if (body.length <= maxChars) return whole;
+	const cut = body.lastIndexOf("\n", maxChars);
+	if (cut <= 0) return whole;
+	const kept = body.slice(0, cut);
+	const last = firstLine + kept.split("\n").length - 1;
+	const total = own?.[1] ? Number(own[1]) : firstLine - 1 + body.split("\n").length + (own?.[2] ? Number(own[2]) : 0);
+	const capped = `${kept}\n\n[Showing lines ${firstLine}-${last} of ${total}; the rest of this read was left out to keep the context small. Use offset=${last + 1} to continue.]`;
+	if (capped.length >= text.length) return whole;
+	return { text: capped, capped: true, originalChars: text.length, keptChars: capped.length };
+}
+
 export function capText(text: string, maxChars: number, marker: string): TextCapResult {
 	if (!Number.isFinite(maxChars) || maxChars < 200 || text.length <= maxChars) {
 		return { text, capped: false, originalChars: text.length, keptChars: text.length };

@@ -12,7 +12,8 @@ const root = path.resolve(import.meta.dirname, '..');
 const agent = [path.join(root, 'agent'), path.resolve(root, '..')]
   .find(dir => fs.existsSync(path.join(dir, 'extensions/lib/health-log.ts')));
 const url = file => pathToFileURL(path.join(agent, file)).href;
-const { createHealthLog, HEALTH_SINK } = await import(url('extensions/lib/health-log.ts'));
+const { createHealthLog, HEALTH_SINK, pruneHealthLogs, safeHealthEvent } = await import(url('extensions/lib/health-log.ts'));
+const reader = await import(url('scripts/read-health-log.mjs'));
 const { default: healthExtension } = await import(url('extensions/health-log.ts'));
 const telemetry = await import(url('extensions/lib/session-telemetry.ts'));
 const { normalizeCheckpointState, verifyResult, editMade } = await import(url('extensions/checkpoints.ts'));
@@ -223,14 +224,15 @@ test('health extension honors the configured agent directory and reports final w
   const context = { sessionManager: { getSessionId: () => 'fixture' }, ui: { notify: message => notices.push(message) } };
   const fire = async name => { for (const handler of hooks.get(name) ?? []) await handler({}, context); };
   await fire('session_start');
-  globalThis[HEALTH_SINK]('hook.error', { owner: 'fixture.ts', hook: 'command', isError: true, error: 'MUST_NOT_PERSIST' });
+  globalThis[HEALTH_SINK]('hook.error', { owner: 'fixture.ts', hook: 'command', isError: true, error: 'Cannot read /srv/fixture/private/notes.md password=synthetic-private-value', payload: 'MUST NOT PERSIST' });
   await fire('session_shutdown');
   const directory = path.join(dir, 'logs/health');
   const files = fs.readdirSync(directory);
   assert.equal(files.length, 1);
   const error = readHealth(path.join(directory, files[0])).find(e => e.kind === 'hook.error');
   assert.equal(error.owner, 'fixture.ts');
-  assert.equal(error.error, undefined);
+  assert.equal(error.error, 'Cannot read [path]/notes.md password=[redacted]');
+  assert.equal(error.payload, undefined, 'prose outside the error field is never kept');
   assert.equal(notices.length, 0);
   await fire('session_start');
   fs.rmSync(directory, { recursive: true }); fs.writeFileSync(directory, 'fixture blocker');
@@ -267,4 +269,81 @@ test('run history rotates on writes and concurrent readers cannot erase child re
   for (let i = 0; i < 3; i++) assert.equal(history.loadRunsForAgent('worker-' + i).length, 25);
   assert.ok(fs.readFileSync(file, 'utf8').trim().split('\n').length <= 1200);
   assert.equal(fs.readdirSync(dir).some(name => name.endsWith('.tmp') || name.endsWith('.lock')), false);
+}));
+
+test('health events keep labels and numbers under any plain field and never prose or opaque tokens', () => {
+  const event = safeHealthEvent('inference.end', {
+    outcome: 'stop', provider: 'openrouter', model: 'deepseek/deepseek-v4.1-flash-1017', inputTokens: 10, costUsd: 0.00123456789, costComplete: false,
+    runId: '3a722ba5-d0ef-43d4-ad9c-4cda8d403a44', prompt: 'private words of the user', token: 'abcdefabcdefabcdefabcdefabcdefabcdef1234',
+    nested: { text: 'private' }, 'bad key': 1, t: 5, kind: 'forged', bad: Number.NaN,
+  });
+  assert.equal(event.v, 2);
+  assert.equal(event.kind, 'inference.end');
+  assert.notEqual(event.t, 5, 'a caller cannot forge the time');
+  assert.deepEqual(
+    Object.fromEntries(Object.entries(event).filter(([key]) => !['v', 't', 'kind'].includes(key))),
+    { outcome: 'stop', provider: 'openrouter', model: 'deepseek/deepseek-v4.1-flash-1017', inputTokens: 10, costUsd: 0.00123457, costComplete: false, runId: '3a722ba5-d0ef-43d4-ad9c-4cda8d403a44' },
+  );
+  const many = safeHealthEvent('fixture', Object.fromEntries(Array.from({ length: 80 }, (_, i) => [`field${i}`, i])));
+  assert.equal(Object.keys(many).length, 43, 'one event carries at most 40 fields');
+});
+
+test('a decision is logged with what each question came to', () => {
+  const event = safeHealthEvent('ml.jev.used', { site: 'course', durationMs: 412, answers: { looping: 0.123456, offTrack: 0.9, pick: 'addendum', token: 'abc', 'bad name': 1, note: 'free text is not a label', id: 'a'.repeat(40) } });
+  assert.deepEqual(event.answers, { looping: 0.123, offTrack: 0.9, pick: 'addendum' });
+  assert.equal(safeHealthEvent('ml.jev.used', { answers: ['x'] }).answers, undefined);
+});
+
+test('old and near-empty health segments are pruned at most once a day', async () => {
+  const dir = temp(), logs = path.join(dir, 'health');
+  try {
+    fs.mkdirSync(logs);
+    const now = Date.UTC(2026, 11, 9), day = 86_400_000;
+    const write = (name, bytes, ageDays) => { const file = path.join(logs, name); fs.writeFileSync(file, Buffer.alloc(bytes)); fs.utimesSync(file, new Date(now - ageDays * day), new Date(now - ageDays * day)); };
+    write('recent.jsonl.gz', 5000, 1); write('tiny-recent.jsonl.gz', 180, 1); write('tiny-old.jsonl.gz', 180, 3);
+    write('old.jsonl.gz', 5000, 46); write('kept.jsonl.gz', 5000, 44); write('other.txt', 10, 400);
+    assert.equal(await pruneHealthLogs(logs, now), 2);
+    assert.deepEqual(fs.readdirSync(logs).sort(), ['kept.jsonl.gz', 'other.txt', 'recent.jsonl.gz', 'tiny-recent.jsonl.gz']);
+    write('old-again.jsonl.gz', 5000, 90);
+    assert.equal(await pruneHealthLogs(logs, now + 3600_000), 0, 'the second pass of the day does not scan again');
+    assert.equal(await pruneHealthLogs(path.join(dir, 'missing'), now), 0);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('the health extension records what a troubleshooter needs about model calls, tools and harness messages', async () => withHistory(async dir => {
+  const hooks = new Map();
+  healthExtension({ on(name, fn) { hooks.set(name, [...(hooks.get(name) ?? []), fn]); }, registerCommand() {}, appendEntry() {}, sendMessage() {}, getThinkingLevel: () => 'high' });
+  const context = { mode: 'rpc', model: { provider: 'fixture', id: 'fixture-model' }, sessionManager: { getSessionId: () => 'fixture' }, ui: { notify() {} } };
+  const fire = async (name, event = {}) => { for (const handler of hooks.get(name) ?? []) await handler(event, context); };
+  await fire('session_start');
+  await fire('turn_start');
+  await fire('message_start', { message: { role: 'assistant' } });
+  await fire('message_end', { message: { role: 'assistant', provider: 'fixture', model: 'fixture-model', stopReason: 'error', errorMessage: '429 rate limited, key sk-proj-abcdefghijklmnop',
+    usage: { input: 1200, output: 30, cacheRead: 1000, cacheWrite: 0, cost: { total: 0.0042, source: 'estimate', complete: true } } } });
+  await fire('tool_call', { toolCallId: 'call-1', toolName: 'bash', input: { command: 'private command text' } });
+  await fire('tool_result', { toolCallId: 'call-1', toolName: 'bash', isError: true, content: [{ type: 'text', text: 'bash: /home/user/private/run.sh: No such file' }] });
+  await fire('message_end', { message: { role: 'custom', customType: 'goal-continuation', content: 'private harness text', display: false } });
+  await fire('message_end', { message: { role: 'user', content: 'private user words' } });
+  await fire('model_select', { model: { provider: 'other', id: 'other-model' }, source: 'set' });
+  await fire('session_shutdown');
+  const directory = path.join(dir, 'logs/health');
+  const events = readHealth(path.join(directory, fs.readdirSync(directory)[0]));
+  const of = kind => events.find(event => event.kind === kind);
+  assert.deepEqual([of('session.start').mode, of('session.start').model, of('session.start').thinking, of('session.start').core], ['rpc', 'fixture-model', 'high', 'js']);
+  const inference = of('inference.end');
+  assert.deepEqual([inference.provider, inference.model, inference.outcome, inference.cacheRead, inference.costUsd, inference.costComplete], ['fixture', 'fixture-model', 'error', 1000, 0.0042, true]);
+  assert.ok(inference.waitMs >= 0 && inference.durationMs >= 0);
+  assert.equal(inference.error, '429 rate limited, key [redacted]');
+  assert.ok(of('tool.call').chars > 0);
+  assert.equal(of('tool.result').error, 'bash: [path]/run.sh: No such file');
+  assert.deepEqual([of('notice').type, of('notice').chars, of('notice').shown], ['goal-continuation', 20, false]);
+  assert.equal(of('user.message').chars, 18);
+  assert.equal(of('model.change').model, 'other-model');
+  assert.doesNotMatch(JSON.stringify(events), /private|sk-proj/);
+  const summary = reader.summarizeHealth(events).join('\n');
+  assert.match(summary, /Model calls: 1/);
+  assert.match(summary, /fixture\/fixture-model: 1 calls/);
+  assert.match(summary, /Harness messages put into the conversation: 1/);
+  assert.match(summary, /429 rate limited/);
+  assert.ok(reader.healthTimeline(events).some(line => /inference\.end .*model=fixture-model/.test(line)));
 }));

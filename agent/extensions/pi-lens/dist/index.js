@@ -41025,7 +41025,7 @@ var agent_behavior_client_exports = {};
 __export(agent_behavior_client_exports, {
   AgentBehaviorClient: () => AgentBehaviorClient
 });
-var WRITE_OPS, READ_OPS, BLIND_WRITE_WINDOW, THRASH_THRESHOLD, THRASH_TIMEOUT_MS, AgentBehaviorClient;
+var WRITE_OPS, READ_OPS, BLIND_WRITE_WINDOW, THRASH_THRESHOLD, THRASH_TRACKED_FILES, AgentBehaviorClient;
 var init_agent_behavior_client = __esm({
   "dist/clients/agent-behavior-client.js"() {
     "use strict";
@@ -41034,13 +41034,12 @@ var init_agent_behavior_client = __esm({
     READ_OPS = /* @__PURE__ */ new Set(["read", "bash", "grep", "glob", "find", "rg"]);
     BLIND_WRITE_WINDOW = 5;
     THRASH_THRESHOLD = 3;
-    THRASH_TIMEOUT_MS = 3e4;
+    THRASH_TRACKED_FILES = 64;
     AgentBehaviorClient = class _AgentBehaviorClient {
       toolHistory = [];
-      consecutiveCount = 0;
-      lastToolName = null;
-      lastToolFilePath = null;
-      lastToolTimestamp = 0;
+      // Per file: fingerprints of the last applied changes; per failing call: how often it failed alike.
+      fileChanges = /* @__PURE__ */ new Map();
+      failedRuns = /* @__PURE__ */ new Map();
       // Per-file tracking
       fileEditCount = /* @__PURE__ */ new Map();
       static FILE_EDIT_IDLE_MS = 30 * 6e4;
@@ -41048,29 +41047,17 @@ var init_agent_behavior_client = __esm({
        * Record a tool call and return any warnings triggered.
        * Called from tool_result handler.
        */
-      recordToolCall(toolName, filePath) {
+      recordToolCall(toolName, filePath, call = {}) {
         const warnings = [];
         const now = Date.now();
         const normalizedPath = filePath ? normalizeMapKey(filePath) : null;
-        if (toolName === this.lastToolName && normalizedPath === this.lastToolFilePath && now - this.lastToolTimestamp < THRASH_TIMEOUT_MS) {
-          this.consecutiveCount++;
-        } else {
-          this.consecutiveCount = 1;
-        }
-        this.lastToolName = toolName;
-        this.lastToolFilePath = normalizedPath;
-        this.lastToolTimestamp = now;
-        if (this.consecutiveCount === THRASH_THRESHOLD) {
-          const fileLabel = filePath ? ` on \`${filePath}\`` : "";
+        const thrash = call.failed === true || !WRITE_OPS.has(toolName) ? this.repeatedFailure(toolName, call) : this.repeatedChange(toolName, normalizedPath, filePath, call.input);
+        if (thrash) {
           warnings.push({
             type: "thrashing",
-            message: `\u{1F534} THRASHING \u2014 ${THRASH_THRESHOLD} consecutive \`${toolName}\`${fileLabel} calls with no progress. Consider fixing the root cause instead of re-running.`,
+            message: thrash,
             severity: "error",
-            details: {
-              toolName,
-              filePath,
-              callCount: this.consecutiveCount
-            }
+            details: { toolName, filePath }
           });
         }
         if (WRITE_OPS.has(toolName)) {
@@ -41109,6 +41096,56 @@ var init_agent_behavior_client = __esm({
         }
         return warnings;
       }
+      static hash(text) {
+        let h = 2166136261;
+        for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+        return `${text.length}:${h >>> 0}`;
+      }
+      // An applied change returns to a version the file already had: the same edit, its reverse, then the
+      // same edit again, or a whole-file write that alternates between two texts.
+      repeatedChange(toolName, pathKey, filePath, input) {
+        this.failedRuns.clear();
+        const hash = _AgentBehaviorClient.hash;
+        let change;
+        if (toolName === "write" && typeof input?.content === "string") {
+          change = { key: hash(input.content) };
+        } else if (Array.isArray(input?.edits) && input.edits.length > 0) {
+          const pair = (first, second) => hash(input.edits.map((e) => `${e?.[first]}\0${e?.[second]}`).join("\u0001"));
+          change = { key: pair("oldText", "newText"), inverse: pair("newText", "oldText") };
+        }
+        if (!pathKey || !change)
+          return void 0;
+        const history = [...(this.fileChanges.get(pathKey) ?? []), change].slice(-4);
+        this.fileChanges.delete(pathKey);
+        this.fileChanges.set(pathKey, history);
+        if (this.fileChanges.size > THRASH_TRACKED_FILES)
+          this.fileChanges.delete(this.fileChanges.keys().next().value);
+        const [original, undo, redo] = history.slice(-3);
+        const undoneAndRedone = redo !== void 0 && original.inverse !== void 0 && undo.key === original.inverse && redo.key === original.key;
+        const alternating = history.length === 4 && history[0].key === history[2].key && history[1].key === history[3].key && history[0].key !== history[1].key;
+        if (!undoneAndRedone && !alternating)
+          return void 0;
+        this.fileChanges.delete(pathKey);
+        return `THRASHING \u2014 \`${filePath}\` is back at a version it already had: the same change was applied, undone and applied again. Settle on one approach before changing it again.`;
+      }
+      // The same call fails with the same output again and again and nothing was edited in between.
+      repeatedFailure(toolName, call) {
+        const hash = _AgentBehaviorClient.hash;
+        const callKey = `${toolName}\0${hash(JSON.stringify(call.input ?? null))}`;
+        if (call.failed !== true) {
+          this.failedRuns.delete(callKey);
+          return void 0;
+        }
+        const output = hash(call.output ?? "");
+        const previous = this.failedRuns.get(callKey);
+        const count = previous?.output === output ? previous.count + 1 : 1;
+        this.failedRuns.set(callKey, { output, count });
+        if (this.failedRuns.size > THRASH_TRACKED_FILES)
+          this.failedRuns.delete(this.failedRuns.keys().next().value);
+        if (count !== THRASH_THRESHOLD)
+          return void 0;
+        return `THRASHING \u2014 \`${toolName}\` failed ${count} times with the same output and nothing was edited in between. Change something, or look into the cause, before running it again.`;
+      }
       /**
        * Format warnings for LLM consumption.
        */
@@ -41128,9 +41165,8 @@ var init_agent_behavior_client = __esm({
        */
       reset() {
         this.toolHistory = [];
-        this.consecutiveCount = 0;
-        this.lastToolName = null;
-        this.lastToolTimestamp = 0;
+        this.fileChanges.clear();
+        this.failedRuns.clear();
         this.fileEditCount.clear();
       }
     };
@@ -63925,11 +63961,15 @@ function formatDiagnostic(d) {
 function formatDiagnostics(diagnostics, semantic, maxDisplay = 10) {
   if (diagnostics.length === 0)
     return "";
-  const emoji = EMOJI[semantic] ?? EMOJI.warning;
+  const emoji = EMOJI[semantic === "parse" ? "blocking" : semantic] ?? EMOJI.warning;
   let output = "";
   if (semantic === "blocking") {
     output += `
 ${emoji} Source gate (guard.enabled): ${diagnostics.length} error(s) in maintained changes:
+`;
+  } else if (semantic === "parse") {
+    output += `
+${emoji} ${diagnostics.length} error(s): this file does not parse:
 `;
   } else if (semantic === "warning") {
     output += `
@@ -64226,6 +64266,22 @@ function lensEnvironmentRepeat(d, ctx) {
   if (ctx.facts?.getSessionFact?.(key)) return true;
   ctx.facts?.setSessionFact?.(key, true);
   return false;
+}
+// A file that does not parse is an error whatever the project's gate says.
+function lensIsParseError(d) {
+  if (d.severity !== "error") return false;
+  const rule = String(d.rule ?? d.id ?? "");
+  return /(?:^|:)(?:E999|1[01]\d\d)$/.test(rule) || /\b(?:syntax error|parse error|parsing error|unexpected token|invalid syntax|unterminated (?:string|template|comment)|unexpected end of (?:file|input))/i.test(String(d.message ?? ""));
+}
+// A finding is said once for the bytes it was found in; the next edit that leaves it in place says it again.
+function lensUnsaid(diagnostics, ctx) {
+  const key = "session.said." + ctx.filePath;
+  const hash = getFileStateHash(ctx.filePath);
+  const said = ctx.facts.getSessionFact(key);
+  const known = said?.hash === hash ? said.keys : [];
+  const fresh = diagnostics.filter((d) => !known.includes(lensDiagnosticKey(d)));
+  ctx.facts.setSessionFact(key, { hash, keys: [...known, ...fresh.map(lensDiagnosticKey)] });
+  return fresh;
 }
 function lensRoutineDiagnostics(visible, all, ctx, baseline) {
   if (ctx.analysisOnly) return { visible, preexisting: 0, outside: 0, advisory: 0 };
@@ -64840,7 +64896,10 @@ async function dispatchForFile(ctx, groups2, registry, onRunnerResult) {
   const coverageNotice = lensCoverageState(ctx, runnerLatencies);
   const blockerOutput = formatDiagnostics(inlineBlockers, "blocking");
   let output = blockerOutput;
-  if (!ctx.analysisOnly && lensWorkState(ctx.filePath, ctx.cwd)) output += formatDiagnostics(warnings.filter((d) => d.severity === "error" && !lensEnvironmentRepeat(d, ctx)), "warning");
+  if (!ctx.analysisOnly && lensWorkState(ctx.filePath, ctx.cwd)) {
+    const errors = lensUnsaid(warnings.filter((d) => d.severity === "error" && !lensEnvironmentRepeat(d, ctx)), ctx);
+    output += formatDiagnostics(errors.filter(lensIsParseError), "parse") + formatDiagnostics(errors.filter((d) => !lensIsParseError(d)), "warning");
+  }
   // YunusPi: the "N unchanged baseline / outside / advisory" footer printed on
   // most writes and lens_diagnostics was never called from it; counts stay in telemetry.
   output += formatDiagnostics(inlineFixed, "fixed");
@@ -93528,16 +93587,6 @@ function toPilensDiagnosticEntry(d) {
     entry.fixable = d.fixable;
   return entry;
 }
-function buildAllClearOutput(_dispatchResult, elapsed, filePath) {
-  const kind = detectFileKind(filePath);
-  const langLabel = kind ? getFileKindLabel(kind) : path152.extname(filePath);
-  const parts = [];
-  if (kind) {
-    parts.push(`${langLabel} clean`);
-  }
-  parts.push(`${elapsed}ms`);
-  return `checkmark ${parts.join(" \xB7 ")}`.replace("checkmark", "\u2713");
-}
 function __piLensRecentlyWritten(filePath, dbg2) {
   try {
     const parsed = Number.parseInt(process.env.PI_LENS_RECENT_WRITE_SKIP_MS ?? "5000", 10);
@@ -93898,9 +93947,6 @@ ${dispatchResult.output}`;
     };
   });
   const elapsed = Date.now() - pipelineStart;
-  if (!output && !postAutofixNotice) {
-    output = buildAllClearOutput(dispatchResult, elapsed, filePath);
-  }
   phase.end("total", { hasOutput: !!output });
   const fileModified = formatChanged || fixedCount > 0;
   const changedFiles = [...piChangedFiles];
@@ -98941,6 +98987,13 @@ function getFileStateHash(filePath) {
     return `unreadable:${code}`;
   }
 }
+function behaviorCallDetail(event) {
+  return {
+    input: event.input,
+    failed: event.isError === true,
+    output: (event.content ?? []).filter((part) => part?.type === "text").map((part) => part.text).join("\n")
+  };
+}
 function getRequestedEditCount(event) {
   if (event.toolName === "write")
     return 1;
@@ -99013,7 +99066,7 @@ async function handleToolResult(deps) {
   }
   const newFileReceipt = event.toolName === "write" && event.isError !== true && event.details?.isError !== true && !!filePath &&
     (deps._piNewFileReceipt === filePath || (attribution?.pathAbsent === true && pathsEqual(filePath, attribution.resolvedPath)));
-  const behaviorWarnings = agentBehaviorRecord(event.toolName, filePath).filter(warning => !newFileReceipt || warning.type !== "blind-write");
+  const behaviorWarnings = agentBehaviorRecord(event.toolName, filePath, behaviorCallDetail(event)).filter(warning => !newFileReceipt || warning.type !== "blind-write");
   const syntheticWriteContent = [];
   const syntheticAttachmentBudget = {
     remaining: AUTHORITATIVE_CONTENT_MAX_BYTES
@@ -114549,7 +114602,7 @@ ${degradations.map((group) => `  ${group.kind}: ${group.count} (${group.latestRe
         metricsClient,
         resetLSPService,
         readGuard: runtime.readGuard,
-        agentBehaviorRecord: (toolName, filePath) => agentBehaviorClient.recordToolCall(toolName, filePath),
+        agentBehaviorRecord: (toolName, filePath, call) => agentBehaviorClient.recordToolCall(toolName, filePath, call),
         formatBehaviorWarnings: (warnings) => agentBehaviorClient.formatWarnings(warnings),
         // #791: tags any deferred-format record queued from this tool_result
         // with the STABLE session id of the ctx that produced it, so a

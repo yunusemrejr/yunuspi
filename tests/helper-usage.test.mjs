@@ -71,6 +71,19 @@ test('Guardian cumulative snapshots use latest owner receipt across reload and e
   assert.match(harnessUsageHtml(summary),/Latest recorded snapshot/);assert.match(harnessUsageHtml(summary),/earlier branches/);assert.match(harnessUsageHtml(summary),/without an owner ID are excluded/);
 });
 
+test('sixteen kinds of operation are listed per helper, and each of them keeps counting after the list is full',()=>{
+  const ledger=createHelperUsageLedger();
+  const names=Array.from({length:17},(_,i)=>`op-${String.fromCharCode(97+i)}`);
+  for(const op of names)ledger.note('ml.needle.call',{op,accepted:true});
+  for(let i=0;i<3;i++)ledger.note('ml.needle.call',{op:'op-a',accepted:true});
+  ledger.note('ml.needle.call',{op:'constructor',accepted:true});
+  const operations=Object.values(ledger.snapshot().components).find(row=>row.operations?.['op-a'])?.operations;
+  assert.equal(operations['op-a'],4);
+  assert.equal(Object.keys(operations).length,16);
+  assert.equal(Object.hasOwn(operations,'op-q'),false,'the seventeenth kind is not listed');
+  assert.equal(Object.hasOwn(operations,'constructor'),false);
+});
+
 test('shadow helper execution stays measured without claiming application or display',()=>{
   const ledger=createHelperUsageLedger();
   ledger.note('ml.needle.call',{op:'rank',shadow:true,durationMs:20});

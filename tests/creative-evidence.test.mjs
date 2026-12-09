@@ -288,7 +288,8 @@ test('creative context reuses unchanged source digests and invalidates evidence 
   assert.ok(initial);
   const expected = await render(first);
   assert.match(expected.messages.at(-1).content, /index\.html/);
-  for (let i = 0; i < 5; i++) assert.deepEqual(await render(first), expected);
+  // The reminder is said when the obligation arises and again only when its state changes.
+  for (let i = 0; i < 5; i++) assert.equal(await render(first), undefined);
   assert.equal(revision(first), initial);
   assert.deepEqual(reads, [file], 'unchanged contexts do not read source bytes');
 
@@ -411,4 +412,34 @@ test('a responsive matrix must hold a recorded capture in every advertised viewp
   assert.equal(open([390, 834, 1440]).length, 1, 'no narrow capture');
   assert.equal(open([320, 390, 834, 1440]).length, 0, 'the default matrix covers every range');
   assert.equal(open([360, 599, 600, 1024]).length, 0, 'the range edges count');
+});
+
+test('an obligation is demanded only when this session has a tool that can produce its evidence', () => {
+  const evidence = createCreativeEvidence({ available: tool => tool !== 'ui_explore' && tool !== 'browser_session' });
+  evidence.observe('index.html', 'h1', 'ui');
+  assert.deepEqual(evidence.verification().map(row => row.id), ['visual:index.html'], 'the page review stays: visual_review exists');
+  assert.ok(evidence.gaps().every(line => !/ui_explore|browser_session/.test(line)), 'no line names a tool the session lacks');
+  assert.deepEqual(evidence.unavailable(), ['ui_explore'], 'the retired obligation is reported by the tool that was missing');
+  const all = createCreativeEvidence();
+  all.observe('index.html', 'h1', 'ui');
+  assert.deepEqual(all.unavailable(), []);
+  assert.equal(all.verification().length, 2);
+  const none = createCreativeEvidence({ available: () => false });
+  none.observe('index.html', 'h1', 'ui'); none.observe('icon.svg', 'h2', 'svg');
+  assert.deepEqual(none.gaps(), [], 'with nothing able to produce the evidence, nothing is demanded');
+  assert.deepEqual(none.unavailable(), ['svg_inspect', 'ui_explore', 'visual_review']);
+});
+
+test('an obligation whose evidence went stale is told apart from one that was never met', () => {
+  const evidence = createCreativeEvidence(); evidence.observe('index.html', 'h1', 'ui');
+  const states = () => Object.fromEntries(evidence.verification().map(row => [row.id, row.state]));
+  assert.equal(states()['responsive:index.html'], 'needs-capture');
+  evidence.matrix('index.html', matrix(), evidence.stamp(), 'matrix', true);
+  evidence.run(capture(), 'png', true);
+  evidence.record({ runId: 'run-1', source: 'index.html', revision: 'rev-1', verdict: verdict('PASS') });
+  assert.deepEqual(states(), {}, 'met');
+  evidence.observe('index.html', 'h2', 'ui');
+  assert.deepEqual(states(), { 'responsive:index.html': 'stale', 'visual:index.html': 'stale' }, 'an edit after the evidence');
+  evidence.observe('index.html', 'h3', 'ui');
+  assert.deepEqual(states(), { 'responsive:index.html': 'stale', 'visual:index.html': 'stale' }, 'a further edit does not change the state');
 });

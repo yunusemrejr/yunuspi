@@ -181,6 +181,10 @@ const SKIP: [&str; 12] = [
     "build",
 ];
 const MAX_LISTED: usize = 14;
+/// A directory with more entries than this is not listed, only counted.
+const LIST_LIMIT: usize = 40;
+/// Reading a directory stops here, so a count that reaches it means "at least".
+const READ_LIMIT: usize = 4000;
 const MAX_SUGGESTIONS: usize = 3;
 const SEARCH_ENTRIES: usize = 3500;
 const SEARCH_TIME: Duration = Duration::from_millis(150);
@@ -192,7 +196,7 @@ fn list(path: &Path) -> Vec<(String, bool)> {
     };
     let mut found: Vec<_> = entries
         .flatten()
-        .take(4000)
+        .take(READ_LIMIT)
         .map(|entry| {
             let directory = entry.file_type().is_ok_and(|kind| kind.is_dir());
             (entry.file_name().to_string_lossy().into_owned(), directory)
@@ -329,8 +333,8 @@ fn shared_tail(a: &Path, b: &Path) -> usize {
         .count()
 }
 
-fn entry_names(directory: &Path) -> String {
-    let mut names: Vec<_> = list(directory)
+fn entry_names(entries: Vec<(String, bool)>) -> String {
+    let mut names: Vec<_> = entries
         .into_iter()
         .map(|(name, is_directory)| name + if is_directory { "/" } else { "" })
         .collect();
@@ -346,6 +350,22 @@ fn entry_names(directory: &Path) -> String {
     } else {
         shown
     }
+}
+
+/// What a directory holds, as the end of a sentence about it: `contains: a, b` for a small
+/// one, `contains 3990 entries.` for a busy one, whose names would be noise and would show
+/// names that have nothing to do with the request.
+fn contents(directory: &Path) -> String {
+    let entries = list(directory);
+    if entries.len() <= LIST_LIMIT {
+        return format!("contains: {}", entry_names(entries));
+    }
+    let at_least = if entries.len() >= READ_LIMIT {
+        "at least "
+    } else {
+        ""
+    };
+    format!("contains {at_least}{} entries.", entries.len())
 }
 
 /// Where else the requested file might be. Empty when there is nothing to add.
@@ -416,7 +436,7 @@ pub fn missing_hint(requested: &str, resolved: &Path, cwd: &Path) -> String {
             .collect();
         format!("{first}\nDid you mean: {}", shown.join(" | "))
     } else if directory {
-        format!("{first}\nIt contains: {}", entry_names(anchor))
+        format!("{first}\nIt {}", contents(anchor))
     } else {
         first
     }
@@ -427,9 +447,9 @@ pub fn directory_read_hint(resolved: &Path) -> String {
         return String::new();
     }
     format!(
-        "{} is a directory, not a file. Use ls to list it, or read one of its files. It contains: {}",
+        "{} is a directory, not a file. Use ls to list it, or read one of its files. It {}",
         resolved.display(),
-        entry_names(resolved)
+        contents(resolved)
     )
 }
 
@@ -441,11 +461,11 @@ pub fn file_where_directory_hint(resolved: &Path) -> String {
         return String::new();
     };
     format!(
-        "{} is a file ({} bytes), not a directory. Use read to view it. Its folder {} contains: {}",
+        "{} is a file ({} bytes), not a directory. Use read to view it. Its folder {} {}",
         resolved.display(),
         meta.len(),
         folder.display(),
-        entry_names(folder)
+        contents(folder)
     )
 }
 

@@ -11,7 +11,7 @@ test('desktop source receipts prevent silent local GUI loss and support a pre-de
   t.after(() => fs.rmSync(temporary, { recursive: true, force: true }));
   const repo = path.join(temporary, 'source'), target = path.join(temporary, 'agent');
   for (const directory of ['scripts/lib', 'core/coding-agent/src', 'agent/extensions', 'agent/npm', 'agent/scripts/lib', 'config', 'desktop']) fs.mkdirSync(path.join(repo, directory), { recursive: true });
-  for (const file of ['scripts/install.mjs', 'scripts/build-core.mjs', 'scripts/setup-desktop.mjs', 'scripts/lib/npm.mjs', 'agent/scripts/pi-launch.mjs', 'agent/scripts/lib/active-core-processes.mjs', 'agent/scripts/lib/session-lease.mjs']) fs.copyFileSync(path.resolve(import.meta.dirname, '..', file), path.join(repo, file));
+  for (const file of ['scripts/install.mjs', 'scripts/build-core.mjs', 'scripts/setup-desktop.mjs', 'scripts/lib/npm.mjs', 'agent/scripts/pi-launch.mjs', 'agent/scripts/lib/active-core-processes.mjs', 'agent/scripts/lib/session-lease.mjs', 'agent/scripts/lib/rust-core.mjs']) fs.copyFileSync(path.resolve(import.meta.dirname, '..', file), path.join(repo, file));
   for (const name of ['package.json', 'package-lock.json']) fs.writeFileSync(path.join(repo, name), '{}');
   for (const name of ['settings', 'models']) fs.writeFileSync(path.join(repo, `config/${name}.example.json`), '{}');
   fs.writeFileSync(path.join(repo, 'core/coding-agent/package.json'), JSON.stringify({ name: '@yunuspi/coding-agent', version: '0.1.0' }));

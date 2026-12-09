@@ -58,7 +58,7 @@ A write from an extension is applied to the copy at once and sent to the core as
 | `system_prompt` | `{tools: [names], reason}` | `{systemPrompt, options}` built by `buildSystemPrompt` with resources and tool guidelines |
 | `before_agent_start` | `{prompt, images?, systemPrompt}` | `{messages?, systemPrompt?}` |
 | `tool_prepare` | `{name, args}` | the prepared args (only for tools that declared `prepareArguments`) |
-| `tool_execute` | `{toolCallId, name, args}` | the tool result `{content, details?, isError?, usage?, terminate?}`; progress comes as `tool_update` notices |
+| `tool_execute` | `{toolCallId, name, args}` | the tool result `{content, details?, isError?, usage?, terminate?}`; progress comes as `tool_update` notices; the calls of one assistant message overlap unless the tool declares `executionMode: "sequential"`, which runs it alone after the calls before it |
 | `models` | `{refresh?: bool}` | `{models, available, errors}`: the composed catalog the JavaScript core shows; `available` lists `{provider, id}` of the models with credentials |
 | `auth` | `{provider, modelId}` | `{ok, apiKey?, headers?, baseUrl?, subscription?, error?}`; OAuth tokens are refreshed here; `subscription` is true when the provider is signed in with a flat-rate plan, and the core marks the cost of its native requests with it (responses of `stream` carry the host's own mark, which the core keeps); asked for every request, compaction summaries included |
 | `stream` | `{model, context, options}` | the final assistant message; events come as `stream_event` notices with the request id; a compaction summary of such a model is one of these requests, without tools |
@@ -94,9 +94,9 @@ Handler failures follow the JavaScript core: a handler that throws is reported a
 | `append_entry` | `{entry}` (custom, label, session info) | `{}` after it is written |
 | `send_message` | `{message, deliverAs?: "steer"\|"followUp"\|"nextTurn", triggerTurn?, deliveryId?}` | `{}` once queued |
 | `send_user_message` | `{content, deliverAs?, authored?, userText?}` | `{}` once queued |
-| `set_model` | `{provider, modelId}` | `{ok}` |
+| `set_model` | `{provider, modelId}` | `{ok}`; a run in progress answers its next request with the new model and the thinking level the model allows |
 | `set_thinking_level` | `{level}` | `{}` |
-| `set_active_tools` | `{names}` | `{}` (the core asks for a new system prompt) |
+| `set_active_tools` | `{names}` | `{}`; when the set differs from the active one, the core asks for a new system prompt, and a run in progress offers the new tools and prompt from its next request |
 | `tools_changed` | `{tools}` | `{}`: a tool was registered after load |
 | `abort` | `{}` | `{}` |
 | `compact` | `{customInstructions?}` | the compaction result |

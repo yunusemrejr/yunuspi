@@ -130,6 +130,31 @@ test('partial tiers inherit base buckets; hourly cache writes are disjoint',()=>
  const bad={input:1,output:2,cacheRead:0,cacheWrite:5,cacheWrite1h:10};calculate(m,bad);assert.equal(bad.cost.complete,false);assert.ok(bad.cost.total>=0);
 });
 
+test('an hourly cache write is partial when its rate would be derived from a missing input price',()=>{
+ // A catalog writes 0 for a price it does not know and lists the bucket in `missing`.
+ const m={...model,cost:{input:0,output:6,cacheRead:.2,cacheWrite:2.5,missing:['input']}};
+ const derived={input:0,output:10,cacheRead:0,cacheWrite:100,cacheWrite1h:50};calculate(m,derived);
+ assert.equal(derived.cost.complete,false,'no input was billed, but twice the input price is the hourly write rate');
+ const published={input:0,output:10,cacheRead:0,cacheWrite:100,cacheWrite1h:50};calculate({...m,cost:{...m.cost,cacheWrite1h:4}},published);
+ assert.equal(published.cost.complete,true,'a published hourly rate needs no input price');
+ close(published.cost.total,(60+125+200)/1e6);
+});
+
+test('token counts that are not plain non-negative numbers never corrupt a total',()=>{
+ const bad={input:'12',output:-5,cacheRead:NaN,cacheWrite:Infinity,cost:{total:.1,source:'provider-reported'}};
+ const a=empty();
+ addAuxiliaryUsage(a,{type:'message_end',message:{role:'toolResult',toolName:'search',usage:bad}});
+ addAuxiliaryUsage(a,{type:'message_end',message:{role:'toolResult',toolName:'search',usage:usage(.1)}});
+ assert.deepEqual([a.input,a.output,a.cacheRead,a.cacheWrite],[100,20,80,0]);
+ close(a.cost,.2);
+ // The same counts arriving as stored receipts go through the folded ledger.
+ const b=empty();
+ addAuxiliaryUsage(b,{type:'entry_appended',entry:auxiliary('aux-bad','completed',bad)});
+ addAuxiliaryUsage(b,{type:'entry_appended',entry:auxiliary('aux-good','completed',usage(.1))});
+ const folded=snapshotChildUsage(b);
+ assert.deepEqual([folded.input,folded.output,folded.cacheRead,folded.cacheWrite],[100,20,80,0]);
+});
+
 test('invalid and zero-placeholder prices remain partial, explicit zero is supported',()=>{
  const m={...model,cost:{input:0,output:0,cacheRead:0,cacheWrite:0}};
  const u={input:100,output:10,cacheRead:0,cacheWrite:0};calculate(m,u);assert.equal(u.cost.complete,false);assert.equal(collect([message(0,'fixture','unknown',{usage:u})]).formatted,'$?');

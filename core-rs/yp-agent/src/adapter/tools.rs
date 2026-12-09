@@ -76,6 +76,11 @@ impl Tool for Builtin {
     }
 }
 
+/// The built-in tools that only look. Calls to any other tool run alone in the order the model
+/// gave them: a `bash` that creates a file must finish before a `read` of it starts, and the
+/// loop cannot tell from the arguments what a command or an edit touches.
+const READ_ONLY: [&str; 4] = ["find", "grep", "ls", "read"];
+
 /// The named built-in tools, in the order given.
 pub fn builtin_tools(
     names: &[&str],
@@ -94,7 +99,7 @@ pub fn builtin_tools(
                     name: (*name).to_owned(),
                     description: spec["description"].as_str().unwrap_or_default().to_owned(),
                     parameters: spec["parameters"].clone(),
-                    sequential: false,
+                    sequential: !READ_ONLY.contains(name),
                     typebox: true,
                 },
                 context: context.clone(),

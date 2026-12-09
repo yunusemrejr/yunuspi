@@ -70,6 +70,18 @@ test('spiral triggers: five errors in a row, the same failing call three times, 
   assert.equal(money.facts().evidence, 1);
 });
 
+test('a spend figure that is not a number never becomes the baseline of the spend trigger', () => {
+  const watch = new cc.CourseWatch();
+  watch.begin(Number.NaN);
+  watch.begin(1);
+  watch.record('read', { path: 'a' }, false);
+  assert.equal(watch.spiral(2.9), undefined, '$1.90 since the first real figure');
+  assert.equal(watch.spiral(3.1)?.reason, '$2.10 spent since the last verified progress');
+  watch.progress('check', Number.NaN);
+  assert.equal(watch.spiral(Number.NaN), undefined);
+  assert.equal(watch.spiral(50), undefined, 'progress at an unknown spend leaves no baseline to measure from');
+});
+
 test('stop gate: weak progress is counted, a course check decides, 40 continuations is the safety cap', () => {
   const stop = { lastStop: 'stop', hasPendingMessages: false };
   let goal = goalWith();

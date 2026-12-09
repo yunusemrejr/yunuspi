@@ -23,6 +23,8 @@ const {intentBundleTools}=await jiti.import('../agent/extensions/lib/tool-discov
 const {default:goalExtension}=await jiti.import('../agent/extensions/goal.ts');
 const {registerContinuationSource}=await jiti.import('../agent/extensions/lib/continuation-notice.ts');
 const {isSessionStopped}=await jiti.import('../agent/extensions/lib/session-stop.ts');
+const jev=await jiti.import('../agent/extensions/lib/jev-client.ts');
+import {stubDecisions} from './fixtures/decision-stub.mjs';
 
 const met=(goal,id,evidence='npm test: 12 passed, exit 0')=>{
  const out=gs.recordEvidence(goal,id,'met',evidence);
@@ -621,4 +623,136 @@ test('automatic goal closure respects another owner\'s verification gaps and pen
    assert.equal(h.entries.at(-1).data.status,'achieved');
   } finally {dispose();}
  }
+});
+
+// --- proof the user declined, and a review that could not run -----------------------------------------------------------
+const typed=text=>({type:'message',message:{role:'user',content:[{type:'text',text}]}});
+const RECEIPTS={
+ tests:{source:'project-tests',id:'suite',state:'unverified',line:'project tests: the suite has not run on this revision'},
+ taste:{source:'taste',id:'revise',state:'revise',line:'taste: the verdict asks for a revision',requiresUserWaiver:true},
+ outage:{source:'taste',id:'outage',state:'outage',line:'Taste review outage, not a verdict: finish the rest and name it in the final report. Cause (2 failed starts): spawn failed',requiresUserWaiver:true},
+ outageOpen:{source:'taste',id:'outage',state:'outage',line:'Taste review outage, not a verdict: finish the rest and name it in the final report. Cause (2 failed starts): spawn failed'},
+};
+/** A goal whose criteria are all met, with the user's typed words and the receipts the owners would report. */
+async function settledGoal(t,{said,receipts=[]}={}){
+ const h=harness();
+ await h.commands.goal.handler('Make the exporter handle unicode and add tests',h.ctx);
+ for(const criterion of h.entries.at(-1).data.criteria)assert.match(await h.call({action:'met',id:criterion.id,evidence:'npm test: 9 passed, exit 0'}),/Recorded/);
+ if(said)h.entries.push(typed(said));
+ const disposers=receipts.map(receipt=>registerContinuationSource({name:receipt.source,session:h.ctx.sessionManager,pending:()=>[],verificationReceipts:()=>[receipt]}));
+ t.after(()=>disposers.forEach(dispose=>dispose()));
+ return h;
+}
+const SKIPPED='Skipped the project tests: you asked not to run them.';
+const skipNotes=h=>h.notes.filter(note=>note.text===SKIPPED);
+
+test('a declined project-test receipt does not hold the goal back: one line to the user, one question per kind and set of messages',async t=>{
+ const asked=stubDecisions(t,jev,()=>({declined:0.95,required:0.05}));
+ const h=await settledGoal(t,{said:'Fix the exporter, but please do not run the tests',receipts:[RECEIPTS.tests]});
+ assert.match(await h.call({action:'check'}),/Every step is settled/);
+ assert.match(await h.call({action:'complete'}),/Goal achieved/);
+ assert.equal(asked.length,1,'asked once, not once per gate pass');
+ assert.deepEqual(asked[0].state.userMessages,['Fix the exporter, but please do not run the tests'],'the evidence is the user\'s own message');
+ assert.equal(skipNotes(h).length,1,'the user is told once');
+ assert.equal(h.entries.filter(entry=>entry.customType==='evidence-declined-v1').length,1,'the reason is recorded');
+});
+
+test('a refusal is honoured only on a clear answer: no decision model, an error or a doubtful answer keeps the demand',async t=>{
+ const cases={'decision model off':[()=>({declined:1,required:0}),{enabled:false}],'transport error':[()=>500],'doubtful answer':[()=>({declined:0.6,required:0.4})],'the user asked for it':[()=>({declined:0.05,required:0.95})]};
+ for(const [name,[answer,options]] of Object.entries(cases)){
+  stubDecisions(t,jev,answer,options);
+  const h=await settledGoal(t,{said:'Please add tests for the exporter',receipts:[RECEIPTS.tests]});
+  const refusal=await h.call({action:'complete'});
+  assert.match(refusal,/refused/,name);assert.match(refusal,/project tests: the suite has not run/,name);
+  assert.equal(skipNotes(h).length,0,name);
+ }
+ const asked=stubDecisions(t,jev,()=>({declined:0.95,required:0.05}));
+ const none=await settledGoal(t,{receipts:[RECEIPTS.tests]});
+ assert.match(await none.call({action:'complete'}),/refused/,'no typed message, no refusal to read');
+ assert.equal(asked.length,0,'the question is not asked without the user\'s words');
+});
+
+test('a taste receipt and the goal\'s own file-change receipt are never lifted by a refusal',async t=>{
+ const asked=stubDecisions(t,jev,()=>({declined:0.97,required:0.03}));
+ const h=await settledGoal(t,{said:'No tests, no screenshots, no review, skip the taste review, no checks at all',receipts:[RECEIPTS.tests,RECEIPTS.taste]});
+ await h.emit('tool_result',{toolName:'edit',input:{path:'a.ts'}});
+ const refusal=await h.call({action:'complete'});
+ assert.match(refusal,/refused/);assert.match(refusal,/1 file change/,'a build, check or run is still owed after a change');
+ assert.match(refusal,/taste: the verdict asks for a revision/);
+ assert.doesNotMatch(refusal,/project tests: the suite/,'only the declined kind is lifted');
+ assert.equal(asked.length,1,'the question is asked about project tests only, never about taste or file changes');
+});
+
+test('a taste outage is reported but never enforced, whether or not the taste owner marks it for the user\'s waiver',async t=>{
+ for(const outage of [RECEIPTS.outage,RECEIPTS.outageOpen]){
+  const h=await settledGoal(t,{receipts:[outage]});
+  const report=await h.call({action:'check'});
+  assert.match(report,/Every step is settled/);assert.match(report,/Taste review outage, not a verdict/,'the report shows the outage as a line');
+  const done=await h.call({action:'complete'});
+  assert.match(done,/Goal achieved/,'no refusal before accepting an outage');assert.match(done,/Taste review outage, not a verdict/);
+ }
+ const unknown=await settledGoal(t,{receipts:[{...RECEIPTS.outageOpen,state:'unavailable',id:'unavailable',line:'taste: the review is unavailable'}]});
+ assert.match(await unknown.call({action:'complete'}),/refused/,'a state the gate does not know is enforced as before');
+});
+
+// --- the session log -----------------------------------------------------------------------------------------------------
+test('the session log hears each change of a goal and nothing from an unchanged save',async t=>{
+ const sink=Symbol.for('yunus-pi.health.v1'),before=globalThis[sink],heard=[];
+ globalThis[sink]=(type,data)=>{if(type==='goal.state')heard.push(data);};
+ t.after(()=>{if(before===undefined)delete globalThis[sink];else globalThis[sink]=before;});
+ const h=harness();
+ await h.commands.goal.handler('Make the exporter handle unicode and add tests',h.ctx);
+ const criteria=h.entries.at(-1).data.criteria;
+ assert.equal(heard.length,1);
+ assert.deepEqual(heard[0],{status:'active',from:undefined,criteria:criteria.length,settled:0,nudges:heard[0].nudges,stalls:heard[0].stalls,activeMs:heard[0].activeMs});
+ await h.call({action:'met',id:criteria[0].id,evidence:'npm test: 9 passed, exit 0'});
+ assert.equal(heard.length,2);assert.equal(heard[1].status,'active');assert.equal(heard[1].from,'active');assert.equal(heard[1].settled,1,'a settled criterion is a change');
+ await h.call({action:'met',id:criteria[0].id,evidence:'npm test: 9 passed, exit 0'});
+ assert.equal(heard.length,2,'recording the same result again sends nothing');
+ for(const criterion of criteria.slice(1))await h.call({action:'met',id:criterion.id,evidence:'npm test: 9 passed, exit 0'});
+ assert.equal(heard.at(-1).settled,criteria.length);
+ const before_done=heard.length;
+ assert.match(await h.call({action:'complete'}),/Goal achieved/);
+ assert.equal(heard.length,before_done+1);
+ assert.deepEqual([heard.at(-1).status,heard.at(-1).from,heard.at(-1).criteria,heard.at(-1).settled],['achieved','active',criteria.length,criteria.length]);
+});
+
+const goalEntries=h=>h.entries.filter(entry=>entry.customType==='goal-state-v1');
+
+test('identical goal saves write one snapshot, a changed one writes one more, and a new session starts with its own',async()=>{
+ const h=harness();
+ await h.commands.goal.handler('Verify the exporter',h.ctx);
+ await h.commands.goal.handler('pause',h.ctx);
+ const settled=goalEntries(h).length;
+ for(let i=0;i<4;i++)await h.commands.goal.handler('pause',h.ctx);
+ assert.equal(goalEntries(h).length,settled,'pausing again changes nothing but a clock');
+ await h.commands.goal.handler('resume',h.ctx);
+ assert.equal(goalEntries(h).length,settled+1,'a changed save is appended');
+ await h.commands.goal.handler('pause',h.ctx);
+ assert.equal(goalEntries(h).length,settled+2);
+ await h.emit('session_start',{reason:'new'});
+ await h.commands.goal.handler('pause',h.ctx);
+ await h.commands.goal.handler('pause',h.ctx);
+ assert.equal(goalEntries(h).length,settled+3,'the new session file gets one snapshot even though the last one written was the same state');
+});
+
+test('the final active time is written when the session ends or switches, and a restore reads either shape',async t=>{
+ t.mock.timers.enable({apis:['Date'],now:1_700_000_000_000});
+ const h=harness();
+ await h.commands.goal.handler('Verify the exporter',h.ctx);
+ await h.emit('turn_end');
+ t.mock.timers.tick(90_000);
+ await h.emit('turn_end');
+ const before=goalEntries(h).length;
+ assert.ok(!goalEntries(h).some(entry=>entry.data.activeMs>=90_000),'time that only ticked was not appended yet');
+ await h.emit('session_before_switch');
+ assert.equal(goalEntries(h).length,before+1,'the switch writes the final active time');
+ assert.ok(goalEntries(h).at(-1).data.activeMs>=90_000);
+ await h.emit('session_shutdown');
+ assert.equal(goalEntries(h).length,before+1,'nothing more to write at the end');
+ // Old versions appended every save; the new one appends fewer. Both restore the same goal.
+ const latest=goalEntries(h).at(-1).data;
+ const oldShape=[{...latest,activeMs:10},{...latest,activeMs:20},latest].map(data=>({type:'custom',customType:'goal-state-v1',data}));
+ assert.deepEqual(gs.restoreGoal(oldShape),gs.restoreGoal(goalEntries(h).slice(-1)));
+ assert.equal(gs.restoreGoal(goalEntries(h)).activeMs,latest.activeMs);
 });

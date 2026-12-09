@@ -116,3 +116,25 @@ test('existing health cadence persists idle background usage and fences old call
   assert.equal(f.entries.length, 2);
   assert.equal(collectHarnessUsage(f.entries).components.find(row => row.name === 'JEV').executions, 2);
 });
+
+test('a flush that changed nothing but a clock reading appends no snapshot', async t => {
+  const f = await fixture(t, true);
+  await f.start('first');
+  const sink = sessionObservability()[HEALTH_SINK];
+  const snapshots = () => f.entries.filter(entry => entry.customType === HELPER_USAGE_ENTRY);
+  const observing = () => sink('guardian.observing', { guardianInstanceId: 'g', decision: 'watching', stats: { observed: 3 } });
+  observing();
+  f.ticks.at(-1)();
+  for (let i = 0; i < 3; i++) {
+    await new Promise(resolve => setTimeout(resolve, 3));
+    observing();
+    f.ticks.at(-1)();
+  }
+  assert.equal(snapshots().length, 1, 'the same observation again moves only its timestamp');
+  sink('ml.fuzzy.used', { count: 2 });
+  f.ticks.at(-1)();
+  assert.equal(snapshots().length, 2, 'a changed count is appended');
+  await f.close();
+  const summary = collectHarnessUsage(snapshots());
+  assert.equal(summary.components.find(row => row.name === 'Fuzzy matching').matches, 2, 'restore reads the same totals from the shorter log');
+});

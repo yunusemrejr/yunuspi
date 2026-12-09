@@ -15,7 +15,7 @@ function fixture(t, additions=[]){
   const write=(base,relative,text)=>{const file=path.join(base,relative);fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,text,{mode:0o600});};
   write(repo,'scripts/install.mjs',fs.readFileSync(path.join(source,'scripts/install.mjs')));
   write(repo,'agent/scripts/lib/active-core-processes.mjs',fs.readFileSync(path.join(source,'agent/scripts/lib/active-core-processes.mjs')));
-  for(const file of ['agent/scripts/lib/session-lease.mjs','agent/scripts/pi-launch.mjs','scripts/lib/npm.mjs'])write(repo,file,fs.readFileSync(path.join(source,file)));
+  for(const file of ['agent/scripts/lib/session-lease.mjs','agent/scripts/lib/rust-core.mjs','agent/scripts/pi-launch.mjs','scripts/lib/npm.mjs'])write(repo,file,fs.readFileSync(path.join(source,file)));
   write(repo,'scripts/build-core.mjs','// owned fixture build');
   write(repo,'package.json','{}');write(repo,'package-lock.json','{}');
   write(repo,'core/coding-agent/package.json',JSON.stringify({name:'@yunuspi/coding-agent',version:'0.1.0'}));

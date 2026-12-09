@@ -443,6 +443,7 @@ impl Session {
             }),
             Arc::new(hooks::SessionHooks {
                 state: state.clone(),
+                recorder: recorder.clone(),
             }),
             model,
         );
@@ -535,21 +536,30 @@ impl Session {
     }
 
     /// Makes `names` the tools the model is offered, in that order; a name no tool has is
-    /// skipped. With a host, the system prompt follows the tool set.
-    pub async fn set_active_tools(&self, names: &[String]) -> Result<(), String> {
+    /// skipped. A run in progress offers them from its next request. The same set again changes
+    /// nothing, so the request prefix the provider has cached stays as it was. Returns whether
+    /// the set changed, in which case the system prompt has to follow it (`refresh_prompt`).
+    ///
+    /// This is the part of a host request that must happen when the request arrives: the tool
+    /// result that follows it on the pipe may start the run's next turn.
+    pub fn apply_active_tools(&self, names: &[String]) -> bool {
+        let mut held = lock(&self.state.active_tools);
+        let toolbox = lock(&self.toolbox);
         let mut active: Vec<String> = Vec::new();
-        {
-            let toolbox = lock(&self.toolbox);
-            for name in names {
-                if toolbox.contains(name) && !active.contains(name) {
-                    active.push(name.clone());
-                }
+        for name in names {
+            if toolbox.contains(name) && !active.contains(name) {
+                active.push(name.clone());
             }
-            self.agent.set_tools(toolbox.active(&active));
         }
-        *lock(&self.state.active_tools) = active;
+        if held.len() == active.len() && active.iter().all(|name| held.contains(name)) {
+            return false;
+        }
+        self.agent.set_tools(toolbox.active(&active));
+        *held = active;
+        drop(held);
+        drop(toolbox);
         self.state.announce_state();
-        self.refresh_prompt("tools").await
+        true
     }
 
     /// Asks the host for the system prompt that fits the active tools; without a host the

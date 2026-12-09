@@ -365,7 +365,7 @@ test('every sign name is covered by a note wording', () => {
 });
 
 /** The extension on a stub session: its real handlers, the decision model answering through a stubbed network. */
-function wired(t, { child = false, detour = 0.9, jev = 'on' } = {}) {
+function wired(t, { child = false, detour = 0.9, jev = 'on', branch = [] } = {}) {
 	const saved = { jev: process.env.PI_JEV, key: process.env.OPENROUTER_API_KEY, child: process.env.PI_SUBAGENT_CHILD, now: Date.now };
 	process.env.PI_JEV = jev;
 	process.env.OPENROUTER_API_KEY = 'sk-or-test';
@@ -390,7 +390,7 @@ function wired(t, { child = false, detour = 0.9, jev = 'on' } = {}) {
 	});
 	const hooks = new Map();
 	const pi = { on(name, handler) { const list = hooks.get(name) ?? []; list.push(handler); hooks.set(name, list); } };
-	const ctx = { cwd: CWD };
+	const ctx = { cwd: CWD, sessionManager: { getBranch: () => branch } };
 	const emit = async (name, event) => { const out = []; for (const handler of hooks.get(name) ?? []) { const r = await handler(event, ctx); if (r !== undefined) out.push(r); } return out; };
 	registerNeeded(pi);
 	return { emit, bodies };
@@ -412,6 +412,24 @@ test('through the extension: a detour on the main agent adds the note to the too
 	const sent = JSON.stringify(bodies[0]);
 	assert.match(sent, /Fix the typo in README\.md/);
 	assert.match(sent, /20 steps since the last check of direction/);
+});
+
+test('through the extension: the live goal on the branch is the request and the person\'s later hint is added to it', async (t) => {
+	const goal = { type: 'custom', customType: 'goal-state-v1', data: { version: 1, id: 'g1', text: 'Produce a 30 minute product video with narration and captions', status: 'active', criteria: [] } };
+	const { emit, bodies } = wired(t, { branch: [goal] });
+	await emit('input', { type: 'input', text: 'you can use speech models via openrouter', source: 'interactive' });
+	let last = [];
+	for (let i = 0; i < 20; i++) last = await emit('tool_result', { type: 'tool_result', toolName: 'read', input: { path: `src/mod${i % 4}/f${i}.ts` }, content: [{ type: 'text', text: 'file body' }], isError: false });
+	assert.equal(bodies.length, 1);
+	assert.match(last[0].content[1].text, /^Is this needed\? The request: «Produce a 30 minute product video with narration and captions», with the person's later messages: «you can use speech models via openrouter»\./);
+	assert.match(JSON.stringify(bodies[0]), /Produce a 30 minute product video/);
+});
+
+test('through the extension: a goal that was achieved or cleared is not the request', async (t) => {
+	const goal = { type: 'custom', customType: 'goal-state-v1', data: { version: 1, id: 'g1', text: 'Produce a 30 minute product video', status: 'achieved', criteria: [] } };
+	const { emit, bodies } = wired(t, { branch: [goal] });
+	for (let i = 0; i < 20; i++) await emit('tool_result', { type: 'tool_result', toolName: 'read', input: { path: `src/mod${i % 4}/f${i}.ts` }, content: [], isError: false });
+	assert.equal(bodies.length, 0, 'no request is known');
 });
 
 test('through the extension: a worker is held against its first prompt and gets the worker wording; a machine message is no request', async (t) => {

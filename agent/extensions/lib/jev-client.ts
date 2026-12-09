@@ -159,6 +159,13 @@ export type JevAnswer = {
   fusion?: { models: [string, string]; agree: boolean };
 };
 
+/** What each question came to, for the session log: the score, the yes-probability or the chosen label. */
+const verdicts = (answers: Record<string, JevAnswer>): Record<string, number | string> =>
+  Object.fromEntries(Object.entries(answers).flatMap(([name, answer]) => {
+    const value = answer?.score ?? answer?.noul ?? answer?.choice;
+    return value === undefined ? [] : [[name, value]];
+  }));
+
 /** Choice returns every option and a unit-sum distribution (TypeSafe's wire
  * contract). Do not turn absent alternatives into zero-probability evidence. */
 export function readJevChoice(answer: { choice?: unknown; probabilities?: unknown; confidence?: unknown } | undefined, candidates: readonly string[]) {
@@ -410,11 +417,27 @@ async function jevCascadeSlugsLocal(): Promise<string[]> {
   return [...new Set([JEV_LATEST_ALIAS, ...(resolvedSlug ? [resolvedSlug] : []), ...JEV_PREFERRED_SLUGS, ...found])];
 }
 
+/** A decision request that left the machine but gave no judgment. */
+type FailedDecision = {
+  model: string;
+  outcome: "failed" | "cancelled" | "timeout";
+  /** Zero when the provider never answered. */
+  inputTokens: number;
+  /** Only what the provider itself reported; there is no estimate for a call without an answer. */
+  costUsd: number | undefined;
+  costSource?: "provider-reported" | "estimate";
+  billingReceiptId?: string;
+  ms: number;
+};
+
+/** One entry per request started: `outcome` is "ok" unless the call gave no judgment. Readers
+ * count a non-ok entry without tokens or price as a call, never as a priced one. */
 function ledger(
   pi: unknown,
   entry: {
     site: string;
     model: string;
+    outcome?: "ok" | FailedDecision["outcome"];
     inputTokens: number;
     costUsd: number | undefined;
     costSource?: "provider-reported" | "estimate";
@@ -424,7 +447,7 @@ function ledger(
   },
 ): void {
   try {
-    (pi as { appendEntry?: (type: string, data: unknown) => void })?.appendEntry?.("jev-usage-v1", entry);
+    (pi as { appendEntry?: (type: string, data: unknown) => void })?.appendEntry?.("jev-usage-v1", { ...entry, outcome: entry.outcome ?? "ok" });
   } catch {
     // Accounting must never break the call it measures.
   }
@@ -497,7 +520,7 @@ async function postDecisions(
   deadline: { check(): void },
   accounting?: DecisionAccounting,
   estimatedInputTokens?: number,
-  options?: { provider?: Record<string, unknown>; onDispatch?: () => void },
+  options?: { provider?: Record<string, unknown>; onDispatch?: () => void; onFailed?: (call: FailedDecision) => void },
 ): Promise<{ answers: Record<string, JevAnswer>; model?: string; billingReceiptId?: string } & DecisionUsage> {
   // State and question text are masked before serialization: a secret that
   // reached a caller's evidence must not leave the machine with the judgment.
@@ -513,7 +536,7 @@ async function postDecisions(
   deadline.check();
   signal.throwIfAborted();
   const finish = beginHarnessActivity('jev');
-  let returned = false, dispatched = false;
+  let returned = false, dispatched = false, dispatchedAt = 0;
   let bill: DecisionUsage = {};
   let settledModel: string | undefined;
   const id = accounting && randomUUID();
@@ -540,6 +563,7 @@ async function postDecisions(
     deadline.check();
     signal.throwIfAborted();
     dispatched = true;
+    dispatchedAt = deps.now();
     options?.onDispatch?.();
     const response = await deps.fetchImpl(JEV_DECISIONS_URL, {
       method: "POST",
@@ -595,7 +619,18 @@ async function postDecisions(
     return { answers: body.answers, model, inputTokens, costUsd: bill.costUsd, costSource: bill.costSource, billingReceiptId };
   } finally {
     const cancelled = signal.aborted && signal.reason?.name !== 'TimeoutError';
-    if (!returned) record(cancelled ? 'cancelled' : signal.aborted ? 'timeout' : 'failed');
+    if (!returned) {
+      const outcome = cancelled ? 'cancelled' : signal.aborted ? 'timeout' : 'failed';
+      const recorded = record(outcome);
+      // A request refused before it was sent is no call: nothing was billed and no time was spent.
+      // When the receipt was refused, the session that sent the request is no longer current and
+      // the entry would land in another transcript.
+      if (dispatched && (!id || recorded)) options?.onFailed?.({
+        model: settledModel ?? slug, outcome, inputTokens: bill.inputTokens ?? 0, costUsd: bill.costUsd,
+        ...(bill.costSource ? { costSource: bill.costSource } : {}), ...(recorded && id ? { billingReceiptId: id } : {}),
+        ms: deps.now() - dispatchedAt,
+      });
+    }
     finish(returned ? 'ok' : cancelled ? 'cancelled' : 'error');
   }
 }
@@ -730,7 +765,8 @@ async function askFirstLocal(
   const started = deps.now();
   try {
     const response = await postDecisions(FIRST_MODEL, state, questions, key, firstSignal,
-      { check: () => {} }, bindDecisionAccounting(pi, site), estimateJevTokens(chars), { provider: FIRST_PROVIDER });
+      { check: () => {} }, bindDecisionAccounting(pi, site), estimateJevTokens(chars),
+      { provider: FIRST_PROVIDER, onFailed: call => ledger(pi, { site, cached: false, ...call }) });
     const inputTokens = response.inputTokens ?? estimateJevTokens(chars);
     const costUsd = response.costUsd ?? (inputTokens / 1_000_000) * FIRST_PRICE_PER_M_INPUT;
     const result: JevAskResult = { ok: true, answers: response.answers, usage: {
@@ -803,7 +839,7 @@ async function askJevLocal(
   // Only the controlled reason is emitted: state and provider errors stay out.
   try {
     sessionObservability()[Symbol.for("yunus-pi.health.v1")]?.(result.ok ? "ml.jev.used" : "ml.jev.skipped", result.ok
-      ? { count: 1, cached: result.usage.cached, route: result.usage.model, site: site.slice(0, 40), durationMs: result.usage.ms, questions: Object.keys(questions).length, ...(consensus ? { consensus } : {}) }
+      ? { count: 1, cached: result.usage.cached, route: result.usage.model, site: site.slice(0, 40), durationMs: result.usage.ms, questions: Object.keys(questions).length, answers: verdicts(result.answers), ...(consensus ? { consensus } : {}) }
       : { count: 1, reason: result.skipped, site: site.slice(0, 40), durationMs: Math.max(0, deps.now() - started) });
   } catch { /* optional visibility */ }
   return result;
@@ -896,7 +932,8 @@ async function askJevShared(site: string, state: unknown, questions: Record<stri
     void Promise.resolve().then(async () => {
       let result: JevAskResult;
       try {
-        result = await askJevOnce(state, questions, opts.family, shared.deadline, accounting);
+        result = await askJevOnce(state, questions, opts.family, shared.deadline, accounting,
+          call => ledger(opts.pi, { site, cached: false, ...call }));
         if (result.ok && !result.usage.cached) ledger(opts.pi, { site, ...result.usage });
       }
       catch { result = { ok: false, skipped: "unavailable" }; }
@@ -970,6 +1007,7 @@ async function askJevOnce(
   requestedFamily: JudgeFamily | undefined,
   deadline: SharedJevDeadline,
   accounting?: DecisionAccounting,
+  onFailed?: (call: FailedDecision) => void,
 ): Promise<JevAskResult> {
   if (!jevEnabled()) return { ok: false, skipped: "disabled" };
   if (state === undefined || state === null || (typeof state === "string" && !state.trim()))
@@ -1064,7 +1102,7 @@ async function askJevOnce(
         const slug = slugs[index];
         try {
           const response = await postDecisions(slug, state, questions, key, familySignal, deadline, accounting, inputTokens,
-            { onDispatch: () => { requestStarted = performance.now(); } });
+            { onDispatch: () => { requestStarted = performance.now(); }, onFailed });
           if (familySignal.aborted || epoch !== generation) return;
           cancelOther(controller);
           if (breakerTrial === deadline.signal) breakerOpen = false;

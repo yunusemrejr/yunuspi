@@ -8,6 +8,8 @@
 // `$hello` merges into the hello answer (extension tools). `$system_prompt`, `$before_agent_start`,
 // `$tool_prepare` and `$tool_execute` script those requests: `answer`, `updates` (partial results sent as
 // `tool_update` notices before the answer), `echoArgs` (a tool answers with the arguments it got), `exit`.
+// `$tool_execute.meet: N` holds each `tool_execute` answer until N are waiting at once, then answers all with "met";
+// a call still alone after 1.5 s is answered "alone", so overlapping tool calls can be told from serial ones.
 // `$input` scripts the `input` request: `answer` (default: continue with the same text), `exit`.
 // `$models` (`answer`, or `answers`: a list for the first, second ... request, the last serving any later one; an entry
 // `{ never: true }` leaves its request unanswered, `{ late: { after: N, answer } }` holds its answer until a beat after the Nth request is answered), `$auth` (`answer`)
@@ -45,6 +47,7 @@ let streamed = 0;
 let authenticated = 0;
 let listed = 0;
 const held = [];
+const meeting = [];
 const waiting = new Map();
 const ask = (m, p) =>
 	new Promise((done) => {
@@ -92,6 +95,15 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
 		await sendScripted("input");
 		if (script.$input?.exit) process.exit(0);
 		return send({ t: "res", id: frame.id, ok: true, v: script.$input?.answer ?? { action: "continue", text: frame.p.text } });
+	}
+	if (frame.m === "tool_execute" && script.$tool_execute?.meet) {
+		meeting.push(frame.id);
+		const release = (text) => {
+			for (const id of meeting.splice(0)) send({ t: "res", id, ok: true, v: { content: [{ type: "text", text }] } });
+		};
+		if (meeting.length >= script.$tool_execute.meet) return release("met");
+		setTimeout(() => meeting.length && release("alone"), 1500);
+		return;
 	}
 	if (["system_prompt", "before_agent_start", "tool_prepare", "tool_execute"].includes(frame.m)) {
 		const rule = script[`$${frame.m}`] ?? {};

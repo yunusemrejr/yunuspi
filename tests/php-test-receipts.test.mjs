@@ -41,7 +41,7 @@ test('a PHP check observed before its coverage assessment does not cause a redun
  fs.writeFileSync(path.join(cwd,'value.php'),'<?php return 2;');
  await api.result({toolName:'edit',toolCallId:'edit',input:{path:'value.php'},isError:false},ctx);
  await assess();assert.equal(api.snapshot().need,'missing');
- assert.match(api.notice(),/without pipes, trailing echo/,'missing receipt guidance explains how to expose the actual test exit status');
+ assert.match(api.notice(),/A run counts as the test command alone/,'missing receipt guidance explains how to expose the actual test exit status');
 });
 
 test('a chain of individually valid checks is split into planned checks instead of rejected',async t=>{

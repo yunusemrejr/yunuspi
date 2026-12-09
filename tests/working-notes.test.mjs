@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  DELEGATED_NOTES, GUIDE_ROUTES, MAX_USER_NOTES_CHARS, WORKING_NOTES, guideIndex, loadWorkingNotes, resetWorkingNotesCache,
+  AUTHORITY_RULE, DELEGATED_NOTES, GUIDE_ROUTES, MAX_USER_NOTES_CHARS, STANDING_RULES, WORKING_NOTES, guideIndex, loadWorkingNotes, resetWorkingNotesCache,
 } from '../core/coding-agent/src/core/working-notes.js';
 import { buildSystemPrompt } from '../core/coding-agent/src/core/system-prompt.js';
 import { OWNER_RULE, ITERATE_RULE } from '../core/coding-agent/src/core/owner-rule.js';
@@ -74,7 +74,7 @@ test('a big improvement is the boldest scale and is worked with the bold guide',
 });
 
 test('a session with no personal notes gets the built-in ones', t => {
-  assert.equal(loadWorkingNotes(agentDir(t), {}), `${WORKING_NOTES}\n\n${OWNER_RULE}`);
+  assert.equal(loadWorkingNotes(agentDir(t), {}), `${WORKING_NOTES}\n\n${STANDING_RULES}`);
   assert.match(WORKING_NOTES, /use read or read_symbol on the current target/);
   assert.match(WORKING_NOTES, /scoped approval with the exact action and destination/);
 });
@@ -101,13 +101,13 @@ test('the guide index lists only guides that are installed', t => {
 test('NOTES.md in the agent directory replaces the built-in notes and is bounded', t => {
   const dir = agentDir(t);
   fs.writeFileSync(path.join(dir, 'NOTES.md'), '\n  My own rules.\n');
-  assert.equal(loadWorkingNotes(dir, {}), `My own rules.\n\n${OWNER_RULE}`);
+  assert.equal(loadWorkingNotes(dir, {}), `My own rules.\n\n${STANDING_RULES}`);
   resetWorkingNotesCache();
   fs.writeFileSync(path.join(dir, 'NOTES.md'), 'x'.repeat(MAX_USER_NOTES_CHARS + 500));
-  assert.equal(loadWorkingNotes(dir, {}).length, MAX_USER_NOTES_CHARS + 2 + OWNER_RULE.length);
+  assert.equal(loadWorkingNotes(dir, {}).length, MAX_USER_NOTES_CHARS + 2 + STANDING_RULES.length);
   resetWorkingNotesCache();
   fs.writeFileSync(path.join(dir, 'NOTES.md'), '   \n');
-  assert.equal(loadWorkingNotes(dir, {}), `${WORKING_NOTES}\n\n${OWNER_RULE}`, 'an empty file is not an override');
+  assert.equal(loadWorkingNotes(dir, {}), `${WORKING_NOTES}\n\n${STANDING_RULES}`, 'an empty file is not an override');
 });
 
 test('the notes are read once per process so the prompt prefix cannot move mid-session', t => {
@@ -118,10 +118,31 @@ test('the notes are read once per process so the prompt prefix cannot move mid-s
   assert.equal(loadWorkingNotes(dir, {}), first);
 });
 
+test('every main session is told whose word counts: the user, then their notes, the working notes, skills, harness messages', t => {
+  const order = ['1. The user, in this conversation', "2. The user's own notes", "3. The harness's working notes", '4. Skills and guides', '5. Messages the harness adds during a run'];
+  const at = order.map(line => AUTHORITY_RULE.indexOf(line));
+  assert.deepEqual(at, [...at].sort((a, b) => a - b));
+  assert.ok(at.every(index => index >= 0), 'each level is named');
+  assert.match(AUTHORITY_RULE, /An explicit instruction from the user decides, against any note, skill or harness message below\./);
+  assert.match(AUTHORITY_RULE, /never the user speaking/);
+  assert.match(AUTHORITY_RULE, /is not yours to work around: report it/);
+  assert.ok(AUTHORITY_RULE.length < 1_300, `the rule rides in every request (${AUTHORITY_RULE.length} chars)`);
+  assert.equal(STANDING_RULES, `${AUTHORITY_RULE}\n\n${OWNER_RULE}`);
+  const dir = agentDir(t);
+  fs.writeFileSync(path.join(dir, 'NOTES.md'), 'My own rules.');
+  for (const env of [{}, { PI_WORKING_NOTES: '0' }]) {
+    resetWorkingNotesCache();
+    assert.ok(loadWorkingNotes(dir, env).endsWith(STANDING_RULES), 'own notes and switched-off notes keep the order');
+  }
+  resetWorkingNotesCache();
+  assert.doesNotMatch(loadWorkingNotes(dir, {}, true), /Whose word counts/, "a child's authority is its brief");
+  assert.ok(buildSystemPrompt({ cwd: '/work', customPrompt: 'Custom' }).includes(STANDING_RULES), 'a replaced prompt keeps it');
+});
+
 test('PI_WORKING_NOTES=0 removes the section', t => {
   const dir = agentDir(t);
-  assert.equal(loadWorkingNotes(dir, { PI_WORKING_NOTES: '0' }), OWNER_RULE);
-  assert.equal(loadWorkingNotes(dir, { PI_WORKING_NOTES: 'off' }), OWNER_RULE);
+  assert.equal(loadWorkingNotes(dir, { PI_WORKING_NOTES: '0' }), STANDING_RULES);
+  assert.equal(loadWorkingNotes(dir, { PI_WORKING_NOTES: 'off' }), STANDING_RULES);
 });
 
 test('the default system prompt carries the notes before user and project additions; a custom prompt does not', t => {

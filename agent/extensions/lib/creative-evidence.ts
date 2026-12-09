@@ -10,7 +10,9 @@ type Obligation = { id: string; revision: string; state: string; line: string };
 /** The advertised capture ranges (narrow, mobile, tablet, desktop): a matrix must hold a recorded capture inside each. */
 const VIEWPORT_RANGES: Array<[number, number]> = [[0, 360], [361, 599], [600, 1023], [1024, Infinity]];
 
-export function createCreativeEvidence() {
+export function createCreativeEvidence(options: { available?: (tool: string) => boolean } = {}) {
+  // Whether this session has the tool that produces an obligation's evidence; unknown means yes.
+  const available = options.available ?? (() => true);
   const changes = new Map<string, { hash: string; kind: 'ui' | 'svg' }>();
   const runs = new Map<string, Run>();
   const matrices = new Map<string, { stamp: string; kind: 'ui' | 'svg'; widths: number[]; status: string; imageHash: string; seen: boolean; findings: string[]; file?: string; limited?: boolean }>();
@@ -34,21 +36,28 @@ export function createCreativeEvidence() {
   const uiSource = (source: string, dom?: any) => dom?.documentType ? /^(text\/html|application\/xhtml\+xml)$/.test(dom.documentType) : !/\.svg(?:[?#].*)?$/i.test(source);
   const matching = <T>(map: Map<string, T>, source: string): T | undefined => source === 'application'
     ? [...map.values()].findLast(row => current(row as any) && (row as any).kind === 'ui') : (map.get(source) as any)?.kind === 'ui' ? map.get(source) : undefined;
-  const obligations = (): Obligation[] => {
-    const rows: Obligation[] = [];
-    const add = (id: string, state: string, line: string) => rows.push({ id, revision: stamp(), state, line });
+  // A recorded entry for another revision: its obligation is stale, not new, so the reminder says so once and not again per edit.
+  const earlier = (map: Map<string, { kind: 'ui' | 'svg' }>, source: string) => source === 'application' ? [...map.values()].some(row => row.kind === 'ui') : map.get(source)?.kind === 'ui';
+  // An obligation whose evidence only a tool this session lacks could produce is not demanded; the missing tools are reported instead.
+  const scan = () => {
+    const rows: Obligation[] = [], missing = new Set<string>();
+    const add = (id: string, state: string, line: string, ...needs: string[]) => {
+      const lacking = needs.filter(tool => !available(tool));
+      if (lacking.length) for (const tool of lacking) missing.add(tool);
+      else rows.push({ id, revision: stamp(), state, line });
+    };
     if (overflow) add('coverage', 'incomplete', 'UI change coverage exceeded 64 files; inspect the remaining scope and disclose incomplete verification.');
     for (const source of surfaces('ui')) {
       const matrix = matching(matrices, source);
       if (!current(matrix) || !VIEWPORT_RANGES.every(([min, max]) => matrix!.widths.some(w => w >= min && w <= max)))
-        add(`responsive:${source}`, 'needs-capture', `${source}: run ui_explore at narrow (320px), mobile (390px), tablet (834px) and desktop (1024px or wider) on the final revision.`);
+        add(`responsive:${source}`, !current(matrix) && earlier(matrices, source) ? 'stale' : 'needs-capture', `${source}: run ui_explore at narrow (320px), mobile (390px), tablet (834px) and desktop (1024px or wider) on the final revision.`, 'ui_explore');
       // Incomplete only because DOM inspection hit its bounds (a 20k-row mail app always truncates) is a
       // disclosed limit the agent cannot repair: once the captured pixels are seen it holds nothing open.
       // A capped plan (too many states) stays open, since fewer states fix it.
       else if (matrix!.status === 'fail' || matrix!.status === 'incomplete' && !matrix!.limited) add(`responsive:${source}`, matrix!.status, `${source}: responsive measurements ${matrix!.status}; repair defects or disclose the precise unresolved coverage.`);
       else if (!matrix!.seen) add(`responsive:${source}`, 'needs-pixels', `${source}: inspect the responsive matrix pixels with read/vision or permitted image_understand; DOM measurements cannot judge mobile composition.`);
       const judgment = matching(judgments, source);
-      if (!current(judgment) || judgment!.blocking) add(`visual:${source}`, 'unresolved', `${source}: visual review is missing, stale or unresolved; run visual_review, inspect pixels and record the measured rubric sections with runId (the taste agent judges the rest).`);
+      if (!current(judgment) || judgment!.blocking) add(`visual:${source}`, !current(judgment) && earlier(judgments, source) ? 'stale' : 'unresolved', `${source}: visual review is missing, stale or unresolved; run visual_review, inspect pixels and record the measured rubric sections with runId (the taste agent judges the rest).`, 'visual_review');
       // Only the actual reviewed surface owns an interaction obligation; an
       // abandoned comparison capture cannot hold every future task open.
       const run = [...runs.values()].findLast(row => current(row) && uiSource(row.capture.source, row.capture.dom) && (source === 'application' || (row.capture.surface ?? row.capture.source) === source));
@@ -58,17 +67,18 @@ export function createCreativeEvidence() {
         const done = current(interaction) ? interaction!.actions : new Set<string>();
         // Name the missing action itself: "verify the state" read as evaluate or a screenshot, and each such guess cost a refused completion.
         const missing = [!done.has('keyboard') && 'a Tab/Enter/Space/Escape key press', !done.has('verify') && 'a matching verify'].filter(Boolean);
-        if (missing.length) add(`interaction:${source}`, 'unresolved', `${target.source}: browser_session on this revision still needs ${missing.join(' and ')} (evaluate and screenshots do not count; a tab opened before the last edit shows the old page until it is reloaded).`);
+        if (missing.length) add(`interaction:${source}`, 'unresolved', `${target.source}: browser_session on this revision still needs ${missing.join(' and ')} (evaluate and screenshots do not count; a tab opened before the last edit shows the old page until it is reloaded).`, 'browser_session');
       }
     }
     for (const source of surfaces('svg')) {
       const inspected = geometry.get(source);
-      if (!current(inspected) || inspected!.failures) add(`geometry:${source}`, 'unresolved', `${source}: SVG geometry is missing, stale or has blocking defects; run svg_inspect action review and repair references, bounds and scaling.`);
+      if (!current(inspected) || inspected!.failures) add(`geometry:${source}`, 'unresolved', `${source}: SVG geometry is missing, stale or has blocking defects; run svg_inspect action review and repair references, bounds and scaling.`, 'svg_inspect');
       const judgment = judgments.get(source);
-      if (!current(judgment) || judgment!.blocking) add(`visual:${source}`, 'unresolved', `${source}: inspect intended-size SVG pixels and record the measured visual_review sections; geometry scores cannot establish legibility (the taste agent judges optical quality).`);
+      if (!current(judgment) || judgment!.blocking) add(`visual:${source}`, 'unresolved', `${source}: inspect intended-size SVG pixels and record the measured visual_review sections; geometry scores cannot establish legibility (the taste agent judges optical quality).`, 'visual_review');
     }
-    return rows.slice(0, 10);
+    return { rows: rows.slice(0, 10), missing };
   };
+  const obligations = (): Obligation[] => scan().rows;
   return {
     stamp,
     changed: () => [...changes].map(([file, row]) => ({ file, ...row })),
@@ -183,5 +193,7 @@ export function createCreativeEvidence() {
     },
     gaps: () => obligations().map(row => row.line),
     verification: obligations,
+    /** The tools whose absence retired an obligation, so the user can be told what was not checked and why. */
+    unavailable: () => [...scan().missing].sort(),
   };
 }

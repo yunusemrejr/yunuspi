@@ -7,12 +7,12 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedSender;
 use yp_agent::adapter::{Outgoing, Rewrite};
 use yp_agent::{
-    AfterToolCall, BoxFuture, Hooks, Message, ModelStream, NextTurn, Signal, StreamEvent,
+    AfterToolCall, Agent, BoxFuture, Hooks, Message, ModelStream, NextTurn, Signal, StreamEvent,
     StreamRequest, ToolCallContext, TurnContext, Verdict, message,
 };
 use yp_policy::compaction::is_flat_plan;
 
-use super::record::protocol;
+use super::record::{Recorder, protocol};
 use super::{Runtime, State, lock, text};
 use crate::config::Config;
 use crate::port::HostPort;
@@ -57,6 +57,7 @@ const HOST_STOPPED: &str =
 /// The conversion for the model, and the extension handlers' say over context and tools.
 pub struct SessionHooks {
     pub state: Arc<State>,
+    pub recorder: Arc<Recorder>,
 }
 
 impl SessionHooks {
@@ -80,6 +81,11 @@ impl SessionHooks {
 }
 
 impl Hooks for SessionHooks {
+    /// The end of a turn: its tool results are in, so the context messages held meanwhile can join.
+    fn flush_deferred_messages(&self, agent: &Agent) {
+        self.recorder.record_held(agent);
+    }
+
     fn transform_context<'a>(
         &'a self,
         messages: Vec<Message>,

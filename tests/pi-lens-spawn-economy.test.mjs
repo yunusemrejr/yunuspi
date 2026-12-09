@@ -115,7 +115,7 @@ test('opaque baselines belong to the individual Bash call and survive out-of-ord
   const store=new Store();
   let clock=10;
   const recovered=[],logs=[];
-  const api=load(['opaqueBaselineKey','handleToolCallImpl','handleToolResult'],{
+  const api=load(['opaqueBaselineKey','behaviorCallDetail','handleToolCallImpl','handleToolResult'],{
     path159:path,Date:{now:()=>clock},normalizeMapKey:f=>f,resolveToolCallCorrelationId:e=>e.toolCallId,
     getReadGuardCorrelationId:e=>e.toolCallId,getStableSessionId:ctx=>ctx.sessionManager.getSessionId(),
     getOpaqueBaselineStore:()=>store,logLatency:e=>logs.push(e),

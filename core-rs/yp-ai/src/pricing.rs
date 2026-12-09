@@ -89,6 +89,13 @@ pub(crate) fn calculate_cost(model: &Model, usage: &mut Value, request_at: Optio
             Some(rate) => cost[3] += long_write * rate / 1e6,
             None => complete = false,
         }
+        let derived = rates.get("cacheWrite1h").is_none_or(Value::is_null);
+        let input_missing = base["missing"]
+            .as_array()
+            .is_some_and(|m| m.iter().any(|name| name == "input"));
+        if derived && input_missing {
+            complete = false;
+        }
     }
     let mut total: f64 = cost.iter().sum();
     let priced = BUCKETS
@@ -325,6 +332,23 @@ pub(crate) fn apply_openrouter(usage: &mut Value, raw: &Value, receipt: &mut Rec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_hourly_write_priced_from_a_missing_input_rate_is_partial() {
+        // A catalog writes 0 for a price it does not know and lists the bucket in `missing`.
+        let cost = json!({"input": 0, "output": 6, "cacheRead": 0.2, "cacheWrite": 2.5, "missing": ["input"]});
+        let usage = || json!({"input": 0, "output": 10, "cacheRead": 0, "cacheWrite": 100, "cacheWrite1h": 50});
+        let derived = Model(json!({"provider": "p", "id": "m", "cost": cost}));
+        let mut priced = usage();
+        calculate_cost(&derived, &mut priced, Some(0.0));
+        assert_eq!(priced["cost"]["complete"], false);
+
+        let mut published = derived.0.clone();
+        published["cost"]["cacheWrite1h"] = json!(4);
+        let mut priced = usage();
+        calculate_cost(&Model(published), &mut priced, Some(0.0));
+        assert_eq!(priced["cost"]["complete"], true);
+    }
 
     #[test]
     fn deepseek_periods_follow_the_china_calendar() {
