@@ -16,6 +16,8 @@
  * K: four single look-ups in a row (one read/search/list call per step, no
  * parallel calls) get one batching note, then twenty quiet steps.
  */
+import { existsSync } from "node:fs";
+import path from "node:path";
 
 export const MOMENT_KEYS = [
 	"first-edit",
@@ -128,6 +130,23 @@ const LOOKUP_TOOLS = new Set([
 	"tool_search", "skill_review",
 ]);
 const STYLE_RE = /\.(?:css|scss|sass|less|styl|html?|jsx|tsx|vue|svelte|astro)$/i;
+// Matched on the JSON of the tool input, where the quotes of an import are escaped.
+const REMOTION_IMPORT_RE = /\\?["'](?:remotion|@remotion\/[\w-]+)\\?["']/;
+const REMOTION_CONFIG_FILES = ["remotion.config.ts", "remotion.config.js", "remotion.config.mjs"];
+
+/**
+ * A film source is judged as video (frames, playback, sound) by the media review, not as a page at
+ * phone and desktop widths: a file that imports Remotion, or any file inside a Remotion project.
+ */
+function isFilmSource(filePath: string, input: Record<string, unknown> | undefined): boolean {
+	if (/\.[jt]sx?$/i.test(filePath) && REMOTION_IMPORT_RE.test(JSON.stringify(input ?? {}))) return true;
+	let dir = path.dirname(path.resolve(filePath));
+	for (let level = 0; level < 6; level++, dir = path.dirname(dir)) {
+		if (REMOTION_CONFIG_FILES.some((name) => existsSync(path.join(dir, name)))) return true;
+		if (dir === path.dirname(dir)) break;
+	}
+	return false;
+}
 const SERVER_DIR_RE = /^(?:server|servers|auth|authentication|authorization|api|db|database|databases|migrations?|sql)$/i;
 const SERVER_FILE_RE = /^(?:server|auth|authentication|authorization|api|db|database|migrations?|sql|schema)$/i;
 const TEST_RE = /(?:^|[\s;&|])(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?test\b|\bnode\s+--test\b|\b(?:pytest|vitest|jest|mocha|ava|phpunit|rspec)\b|\bgo\s+test\b|\bcargo\s+test\b|\bmake\s+(?:test|check)\b/i;
@@ -198,7 +217,7 @@ export function observeMoment(st: MomentsState, obs: ToolObservation): string | 
 	if (edit) {
 		if (!isError) {
 			if (!st.edited) queue("first-edit");
-			if (filePath && STYLE_RE.test(filePath)) queue("style-file");
+			if (filePath && STYLE_RE.test(filePath) && !isFilmSource(filePath, input)) queue("style-file");
 			if (filePath && isServerPath(filePath)) queue("server-file");
 			st.edited = true;
 		}

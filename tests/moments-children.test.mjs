@@ -185,3 +185,24 @@ test("a child worker gets moment notes at tool calls and no reminder machinery",
 	}
 	assert.equal(batch, BATCH_NOTE);
 });
+
+test("a Remotion film source is not a page to look at at phone and desktop widths", () => {
+	const film = fs.mkdtempSync(path.join(os.tmpdir(), "pi-moments-film-"));
+	try {
+		fs.mkdirSync(path.join(film, "src"));
+		fs.writeFileSync(path.join(film, "remotion.config.ts"), "export {};\n");
+		// The first-edit note comes first and the next waits out the gap: drain the notes and see whether the page question is among them.
+		const asked = (input) => {
+			const st = createMomentsState();
+			call(st, "write", input);
+			const notes = [nextNote(st), nextNote(st)];
+			return notes.includes(momentNote("style-file", false));
+		};
+		assert.equal(asked({ path: path.join(film, "src", "Scene.tsx"), content: "export const A = () => <div/>;" }), false, "inside a Remotion project");
+		assert.equal(asked({ path: path.join(film, "src", "style.css"), content: "a{}" }), false, "a stylesheet of the film");
+		assert.equal(asked({ path: "/nonexistent-film/Scene.tsx", content: "import { AbsoluteFill } from \"remotion\";" }), false, "imports remotion");
+		assert.equal(asked({ path: "/nonexistent-site/App.tsx", content: "export const A = () => <div/>;" }), true, "a plain page component still asks");
+	} finally {
+		fs.rmSync(film, { recursive: true, force: true });
+	}
+});
