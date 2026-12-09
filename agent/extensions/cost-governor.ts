@@ -54,6 +54,7 @@ import {
 	gateEffortSwitch,
 	levelRank,
 } from "./lib/effort-policy.mjs";
+import { isProviderPolicyRefusal, formatProviderRefusalGuidance } from "./lib/provider-refusal.ts";
 import { thinkingChangeBreaksPromptCache } from "./lib/adaptive-execution.ts";
 import { sessionObservability } from "./lib/session-observability.ts";
 import { createCacheSentinel, describeCacheMisses } from "./lib/cache-sentinel.ts";
@@ -105,6 +106,8 @@ const READ_MANY_MAX_FILES = 6;
 const READ_MANY_TOTAL_CHARS = 64_000;
 const READ_MANY_FILE_CHARS = 24_000;
 const ECONOMY_TOOL_MAX = 10_000;
+const TEXT_HEAVY_TOOLS = new Set(["git_info", "fetch_content", "ui_explore", "browser_session"]);
+const TEXT_HEAVY_TOOL_MAX = 16_000;
 
 const enabled = () => String(process.env.PI_CONTEXT_GOVERNOR ?? "").toLowerCase() !== "off";
 
@@ -367,7 +370,7 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 	let effortAuto: string | undefined;
 	/** Who applied `effortAuto`: economy step-downs restore at the next human
 	 * turn; a Jev decision is re-judged at the next turn instead. */
-	let effortAutoSource: "economy" | "jev" | "restore" | "overrun" | undefined;
+	let effortAutoSource: "economy" | "jev" | "restore" | "overrun" | "routine" | undefined;
 	let effortNoticeSent = false;
 	let lastUserText = "";
 	/** Level used for the current turn's requests, and the prompt size last seen
@@ -379,6 +382,8 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 	 * already paid for; the cache gate only applies to a warm prefix. */
 	let effortCacheCold = true;
 	let effortTurnErrors = 0;
+	let routineSteppedDown = false;
+	let refusalNoticedInRun = false;
 	/** Reasoning-overrun recoveries used in this human turn. */
 	let overrunRecoveries = 0;
 	const effortPending: string[] = [];
@@ -415,6 +420,10 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 	const effectiveToolMax = (toolName: string): number => {
 		const base = economy ? Math.min(toolResultMax(), ECONOMY_TOOL_MAX) : toolResultMax();
 		if (toolName === "grep" || toolName === "find" || toolName === "ls") return Math.min(base, 10_000);
+		// Measured uncapped text-heavy tools: ui_explore reached 60KB, git_info
+		// 32KB and fetch_content 30KB in real sessions. They are capped like a
+		// read; image blocks survive and oversized text spills to a file.
+		if (TEXT_HEAVY_TOOLS.has(toolName)) return Math.min(base, TEXT_HEAVY_TOOL_MAX);
 		// A read gets what a shell command gets: with less, paging a file through the shell is the better reader.
 		if (toolName === "read" || toolName === "read_many" || toolName === "bash" || toolName === "powershell") return base;
 		return 0; // write/edit/test and structured MCP tools keep their contracts
@@ -456,6 +465,9 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 		effortMarks.clear();
 		effortCacheCold = true;
 		effortTurnErrors = 0;
+		routineSteppedDown = false;
+		routineSteppedDown = false;
+		refusalNoticedInRun = false;
 		overrunRecoveries = 0;
 		effortPending.length = 0;
 	};
@@ -499,7 +511,7 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 	/** The level a route really runs: the core clamps one its model lacks. */
 	const levelInForce = (level: string, model: any): string => (model ? clampThinkingLevel(model, level as any) : level);
 
-	const applyEffort = (level: string | undefined, ctx?: any, reason?: string, source: "economy" | "jev" | "restore" | "overrun" = "economy") => {
+	const applyEffort = (level: string | undefined, ctx?: any, reason?: string, source: "economy" | "jev" | "restore" | "overrun" | "routine" = "economy") => {
 		if (!level) return;
 		let current = "";
 		try {
@@ -628,6 +640,7 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 		effortMarks.clear();
 		effortCacheCold = true;
 		effortTurnErrors = 0;
+		routineSteppedDown = false;
 		if (!effortInitialized || effortManual) return;
 		// The configured ceiling stays the human's: a route lacking it runs its clamp
 		// (applyEffort compares against that), and switching back restores the full level.
@@ -637,7 +650,9 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 		try { effortLevelUsed = String(pi.getThinkingLevel()); } catch { effortLevelUsed = undefined; }
 	});
 	pi.on("input", (event: any, ctx: any) => {
-		if (!effortInitialized || event?.source === "extension") return;
+		if (event?.source === "extension") return;
+		routineSteppedDown = false;
+		if (!effortInitialized) return;
 		const text = typeof event?.originalText === "string" ? event.originalText : event?.text;
 		if (typeof text === "string" && text.trim()) lastUserText = text.slice(0, 8_000);
 		effort?.reset();
@@ -841,13 +856,23 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 		applyEffort(gate.level, ctx, `jev: ${tier} request${shortPlain ? " (short)" : ""}`, "jev");
 	};
 	pi.on("before_agent_start", async (event: any, ctx: any) => {
+		if (routineSteppedDown && effortCeiling && !effortManual && !economy) {
+			applyEffort(effortCeiling, ctx, "new turn; configured level restored", "routine");
+		}
+		routineSteppedDown = false;
+		refusalNoticedInRun = false;
 		try { await judgeEffort(event, ctx); } catch { /* a judge must never delay or break the request */ }
 	});
 	pi.on("turn_end", (event: any, ctx: any) => {
-		if (!adaptiveEffortEnabled || !economy || effortManual || !effort || !effortCeiling) return;
+		const message = event?.message;
+		if (message?.role === "assistant" && !refusalNoticedInRun && isProviderPolicyRefusal({ stopReason: message?.stopReason, errorMessage: message?.errorMessage })) {
+			refusalNoticedInRun = true;
+			try { sessionObservability()[Symbol.for("yunus-pi.health.v1")]?.("provider.refusal", { provider: ctx?.model?.provider }); } catch { /* visibility only */ }
+			notify(ctx, formatProviderRefusalGuidance(ctx?.model?.provider));
+		}
+		if (!adaptiveEffortEnabled || effortManual || !effort || !effortCeiling) return;
 		// Where a thinking change re-bills the cached prefix (Anthropic, Qwen templates, DeepSeek) the step-down costs more than it saves.
 		if (thinkingChangeBreaksPromptCache(ctx?.model)) return;
-		const message = event?.message;
 		if (message?.role !== "assistant") return;
 		const calls = Array.isArray(message.content) ? message.content.filter((block: any) => block?.type === "toolCall") : [];
 		const tools = calls.map((call: any) => String(call.name ?? "")).filter(Boolean);
@@ -863,6 +888,24 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 		}
 		const errors = (Array.isArray(event?.toolResults) ? event.toolResults : []).filter((result: any) => result?.isError === true).length;
 		const advice = effort.advise({ tools, errors, files: paths.size, userText: lastUserText });
+		if (!economy) {
+			if (errors !== 0 || paths.size !== 0 || advice.difficulty !== "routine" || !advice.mechanical) effort.reset();
+			if (errors === 0 && paths.size === 0 && advice.difficulty === "routine" && advice.mechanical && advice.streak >= 2) {
+				const stepped = lowerThinking(effortCeiling);
+				const currentLevel = String(pi.getThinkingLevel());
+				if (stepped && stepped !== "minimal" && stepped !== "off" && levelRank(stepped) < levelRank(currentLevel)) {
+					applyEffort(stepped, ctx, "routine mechanical read streak", "routine");
+					routineSteppedDown = true;
+					return;
+				}
+				return;
+			}
+			if (routineSteppedDown) {
+				applyEffort(effortCeiling, ctx, "routine streak ended; ceiling restored", "routine");
+				routineSteppedDown = false;
+			}
+			return;
+		}
 		const desired = advice.difficulty === "routine" && advice.mechanical ? advice.level : effortCeiling;
 		if (desired && desired !== effortCeiling) applyEffort(desired, ctx, "economy mode", "economy");
 		else if (effortAuto && effortCeiling) applyEffort(effortCeiling, ctx, "economy mode restored", "economy");
@@ -1005,6 +1048,11 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 		// prompt cache, because quality outranks it).
 		if (event?.isError === true && !effortManual && !economy) {
 			effortTurnErrors += 1;
+			effort?.reset();
+			if (routineSteppedDown && effortCeiling) {
+				applyEffort(effortCeiling, ctx, "tool error; configured level restored", "routine");
+				routineSteppedDown = false;
+			}
 			if (effortTurnErrors >= 2 && effortAuto && effortCeiling && effortAuto !== effortCeiling) {
 				applyEffort(effortCeiling, ctx, `${effortTurnErrors} tool errors; configured level restored`, "jev");
 			}

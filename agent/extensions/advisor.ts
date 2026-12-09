@@ -37,6 +37,8 @@ import { askEffortJudge } from "./lib/effort-judge.ts";
 import { askTypedDecision } from "./lib/micro-intelligence/jev-decisions.ts";
 import { CODEX_PROVIDER, codexSessionDelta, codexSessionOverBudget, readCodexUsageFor, sessionIdOf } from "./lib/codex-usage.ts";
 import { loadTeamConfig, resolveModelSetting, type TeamSettings } from "./lib/team.ts";
+import { forbiddenPaidRoute, paidRouteRefusal } from "./lib/vendor-policy.ts";
+import { formatProviderRefusalGuidance, isProviderPolicyRefusal } from "./lib/provider-refusal.ts";
 import { intersectThinkingCeilings, sessionThinkingCeiling } from "./pi-subagents/src/shared/thinking-ceiling.ts";
 
 export const ADVISOR_ENTRY = "advisor-v1";
@@ -158,7 +160,16 @@ export default function advisorExtension(pi: any) {
 	};
 
 	/** One accepted question to one target; the caller holds the in-flight claim. */
-	const consult = async (target: Target, setting: string, points: number, asked: string, signal: AbortSignal | undefined, ctx: any) => {
+	const consult = async (
+		target: Target,
+		setting: string,
+		points: number,
+		asked: string,
+		signal: AbortSignal | undefined,
+		ctx: any,
+		team?: Pick<TeamSettings, "advisor" | "consultant" | "paidVendors">,
+		allowHandoff = true,
+	): Promise<{ isError?: boolean; content: { type: "text"; text: string }[] }> => {
 		const available = ctx?.modelRegistry?.getAvailable?.() ?? [];
 		const route = resolveModelSetting(setting, available);
 		const model = route && available.find((candidate: any) => routeOf(candidate) === route);
@@ -219,14 +230,53 @@ export default function advisorExtension(pi: any) {
 		// The call may have spent quota whatever its outcome. The reading is taken in the
 		// background, so the answer is not held back and the next call's breaker sees it a moment later.
 		if (onSubscription) void readCodexUsageFor(ctx, { force: true });
+		const tryPolicyHandoff = async (errorMessage: string, stopReason?: unknown) => {
+			if (bounded.aborted || !isProviderPolicyRefusal({ stopReason, errorMessage })) return undefined;
+			if (allowHandoff && team) {
+				const alt: Target = target === "advisor" ? "consultant" : "advisor";
+				const altLimits = LIMITS[alt];
+				if (isSet(team[alt]) && runUsed[alt] < altLimits.run && sessionUsed[alt] < altLimits.session) {
+					const altRoute = resolveModelSetting(team[alt], available);
+					const altModel = altRoute && available.find((candidate: any) => routeOf(candidate) === altRoute);
+					const blocked =
+						altModel &&
+						team.paidVendors === "block" &&
+						(forbiddenPaidRoute(routeOf(altModel)) || paidRouteRefusal(altModel, ctx?.modelRegistry));
+					if (altModel && altModel.provider !== model.provider && !blocked) {
+						const handed = await consult(alt, team[alt], points, asked, signal, ctx, team, false);
+						if (!handed.isError && handed.content?.[0]?.text) {
+							return {
+								...handed,
+								content: [
+									{
+										type: "text" as const,
+										text: `[Handed off from ${target} (${model.provider}) after provider policy refusal]\n${handed.content[0].text}`,
+									},
+								],
+							};
+						}
+						const altErr = handed.content?.[0]?.text?.trim();
+						if (altErr) {
+							return refuse(`${formatProviderRefusalGuidance(model.provider)} Alternate ${alt} (${altModel.provider}) also failed: ${altErr}`);
+						}
+					}
+				}
+			}
+			return refuse(formatProviderRefusalGuidance(model.provider));
+		};
 		if (failure) {
 			usage(bounded.aborted ? "cancelled" : "failed");
 			record({ id, at: Date.now(), route, target, status: "failed" });
-			return refuse(`The ${target} call failed: ${failure.error instanceof Error ? failure.error.message : String(failure.error)}`);
+			const errMsg = failure.error instanceof Error ? failure.error.message : String(failure.error);
+			const handled = await tryPolicyHandoff(errMsg);
+			if (handled) return handled;
+			return refuse(`The ${target} call failed: ${errMsg}`);
 		}
-		if (bounded.aborted || ["error", "aborted"].includes(response?.stopReason)) {
+		if (bounded.aborted || ["error", "aborted", "refusal", "sensitive", "content_filter"].includes(response?.stopReason)) {
 			usage(bounded.aborted ? "cancelled" : "failed", response?.usage);
 			record({ id, at: Date.now(), route, target, status: "failed" });
+			const handled = await tryPolicyHandoff(String(response?.errorMessage ?? ""), response?.stopReason);
+			if (handled) return handled;
 			const why = bounded.aborted ? "was cancelled or timed out" : `failed: ${String(response?.errorMessage ?? response?.stopReason).slice(0, 300)}`;
 			return refuse(`The ${target} call ${why}.`);
 		}
@@ -304,7 +354,7 @@ export default function advisorExtension(pi: any) {
 
 				inFlight = true;
 				try {
-					return await consult(target, team[target], team.subscriptionPoints, asked, signal, ctx);
+					return await consult(target, team[target], team.subscriptionPoints, asked, signal, ctx, team, true);
 				} finally {
 					inFlight = false;
 				}

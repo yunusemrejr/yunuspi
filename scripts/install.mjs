@@ -539,6 +539,8 @@ try {
     rustCore = phase('rust core', () => buildRustCore({ runtime, offline }));
     if (rustCore.built) console.log(`Rust core built in ${((performance.now() - started) / 1000).toFixed(1)} s; dependencies cached in ${rustCore.targetDir}, so the next install is faster.`);
     else console.log(`Rust core not built: ${rustCore.reason}. This install runs the JavaScript core.`);
+  } else if (fs.existsSync(crates)) {
+    console.warn('Warning: --install-deps was not passed, so the Rust core was not built; this install defaults to the JavaScript core. Re-run with --apply --install-deps to build and enable the Rust core.');
   }
   // The default core only when it was built here, so a machine without Rust starts quietly on the JavaScript core.
   fs.writeFileSync(defaultCoreFile(stage), `${rustCore.built ? DEFAULT_CORE : 'js'}\n`);

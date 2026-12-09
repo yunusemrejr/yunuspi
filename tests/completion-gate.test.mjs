@@ -88,11 +88,13 @@ test('receipt collection prefers structured sources and fails legacy lines close
 
 test('protected reviews give source-specific guidance even when combined', () => {
   const make = source => ({ source, id: source, state: 'blocked', line: source, requiresUserWaiver: true });
-  const result = completionGateReceipts('plan-complete', [make('taste'), make('media production'), make('other')], new Set());
+  const result = completionGateReceipts('plan-complete', [make('taste'), make('media production'), make('quality review'), make('other')], new Set());
   assert.match(result.reason, /agent "taste" in the foreground/);
   assert.match(result.reason, /video_qa/);
+  assert.match(result.reason, /Authoritative review consensus is unresolved/);
   assert.match(result.reason, /Resolve other review/);
   assert.equal(completionGateReceipts('plan-complete', [make('taste')], new Set([result.key])).block, true);
+  assert.equal(completionGateReceipts('plan-complete', [make('authoritative consensus')], new Set([result.key])).block, true);
 });
 
 test('receipt ordering does not change retry identity', () => {

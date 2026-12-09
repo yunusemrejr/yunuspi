@@ -180,6 +180,7 @@
     "project-vector-store.ts",
     "prompt-analysis-runtime.ts",
     "prompt-interpretation.ts",
+    "provider-refusal.ts",
     "quality-review-owner.ts",
     "quality-review-signals.ts",
     "quality-review.ts",

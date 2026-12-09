@@ -44,6 +44,8 @@ export interface FoldState {
 	cutoffKey: string;
 	/** Position hints for the append-only case. Always check the key. */
 	cutoffIndex?: number;
+	/** Original exclusive tail end; later appended messages remain untouched. */
+	foldedTailEnd?: number;
 	/** Latest user message kept verbatim when it precedes the cutoff. */
 	lastUserKey?: string;
 	lastUserIndex?: number;
@@ -416,6 +418,17 @@ function digestMessage(digest: string): GovernedMessage {
 	};
 }
 
+/** Prune only the original folded tail; appended reminders must remain stable. */
+export function pruneFoldedTailReminders(tail: readonly GovernedMessage[], cutoff: number, foldEnd?: number): GovernedMessage[] {
+	if (foldEnd === undefined) return [...tail];
+	const end = Math.max(0, Math.min(tail.length, foldEnd - cutoff));
+	let latest = -1;
+	for (let i = 0; i < end; i++) {
+		if (tail[i]?.role === "custom" && tail[i]?.customType === "reminders") latest = i;
+	}
+	return tail.filter((message, i) => i >= end || i === latest || message.role !== "custom" || message.customType !== "reminders");
+}
+
 /**
  * Apply a stored fold to a message list. Returns undefined when the cutoff
  * message can no longer be found (branch rewrite/fork), so the caller can
@@ -437,7 +450,7 @@ export function applyFold(messages: readonly GovernedMessage[], fold: FoldState)
 		if (lastUser < 0) return undefined;
 		view.push(messages[lastUser]!);
 	}
-	view.push(...messages.slice(cutoff));
+	view.push(...pruneFoldedTailReminders(messages.slice(cutoff), cutoff, fold.foldedTailEnd));
 	return view;
 }
 
@@ -465,12 +478,14 @@ export function createFold(messages: readonly GovernedMessage[], options: FoldOp
 		digest,
 		cutoffKey: messageKey(cutoffMessage),
 		cutoffIndex: choice.cutoff,
+		foldedTailEnd: messages.length,
 		...(lastUserMessage ? { lastUserKey: messageKey(lastUserMessage), lastUserIndex: choice.lastUserIndex } : {}),
 		foldedTokens,
 		keptTokens,
 		budget: options.budgetTokens,
 	};
-	const view: GovernedMessage[] = [digestMessage(digest), ...(lastUserMessage ? [lastUserMessage] : []), ...messages.slice(choice.cutoff)];
+	const keptTail = pruneFoldedTailReminders(messages.slice(choice.cutoff), choice.cutoff, fold.foldedTailEnd);
+	const view: GovernedMessage[] = [digestMessage(digest), ...(lastUserMessage ? [lastUserMessage] : []), ...keptTail];
 	return { messages: view, fold, created: true };
 }
 

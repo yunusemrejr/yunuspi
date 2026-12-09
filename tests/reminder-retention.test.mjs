@@ -118,3 +118,29 @@ test('startup pruning and reminder publication serialize across the read-to-unli
  assert.equal(writeRemindersState(sid, next), true, 'a later attempt can acquire the released lock');
  assert.deepEqual(readRemindersRestore(sid).custom, ['A freshly registered reminder']);
 });
+
+test('steering cap bounds repeat nudges without suppressing due manual reminders', async () => {
+ const oldCap = process.env.PI_MAX_REMINDER_STEERS_PER_RUN, oldNow = Date.now;
+ process.env.PI_MAX_REMINDER_STEERS_PER_RUN = '1';
+ let now = oldNow(); Date.now = () => now;
+ const sid = 'steer-cap-test', hooks = new Map(), sent = [];
+ const state = defaultRemindersState();
+ state.manual = [{id:'manual-cap',text:'Keep the user requirement',active:true,createdAt:now,nextFireAt:now + 1000,delivered:0}];
+ assert.equal(writeRemindersState(sid,state),true);
+ const pi = {on(name,fn){const a=hooks.get(name)??[];a.push(fn);hooks.set(name,a);},registerCommand(){},getActiveTools:()=>[],
+  async sendMessage(message, options){sent.push(message); if(options?.commitDelivery) options.commitDelivery(()=>{}); else options?.onAccepted?.();}};
+ const ctx = {cwd:temporaryHome,sessionManager:{getSessionId:()=>sid,getBranch:()=>[]},ui:{notify(){}},isIdle:()=>false,hasPendingMessages:()=>false};
+ const emit = async (name,event={}) => {for(const fn of hooks.get(name)??[]) await fn(event,ctx);};
+ try {
+  reminders(pi); await emit('session_start',{reason:'resume'}); await emit('agent_start');
+  const paragraph = 'Repeated detailed reasoning about the task and evidence. '.repeat(12);
+  const message = {role:'assistant',content:[{type:'thinking',thinking:Array(5).fill(paragraph).join('\n\n')}]};
+  const update = {assistantMessageEvent:{type:'thinking_delta',delta:'x'.repeat(3000)},message};
+  await emit('turn_start'); await emit('message_update',update); assert.equal(sent.length,1);
+  now += 180000; await emit('agent_start'); await emit('turn_start'); await emit('message_update',update);
+  assert.equal(sent.length,1,'additional automatic nudge is capped');
+  await emit('turn_end',{message:{...message,stopReason:'toolUse'},toolResults:[{toolCallId:'ok'}]});
+  assert.equal(sent.length,2); assert.match(sent[1].content,/Keep the user requirement/);
+  assert.doesNotMatch(sent[1].content,/reasoning-check/);
+ } finally {Date.now=oldNow; if(oldCap===undefined) delete process.env.PI_MAX_REMINDER_STEERS_PER_RUN; else process.env.PI_MAX_REMINDER_STEERS_PER_RUN=oldCap;}
+});

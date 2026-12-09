@@ -104,6 +104,20 @@ test("status lists the other harnesses' sessions and send reaches them by name",
 	await pi.fire("session_shutdown");
 });
 
+test("long cross-harness peer messages are bounded to 2000 characters with a truncation marker", async () => {
+	const { pi, claude } = fixture();
+	await pi.fire("session_start");
+	const peer = claude();
+	const target = peer.peers().find((p) => p.harness === "yunuspi");
+	const longMsg = "status update line. ".repeat(160);
+	assert.equal(peer.send(target.name, longMsg).ok, true);
+	await waitFor(() => pi.messages.length === 1);
+	const content = pi.messages[0].message.content;
+	assert.match(content, /… \[truncated\]/);
+	assert.ok(content.length < 2400, `expected bounded peer message, got ${content.length} chars`);
+	await pi.fire("session_shutdown");
+});
+
 test("a session that starts with the same first 8 characters is a new bridge session, the same session entered again is not", async () => {
 	const { root, pi } = fixture();
 	const records = () => fs.readdirSync(path.join(root, "sessions")).map((file) => JSON.parse(fs.readFileSync(path.join(root, "sessions", file), "utf8")));

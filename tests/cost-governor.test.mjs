@@ -793,3 +793,64 @@ test('recent same-model DeepSeek resume preserves the prefix; cold, route switch
 		if (old === undefined) delete process.env.PI_CONTEXT_BUDGET; else process.env.PI_CONTEXT_BUDGET = old;
 	}
 });
+
+test('fold replay preserves its pruned prefix when reminders are appended', () => {
+ const messages = [user('task'), assistant('old '.repeat(4000)), assistant('recent '.repeat(100)),
+  {role:'custom',customType:'reminders',content:'old'}, assistant('between'),
+  {role:'custom',customType:'reminders',content:'latest'}, assistant('tail')];
+ const result = createFold(messages, {budgetTokens:1000, keepRecentTokens:2000});
+ assert.ok(result);
+ assert.deepEqual(applyFold(messages, result.fold), result.messages);
+ assert.equal(result.messages.some(m => m.content === 'old'), false);
+ assert.equal(result.messages.some(m => m.content === 'latest'), true);
+ const later = [{role:'custom',customType:'reminders',content:'new'}, assistant('next'), {role:'custom',customType:'reminders',content:'newer'}];
+ assert.deepEqual(applyFold([...messages,...later], result.fold), [...result.messages,...later]);
+});
+
+test('text-heavy tools cap text while preserving images', async () => {
+ const saved = process.env.PI_COST_BUDGET_USD; process.env.PI_COST_BUDGET_USD = 'off';
+ try {
+  const {default: register} = await import(extensionUrl); const {pi,hooks} = fakePi(); register(pi);
+  const ctx = fakeCtx(); hooks.get('session_start')[0]({},ctx);
+  const image = {type:'image',data:'example',mimeType:'image/png'};
+  for (const toolName of ['git_info','fetch_content','ui_explore','browser_session']) {
+   const result = await hooks.get('tool_result')[0]({toolName,content:[{type:'text',text:'a'.repeat(30000)},image]},ctx);
+   assert.ok(result.content.find(b => b.type === 'text').text.length <= 16000);
+   assert.ok(result.content.includes(image));
+  }
+ } finally { if(saved === undefined) delete process.env.PI_COST_BUDGET_USD; else process.env.PI_COST_BUDGET_USD = saved; }
+});
+
+test('normal routine reads step down once and restore on edits or one error, except on cache-breaking routes', async () => {
+ const saved = process.env.PI_COST_BUDGET_USD; process.env.PI_COST_BUDGET_USD = 'off';
+ try {
+  const {default: register} = await import(extensionUrl);
+  for (const provider of ['openai','deepseek']) {
+   const {pi,hooks,thinking} = fakePi(); register(pi);
+   const ctx = fakeCtx({model:{provider,id: provider === 'openai' ? 'gpt-5' : 'deepseek-flash',reasoning:true,thinkingLevelMap:{max:'max',xhigh:'xhigh',high:'high',medium:'medium',low:'low'},contextWindow:400000}});
+   hooks.get('session_start')[0]({},ctx);
+   const turn = (name, args={}) => hooks.get('turn_end')[0]({message:{role:'assistant',content:[{type:'toolCall',name,arguments:args}]},toolResults:[{isError:false}]},ctx);
+   turn('read'); assert.equal(thinking(),'max'); turn('read');
+   if (provider === 'deepseek') { assert.equal(thinking(),'max'); continue; }
+   assert.equal(thinking(),'xhigh'); turn('edit',{path:'a'}); assert.equal(thinking(),'max');
+   turn('read'); turn('read'); assert.equal(thinking(),'xhigh');
+   await hooks.get('tool_result')[0]({toolName:'read',isError:true,content:[]},ctx); assert.equal(thinking(),'max');
+  }
+ } finally { if(saved === undefined) delete process.env.PI_COST_BUDGET_USD; else process.env.PI_COST_BUDGET_USD = saved; }
+});
+
+test('provider policy refusal notifies once per run, independent of adaptive effort', async () => {
+ const saved = process.env.PI_ADAPTIVE_EFFORT; process.env.PI_ADAPTIVE_EFFORT = 'off';
+ try {
+  const {default: register} = await import(extensionUrl); const {pi,hooks} = fakePi(); register(pi);
+  const ctx = fakeCtx(); hooks.get('session_start')[0]({},ctx);
+  const end = message => hooks.get('turn_end')[0]({message},ctx);
+  end({role:'assistant',stopReason:'error',errorMessage:'rate limit 429'});
+  assert.equal(ctx.notifications.length,0);
+  const refusal = {role:'assistant',stopReason:'content_filter'};
+  end(refusal); end(refusal); assert.equal(ctx.notifications.length,1);
+  assert.match(ctx.notifications[0].text,/provider policy/i);
+  await hooks.get('before_agent_start')[0]({prompt:'Continue'},ctx);
+  end(refusal); assert.equal(ctx.notifications.length,2);
+ } finally { if(saved === undefined) delete process.env.PI_ADAPTIVE_EFFORT; else process.env.PI_ADAPTIVE_EFFORT=saved; }
+});

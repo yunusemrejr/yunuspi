@@ -70,3 +70,51 @@ test('the decision deadline does not wait for a stuck transport', async () => {
   assert.equal(result.skipped, 'decision-timeout-or-cancelled');
   assert.equal(seenSignal.aborted, true);
 });
+
+test('semantically equivalent state with whitespace drift reuses cached decision', async () => {
+  setting('openrouter/deepseek/deepseek-v4-flash');
+  let calls = 0;
+  const ctx = { cwd: dir, sessionManager: { getSessionId: () => 'norm-cache', appendCustomEntry() {} }, modelRegistry: {
+    getAvailable: () => [model],
+    completeSimple: async () => {
+      calls++;
+      return { stopReason: 'stop', content: [{type:'text',text:'{"simple":0.8}'}], usage: {input:20} };
+    },
+  } };
+  const first = await askEffortJudge(ctx, 'effort', {request:'  Fix   a\n  spacing typo  '}, questions, opts);
+  const second = await askEffortJudge(ctx, 'effort', {request:'Fix a spacing typo'}, questions, opts);
+  assert.equal(first.ok, true);
+  assert.equal(second.ok, true);
+  assert.equal(second.usage.cached, true);
+  assert.equal(calls, 1);
+});
+
+test('auto decision mode fails over once on transient/invalid failure but never on provider policy refusal', async () => {
+  setting('auto');
+  const backup = { provider: 'openrouter', id: 'qwen/qwen-3-flash', api: 'openai-completions', maxTokens: 1200 };
+  const seen = [];
+  const ctx = { cwd: dir, sessionManager: { getSessionId: () => 'auto-failover', appendCustomEntry() {} }, modelRegistry: {
+    getAvailable: () => [model, backup],
+    completeSimple: async (target) => {
+      seen.push(target.id);
+      if (seen.length === 1) return { stopReason: 'stop', content: [{type:'text',text:'not-json'}], usage: {} };
+      return { stopReason: 'stop', content: [{type:'text',text:'{"simple":0.9}'}], usage: {input:18} };
+    },
+  } };
+  const ok = await askEffortJudge(ctx, 'effort', {request:'Check failover path'}, questions, opts);
+  assert.equal(ok.ok, true);
+  assert.equal(seen.length, 2);
+  assert.notEqual(seen[0], seen[1]);
+
+  const seenRefusal = [];
+  const ctxRefusal = { cwd: dir, sessionManager: { getSessionId: () => 'auto-refusal', appendCustomEntry() {} }, modelRegistry: {
+    getAvailable: () => [model, backup],
+    completeSimple: async (target) => {
+      seenRefusal.push(target.id);
+      return { stopReason: 'error', errorMessage: 'content_policy_violation', content: [], usage: {} };
+    },
+  } };
+  const skipped = await askEffortJudge(ctxRefusal, 'effort', {request:'Refused prompt'}, questions, opts);
+  assert.equal(skipped.ok, false);
+  assert.equal(seenRefusal.length, 1, 'policy refusal must not trigger silent decision failover');
+});

@@ -135,3 +135,49 @@ test('a bad call is refused, and the dialog runs as a barrier among the response
 	assert.equal(bad.isError, true);
 	assert.equal(h.tool.executionMode, 'sequential');
 });
+
+test('duplicate questions in one run reuse the prior answer, and per-run cap resets on new user input', async () => {
+	const prev = process.env.PI_ASK_USER_MAX_PER_RUN;
+	process.env.PI_ASK_USER_MAX_PER_RUN = '2';
+	try {
+		const handlers = new Map();
+		let registered;
+		const pi = {
+			registerTool(t) { registered = t; },
+			on(name, fn) { handlers.set(name, [...(handlers.get(name) ?? []), fn]); },
+		};
+		askUserExtension(pi);
+		let dialogCalls = 0;
+		const ctx = {
+			hasUI: true,
+			ui: {
+				select: async (_title, lines) => {
+					dialogCalls++;
+					return lines[0];
+				},
+			},
+		};
+		const q1 = { question: 'Keep cache?', options: [{ label: 'Keep' }, { label: 'Drop' }] };
+		const first = await registered.execute('1', q1, undefined, undefined, ctx);
+		assert.equal(first.details.outcome, 'chosen');
+		const dup = await registered.execute('2', { question: '  Keep   cache? ', options: [{ label: 'Keep' }, { label: 'Drop' }] }, undefined, undefined, ctx);
+		assert.equal(dup.details.outcome, 'duplicate');
+		assert.equal(dialogCalls, 1);
+		const caseDiff = await registered.execute('2b', { question: 'keep cache?', options: [{ label: 'Keep' }, { label: 'Drop' }] }, undefined, undefined, ctx);
+		assert.equal(caseDiff.details.outcome, 'chosen', 'case-sensitive questions must not collide');
+		assert.equal(dialogCalls, 2);
+
+		const capped = await registered.execute('4', { question: 'Third question?', options: [{ label: 'A' }, { label: 'B' }] }, undefined, undefined, ctx);
+		assert.equal(capped.details.outcome, 'capped');
+		assert.match(capped.content[0].text, /Per-run question limit \(2\) reached/);
+		assert.equal(dialogCalls, 2);
+
+		for (const fn of handlers.get('input') ?? []) fn({ source: 'user' });
+		const afterReset = await registered.execute('5', { question: 'Fresh run question?', options: [{ label: 'A' }, { label: 'B' }] }, undefined, undefined, ctx);
+		assert.equal(afterReset.details.outcome, 'chosen');
+		assert.equal(dialogCalls, 3);
+	} finally {
+		if (prev === undefined) delete process.env.PI_ASK_USER_MAX_PER_RUN;
+		else process.env.PI_ASK_USER_MAX_PER_RUN = prev;
+	}
+});

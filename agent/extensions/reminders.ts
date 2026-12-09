@@ -457,6 +457,13 @@ function logReminderErr(where: string, err: unknown): void {
 	}
 }
 
+function maxReminderSteersPerRun(): number {
+	const value = process.env.PI_MAX_REMINDER_STEERS_PER_RUN;
+	if (value === undefined || value.trim() === "") return 2;
+	const parsed = Number(value);
+	return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : 2;
+}
+
 // ---------------------------------------------------------------- extension
 
 export default function remindersExtension(pi: ExtensionAPI) {
@@ -539,6 +546,7 @@ export default function remindersExtension(pi: ExtensionAPI) {
 			blockedBy?: number[];
 		}>
 	>();
+	let steersInRun = 0;
 	let loop = createLoopTracker();
 	let recoveryRoute: { provider: string; model: string } | undefined;
 	let thinkingChars = 0,
@@ -1044,6 +1052,7 @@ export default function remindersExtension(pi: ExtensionAPI) {
 	pi.on("message_update", async (event, ctx) => {
 		if (
 			loop.nudged ||
+			(maxReminderSteersPerRun() > 0 && steersInRun >= maxReminderSteersPerRun()) ||
 			streamingSteerInFlight ||
 			ctx.signal?.aborted ||
 			ctx.isIdle?.() !== false ||
@@ -1079,6 +1088,7 @@ export default function remindersExtension(pi: ExtensionAPI) {
 				{ deliverAs: "steer" },
 			);
 			if (targetLoop !== loop) return;
+			steersInRun += 1;
 			targetLoop.nudged = true;
 			streamingSteered = true;
 			if (ctx.model)
@@ -1096,6 +1106,7 @@ export default function remindersExtension(pi: ExtensionAPI) {
 	pi.on("input", (event, ctx) => {
 		recoveryRoute = undefined;
 		if (event.source !== "extension") {
+			steersInRun = 0;
 			try {
 				const sid = sidOf(ctx);
 				if (sid) finalizeCompliance(sid);
@@ -1198,6 +1209,7 @@ export default function remindersExtension(pi: ExtensionAPI) {
 			const candidate = loop.finishTurn() ?? reasoning;
 			const nudge =
 				!loop.nudged &&
+				(maxReminderSteersPerRun() === 0 || steersInRun < maxReminderSteersPerRun()) &&
 				(st.lastOverthinkAt === 0 || now - st.lastOverthinkAt >= OT_GAP_MS)
 					? candidate
 					: undefined;
@@ -1211,7 +1223,9 @@ export default function remindersExtension(pi: ExtensionAPI) {
 				const delivery = stageDelivery(sid, ctx, st, dueManual, (observed, active, trajectory) => reminderText(
 					observed, sid, now, { todo: false, drift: false }, active, nudge ? [nudge] : [], [], trajectory,
 				), at => {
-					if (!nudge || loop !== currentLoop) return;
+					if (!nudge) return;
+					steersInRun += 1;
+					if (loop !== currentLoop) return;
 					loop.nudged = true;
 					if (reasoning && ctx.model) recoveryRoute = { provider: ctx.model.provider, model: ctx.model.id };
 					st.overthinkReminders += 1;
@@ -1229,7 +1243,9 @@ export default function remindersExtension(pi: ExtensionAPI) {
 		}
 	});
 
+	pi.on("session_switch", () => { steersInRun = 0; });
 	pi.on("session_shutdown", async (_event, ctx) => {
+		steersInRun = 0;
 		recoveryRoute = undefined;
 		loop = createLoopTracker();
 		streamingSteerInFlight = false;

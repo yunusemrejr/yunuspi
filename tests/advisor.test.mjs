@@ -596,3 +596,65 @@ test('a reload keeps the run count of the calls after the latest human message a
 	assert.equal((await run({ question: 'Third of this run' })).isError, undefined);
 	assert.match((await run({ question: 'Fourth' })).content[0].text, /3 per run reached/);
 }));
+
+test('a real provider policy refusal hands off once to an alternate-provider target, while transient errors do not', async (t) => {
+	const altModel = { provider: 'other-provider', id: 'alt-1', reasoning: false, maxTokens: 4096 };
+	const twoProviders = { advisor: ROUTE, consultant: 'other-provider/alt-1', paidVendors: 'allow' };
+	await withTeam(t, twoProviders, async () => {
+		const seen = [];
+		const { run } = harness({
+			available: [model, altModel],
+			complete: async (picked) => {
+				seen.push(`${picked.provider}/${picked.id}`);
+				if (picked.provider === model.provider) {
+					return { stopReason: 'error', errorMessage: 'The model refused to complete the request', content: [], usage: {} };
+				}
+				return { stopReason: 'stop', content: [{ type: 'text', text: 'Use option B.' }], usage: {} };
+			},
+		});
+		const out = await run({ question: 'Evaluate security test payload' });
+		assert.equal(out.isError, undefined);
+		assert.deepEqual(seen, [ROUTE, 'other-provider/alt-1']);
+		assert.match(out.content[0].text, /\[Handed off from advisor \(example\) after provider policy refusal\]/);
+		assert.match(out.content[0].text, /Use option B\./);
+	});
+
+	await withTeam(t, twoProviders, async () => {
+		const seen = [];
+		const { run } = harness({
+			available: [model, altModel],
+			complete: async (picked) => {
+				seen.push(`${picked.provider}/${picked.id}`);
+				return { stopReason: 'error', errorMessage: 'HTTP 503 service unavailable', content: [], usage: {} };
+			},
+		});
+		const out = await run({ question: 'Transient outage check' });
+		assert.equal(out.isError, true);
+		assert.deepEqual(seen, [ROUTE], 'transient outages must not cross-provider retry');
+		assert.match(out.content[0].text, /The advisor call failed:/);
+	});
+
+	await withTeam(t, { advisor: ROUTE, consultant: 'off' }, async () => {
+		const { run } = harness({
+			available: [model],
+			complete: async () => ({ stopReason: 'error', errorMessage: 'content_policy_violation', content: [], usage: {} }),
+		});
+		const out = await run({ question: 'Policy rejected with no alternate' });
+		assert.equal(out.isError, true);
+		assert.match(out.content[0].text, /Do not silently alter or weaken/);
+		assert.match(out.content[0].text, /ask the user to rephrase/);
+	});
+
+	await withTeam(t, twoProviders, async () => {
+		const { run } = harness({
+			available: [model, altModel],
+			complete: async (picked) =>
+				picked.provider === model.provider
+					? { stopReason: 'error', errorMessage: 'The model refused to complete the request', content: [], usage: {} }
+					: { stopReason: 'error', errorMessage: 'HTTP 502 bad gateway', content: [], usage: {} },
+		});
+		const out = await run({ question: 'Policy rejected then alternate fails' });
+		assert.equal(out.isError, true);
+		assert.match(out.content[0].text, /Alternate consultant \(other-provider\) also failed:.*502/);
+	});
+});

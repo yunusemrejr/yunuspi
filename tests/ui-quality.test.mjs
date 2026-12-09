@@ -34,9 +34,12 @@ test('source checks identify specific component problems with independent negati
   for(const file of ['vendor/ui.css','vendor\\ui.css','ui.test.tsx','skills/example.md']) assert.equal(keys(file,pill).length,0);
   assert.equal(inspectUiSource('ui.json','{}').status,'unsupported');
   assert.throws(()=>inspectUiSource('ui.tsx','x'.repeat(196609)),/196608/);
-  // A whole stylesheet is checked in line-aligned windows; a cue past the first window is still found once.
+  // A whole stylesheet is checked in overlapping line-aligned windows; cues past or across the first boundary are still found once.
   const sheet=inspectUiSource('app.css','.row{margin:0}\n'.repeat(3000)+'.dot{animation:pulse 1s infinite}\n');
   assert.equal(sheet.windows,2);assert.equal(sheet.findings.filter(f=>f.key==='ui-glow-dot').length,1);assert.match(sheet.scope,/window boundary/);
+  const boundaryPad = '.row{margin:0}\n'.repeat(1599); // 23,985 chars — puts cue right across the 24,000 boundary
+  const across = inspectUiSource('boundary.css', boundaryPad + '.pulse-dot {\n  animation: pulse 1s infinite;\n}\n' + '.row{margin:0}\n'.repeat(200));
+  assert.ok(across.findings.some(f => f.key === 'ui-glow-dot'), 'cue spanning 24k boundary must be caught by window overlap');
   const quiet=inspectUiSource('ui.html','<button>Save</button>');
   assert.equal(quiet.status,'inspected');assert.deepEqual(quiet.findings,[]);assert.match(quiet.scope,/No findings does not mean good design/);
 });
