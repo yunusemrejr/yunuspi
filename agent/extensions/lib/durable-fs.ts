@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { randomUUID } from "node:crypto";
-import { renameReplacing, syncDirectory } from "../../../core/coding-agent/src/utils/platform-fs.js";
+import { renameReplacing, syncDirectory } from "@yunuspi/coding-agent/platform-fs";
 
 export function writeFileAtomicDurable(targetPath: string, data: string | Uint8Array, options?: { mode?: number; dirMode?: number }): void {
 	const dir = path.dirname(targetPath);
