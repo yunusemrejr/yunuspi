@@ -2,7 +2,7 @@
 // design-dna: measure the design system of a live page or local .html file and print a compact
 // report (palette in OKLCH, contrast, type scale, spacing, radius, shadows, layout, motion, tokens)
 // plus viewport screenshots to look at. Usage:
-//   node design-dna.mjs <url | file.html> [--widths 390,1440] [--out DIR] [--json] [--channel chrome]
+//   node design-dna.mjs <url | file.html> [--widths 390,1440] [--out DIR] [--json] [--channel chrome] [--timeout 120]
 // Everything below the "browser" divider is pure and exported for tests; the CLI only runs when
 // the file is executed directly.
 import fs from "node:fs";
@@ -228,11 +228,20 @@ export function clusterColors(observations, { threshold = CLUSTER_THRESHOLD, max
   });
 }
 
-/** Role guess from where each cluster is used: the heaviest background is the page, the heaviest other text colour is the text, chroma means accent. */
+const MIN_TEXT_SHARE = 0.1; // a text colour on less of the text than this is a footnote or a link colour, not the text colour
+
+/**
+ * Role guess from where each cluster is used: the heaviest background is the page; of the text colours
+ * with a real share of the text, the one that reads best on the page is the text and the others are
+ * muted; chroma means accent.
+ */
 export function assignRoles(clusters) {
   const heaviest = (channel, pool) => pool.reduce((best, c) => (c.shares[channel] > (best?.shares[channel] ?? 0) ? c : best), null);
   const page = heaviest("bg", clusters);
-  const text = heaviest("text", clusters.filter((c) => c !== page));
+  const others = clusters.filter((c) => c !== page);
+  const onPage = (c) => contrastRatio(parseColor(c.hex), page ? parseColor(page.hex) : WHITE);
+  const readable = others.filter((c) => c.shares.text >= MIN_TEXT_SHARE);
+  const text = readable.length ? readable.reduce((best, c) => (onPage(c) > onPage(best) ? c : best)) : heaviest("text", others);
   return clusters.map((c) => {
     let role;
     if (c === page) role = "page background";
@@ -286,7 +295,8 @@ const NAMED_RATIOS = [[1.067, "minor second"], [1.125, "major second"], [1.2, "m
 /**
  * Type scale from a font-size histogram (px -> text area). Sizes under `minShare` of the text are
  * dropped unless that leaves fewer than 3. Ratios are between neighbouring steps; `ratio` is their
- * median (steps closer than 1.04 are noise), `named` the classic scale within 0.03 of it.
+ * median (steps closer than 1.04 are noise); `named` is the classic scale within 0.03 of it, given only
+ * when most neighbour ratios sit within 0.05 of that scale (otherwise the sizes follow no named scale).
  */
 export function typeScale(histogram, { minShare = 0.015, limit = 8 } = {}) {
   const entries = [...histogram.entries()].filter(([px, w]) => px > 0 && w > 0);
@@ -299,8 +309,9 @@ export function typeScale(histogram, { minShare = 0.015, limit = 8 } = {}) {
   const ratios = steps.slice(1).map((s, i) => round(s.px / steps[i].px, 2));
   const usable = ratios.filter((r) => r >= 1.04).sort((a, b) => a - b);
   const ratio = usable.length ? usable[Math.floor(usable.length / 2)] : null;
-  const named = ratio === null ? null : NAMED_RATIOS.find(([r]) => Math.abs(r - ratio) <= 0.03)?.[1] ?? null;
-  return { steps, ratios, ratio, named };
+  const classic = ratio === null ? null : NAMED_RATIOS.find(([r]) => Math.abs(r - ratio) <= 0.03);
+  const fits = classic ? ratios.filter((r) => Math.abs(r - classic[0]) <= 0.05 + 1e-9).length : 0;
+  return { steps, ratios, ratio, named: classic && fits > ratios.length / 2 ? classic[1] : null };
 }
 
 /** First family of a font-family stack, unquoted (handles quoted names that contain commas). */
@@ -310,6 +321,55 @@ export function firstFamily(stack) {
 }
 
 // ------------------------------------------------------------------ analysis of raw page samples
+
+/** Layers of a box-shadow list (commas inside colour functions do not split layers). */
+function shadowLayers(value) {
+  const layers = [];
+  let depth = 0, from = 0;
+  for (let i = 0; i < value.length; i++) {
+    if (value[i] === "(") depth++;
+    else if (value[i] === ")") depth--;
+    else if (value[i] === "," && depth === 0) { layers.push(value.slice(from, i)); from = i + 1; }
+  }
+  layers.push(value.slice(from));
+  return layers.map((layer) => layer.trim());
+}
+
+const isVisibleLayer = (layer) => {
+  const token = /(?:rgba?|hsla?|oklab|oklch|lab|lch|color)\([^)]*\)|#[0-9a-f]{3,8}\b|\btransparent\b/i.exec(layer);
+  const colour = token ? parseColor(token[0]) : null;
+  return !colour || colour.a > 0;
+};
+
+/** False for a box-shadow whose every layer is fully transparent (a reset such as `rgba(0, 0, 0, 0) 0 0 0 0`). */
+export const hasVisibleShadow = (value) => shadowLayers(value).some(isVisibleLayer);
+
+// A token belongs to the first family whose name pattern matches; a colour-valued token with an unrevealing name comes after those named for it.
+const TOKEN_FAMILIES = [
+  { name: /colou?r|(^|-)(bg|fg|ink|paper|brand|accent|surface|background|foreground)(-|$)/i, value: (v) => (parseColor(v)?.a ?? 0) > 0 },
+  { name: /font|(^|-)(type|text)(-|$)|leading|tracking|line-height|letter-spacing|heading/i },
+  { name: /space|spacing|gap|gutter|pad|margin|radius|rounded|(^|-)unit(-|$)/i },
+];
+
+/** Custom properties ordered colour, type, space, colour, type, space, ... then everything else (z-index, breakpoints, widths). */
+export function pickTokens(items, limit) {
+  const lanes = TOKEN_FAMILIES.map(() => ({ named: [], other: [] })), rest = [];
+  for (const item of items) {
+    let lane = TOKEN_FAMILIES.findIndex((f) => f.name.test(item[0]));
+    if (lane !== -1) { lanes[lane].named.push(item); continue; }
+    lane = TOKEN_FAMILIES.findIndex((f) => f.value?.(item[1]));
+    (lane === -1 ? rest : lanes[lane].other).push(item);
+  }
+  const queues = lanes.map((lane) => [...lane.named, ...lane.other]);
+  const picked = [];
+  for (let round = 0; queues.some((queue) => queue.length > round); round++) for (const queue of queues) if (queue[round]) picked.push(queue[round]);
+  return [...picked, ...rest].slice(0, limit);
+}
+
+/** True when the stylesheet text has an actual `@media (prefers-reduced-motion: reduce)` rule (not a comment, string or no-preference query). */
+export function hasReducedMotionRule(css) {
+  return /@media[^{};]*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)/i.test(css.replace(/\/\*[\s\S]*?\*\//g, ""));
+}
 
 const WHITE = { r: 255, g: 255, b: 255 };
 const bump = (map, key, by = 1) => map.set(key, (map.get(key) || 0) + by);
@@ -321,7 +381,7 @@ const topEntries = (map, n) => [...map.entries()].sort((a, b) => b[1] - a[1]).sl
  * raw = { vw, vh, docH, sections, totalNodes, canvasPainted, nodes: [{p, bg, bi}], samples: [...], tokens,
  *         tokenTotal, loadedFonts, famRendered, reducedMotionRules, blockedSheets, reducedMotionNet, notes }.
  * A sample is { n, x, w, a (painted area), ta (text area), col, bg, bd: [[colour, weight, width]], ff, fs, fw,
- *               lh, ls, sp: [px], r, sh, g (1 grid, 2 flex), t (transition), an (animation) }.
+ *               lh, ls, o (cumulative opacity, only when below 1), sp: [px], r, sh, g (1 grid, 2 flex), t (transition), an (animation) }.
  */
 export function analyzeRaw(raw) {
   const notes = [...(raw.notes || [])];
@@ -385,8 +445,8 @@ export function analyzeRaw(raw) {
       textElements += 1;
       textTotal += s.ta;
       const c = parseColor(s.col);
-      if (c && c.a > 0) {
-        const fg = rgbToHex(compositeOver(c, eff.rgb)), back = rgbToHex(eff.rgb);
+      if (c && c.a > 0 && (s.o ?? 1) > 0) {
+        const fg = rgbToHex(compositeOver({ ...c, a: c.a * (s.o ?? 1) }, eff.rgb)), back = rgbToHex(eff.rgb);
         addColour(fg, "text", s.ta);
         pairs.push({ fg, bg: back, w: s.ta, image: eff.image });
       }
@@ -403,7 +463,7 @@ export function analyzeRaw(raw) {
     }
     for (const v of s.sp || []) bump(spacing, v);
     if (s.r !== undefined) bump(radius, s.r >= 999 ? "pill" : round(s.r * 2) / 2);
-    if (s.sh) bump(shadows, s.sh.replace(/\s+/g, " "));
+    if (s.sh && hasVisibleShadow(s.sh)) bump(shadows, s.sh.replace(/\s+/g, " "));
     if (s.g === 1) grid += 1;
     if (s.g === 2) flex += 1;
     if (s.t) transitions += 1;
@@ -485,7 +545,7 @@ export function analyzeRaw(raw) {
       totalNodes: raw.totalNodes,
     },
     motion: { transitions, animations, reducedMotion: reducedDom || reducedNet ? true : raw.blockedSheets > 0 ? null : false },
-    tokens: { total: raw.tokenTotal ?? raw.tokens.length, items: raw.tokens },
+    tokens: { total: raw.tokenTotal ?? raw.tokens.length, items: pickTokens(raw.tokens, 40) },
     fontsLoaded: raw.loadedFonts || [],
     notes,
   };
@@ -499,16 +559,10 @@ export function formatOklch({ l, c, h }) {
 
 const pct = (x) => (x > 0 && x < 0.005 ? "<1%" : `${Math.round(x * 100)}%`);
 
-/** First layer of a box-shadow list (commas inside colour functions do not split layers). */
-function firstShadowLayer(value) {
-  let depth = 0;
-  for (let i = 0; i < value.length; i++) {
-    if (value[i] === "(") depth++;
-    else if (value[i] === ")") depth--;
-    else if (value[i] === "," && depth === 0) return value.slice(0, i);
-  }
-  return value;
-}
+const firstShadowLayer = (value) => { const layers = shadowLayers(value); return layers.find(isVisibleLayer) ?? layers[0]; };
+
+/** Page-controlled text on one line, so a title or token cannot add lines or headings to the report. */
+const oneLine = (text, max) => String(text).replace(/[\u0000-\u001f\u007f-\u009f\s]+/g, " ").trim().slice(0, max);
 
 function formatWidth(w, dna) {
   const { layout: L, palette, contrast: C, type: T, spacing: S, motion: M } = dna;
@@ -519,7 +573,7 @@ function formatWidth(w, dna) {
   const pairText = (p) => `${p.fg} on ${p.bg} ${p.ratio}:1 (${pct(p.share)} of text)`;
   lines.push(`Contrast: body ${C.body ? pairText(C.body) : "no text"}${C.lowest && C.lowest.fg !== C.body?.fg ? `; lowest ${pairText(C.lowest)}` : ""}`);
   lines.push(`Fonts: ${T.families.map((f) => `${f.family || "(none)"} ${pct(f.share)}${f.fallback ? ` (falls back to ${f.fallback.join("/")})` : ""}`).join(", ") || "none"}; weights ${T.weights.map((x) => x.weight).join(" ") || "none"}`);
-  lines.push(`Scale: ${T.scale.steps.map((s) => s.px).join(" / ")} px${T.scale.ratio ? `, step ~${T.scale.ratio}${T.scale.named ? ` (${T.scale.named})` : ""}` : ""}`);
+  lines.push(`Scale: ${T.scale.steps.map((s) => s.px).join(" / ")} px${T.scale.ratio ? `, step ~${T.scale.ratio}${T.scale.named ? ` (${T.scale.named})` : ", no named scale"}` : ""}`);
   const style = (s) => (s ? `${s.px}px lh ${s.lineHeight} ls ${s.letterSpacing ? `${s.letterSpacing}em` : 0}` : "none");
   lines.push(`Body ${style(T.body)}; largest ${style(T.largest)}`);
   lines.push(`Spacing: base ${S.base ?? "?"} px; used ${S.scale.join(" ") || "none"}`);
@@ -531,10 +585,11 @@ function formatWidth(w, dna) {
 
 /** Compact markdown for the agent: numbers per width, tokens once, then where the pictures are. */
 export function formatReport(result) {
-  const out = [`# design-dna: ${result.label}${result.title ? ` ("${result.title.slice(0, 60)}")` : ""}`];
+  const title = oneLine(result.title || "", 60);
+  const out = [`# design-dna: ${result.label}${title ? `, page title: "${title}"` : ""}`];
   for (const w of result.widths) out.push(formatWidth(w, result.perWidth[w]));
   const tokens = result.tokens;
-  if (tokens.items.length) out.push(`## :root tokens (${tokens.items.length} of ${tokens.total})\n${tokens.items.slice(0, 12).map(([n, v]) => `${n.length > 40 ? n.slice(0, 37) + "..." : n}: ${v.length > 24 ? v.slice(0, 21) + "..." : v}`).join("; ")}`);
+  if (tokens.items.length) out.push(`## page: :root tokens (${Math.min(tokens.items.length, 12)} of ${tokens.total})\n${tokens.items.slice(0, 12).map(([n, v]) => `${oneLine(n, 40)}: ${oneLine(v, 24)}`).join("; ")}`);
   out.push(`## Files\n${result.widths.map((w) => `- ${result.files.screenshots[w]}`).join("\n")}\n- ${result.files.json}`);
   return out.join("\n\n") + "\n";
 }
@@ -543,10 +598,11 @@ export function formatReport(result) {
 
 export class UsageError extends Error {}
 
-const USAGE = "node design-dna.mjs <url | file.html> [--widths 390,1440] [--out DIR] [--json] [--channel chrome]";
+const USAGE = "node design-dna.mjs <url | file.html> [--widths 390,1440] [--out DIR] [--json] [--channel chrome] [--timeout 120]";
+const DEFAULT_TIMEOUT_S = 120;
 
 export function parseArgs(argv, env = process.env) {
-  const args = { target: null, widths: DEFAULT_WIDTHS, out: null, json: false, channel: env.PI_RENDER_BROWSER_CHANNEL || null, help: false };
+  const args = { target: null, widths: DEFAULT_WIDTHS, out: null, json: false, channel: env.PI_RENDER_BROWSER_CHANNEL || null, timeout: DEFAULT_TIMEOUT_S, help: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const value = () => {
@@ -557,6 +613,11 @@ export function parseArgs(argv, env = process.env) {
     else if (a === "--json") args.json = true;
     else if (a === "--out") args.out = path.resolve(value());
     else if (a === "--channel") args.channel = value();
+    else if (a === "--timeout") {
+      const seconds = Number(value());
+      if (!Number.isInteger(seconds) || seconds < 5 || seconds > 900) throw new UsageError(`expected whole seconds between 5 and 900 after --timeout; arrived ${argv[i]}`);
+      args.timeout = seconds;
+    }
     else if (a === "--widths") {
       const parts = value().split(",").map((s) => s.trim());
       const widths = parts.map(Number);
@@ -564,7 +625,7 @@ export function parseArgs(argv, env = process.env) {
         throw new UsageError(`expected 1-4 integer widths between 200 and 3840 separated by commas; arrived "${parts.join(",")}"`);
       }
       args.widths = [...new Set(widths)];
-    } else if (a.startsWith("--")) throw new UsageError(`expected one of --widths, --out, --json, --channel; arrived ${a}`);
+    } else if (a.startsWith("--")) throw new UsageError(`expected one of --widths, --out, --json, --channel, --timeout; arrived ${a}`);
     else if (args.target === null) args.target = a;
     else throw new UsageError(`expected one target; arrived a second one: ${a}`);
   }
@@ -572,19 +633,31 @@ export function parseArgs(argv, env = process.env) {
   return args;
 }
 
-/** Only http(s) URLs or an existing local .html file; anything else is refused before a browser starts. */
+/** URLs inside a text cut down to origin and path: userinfo, query and fragment can carry a secret. */
+export function scrubUrls(text) {
+  return String(text).replace(/https?:\/\/[^\s"'<>)]+/gi, (found) => {
+    try { const url = new URL(found); return url.origin + url.pathname; } catch { return "[unreadable URL]"; }
+  });
+}
+
+/**
+ * Only http(s) URLs without credentials or an existing local .html file; anything else is refused
+ * before a browser starts. `url` is what the browser opens, `shown` (origin and path) is all that is reported.
+ */
 export function resolveTarget(target, { statSync = fs.statSync } = {}) {
   if (/^https?:\/\//i.test(target)) {
     let url;
-    try { url = new URL(target); } catch { throw new UsageError(`expected a valid http(s) URL; arrived ${target}`); }
-    return { url: url.href, label: url.hostname };
+    try { url = new URL(target); } catch { throw new UsageError(`expected a valid http(s) URL; arrived ${target.replace(/^(https?:\/\/)[^/?#]*@/i, "$1").replace(/[?#][\s\S]*$/, "")}`); }
+    if (url.username || url.password) throw new UsageError(`expected a URL without credentials (user:password@); arrived ${url.origin}${url.pathname} with credentials`);
+    return { url: url.href, shown: url.origin + url.pathname, label: url.hostname };
   }
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(target)) throw new UsageError(`expected an http(s) URL or a local .html file; arrived the scheme ${target.split(":")[0]}:`);
   let stat = null;
   try { stat = statSync(target); } catch { /* reported below */ }
   if (!stat || !stat.isFile() || !/\.x?html?$/i.test(target)) throw new UsageError(`expected an http(s) URL or an existing .html file; arrived ${target}`);
   const abs = path.resolve(target);
-  return { url: pathToFileURL(abs).href, label: path.basename(abs).replace(/\.[^.]+$/, "") };
+  const href = pathToFileURL(abs).href;
+  return { url: href, shown: href, label: path.basename(abs).replace(/\.[^.]+$/, "") };
 }
 
 // ------------------------------------------------------------------ browser
@@ -603,13 +676,16 @@ export function loadPlaywright(scriptDir = path.dirname(fileURLToPath(import.met
   throw new Error(`expected the playwright package resolvable from ${paths.join(", ")}; arrived none of them. Install it with: npm install playwright && npx playwright install chromium`);
 }
 
-/** Bundled Chromium first, then the installed Chrome channel; `channel` (flag or PI_RENDER_BROWSER_CHANNEL) goes first when given. */
+/**
+ * Bundled Chromium first, then the installed Chrome channel; `channel` (flag or PI_RENDER_BROWSER_CHANNEL) goes first when given.
+ * The page's scripts are untrusted, so the browser keeps its own sandbox (Playwright would otherwise pass --no-sandbox), as render-capture.mjs does.
+ */
 export async function launchBrowser(chromium, channel = null) {
   const attempts = channel ? [channel] : [undefined, "chrome"];
   const failures = [];
   for (const ch of attempts) {
     try {
-      return await chromium.launch({ headless: true, ...(ch ? { channel: ch } : {}), args: ["--disable-dev-shm-usage"] });
+      return await chromium.launch({ headless: true, chromiumSandbox: true, ...(ch ? { channel: ch } : {}), args: ["--disable-dev-shm-usage"] });
     } catch (error) {
       failures.push(`${ch ?? "bundled chromium"}: ${String(error.message).split("\n")[0]}`);
     }
@@ -623,6 +699,7 @@ function collectPage({ cap, extraTokens }) {
   const vw = root.clientWidth, vh = window.innerHeight;
   const docH = Math.max(root.scrollHeight, document.body ? document.body.scrollHeight : 0);
   const px = (v) => { const n = parseFloat(v); return Number.isFinite(n) ? n : 0; };
+  const round3 = (n) => Math.round(n * 1000) / 1000;
   const transparent = (c) => c === "rgba(0, 0, 0, 0)" || c === "transparent";
   const nodes = [], nodeIds = new Map(), opacities = new Map();
   const nodeOf = (el) => {
@@ -641,18 +718,59 @@ function collectPage({ cap, extraTokens }) {
     opacities.set(el, v);
     return v;
   };
+
+  // Overflow clipping: what an element paints is cut by the padding box of every ancestor that clips
+  // (overflow hidden/clip) and contains it, so a heading inside a height:0 overflow:hidden block is not on screen.
+  // A scroll container only hides its content when it is zero-sized. Absolute and fixed boxes skip ancestors that
+  // are not their containing block.
+  const styles = new Map(), clipBoxes = new Map();
+  const styleOf = (el) => {
+    if (!styles.has(el)) styles.set(el, getComputedStyle(el));
+    return styles.get(el);
+  };
+  const clipBoxOf = (a) => {
+    if (clipBoxes.has(a)) return clipBoxes.get(a);
+    const acs = styleOf(a);
+    let box = null;
+    if (a !== root && a !== document.body && !/^(inline|contents|table-(row|column|header-group|footer-group|row-group|column-group))$/.test(acs.display)) {
+      const r = a.getBoundingClientRect();
+      const left = r.left + a.clientLeft, top = r.top + a.clientTop;
+      const cut = (overflow, from, size) => (overflow === "hidden" || overflow === "clip" ? [from, from + size] : (overflow === "auto" || overflow === "scroll") && size === 0 ? [from, from] : null);
+      const xs = cut(acs.overflowX, left, a.clientWidth), ys = cut(acs.overflowY, top, a.clientHeight);
+      if (xs || ys) box = { l: xs ? xs[0] : -Infinity, r: xs ? xs[1] : Infinity, t: ys ? ys[0] : -Infinity, b: ys ? ys[1] : Infinity };
+    }
+    clipBoxes.set(a, box);
+    return box;
+  };
+  const containsAbsolute = (cs) => cs.position !== "static" || cs.transform !== "none" || cs.perspective !== "none" || cs.filter !== "none" || /paint|layout|strict|content/.test(cs.contain) || /transform|perspective|filter/.test(cs.willChange);
+  /** Region (viewport coordinates) that can show el's content; `withSelf` adds el's own overflow, which clips its text but not its box. */
+  const clipFor = (el, withSelf) => {
+    const clip = { l: -Infinity, r: Infinity, t: -Infinity, b: Infinity };
+    const apply = (box) => { clip.l = Math.max(clip.l, box.l); clip.r = Math.min(clip.r, box.r); clip.t = Math.max(clip.t, box.t); clip.b = Math.min(clip.b, box.b); };
+    let position = styleOf(el).position;
+    if (withSelf) { const own = clipBoxOf(el); if (own) apply(own); }
+    for (let a = el.parentElement; a && position !== "fixed"; a = a.parentElement) {
+      const acs = styleOf(a);
+      if (position === "absolute" && !containsAbsolute(acs)) continue;
+      const box = clipBoxOf(a);
+      if (box) apply(box);
+      position = acs.position;
+    }
+    return clip;
+  };
   const range = document.createRange();
   const textArea = (el) => {
-    let area = 0;
+    let area = 0, clip = null;
     for (const t of el.childNodes) {
       if (t.nodeType !== 3 || !t.nodeValue.trim()) continue;
+      clip ||= clipFor(el, true);
       range.selectNodeContents(t);
       for (const r of range.getClientRects()) {
-        const w = Math.min(r.right, vw) - Math.max(r.left, 0);
-        if (w > 0 && r.height > 0) area += w * r.height;
+        const w = Math.min(r.right, vw, clip.r) - Math.max(r.left, 0, clip.l), h = Math.min(r.bottom, clip.b) - Math.max(r.top, clip.t);
+        if (w > 0 && h > 0) area += w * h;
       }
     }
-    return area;
+    return area >= 16 ? area : 0; // a sliver is what a clipped screen-reader-only block leaves
   };
 
   const skip = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "HEAD", "META", "LINK", "TITLE", "BR", "WBR"]);
@@ -668,8 +786,11 @@ function collectPage({ cap, extraTokens }) {
     const cs = getComputedStyle(el);
     if (cs.display === "none" || cs.visibility === "hidden" || opacityOf(el, cs) < 0.05) continue;
     const r = el.getBoundingClientRect();
-    const left = Math.max(r.left, 0), width = Math.min(r.right, vw) - left;
-    const area = width * r.height;
+    if (!(r.width > 0 && r.height > 0)) continue;
+    const clip = clipFor(el, false);
+    const left = Math.max(r.left, 0, clip.l), width = Math.min(r.right, vw, clip.r) - left;
+    const height = Math.min(r.bottom, clip.b) - Math.max(r.top, clip.t);
+    const area = width * height;
     if (!(area > 0)) continue;
     const ta = textArea(el);
     const hasBg = !transparent(cs.backgroundColor);
@@ -681,18 +802,23 @@ function collectPage({ cap, extraTokens }) {
     const bd = [];
     for (const side of ["Top", "Right", "Bottom", "Left"]) {
       const style = cs["border" + side + "Style"], bw = px(cs["border" + side + "Width"]);
-      if (bw > 0 && style !== "none" && style !== "hidden") bd.push([cs["border" + side + "Color"], bw * (side === "Top" || side === "Bottom" ? width : r.height), bw]);
+      if (bw > 0 && style !== "none" && style !== "hidden") bd.push([cs["border" + side + "Color"], bw * (side === "Top" || side === "Bottom" ? width : height), bw]);
     }
     if (bd.length) s.bd = bd;
+    const opacity = opacityOf(el, cs);
+    if (opacity < 1) s.o = round3(opacity);
     if (ta) {
       s.col = cs.color; s.ff = cs.fontFamily; s.fs = px(cs.fontSize); s.fw = Math.round(px(cs.fontWeight)) || 400; s.lh = cs.lineHeight; s.ls = cs.letterSpacing;
       const best = famBest.get(s.ff);
       if (!best || best.ta < ta) { famBest.set(s.ff, { el, ta }); }
     }
     const sp = new Set();
+    const specified = el.computedStyleMap ? el.computedStyleMap() : null; // keeps `auto`, which getComputedStyle resolves to a pixel size
     for (const k of ["marginTop", "marginRight", "marginBottom", "marginLeft", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "rowGap", "columnGap"]) {
       const n = px(cs[k]);
-      if (cs[k].endsWith("px") && n > 0 && n <= 200) sp.add(Math.round(n * 2) / 2);
+      if (!(cs[k].endsWith("px") && n > 0 && n <= 200)) continue;
+      if (k.startsWith("margin") && specified && String(specified.get(k.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase()))) === "auto") continue; // centring, not a spacing choice
+      sp.add(Math.round(n * 2) / 2);
     }
     if (sp.size) s.sp = [...sp];
     let rmax = 0, pctRadius = false, radiusSet = false;
@@ -716,22 +842,30 @@ function collectPage({ cap, extraTokens }) {
     return { k, stack, ta };
   });
 
-  // Sections: unwrap single wrappers, expand <main>, count real blocks.
-  const blocks = (el) => [...el.children].filter((c) => {
+  // Sections: unwrap single wrappers however deep, expand <main> and wrappers of several <section>s, count real blocks.
+  const isBlock = (c) => {
     if (skip.has(c.tagName)) return false;
     const cs = getComputedStyle(c);
     if (cs.display === "none" || cs.position === "fixed") return false;
     const r = c.getBoundingClientRect();
     return r.height >= 48 && r.width >= vw * 0.5;
-  });
+  };
+  const blocks = (el) => [...el.children].filter(isBlock);
   const unwrap = (el) => {
-    for (let i = 0; i < 4; i++) {
+    for (let depth = 0; depth < 64; depth++) {
       const kids = blocks(el);
-      if (kids.length === 1 && kids[0].children.length) el = kids[0]; else break;
+      if (kids.length === 1 && blocks(kids[0]).length) el = kids[0]; else break;
     }
     return blocks(el);
   };
-  const sections = document.body ? unwrap(document.body).flatMap((c) => (c.tagName === "MAIN" ? unwrap(c) : [c])).length : 0;
+  const expand = (c) => {
+    if (c.tagName === "MAIN") return unwrap(c);
+    const kids = c.tagName === "SECTION" ? [] : blocks(c);
+    return kids.filter((k) => k.tagName === "SECTION").length >= 2 ? kids : [c];
+  };
+  // <section> elements are the author's own sections: a page that nests its content in layout wrappers is still counted by them.
+  const landmarks = [...document.querySelectorAll("section")].filter((c) => !c.parentElement.closest("section") && isBlock(c)).length;
+  const sections = document.body ? Math.max(landmarks, unwrap(document.body).flatMap(expand).length) : 0;
 
   // Rules: custom properties on :root and prefers-reduced-motion, tolerating cross-origin sheets.
   const names = new Set(extraTokens);
@@ -740,7 +874,7 @@ function collectPage({ cap, extraTokens }) {
     for (const rule of rules) {
       if (rule.styleSheet) walkSheet(rule.styleSheet);
       const media = rule.media ? rule.media.mediaText : rule.conditionText || "";
-      if (/prefers-reduced-motion/.test(media)) reducedMotionRules += 1;
+      if (/prefers-reduced-motion\s*:\s*reduce/i.test(media)) reducedMotionRules += 1;
       if (rule.selectorText && rule.style && /(^|,)\s*(:root|html)\b/.test(rule.selectorText)) for (const n of rule.style) if (n.startsWith("--")) names.add(n);
       if (rule.cssRules) walk(rule.cssRules);
     }
@@ -755,7 +889,7 @@ function collectPage({ cap, extraTokens }) {
   return {
     vw, vh, docH, sections, truncated,
     totalNodes: all.length, canvasPainted, nodes, samples, famRep,
-    tokens: tokens.slice(0, 40).map(([n, v]) => [n, v.length > 80 ? v.slice(0, 77) + "..." : v]), tokenTotal: tokens.length,
+    tokens: tokens.slice(0, 500).map(([n, v]) => [n, v.length > 80 ? v.slice(0, 77) + "..." : v]), tokenTotal: tokens.length,
     loadedFonts: [...new Set([...document.fonts].filter((f) => f.status === "loaded").map((f) => f.family.replace(/^["']|["']$/g, "")))].slice(0, 8),
     reducedMotionRules, blockedSheets, title: document.title,
   };
@@ -815,7 +949,7 @@ async function measureWidth(browser, target, width, shotPath) {
       }
     });
     const response = await page.goto(target.url, { waitUntil: "domcontentloaded", timeout: NAVIGATION_TIMEOUT_MS });
-    if (response && response.status() >= 400) throw new Error(`expected HTTP status below 400 from ${target.url}; arrived ${response.status()}`);
+    if (response && response.status() >= 400) throw new Error(`expected HTTP status below 400 from ${target.shown}; arrived ${response.status()}`);
     await page.waitForLoadState("load", { timeout: LOAD_EVENT_GRACE_MS }).catch(() => notes.push(`load event not reached within ${LOAD_EVENT_GRACE_MS / 1000} s; measured as rendered`));
     await page.evaluate(() => document.fonts.ready);
     await page.waitForLoadState("networkidle", { timeout: 3000 }).catch(() => {});
@@ -824,7 +958,7 @@ async function measureWidth(browser, target, width, shotPath) {
     const extraTokens = new Set();
     for (const css of texts) for (const block of css.matchAll(/(?::root|html)[^{}]*\{([^}]*)\}/g)) for (const n of block[1].matchAll(/(--[\w-]+)\s*:/g)) extraTokens.add(n[1]);
     const raw = await page.evaluate(collectPage, { cap: NODE_CAP, extraTokens: [...extraTokens].slice(0, 400) });
-    raw.reducedMotionNet = texts.some((css) => css.includes("prefers-reduced-motion"));
+    raw.reducedMotionNet = texts.some(hasReducedMotionRule);
     raw.famRendered = await renderedFonts(context, page, raw.famRep);
     raw.notes = notes;
     if (raw.truncated) notes.push(`page has ${raw.totalNodes} elements: measured the first ${raw.samples.length}`);
@@ -835,40 +969,72 @@ async function measureWidth(browser, target, width, shotPath) {
   }
 }
 
-const stamp = (d = new Date()) => d.toISOString().replace(/[-:]/g, "").replace(/\..*/, "").replace("T", "-");
+const BROWSER_CLOSE_GRACE_MS = 8_000;
+
+/** <tmpdir>/design-dna, private to this user; refuses a path someone else planted (a symlink, another owner, writable by others). */
+function privateTempBase() {
+  const base = path.join(os.tmpdir(), "design-dna");
+  fs.mkdirSync(base, { recursive: true, mode: 0o700 });
+  const stat = fs.lstatSync(base);
+  const foreign = process.platform !== "win32" && ((process.getuid && stat.uid !== process.getuid()) || (stat.mode & 0o022) !== 0);
+  if (!stat.isDirectory() || foreign) throw new Error(`expected ${base} to be a directory that only you can write; arrived something else there. Remove it or pass --out DIR`);
+  return base;
+}
+
+/** A fresh directory for this run: the one asked for with --out, else a new random one under the private temp base. */
+function makeOutDir(args, target) {
+  if (args.out) { fs.mkdirSync(args.out, { recursive: true, mode: 0o700 }); return args.out; }
+  return fs.mkdtempSync(path.join(privateTempBase(), `${target.label.replace(/[^a-z0-9.-]/gi, "_").slice(0, 40)}-`));
+}
 
 export async function run(argv, { stdout = process.stdout, stderr = process.stderr, env = process.env } = {}) {
-  let browser;
+  let browser, deadline, expired = false;
   try {
     const args = parseArgs(argv, env);
     if (args.help) { stdout.write(`usage: ${USAGE}\n`); return 0; }
     const target = resolveTarget(args.target);
-    const outDir = args.out ?? path.join(os.tmpdir(), "design-dna", `${target.label.replace(/[^a-z0-9.-]/gi, "_")}-${stamp()}`);
-    fs.mkdirSync(outDir, { recursive: true, mode: 0o700 });
-    browser = await launchBrowser(loadPlaywright(), args.channel);
-    const files = { screenshots: {}, json: path.join(outDir, "dna.json") };
-    const perWidth = {};
-    let tokens = { total: 0, items: [] }, title = "";
-    for (const width of args.widths) {
-      files.screenshots[width] = path.join(outDir, `shot-${width}.jpg`);
-      const raw = await measureWidth(browser, target, width, files.screenshots[width]);
-      perWidth[width] = analyzeRaw(raw);
-      if (width === args.widths[0] || tokens.items.length === 0) tokens = perWidth[width].tokens;
-      title ||= raw.title;
-    }
-    const result = { tool: "design-dna", generated: new Date().toISOString(), target: target.url, label: target.label, title, widths: args.widths, files, tokens, perWidth };
-    fs.writeFileSync(files.json, JSON.stringify(result, null, 1));
+    // A page script can spin forever and take every browser call with it, so the whole run has a deadline.
+    const timeUp = new Promise((_, reject) => {
+      deadline = setTimeout(() => {
+        expired = true;
+        reject(new Error(`expected the measurement to finish within ${args.timeout} s; arrived no result (a script on the page may be stuck). Raise the limit with --timeout SECONDS`));
+      }, args.timeout * 1000);
+    });
+    const measure = (async () => {
+      const launched = await launchBrowser(loadPlaywright(), args.channel);
+      if (expired) { await launched.close().catch(() => {}); throw new Error("deadline passed during browser launch"); }
+      browser = launched;
+      const outDir = makeOutDir(args, target);
+      const files = { screenshots: {}, json: path.join(outDir, "dna.json") };
+      const perWidth = {};
+      let tokens = { total: 0, items: [] }, title = "";
+      for (const width of args.widths) {
+        files.screenshots[width] = path.join(outDir, `shot-${width}.jpg`);
+        const raw = await measureWidth(browser, target, width, files.screenshots[width]);
+        perWidth[width] = analyzeRaw(raw);
+        if (width === args.widths[0] || tokens.items.length === 0) tokens = perWidth[width].tokens;
+        title ||= raw.title;
+      }
+      return { tool: "design-dna", generated: new Date().toISOString(), target: target.shown, label: target.label, title, widths: args.widths, files, tokens, perWidth };
+    })();
+    const result = await Promise.race([measure, timeUp]);
+    fs.writeFileSync(result.files.json, JSON.stringify(result, null, 1));
     stdout.write(args.json ? JSON.stringify(result, null, 1) + "\n" : formatReport(result));
     return 0;
   } catch (error) {
-    stderr.write(`design-dna: ${error.message || String(error)}\n`);
+    stderr.write(`design-dna: ${scrubUrls(error.message || String(error))}\n`);
     return 1;
   } finally {
-    if (browser) await browser.close().catch(() => {});
+    clearTimeout(deadline);
+    // A hung renderer must not hold the command: closing the browser process ends it, and the wait is bounded.
+    if (browser) await Promise.race([browser.close().catch(() => {}), new Promise((done) => setTimeout(done, BROWSER_CLOSE_GRACE_MS).unref())]);
   }
 }
 
 const invokedDirectly = (() => {
   try { return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url)); } catch { return false; }
 })();
-if (invokedDirectly) process.exitCode = await run(process.argv.slice(2));
+if (invokedDirectly) {
+  process.exitCode = await run(process.argv.slice(2));
+  setTimeout(() => process.exit(), BROWSER_CLOSE_GRACE_MS).unref(); // a browser that would not close must not keep the command alive
+}
