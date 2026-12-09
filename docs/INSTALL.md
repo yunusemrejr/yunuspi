@@ -108,6 +108,8 @@ npx --no-install playwright install chromium
 
 On Linux, Playwright may also require system packages; install them using its documented OS dependency procedure. Download browsers only when browser tasks are needed. Other tools mentioned in skills are installed separately. No local model download, API subscription, service or scheduled task is silently enabled by this bootstrap.
 
+To chat with a model served by LM Studio, Ollama, llama.cpp or another OpenAI-compatible server, on this computer or on your network, see [LOCAL-MODELS.md](LOCAL-MODELS.md).
+
 ## Optional local micro-models
 
 Model weights are not bundled. A normal `--apply` attempts to install pinned, checksummed Needle3 WASM assets; `--skip-needle` and `--offline` skip this optional download. A failed download warns and leaves local semantics unavailable until repair. Kompress requires a separately configured local server. Inspect availability with `micro_status`:

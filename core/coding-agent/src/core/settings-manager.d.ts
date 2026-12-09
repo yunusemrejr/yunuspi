@@ -67,7 +67,13 @@ export type PackageSource = string | {
     themes?: string[];
 };
 import type { MediaModelSelections } from "./media-models.js";
+/** Local and self-hosted inference servers; validated by agent/extensions/lib/local-models.ts. */
+export interface LocalModelsSettings {
+    autoDetect?: boolean;
+    servers?: unknown[];
+}
 export interface Settings {
+    localModels?: LocalModelsSettings;
     team?: Record<string, unknown>;
     run?: Record<string, unknown>;
     mediaModels?: MediaModelSelections;
@@ -329,6 +335,8 @@ export declare class SettingsManager {
     setEnabledModels(patterns: string[] | undefined): void;
     getDoubleEscapeAction(): "fork" | "tree" | "none";
     setDoubleEscapeAction(action: "fork" | "tree" | "none"): void;
+    getLocalModels(): LocalModelsSettings | undefined;
+    setLocalModels(localModels: LocalModelsSettings): void;
     /** Replace the global `team` and `run` blocks. */
     setTeamSettings(team: Record<string, unknown>, run: Record<string, unknown>): void;
     getTreeFilterMode(): "default" | "no-tools" | "user-only" | "labeled-only" | "all";

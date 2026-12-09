@@ -13,6 +13,7 @@ import { readHistory, closeHistoryReaders, cancelPendingHistoryReads } from './h
 import { getRecoveredInput, listRecoveredInput, validateDesktopImages } from './recovered-input.mjs';
 import { applyTeamValue, readTeam } from './renderer/team-settings.mjs';
 import { teamCatalog } from './team-catalog.mjs';
+import { createLocalModelsApi } from './local-models-api.mjs';
 import { createModelChoices } from './model-choices.mjs';
 import { refreshWorkerCatalogs } from './catalog-refresh.mjs';
 import { createUpstreamCatalog } from './openrouter-upstreams.mjs';
@@ -177,6 +178,27 @@ async function teamSettingsManager() {
   const { SettingsManager } = await coreModule('settings-manager.js');
   // Only the global file is read and written here; the project scope stays untouched.
   return SettingsManager.create(agentDir, agentDir);
+}
+// Settings > Local models. Provider ids a server may not take: the harness's built-in ones and every
+// provider with a stored login; the harness re-checks when it loads the servers.
+let localModels = null;
+function localModelsApi() {
+  return localModels ??= createLocalModelsApi({
+    libDirs: [path.join(agentDir, 'extensions/lib'), path.join(root, 'agent/extensions/lib')],
+    agentDir,
+    settingsManager: teamSettingsManager,
+    readKey: async id => (await (await coreModule('auth-storage.js')).AuthStorage.create(path.join(agentDir, 'auth.json')).read(id))?.key,
+    saveKey: async (id, key) => {
+      await (await coreModule('auth-storage.js')).AuthStorage.create(path.join(agentDir, 'auth.json')).modify(id, () => ({ type: 'api_key', key }));
+      teamModelsCache = null;
+    },
+    reservedIds: async () => {
+      const { getBuiltinProviders } = await import(pathToFileURL(path.join(root, 'core/ai/dist/providers/all.js')).href);
+      const { AuthStorage } = await coreModule('auth-storage.js');
+      const stored = (await AuthStorage.create(path.join(agentDir, 'auth.json')).list()).map(credential => credential.providerId);
+      return new Set([...getBuiltinProviders(), ...stored]);
+    },
+  });
 }
 // The picker's list is served from a cache and refreshed behind it; a temporary
 // worker starts only on a cold start.
@@ -697,6 +719,7 @@ async function dispatch(action, input = {}) {
       const { models, selectors, decisionModels } = await teamCatalog({ libDirs: [path.join(agentDir, 'extensions/lib'), path.join(root, 'agent/extensions/lib')], models: await availableForTeam(), paidVendors: team.paidVendors, oauthProviders: await oauthProviders() });
       return { team, models, selectors, decisionModels };
     }
+    case 'localModels': return (localModelsApi())(input);
     case 'refreshCatalogs': return refreshCatalogs(input);
     case 'modelChoices': return (await modelChoicesApi()).choices(input);
     case 'setModelProvider': return (await modelChoicesApi()).setProvider(input);

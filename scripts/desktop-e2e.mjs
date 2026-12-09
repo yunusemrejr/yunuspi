@@ -896,6 +896,70 @@ try {
     await page.keyboard.press('Escape'); assert.equal(await page.locator('#dialog').evaluate(node => node.open), false);
   }
   check('Refresh catalogs in Team and in the model menu names offline mode instead of pretending to refresh');
+  // Local models: the tab asks only when it is opened. A server added through the form is saved with no key in
+  // settings.json, lists its models with the small one marked, and Remove takes it away again.
+  {
+    const modelServer = http.createServer((request, response) => {
+      const found = request.url === '/v1/models';
+      response.writeHead(found ? 200 : 404, { 'content-type': 'application/json' });
+      response.end(found ? JSON.stringify({ data: [{ id: 'fixture-large', max_model_len: 65536 }, { id: 'fixture-small', max_model_len: 4096 }] }) : '{}');
+    });
+    await new Promise(resolve => modelServer.listen(0, '127.0.0.1', resolve));
+    const serverAddress = `http://127.0.0.1:${modelServer.address().port}/v1`;
+    const pane = page.locator('#settings-pane-local');
+    const settled = () => page.waitForFunction(() => ![...document.querySelectorAll('#settings-pane-local .local-row .local-state')].some(node => node.textContent === 'Checking…'), { timeout: 30_000 });
+    const narrowShot = async name => {
+      const wide = await viewport();
+      await electron.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setMinimumSize(360, 320));
+      await resizeViewport(400, 700);
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+      assert.ok(overflow <= 1, 'Local models fits a 400px window without sideways scrolling');
+      await page.screenshot({ path: `/tmp/localmodels-${name}-narrow.png` });
+      await electron.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setMinimumSize(560, 420));
+      await resizeViewport(...wide);
+    };
+    try {
+      await page.locator('#settings').click(); await page.locator('#settings-tab-local').click();
+      await pane.locator('.local-row').first().waitFor(); await settled();
+      assert.equal(await pane.locator('.local-row').count(), 2, 'LM Studio and Ollama on this computer are listed');
+      assert.equal(await page.locator('#local-detect').isChecked(), true);
+      await page.screenshot({ path: '/tmp/localmodels-empty.png' }); await narrowShot('empty');
+      await page.locator('#local-kind').selectOption('openai');
+      assert.equal(await page.locator('#local-address').getAttribute('placeholder'), 'http://127.0.0.1:8000/v1', 'the address hint follows the kind');
+      await page.locator('#local-address').fill(serverAddress);
+      await page.locator('#local-name').fill('Fixture server');
+      await page.locator('#local-api-key').fill('sk-e2e-local');
+      await pane.getByRole('button', { name: 'Test', exact: true }).click();
+      await pane.locator('.local-form .local-models li').first().waitFor();
+      assert.equal(await pane.locator('.local-form .local-models li').count(), 2);
+      assert.equal(await pane.locator('.local-form .local-flag').count(), 1, 'only the 4K model is marked too small');
+      assert.equal(fs.existsSync(path.join(agentDir, 'auth.json')) && fs.readFileSync(path.join(agentDir, 'auth.json'), 'utf8').includes('sk-e2e-local'), false, 'Test stores no key');
+      await page.locator('#local-name').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: '/tmp/localmodels-test.png' }); await narrowShot('test');
+      await pane.getByRole('button', { name: 'Add server', exact: true }).click();
+      await page.waitForFunction(() => document.querySelectorAll('#settings-pane-local .local-row').length === 3 || /could not|cannot|Choose|too long|already|Up to/i.test(document.querySelector('#settings-pane-local .local-form > .local-state')?.textContent ?? ''), { timeout: 30_000 });
+      assert.equal(await pane.locator('.local-row').count(), 3, `Add reported: ${await pane.locator('.local-form > .local-state').innerText()}`); await settled();
+      const added = pane.locator('.local-row').filter({ hasText: 'Fixture server' });
+      assert.match(await added.locator('.local-state').innerText(), /^2 models$/);
+      await added.getByRole('button', { name: 'Models', exact: true }).click();
+      assert.equal(await added.locator('.local-flag').innerText(), 'Too small for YunusPi');
+      const written = fs.readFileSync(path.join(agentDir, 'settings.json'), 'utf8');
+      assert.equal(JSON.parse(written).localModels.servers[0].baseUrl, serverAddress);
+      assert.equal(written.includes('sk-e2e-local'), false, 'the key never reaches settings.json');
+      assert.equal(fs.readFileSync(path.join(agentDir, 'auth.json'), 'utf8').includes('sk-e2e-local'), true, 'the key is stored with the provider keys');
+      await added.scrollIntoViewIfNeeded(); await page.screenshot({ path: '/tmp/localmodels-server.png' }); await narrowShot('server');
+      await page.locator('#local-detect').focus(); await page.keyboard.press('Space');
+      await page.waitForFunction(() => document.querySelectorAll('#settings-pane-local .local-row').length === 1, { timeout: 30_000 });
+      assert.equal(JSON.parse(fs.readFileSync(path.join(agentDir, 'settings.json'), 'utf8')).localModels.autoDetect, false, 'the switch saves at once');
+      await page.locator('#local-detect').focus(); await page.keyboard.press('Space');
+      await page.waitForFunction(() => document.querySelectorAll('#settings-pane-local .local-row').length === 3, { timeout: 30_000 });
+      await pane.locator('.local-row').filter({ hasText: 'Fixture server' }).getByRole('button', { name: /^Remove/ }).click();
+      await page.waitForFunction(() => document.querySelectorAll('#settings-pane-local .local-row').length === 2, { timeout: 30_000 });
+      assert.deepEqual(JSON.parse(fs.readFileSync(path.join(agentDir, 'settings.json'), 'utf8')).localModels.servers, []);
+    } finally { await new Promise(resolve => modelServer.close(resolve)); }
+    await page.keyboard.press('Escape'); assert.equal(await page.locator('#dialog').evaluate(node => node.open), false);
+    check('Local models lists the detected servers, tests and adds a server without a key in settings.json, marks a small model, and removes it again');
+  }
   await electron.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 1 }); });
   await page.evaluate(id => window.yunuspi.sessionAction(id, 'delete'), second.id);
   assert.ok(!new SessionStore(dataDir).data.sessions.some(session => session.id === second.id));

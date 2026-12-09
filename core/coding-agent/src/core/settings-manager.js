@@ -1012,6 +1012,15 @@ export class SettingsManager {
         this.markModified("treeFilterMode");
         this.save();
     }
+    /** The `localModels` block (autoDetect and servers) as saved; the local-models library validates it. */
+    getLocalModels() {
+        return structuredClone(this.settings.localModels);
+    }
+    setLocalModels(localModels) {
+        this.globalSettings.localModels = localModels;
+        this.markModified("localModels");
+        this.save();
+    }
     /** Replace the global `team` and `run` blocks (the /team command's single write). */
     setTeamSettings(team, run) {
         this.globalSettings.team = team;

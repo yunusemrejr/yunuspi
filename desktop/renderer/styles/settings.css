@@ -579,3 +579,122 @@ code.setting-id {
     grid-row: 3;
   }
 }
+
+/* Local models: a server is a ruled row, its models open beneath it, and adding one is a plain stacked form. */
+.dialog input[type="checkbox"].local-check {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  accent-color: var(--accent);
+}
+
+.local-issues:empty {
+  display: none;
+}
+
+.local-issue {
+  margin: 0 0 var(--s-2);
+  color: var(--warning);
+  font-size: var(--t-s);
+  line-height: 1.5;
+}
+
+.local-state {
+  margin: 0;
+  font-size: var(--t-s);
+  line-height: 1.45;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.local-state[data-tone="ok"] {
+  color: var(--success);
+}
+
+.local-state[data-tone="warn"] {
+  color: var(--warning);
+}
+
+.local-detail {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.local-detail[hidden] {
+  display: none;
+}
+
+.local-models {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--line);
+}
+
+.local-models li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 var(--s-4);
+  align-items: baseline;
+  padding: var(--s-2) 0;
+  font-size: var(--t-s);
+}
+
+.local-models li + li {
+  border-top: 1px solid var(--line);
+}
+
+.local-context {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.local-flag {
+  grid-column: 1 / -1;
+  margin-top: var(--s-1);
+  color: var(--warning);
+  font-size: var(--t-xs);
+  font-weight: 600;
+}
+
+.local-key {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 var(--s-2);
+  align-items: end;
+  margin-top: var(--s-2);
+}
+
+.local-key label,
+.local-key .local-state {
+  grid-column: 1 / -1;
+}
+
+.local-key .quiet-button {
+  border: 1px solid var(--line);
+  min-height: 34px;
+}
+
+.local-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  column-gap: var(--s-4);
+}
+
+.local-form .dialog-actions,
+.local-form > .local-state {
+  grid-column: 1 / -1;
+}
+
+.local-form > .local-state {
+  margin-top: var(--s-3);
+}
+
+@media (min-width: 760px) {
+  .local-form {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .local-field.wide {
+    grid-column: 1 / -1;
+  }
+}

@@ -5,7 +5,7 @@ import {
 	scopedDirectory, type DirectoryFacts, type ModelDirectory, type ProviderAddress,
 } from "./lib/model-directory.ts";
 import {boundedContextLimit,normalizeModelLimits} from "./lib/context-limits.ts";
-import { registerLocalModels } from "./lib/local-models.ts";
+import { localModelsHandler, registerLocalModels, type LocalModelsSetting } from "./lib/local-models.ts";
 /**
  * Live Model Catalog — auto-lists provider models that the native pi.dev
  * catalog does not carry yet.
@@ -52,7 +52,9 @@ import type {
 	ProviderModelConfig,
 } from "@yunuspi/coding-agent";
 import { readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { SettingsManager } from "@yunuspi/coding-agent";
 import { renameReplacing } from "@yunuspi/coding-agent/platform-fs";
+import { getBuiltinProviders } from "@yunuspi/ai/providers/all";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { isRecord } from "./lib/basics.ts";
@@ -1883,7 +1885,28 @@ export function registerCachedChildModelProvider(pi: Pick<ExtensionAPI, "registe
 export default async function registerLiveModels(
 	pi: ExtensionAPI,
 ): Promise<void> {
-	const localProviderIds = registerLocalModels(pi, AGENT_DIR);
+	// A local server may not take over a provider id the harness already has.
+	const reservedProviderIds = new Set<string>([...getBuiltinProviders(), ...Object.keys(DEFAULT_BASE_URLS), ...Object.keys(REFRESHERS)]);
+	const localModels = registerLocalModels(pi, AGENT_DIR, { reservedIds: reservedProviderIds });
+	const localProviderIds = localModels.ids;
+	pi.registerCommand?.("local-models", {
+		description: "Show, add or remove local and self-hosted inference servers (LM Studio, Ollama, llama.cpp, any OpenAI-compatible server)",
+		handler: localModelsHandler(localModels, {
+			reservedIds: (ctx: ExtensionContext) => new Set([
+				...reservedProviderIds,
+				...ctx.modelRegistry.getAll().map(model => model.provider),
+				...(ctx.modelRegistry.getRegisteredProviderIds?.() ?? []),
+			]),
+			save: async (config: LocalModelsSetting, ctx: ExtensionContext) => {
+				const settings = SettingsManager.create(ctx.cwd, AGENT_DIR);
+				if (typeof settings.setLocalModels !== "function") throw new Error("this YunusPi core cannot save local server settings; run yunuspi update");
+				settings.drainErrors();
+				settings.setLocalModels(config);
+				await settings.flush();
+				if (settings.drainErrors().length) throw new Error(`the settings file ${join(AGENT_DIR, "settings.json")} is not writable or not valid JSON`);
+			},
+		}),
+	});
 	pi.registerCommand?.("catalog-status", {
 		description:"Show model-list age and failures; add refresh to update the selected provider's list",
 		handler: async (args: string, ctx: ExtensionContext) => {

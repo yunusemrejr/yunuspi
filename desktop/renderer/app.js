@@ -2,6 +2,7 @@ import { createConversation, prependConversation, recentTools, stagePendingInput
 import { element, icon, markdown } from './markdown.mjs'; import { laneFor, laneInitials } from './lanes.mjs'; import { toolLanes } from './conversation.mjs';
 import { readCommand, goalFromStatus } from './command-lens.mjs';
 import { refreshSummary } from './catalog-refresh.mjs';
+import { LOCAL_KIND_CHOICES, contextLabel, kindLabel, serverHint, serverState, whereOf } from './local-models.mjs';
 import { PICKER_LIMIT, TEAM_ROLES, TEAM_VENDOR_PICKER, formatContext, formatPrice, formatPrices, modelRow, rankModels, readTeam, routeIsSaved, teamOptions } from './team-settings.mjs';
 import { KIND_LABELS, providerHue, providerMonogram, rowFacts, sortUpstreams, speedText, upstreamSpeed } from './provider-marks.mjs';
 import { initSlices } from './slices.mjs';
@@ -1511,10 +1512,132 @@ function modelsPane() {
   pane.append(element('p', 'settings-note', 'The provider a model runs through, and the OpenRouter upstream it is pinned to. Choose them in the model picker.'), list);
   return pane;
 }
+// Local and self-hosted servers (LM Studio, Ollama, llama.cpp, any OpenAI-compatible one). A server is asked only
+// when this tab opens, on Check again, and on Test; the harness decides what it lists, so this only shows it.
+function localModelsPane() {
+  const pane = element('div', 'settings-rows'), issues = element('div', 'local-issues'), rows = element('div', 'saved-routes');
+  const status = (tag = 'p') => { const line = element(tag, 'local-state'); line.setAttribute('role', 'status'); return line; };
+  const setState = (line, state) => { line.textContent = state.text; line.dataset.tone = state.tone; };
+  // After a change the harness is asked again for every model list, in the background, so the picker shows the new models.
+  const reloadPicker = () => { void api.refreshCatalogs(activeId ?? undefined).catch(() => {}); };
+  const modelList = models => {
+    const list = element('ul', 'local-models');
+    for (const model of models) {
+      const item = element('li'), name = element('code', 'setting-id', model.id), size = element('span', 'local-context', contextLabel(model.contextWindow));
+      item.append(name, size);
+      if (model.tooSmall) item.append(element('small', 'local-flag', 'Too small for YunusPi'));
+      list.append(item);
+    }
+    return list;
+  };
+
+  const detect = element('input', 'local-check'); detect.type = 'checkbox'; detect.id = 'local-detect'; detect.disabled = true;
+  const detectRow = settingRow('Find LM Studio and Ollama on this computer', 'Checked when this tab opens. Nothing is started or loaded.', detect);
+  detectRow.querySelector('.setting-name').id = 'local-detect-name'; detect.setAttribute('aria-labelledby', 'local-detect-name');
+
+  let latest = 0, turnedOff = false;
+  const serverRow = (server, token) => {
+    const row = element('div', 'setting-row local-row'), text = element('div', 'setting-text'), line = status(), controls = element('div', 'setting-controls');
+    text.append(element('b', 'setting-name', server.name), element('small', 'setting-note', server.name === kindLabel(server.kind) ? whereOf(server) : `${kindLabel(server.kind)} · ${whereOf(server)}`), line);
+    const hint = serverHint(server); if (hint) text.append(element('small', 'setting-note', hint));
+    const detail = element('div', 'local-detail'); detail.hidden = true;
+    const toggle = element('button', 'quiet-button', 'Models'); toggle.type = 'button'; toggle.hidden = true; toggle.setAttribute('aria-expanded', 'false');
+    toggle.onclick = () => { detail.hidden = !detail.hidden; toggle.setAttribute('aria-expanded', String(!detail.hidden)); };
+    controls.append(toggle);
+    if (!server.implicit) {
+      const remove = element('button', 'quiet-button', 'Remove'); remove.type = 'button'; remove.setAttribute('aria-label', `Remove ${server.name}`);
+      remove.onclick = () => { remove.disabled = true; tryAction(async () => { await api.localModels('remove', { id: server.id }); await load(); reloadPicker(); }).finally(() => { remove.disabled = false; }); };
+      controls.append(remove);
+    }
+    row.append(text, controls, detail);
+    setState(line, serverState(server, undefined));
+    const ask = () => api.localModels('probe', { id: server.id }).then(probe => {
+      if (token !== latest || !$('dialog').open) return;
+      const state = serverState(server, probe);
+      setState(line, state);
+      detail.replaceChildren();
+      for (const note of state.notes) detail.append(element('p', 'setting-note', note));
+      if (probe.ok && probe.models.length) { detail.append(modelList(probe.models)); toggle.hidden = false; }
+      if (state.refused) detail.append(keyForm(server, ask)), detail.hidden = false;
+    }).catch(error => { if (token === latest) setState(line, { text: safeError(error), tone: 'warn' }); });
+    void ask();
+    return row;
+  };
+  // A server that refused the request gets its key here; it is stored with the provider keys, never in settings.
+  const keyForm = (server, again) => {
+    const form = element('form', 'local-key'), label = element('label', '', `API key for ${server.name}`), input = element('input'), save = element('button', 'quiet-button', 'Save key'), result = status();
+    input.type = 'password'; input.autocomplete = 'new-password'; input.id = `local-key-${server.id}`; label.htmlFor = input.id; save.type = 'submit';
+    form.onsubmit = event => {
+      event.preventDefault(); save.disabled = true;
+      api.localModels('saveKey', { id: server.id, key: input.value }).then(() => { input.value = ''; return again(); }).catch(error => { result.textContent = safeError(error); result.dataset.tone = 'warn'; }).finally(() => { save.disabled = false; });
+    };
+    form.append(label, input, save, result);
+    return form;
+  };
+  const load = () => {
+    const token = ++latest;
+    return api.localModels('list').then(state => {
+      if (token !== latest || !$('dialog').open) return;
+      detect.checked = state.autoDetect; turnedOff = state.off; detect.disabled = state.off;
+      issues.replaceChildren(...(state.off ? ['Local models are turned off by PI_LOCAL_MODELS=off.'] : []).concat(state.issues).map(message => element('p', 'local-issue', message)));
+      rows.replaceChildren(...state.servers.map(server => serverRow(server, token)));
+      if (!state.servers.length) { const empty = element('p', 'empty-hint', 'No servers yet. Add one below.'); empty.setAttribute('role', 'status'); rows.append(empty); }
+    }).catch(error => {
+      if (token !== latest) return;
+      const retry = element('button', 'quiet-button', 'Try again'); retry.onclick = () => { rows.replaceChildren(); void load(); };
+      rows.replaceChildren(element('p', 'dialog-error', safeError(error)), retry);
+    });
+  };
+  detect.onchange = () => {
+    const wanted = detect.checked; detect.disabled = true;
+    api.localModels('auto', { on: wanted }).then(() => { reloadPicker(); return load(); })
+      .catch(error => { detect.checked = !wanted; toast(safeError(error), 'error'); })
+      .finally(() => { detect.disabled = turnedOff; });
+  };
+
+  const check = element('button', 'quiet-button catalog-refresh-button', 'Check again'); check.type = 'button'; check.prepend(icon('restore'));
+  check.onclick = async () => { check.disabled = true; try { await load(); } finally { check.disabled = false; } };
+
+  // Adding: Test asks the server without saving; Add saves it and the model list is read again.
+  const form = element('form', 'local-form'), field = (label, control, wide = false) => { const wrap = element('div', wide ? 'local-field wide' : 'local-field'), tag = element('label', '', label); control.id ||= `local-${label.toLowerCase().replace(/[^a-z]+/g, '-')}`; tag.htmlFor = control.id; wrap.append(tag, control); return wrap; };
+  const kind = element('select'), name = element('input'), address = element('input'), key = element('input'), context = element('input');
+  for (const choice of LOCAL_KIND_CHOICES) kind.append(Object.assign(element('option', '', choice.label), { value: choice.kind }));
+  name.autocomplete = 'off'; address.type = 'url'; address.required = true; address.autocomplete = 'off'; address.spellcheck = false;
+  key.type = 'password'; key.autocomplete = 'new-password'; context.inputMode = 'numeric'; context.autocomplete = 'off'; context.placeholder = 'Optional, in tokens';
+  const hintAddress = () => { address.placeholder = LOCAL_KIND_CHOICES.find(choice => choice.kind === kind.value).placeholder; };
+  kind.onchange = hintAddress; hintAddress();
+  const result = status('div'), actions = element('div', 'dialog-actions'), test = element('button', 'quiet-button', 'Test'), add = element('button', 'primary-button', 'Add server');
+  test.type = 'button'; add.type = 'submit';
+  const draft = () => ({ kind: kind.value, name: name.value, baseUrl: address.value.trim(), contextWindow: context.value, key: key.value });
+  const busy = on => { for (const button of [test, add]) { button.disabled = on; if (on) button.setAttribute('aria-busy', 'true'); else button.removeAttribute('aria-busy'); } };
+  test.onclick = () => {
+    if (!address.reportValidity()) return;
+    busy(true); result.replaceChildren(element('p', 'local-state', 'Asking the server…'));
+    api.localModels('test', { draft: draft() }).then(probe => {
+      const state = serverState({ kind: kind.value, implicit: false }, probe), line = element('p', 'local-state', probe.ok && probe.models.length ? `Reached it: ${state.text}` : state.text);
+      line.dataset.tone = state.tone; result.replaceChildren(line, ...state.notes.map(note => element('p', 'setting-note', note)), ...(probe.ok && probe.models.length ? [modelList(probe.models)] : []));
+    }).catch(error => { const line = element('p', 'local-state', safeError(error)); line.dataset.tone = 'warn'; result.replaceChildren(line); }).finally(() => busy(false));
+  };
+  form.onsubmit = event => {
+    event.preventDefault(); busy(true);
+    api.localModels('add', { draft: draft() }).then(async () => {
+      for (const control of [name, address, key, context]) control.value = '';
+      const line = element('p', 'local-state', 'Added. The model list is updating.'); line.dataset.tone = 'ok'; result.replaceChildren(line);
+      await load(); reloadPicker();
+    }).catch(error => { const line = element('p', 'local-state', safeError(error)); line.dataset.tone = 'warn'; result.replaceChildren(line); }).finally(() => busy(false));
+  };
+  actions.append(test, add);
+  form.append(field('Kind', kind), field('Name', name), field('Address', address, true), field('API key', key), field('Context length', context), result, actions);
+
+  load();
+  const head = element('div', 'catalog-refresh'); head.append(check);
+  pane.append(detectRow, issues, head, rows, element('h4', 'settings-subhead', 'Add a server'), form);
+  return pane;
+}
 function showSettings() {
   modal('Settings', content => {
     $('dialog').classList.add('settings');
-    const sections = [['general', 'General', generalPane], ['team', 'Team', teamSection], ['models', 'Models', modelsPane]];
+    const sections = [['general', 'General', generalPane], ['team', 'Team', teamSection], ['models', 'Models', modelsPane], ['local', 'Local models', localModelsPane]];
     const layout = element('div', 'settings-layout'), nav = element('div', 'settings-nav'), panes = element('div', 'settings-panes');
     nav.setAttribute('role', 'tablist'); nav.setAttribute('aria-label', 'Settings sections');
     const tabs = sections.map(([key, label, build], index) => {
