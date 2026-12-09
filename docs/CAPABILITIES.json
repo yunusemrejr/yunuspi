@@ -2854,7 +2854,7 @@
       {
         "name": "budget",
         "source": "agent/extensions/cost-governor.ts",
-        "line": 1042
+        "line": 1090
       },
       {
         "name": "catalog-status",
@@ -3029,7 +3029,7 @@
       {
         "name": "reminder",
         "source": "agent/extensions/reminders.ts",
-        "line": 1254
+        "line": 1270
       },
       {
         "name": "run",
@@ -3160,13 +3160,13 @@
       {
         "name": "ask_advisor",
         "source": "agent/extensions/advisor.ts",
-        "line": 266,
+        "line": 316,
         "kind": "literal"
       },
       {
         "name": "ask_user",
         "source": "agent/extensions/ask-user.ts",
-        "line": 35,
+        "line": 58,
         "kind": "literal"
       },
       {
@@ -3451,7 +3451,7 @@
       {
         "name": "read_many",
         "source": "agent/extensions/cost-governor.ts",
-        "line": 270,
+        "line": 273,
         "kind": "literal"
       },
       {
@@ -3481,7 +3481,7 @@
       {
         "name": "session_coordinate",
         "source": "agent/extensions/siblings.ts",
-        "line": 1053,
+        "line": 1061,
         "kind": "literal"
       },
       {
@@ -3671,13 +3671,13 @@
       {
         "name": "ask_advisor",
         "source": "agent/extensions/advisor.ts",
-        "line": 266,
+        "line": 316,
         "kind": "literal"
       },
       {
         "name": "ask_user",
         "source": "agent/extensions/ask-user.ts",
-        "line": 35,
+        "line": 58,
         "kind": "literal"
       },
       {
@@ -3833,7 +3833,7 @@
       {
         "name": "read_many",
         "source": "agent/extensions/cost-governor.ts",
-        "line": 270,
+        "line": 273,
         "kind": "literal"
       },
       {
@@ -3863,7 +3863,7 @@
       {
         "name": "session_coordinate",
         "source": "agent/extensions/siblings.ts",
-        "line": 1053,
+        "line": 1061,
         "kind": "literal"
       },
       {
@@ -4181,7 +4181,7 @@
       }
     ],
     "coverage": {
-      "sourceFiles": 753,
+      "sourceFiles": 754,
       "registrationSites": 68,
       "indirectRegistrationSites": 21,
       "stableRegistrationRows": 84,
@@ -4968,6 +4968,10 @@
       },
       {
         "path": "agent/extensions/lib/prompt-interpretation.ts",
+        "exists": true
+      },
+      {
+        "path": "agent/extensions/lib/provider-refusal.ts",
         "exists": true
       },
       {
