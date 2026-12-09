@@ -50,10 +50,13 @@
     "session-facts.ts",
     "needed-check.ts",
     "check-gate.ts",
-    "yuncontext.ts"
+    "yuncontext.ts",
+    "keep-awake.ts"
   ],
   "lib": [
     "basics.ts",
+    "yunusbridge.ts",
+    "awake-clock.ts",
     "bearings.ts",
     "slow-commands.ts",
     "taste-directions.ts",
