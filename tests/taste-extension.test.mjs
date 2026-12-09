@@ -7,6 +7,10 @@ import registerTaste, { normalizeTasteUrl,
   registerTasteChild,
   isTasteChild,
   validateTasteVerdict,
+  clipTasteVerdict,
+  boundTasteLaunch,
+  TASTE_FIRST_RUN_MS,
+  TASTE_RECHECK_MS,
   observeTasteTool,
   NO_VISION_REFUSAL,
   TASTE_VERDICT_ENTRY,
@@ -521,4 +525,104 @@ test('each named direction field must be fresh', async () => {
   assert.equal(result.isError, true);
   assert.match(textOf(result), /typography.*refresh them with taste_notes record first/);
   assert.equal(validateTasteVerdict(direction({ fields: [] }), observations()).ok, false);
+});
+
+test('an over-long verdict is cut to the limits and the result says what was cut', async () => {
+  const { tools, appended, observations: observed } = harness();
+  Object.assign(observed, observations());
+  const tool = tools.get('taste_verdict');
+  assert.match(tool.description, /mustFix at most 12 items of 300 characters/);
+  const oversize = verdict('REVISE', { mustFix: Array.from({ length: 15 }, (_, i) => `item ${i} ${'x'.repeat(i === 0 ? 400 : 5)}`), scope: Array.from({ length: 14 }, (_, i) => `file-${i}`) });
+  // The harness runs prepareArguments before schema validation, so an oversize call never reaches a size refusal.
+  const result = await tool.execute('v1', tool.prepareArguments(oversize));
+  assert.equal(result.isError, undefined);
+  assert.equal(appended[0].data.mustFix.length, 12);
+  assert.equal(appended[0].data.mustFix[0].length, 300);
+  assert.equal(appended[0].data.scope.length, 12);
+  assert.match(textOf(result), /cut: scope had 14 items.*mustFix had 15 items, kept the first 12.*mustFix\[0\] had \d+ characters, cut to 300/);
+  const quiet = await tool.execute('v2', tool.prepareArguments(verdict('PASS')));
+  assert.doesNotMatch(textOf(quiet), /cut:/);
+});
+
+test('clipping leaves URLs, unknown fields and in-limit input as they were', () => {
+  const within = direction({ mystery: 1 });
+  const { input, notes } = clipTasteVerdict(within);
+  assert.deepEqual(input, within);
+  assert.deepEqual(notes, []);
+  const long = `https://example.com/${'a'.repeat(300)}`;
+  const clipped = clipTasteVerdict(direction({ direction: { ...direction().direction, summary: 's'.repeat(700), references: [{ url: long, took: 't'.repeat(250) }, ...direction().direction.references] } }));
+  assert.equal(clipped.input.direction.references[0].url, long);
+  assert.equal(clipped.input.direction.references[0].took.length, 200);
+  assert.equal(clipped.input.direction.summary.length, 600);
+  assert.equal(clipTasteVerdict('not an object').input, 'not an object');
+});
+
+test('a taste launch after REVISE carries the open items and a short bound; a first run gets the long one', () => {
+  const revise = { mode: 'verdict', verdict: 'REVISE', mustFix: ['Hero headline wraps at 360 px', 'Footer contrast'], scope: ['hero'] };
+  const recheck = { agent: 'taste', task: 'Judge the page.', timeoutMs: 1_800_000 };
+  assert.equal(boundTasteLaunch(recheck, revise), TASTE_RECHECK_MS);
+  assert.equal(recheck.timeoutMs, TASTE_RECHECK_MS);
+  assert.match(recheck.task, /^Judge the page\.\n\nTaste re-check, not a fresh review\..*1\) Hero headline wraps at 360 px 2\) Footer contrast/s);
+  assert.match(recheck.task, /fixed or still open/);
+  assert.deepEqual(recheck.toolBudget.block.includes('web_search'), true);
+  boundTasteLaunch(recheck, revise);
+  assert.equal(recheck.task.split('Taste re-check').length, 2, 'the brief is added once');
+
+  const first = { agent: 'taste', task: 'Judge the page.' };
+  assert.equal(boundTasteLaunch(first, undefined), TASTE_FIRST_RUN_MS);
+  assert.equal(first.timeoutMs, TASTE_FIRST_RUN_MS);
+  assert.equal(first.toolBudget, undefined);
+  assert.match(first.task, /about 6 minutes/);
+  const afterPass = { agent: 'taste', task: 'x' };
+  boundTasteLaunch(afterPass, { mode: 'verdict', verdict: 'PASS', mustFix: [], scope: ['hero'] });
+  assert.doesNotMatch(afterPass.task, /re-check/i);
+});
+
+test('a mixed launch only bounds the taste row and leaves the call timeout alone', () => {
+  const mixed = { tasks: [{ agent: 'worker', task: 'a' }, { agent: 'taste', task: 'b' }] };
+  assert.equal(boundTasteLaunch(mixed, undefined), undefined);
+  assert.equal(mixed.timeoutMs, undefined);
+  assert.equal(mixed.tasks[0].task, 'a');
+  assert.match(mixed.tasks[1].task, /about 6 minutes/);
+  assert.equal(boundTasteLaunch({ agent: 'worker', task: 'a' }, undefined), undefined);
+  const noTask = { agent: 'taste' };
+  assert.equal(boundTasteLaunch(noTask, undefined), TASTE_FIRST_RUN_MS);
+  assert.equal(noTask.task, undefined);
+});
+
+test('two failed starts record an outage the agent can finish with, one failed start does not', async () => {
+  const { sharedTasteLedger } = await import('../agent/extensions/lib/taste-ledger.ts');
+  const { collectVerificationReceipts } = await import('../agent/extensions/lib/continuation-notice.ts');
+  const { completionGateReceipts } = await import('../agent/extensions/lib/completion-gate.ts');
+  const { finalTurn } = await import('../agent/extensions/lib/check-evidence.ts');
+  const handlers = new Map(), sent = [];
+  registerTaste({ on: (name, fn) => handlers.set(name, fn), registerTool() {}, sendMessage: async (...args) => sent.push(args) }, { env: {} });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'taste-outage-'));
+  const ctx = { cwd: dir, sessionManager: {}, hasPendingMessages: () => false };
+  try {
+    handlers.get('session_start')({}, ctx);
+    const file = path.join(dir, 'page.html');
+    fs.writeFileSync(file, '<h1>one</h1>');
+    handlers.get('tool_result')({ toolName: 'write', input: { path: file } }, ctx);
+    const launch = (id) => handlers.get('tool_call')({ toolName: 'subagent', toolCallId: id, input: { agent: 'taste', task: 't' } }, ctx);
+    const fails = (id) => handlers.get('tool_result')({ toolName: 'subagent', toolCallId: id, details: { results: [{ agent: 'taste', error: 'model not found: taste-route' }] } }, ctx);
+    launch('a'); fails('a');
+    let receipts = collectVerificationReceipts(10, ctx.sessionManager);
+    assert.equal(receipts[0].state, 'unavailable');
+    assert.equal(receipts[0].requiresUserWaiver, true);
+    launch('b'); fails('b');
+    receipts = collectVerificationReceipts(10, ctx.sessionManager);
+    assert.equal(receipts[0].state, 'outage');
+    assert.match(receipts[0].line, /outage, not a verdict.*name it in the final report.*2 failed starts.*model not found/);
+    assert.equal(receipts[0].requiresUserWaiver, undefined, 'an outage is not a verdict the user must waive');
+    const first = completionGateReceipts('plan-complete', receipts, new Set());
+    assert.equal(first.block, true);
+    assert.equal(completionGateReceipts('plan-complete', receipts, new Set([first.key])).waived, true, 'a repeated completion is the recorded waiver');
+    finalTurn.stop = 'stop';
+    await handlers.get('agent_settled')({}, ctx);
+    assert.deepEqual(sent, [], 'an outage is not nudged');
+    fs.writeFileSync(file, '<h1>two</h1>');
+    handlers.get('tool_result')({ toolName: 'edit', input: { path: file } }, ctx);
+    assert.equal(collectVerificationReceipts(10, ctx.sessionManager)[0].state, 'unavailable', 'new work is not covered by the old outage');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

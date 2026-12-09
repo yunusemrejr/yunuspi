@@ -11,7 +11,9 @@
  *
  * Capture is fail-closed: a timed-out, failed or malformed child, a missing
  * entry or an invalid entry makes the verdict unavailable. Only custom session
- * entries are read; the child's final output is not a verdict.
+ * entries are read; the child's final output is not a verdict. After
+ * TASTE_OUTAGE_STARTS failed starts on one revision the receipt becomes an
+ * outage the agent may finish with, named in the report; it is not a waiver.
  */
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -60,6 +62,8 @@ export const TASTE_HASH_MAX_BYTES = 50 * 1024 * 1024;
 export const TASTE_MAX_FILES = 256;
 /** The same scope gets at most three REVISE rounds before the receipt escalates. */
 export const TASTE_ROUNDS = 3;
+/** Failed starts of the taste child on one revision after which the review counts as an outage, not unfinished work. */
+export const TASTE_OUTAGE_STARTS = 2;
 /** The custom session-entry type the taste child appends. */
 export const TASTE_VERDICT_ENTRY = "taste-verdict-v1";
 
@@ -137,6 +141,8 @@ interface TasteState {
 	direction?: TasteDirection;
 	records: TasteRecord[];
 	failure?: string;
+	/** Consecutive failed starts of the child on one revision; any other outcome clears it. */
+	startFailures?: { revision: string; count: number };
 	listeners: Set<(direction: TasteDirection) => void>;
 }
 
@@ -156,7 +162,7 @@ export interface TasteMutationOptions {
 	mtimeMs?: number;
 }
 
-export type TasteReceiptState = "none" | "revise" | "stale" | "blocked" | "unavailable" | "coverage-incomplete";
+export type TasteReceiptState = "none" | "revise" | "stale" | "blocked" | "unavailable" | "outage" | "coverage-incomplete";
 
 export interface TasteReceipt {
 	source: "taste";
@@ -503,14 +509,16 @@ function captureTaste(
 	row: { agent: string; sessionFile?: string; exitCode?: number; error?: string; timedOut?: boolean },
 	revisionAtLaunch: string,
 ): TasteRecord | undefined {
-	const fail = (reason: string): undefined => {
+	const fail = (reason: string, failedStart = false): undefined => {
 		state.failure = reason;
+		const run = state.startFailures?.revision === revisionAtLaunch ? state.startFailures.count : 0;
+		state.startFailures = failedStart ? { revision: revisionAtLaunch, count: run + 1 } : undefined;
 		return undefined;
 	};
 	if (row.timedOut) return fail("the taste child timed out");
-	if (row.error) return fail(`the taste child failed: ${row.error}`);
-	if (typeof row.exitCode === "number" && row.exitCode !== 0) return fail(`the taste child exited with code ${row.exitCode}`);
-	if (!row.sessionFile) return fail("the taste child recorded no session file");
+	if (row.error) return fail(`the taste child failed: ${row.error}`, true);
+	if (typeof row.exitCode === "number" && row.exitCode !== 0) return fail(`the taste child exited with code ${row.exitCode}`, true);
+	if (!row.sessionFile) return fail("the taste child recorded no session file", true);
 	const tail = readChildLog(row.sessionFile);
 	if ("error" in tail) return fail(tail.error);
 	const lines = tail.text.split(/\r?\n/).filter((line) => line.trim());
@@ -534,6 +542,7 @@ function captureTaste(
 	const record = recordFromEntry(last, String(revisionAtLaunch ?? ""), current);
 	if (typeof record === "string") return fail(`the last ${TASTE_VERDICT_ENTRY} entry is invalid: ${record}`);
 	state.failure = undefined;
+	state.startFailures = undefined;
 	state.records.push(record);
 	if (state.records.length > RECORD_HISTORY) state.records.splice(0, state.records.length - RECORD_HISTORY);
 	if (record.direction) {
@@ -576,6 +585,16 @@ export function tasteReceipts(ledger: TasteLedger): TasteReceipt[] {
 		});
 	}
 	if (state.failure) {
+		const starts = state.startFailures;
+		if (starts && starts.count >= TASTE_OUTAGE_STARTS && starts.revision === current) {
+			receipts.push({
+				source: "taste",
+				state: "outage",
+				// The gate keeps 160 characters of a line, so what to do comes before the cause.
+				line: `Taste review outage, not a verdict: finish the rest and name it in the final report. Cause (${starts.count} failed starts): ${state.failure.slice(0, 70)}`,
+			});
+			return receipts;
+		}
 		receipts.push({
 			source: "taste",
 			state: "unavailable",

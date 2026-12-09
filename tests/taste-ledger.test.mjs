@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url';
 
 const modulePath = path.resolve(import.meta.dirname, '../agent/extensions/lib/taste-ledger.ts');
 const {
-  TASTE_HASH_MAX_BYTES, TASTE_MAX_FILES, TASTE_ROUNDS, TASTE_VERDICT_ENTRY,
+  TASTE_HASH_MAX_BYTES, TASTE_MAX_FILES, TASTE_ROUNDS, TASTE_OUTAGE_STARTS, TASTE_VERDICT_ENTRY,
   createTasteLedger, sharedTasteLedger, resetSharedTasteLedger,
   recordTasteMutation, forgetTasteMutation, tasteCoverage, tasteReceipts, tasteReceiptLines,
 } = await import(pathToFileURL(modulePath));
@@ -314,6 +314,40 @@ test('a failed or unavailable child is fail-closed and a clean capture recovers'
     assert.equal(recovered.verdict, 'PASS');
     assert.equal(ledger.unavailable(), undefined);
     assert.deepEqual(tasteReceipts(ledger), []);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('failed starts on one revision become an outage; timeouts, a new revision and a verdict clear the count', () => {
+  const root = tempRoot();
+  try {
+    const ledger = createTasteLedger();
+    recordTasteMutation(ledger, 'src/App.css', { content: 'v1' });
+    const failStart = (row = { error: 'model not found' }) => ledger.capture({ agent: 'taste', ...row }, ledger.revision());
+    assert.equal(TASTE_OUTAGE_STARTS, 2);
+
+    failStart();
+    assert.equal(tasteReceipts(ledger)[0].state, 'unavailable');
+    failStart({ exitCode: 1 });
+    const outage = tasteReceipts(ledger);
+    assert.equal(outage.length, 1);
+    assert.equal(outage[0].state, 'outage');
+    assert.match(outage[0].line, /outage, not a verdict.*\(2 failed starts\).*exited with code 1/);
+    assert.match(ledger.unavailable(), /exited with code 1/);
+
+    recordTasteMutation(ledger, 'src/App.css', { content: 'v2' });
+    assert.equal(tasteReceipts(ledger)[0].state, 'unavailable', 'new work is not covered by the old outage');
+    failStart({ timedOut: true });
+    failStart();
+    assert.equal(tasteReceipts(ledger)[0].state, 'unavailable', 'a child that ran and timed out breaks the run of failed starts');
+    failStart();
+    assert.equal(tasteReceipts(ledger)[0].state, 'outage');
+
+    capture(ledger, root, [verdictEntry('PASS')]);
+    assert.deepEqual(tasteReceipts(ledger), []);
+    failStart();
+    assert.equal(tasteReceipts(ledger)[0].state, 'unavailable', 'a recovered review starts counting again');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

@@ -22,7 +22,7 @@ import { Type } from "typebox";
 import { choices } from "./lib/tool-schema.ts";
 import { canonicalWebUrl, createTasteNotebook, TasteNotebookError, TASTE_FIELDS, type TasteNotebook } from "./lib/taste-notebook.ts";
 import { recentTasteDirections, rememberTasteDirection } from "./lib/taste-directions.ts";
-import { sharedTasteLedger, resetSharedTasteLedger, recordTasteMutation, markTasteUnavailable, tasteReceipts } from "./lib/taste-ledger.ts";
+import { sharedTasteLedger, resetSharedTasteLedger, recordTasteMutation, markTasteUnavailable, tasteReceipts, type TasteRecord } from "./lib/taste-ledger.ts";
 import { shellWrittenFiles, finalTurn } from "./lib/check-evidence.ts";
 import { registerContinuationSource, resumesElsewhere } from "./lib/continuation-notice.ts";
 import { isSessionStopped } from "./lib/session-stop.ts";
@@ -350,6 +350,58 @@ function openedUrls(toolName: string, input: Record<string, unknown> | undefined
 	return urls;
 }
 
+const limits = (items: number, chars: number) => `at most ${items} items of ${chars} characters`;
+
+/** What the verdict tool says about size, so the model never learns the limits from a refusal. */
+const VERDICT_LIMITS = `Limits: scope ${limits(MAX_SCOPE, MAX_SCOPE_CHARS)}; mustFix ${limits(MAX_MUST_FIX, MAX_MUST_FIX_CHARS)}, most important first; overrules ${limits(MAX_OVERRULES, MAX_OVERRULE_CHARS)}; reason at most ${MAX_REASON} and direction.summary at most ${MAX_SUMMARY} characters; direction.decisions at most ${MAX_DECISIONS}, direction.references at most ${MAX_REFERENCES}, each text field at most ${MAX_DECISION_CHARS} characters. Longer input is cut to the limit and the result says what was cut.`;
+
+/**
+ * Cut an over-long verdict to the limits instead of refusing it: a refusal for
+ * size cost two retries and about 25 s in a live session. Items past the limit
+ * are dropped from the end, long text is cut with an ellipsis, URLs are never cut.
+ */
+export function clipTasteVerdict(input: unknown): { input: unknown; notes: string[] } {
+	if (!isRecord(input)) return { input, notes: [] };
+	const notes: string[] = [];
+	const items = (value: unknown, label: string, max: number): unknown => {
+		if (!Array.isArray(value) || value.length <= max) return value;
+		notes.push(`${label} had ${value.length} items, kept the first ${max}`);
+		return value.slice(0, max);
+	};
+	const chars = (value: unknown, label: string, max: number): unknown => {
+		if (typeof value !== "string" || value.length <= max) return value;
+		notes.push(`${label} had ${value.length} characters, cut to ${max}`);
+		return `${value.slice(0, max - 1).trimEnd()}…`;
+	};
+	const strings = (value: unknown, label: string, max: number, maxChars: number): unknown => {
+		const kept = items(value, label, max);
+		return Array.isArray(kept) ? kept.map((item, index) => chars(item, `${label}[${index}]`, maxChars)) : kept;
+	};
+	const out: Record<string, unknown> = { ...input };
+	const clip = (target: Record<string, unknown>, key: string, fn: (value: unknown) => unknown) => {
+		if (target[key] !== undefined) target[key] = fn(target[key]);
+	};
+	clip(out, "fields", value => items(value, "fields", 3));
+	clip(out, "scope", value => strings(value, "scope", MAX_SCOPE, MAX_SCOPE_CHARS));
+	clip(out, "mustFix", value => strings(value, "mustFix", MAX_MUST_FIX, MAX_MUST_FIX_CHARS));
+	clip(out, "overrules", value => strings(value, "overrules", MAX_OVERRULES, MAX_OVERRULE_CHARS));
+	clip(out, "reason", value => chars(value, "reason", MAX_REASON));
+	clip(out, "direction", value => {
+		if (!isRecord(value)) return value;
+		const direction: Record<string, unknown> = { ...value };
+		clip(direction, "summary", text => chars(text, "direction.summary", MAX_SUMMARY));
+		const rows = (key: string, max: number, textKeys: string[]) => clip(direction, key, list => {
+			const kept = items(list, `direction.${key}`, max);
+			if (!Array.isArray(kept)) return kept;
+			return kept.map((row, index) => isRecord(row) ? { ...row, ...Object.fromEntries(textKeys.filter(name => row[name] !== undefined).map(name => [name, chars(row[name], `direction.${key}[${index}].${name}`, MAX_DECISION_CHARS)])) } : row);
+		});
+		rows("decisions", MAX_DECISIONS, ["area", "choice", "why"]);
+		rows("references", MAX_REFERENCES, ["took"]);
+		return direction;
+	});
+	return { input: out, notes };
+}
+
 const verdictParameters = Type.Object(
 	{
 		fields: Type.Optional(Type.Array(choices(TASTE_FIELDS), { minItems: 1, maxItems: 3, description: "Direction: 1–3 relevant fresh notebook fields." })),
@@ -417,6 +469,8 @@ export function registerTasteChild(
 	const file = deps.notebookFile ?? path.join(deps.agentDir ?? getAgentDir(), "taste", "notebook.json");
 	const notebook = deps.notebook ?? createTasteNotebook({ file, now });
 	const directionsFile = path.join(path.dirname(file), "directions.json");
+	/** What prepareArguments cut from the call about to execute; the harness runs the two back to back. */
+	const clippedBy: string[] = [];
 
 	pi.on?.("tool_result", (event: any, ctx: any) => {
 		try {
@@ -442,9 +496,15 @@ export function registerTasteChild(
 		name: "taste_verdict",
 		label: "Taste verdict",
 		description:
-			"Record the one taste decision or verdict this session is judged by. mode direction: the concrete direction with decisions and at least two live references the harness saw opened. mode verdict: PASS, REVISE (with must-fix items), BLOCKED or NOT_TASTE. Only evidence the harness recorded from this session counts: a scheduled plan, a memory, or what you say you saw is refused. PASS also needs a model that can receive pixels.",
+			`Record the one taste decision or verdict this session is judged by. mode direction: the concrete direction with decisions and at least two live references the harness saw opened. mode verdict: PASS, REVISE (with must-fix items), BLOCKED or NOT_TASTE. Only evidence the harness recorded from this session counts: a scheduled plan, a memory, or what you say you saw is refused. PASS also needs a model that can receive pixels. ${VERDICT_LIMITS}`,
 		parameters: verdictParameters,
+		prepareArguments(input: unknown) {
+			const clipped = clipTasteVerdict(input);
+			clippedBy.push(...clipped.notes);
+			return clipped.input;
+		},
 		async execute(_id: string, params: any) {
+			const cut = clippedBy.splice(0);
 			try {
 				if (params?.mode === "direction" && Array.isArray(params.fields)) {
 						const reading = notebook.read(params.fields);
@@ -457,7 +517,7 @@ export function registerTasteChild(
 				pi.appendEntry(TASTE_VERDICT_ENTRY, entry);
 				if (entry.mode === "direction") rememberTasteDirection(directionsFile, { project: path.basename(process.cwd()), summary: entry.direction.summary }, now());
 				const head = checked.entry.mode === "direction" ? "direction" : checked.entry.verdict;
-				return success(`Recorded taste ${head}: ${checked.entry.looked.length} looked, ${checked.entry.sources.length} source(s), vision ${checked.entry.vision ? "yes" : "no"}.`);
+				return success(`Recorded taste ${head}: ${checked.entry.looked.length} looked, ${checked.entry.sources.length} source(s), vision ${checked.entry.vision ? "yes" : "no"}.${cut.length ? ` Over the size limits, so cut: ${cut.join("; ")}.` : ""}`);
 			} catch (error) {
 				return failure(`The taste verdict could not be recorded: ${messageOf(error)}.`);
 			}
@@ -499,6 +559,41 @@ export function registerTasteChild(
 	return true;
 }
 
+/** A first taste run has no turn limit of its own; the measured live runs took 443 s and 675 s. */
+export const TASTE_FIRST_RUN_MS = 360_000;
+/** A re-check confirms listed fixes, so it gets a fraction of that. */
+export const TASTE_RECHECK_MS = 150_000;
+/** A re-check does not research: web tools are blocked once the budget is spent, and it is asked to wrap up at the soft limit. */
+export const TASTE_RECHECK_BUDGET = { soft: 10, hard: 14, block: ["web_search", "fetch_content", "get_search_content", "web_research"] };
+const RECHECK_MARK = "Taste re-check, not a fresh review.";
+
+const recheckBrief = (mustFix: readonly string[]) =>
+	`${RECHECK_MARK} The previous taste verdict was REVISE with these must-fix items: ${mustFix.map((item, index) => `${index + 1}) ${item}`).join(" ")}\nLook at the current render and say for each item whether it is fixed or still open, then look once for regressions the fixes could have caused. Do not re-judge what the items did not touch and do not research again. You have about ${TASTE_RECHECK_MS / 1000} seconds and ${TASTE_RECHECK_BUDGET.soft} tool calls. Record the verdict with taste_verdict (mode verdict) and put every item still open in mustFix. If these items do not concern the files you are asked to judge, review from scratch instead.`;
+
+const firstRunBrief = `You have about ${TASTE_FIRST_RUN_MS / 60_000} minutes: look at the real result, then record the verdict; a verdict not recorded in time is lost.`;
+
+/**
+ * Bound one launch of the taste agent, in place like the foreground rule: after a REVISE the
+ * brief carries its must-fix items and asks for a confirmation, not a second full judgment;
+ * every run gets a time limit. Returns the limit applied, in ms, or undefined for no taste row.
+ */
+export function boundTasteLaunch(input: Record<string, any>, previous: TasteRecord | undefined): number | undefined {
+	const rows = [input, ...(Array.isArray(input.tasks) ? input.tasks : []), ...(Array.isArray(input.chain) ? input.chain : [])].filter(row => row?.agent === "taste");
+	if (!rows.length) return undefined;
+	const mustFix = previous?.mode === "verdict" && previous.verdict === "REVISE" ? previous.mustFix : [];
+	const recheck = mustFix.length > 0;
+	const brief = recheck ? recheckBrief(mustFix) : firstRunBrief;
+	for (const row of rows) {
+		if (typeof row.task === "string" && !row.task.includes(RECHECK_MARK) && !row.task.includes(firstRunBrief)) row.task = `${row.task}\n\n${brief}`;
+		if (recheck && row.toolBudget === undefined) row.toolBudget = { ...TASTE_RECHECK_BUDGET, block: [...TASTE_RECHECK_BUDGET.block] };
+	}
+	const nested = [input.tasks, input.chain].filter(Array.isArray).flat();
+	if (!(nested.length ? nested : [input]).every(row => row?.agent === "taste")) return undefined;
+	const limit = recheck ? TASTE_RECHECK_MS : TASTE_FIRST_RUN_MS;
+	input.timeoutMs = Math.min(typeof input.timeoutMs === "number" && input.timeoutMs > 0 ? input.timeoutMs : limit, limit);
+	return limit;
+}
+
 /** The extension entry. Parent-side registration is added separately. */
 export default function registerTaste(pi: any, deps: TasteChildDeps = {}): boolean {
 	if (registerTasteChild(pi, deps)) return true;
@@ -515,13 +610,13 @@ export default function registerTaste(pi: any, deps: TasteChildDeps = {}): boole
 		if (!ctx?.sessionManager || owner === ctx.sessionManager) return;
 		dispose?.(); owner = ctx.sessionManager;
 		dispose = registerContinuationSource({ name: "taste", session: owner, requiresUserWaiver: true, pending: () => [],
-			verificationReceipts: () => waiver === ledger.revision() ? [] : tasteReceipts(ledger).map(row => ({ ...row, id: row.state, revision: ledger.revision(), requiresUserWaiver: true })) });
+			verificationReceipts: () => waiver === ledger.revision() ? [] : tasteReceipts(ledger).map(row => ({ ...row, id: row.state, revision: ledger.revision(), requiresUserWaiver: row.state !== "outage" })) });
 	};
 	const reset = (ctx: any) => { ledger = resetSharedTasteLedger(); waiver = undefined; nudges = 0; nudged.clear(); launches.clear(); dispose?.(); dispose = undefined; owner = undefined; session(ctx); };
 	for (const name of ["session_start", "session_switch", "session_tree"]) pi.on(name, (_event: any, ctx: any) => { try { reset(ctx); } catch (error) { unavailable(error); } });
 	pi.on("input", (event: any, ctx: any) => { try { session(ctx); if (event?.source === "extension") return; nudges = 0; nudged.clear(); const text = String(event?.text ?? ""); if (!/\b(?:don't|do not|never|not)\b[\s\S]{0,30}\b(?:skip|waive|ship)\b/i.test(text) && (/\b(?:skip|waive|no)\s+(?:the\s+)?taste\s+review\b/i.test(text) || /\bship\s+it\s+as\s+is\b/i.test(text))) waiver = ledger.revision(); } catch (error) { unavailable(error); } });
-	pi.on("tool_call", (event: any, ctx: any) => { try { session(ctx); if (event?.toolName !== "subagent") return; const input = event.input ?? {}; if (["plan", "status", "list"].includes(input.action)) return; const hasTaste = input.agent === "taste" || [input.tasks, input.chain].some(rows => Array.isArray(rows) && rows.some((row: any) => row?.agent === "taste")); if (!hasTaste) return; /* Only a foreground answer is recorded, so a background request runs in the foreground. */ for (const row of [input, ...(input.tasks ?? []), ...(input.chain ?? [])]) if (row?.async === true && (row === input || row.agent === "taste")) row.async = false; if (typeof event.toolCallId === "string") { if (launches.size >= 256) launches.delete(launches.keys().next().value!); launches.set(event.toolCallId, ledger.revision()); } } catch (error) { unavailable(error); } });
+	pi.on("tool_call", (event: any, ctx: any) => { try { session(ctx); if (event?.toolName !== "subagent") return; const input = event.input ?? {}; if (["plan", "status", "list"].includes(input.action)) return; const hasTaste = input.agent === "taste" || [input.tasks, input.chain].some(rows => Array.isArray(rows) && rows.some((row: any) => row?.agent === "taste")); if (!hasTaste) return; boundTasteLaunch(input, ledger.latest()); /* Only a foreground answer is recorded, so a background request runs in the foreground. */ for (const row of [input, ...(input.tasks ?? []), ...(input.chain ?? [])]) if (row?.async === true && (row === input || row.agent === "taste")) row.async = false; if (typeof event.toolCallId === "string") { if (launches.size >= 256) launches.delete(launches.keys().next().value!); launches.set(event.toolCallId, ledger.revision()); } } catch (error) { unavailable(error); } });
 	pi.on("tool_result", (event: any, ctx: any) => { try { session(ctx); const input = event?.input ?? {}; const cwd = ctx?.cwd; if (!event?.isError && ["write", "edit"].includes(event?.toolName)) { const file = event?.details?.fileMutation?.resolved ?? input.path; if (typeof file === "string") recordTasteMutation(ledger, file, { cwd }); } if (["bash", "bg_run"].includes(event?.toolName) && typeof input.command === "string") for (const file of shellWrittenFiles(input.command)) recordTasteMutation(ledger, file, { cwd }); const changed = event?.details?.inspection?.changed; if (event?.toolName === "subagent" && Array.isArray(changed)) for (const file of changed) if (typeof file === "string" && path.isAbsolute(file)) recordTasteMutation(ledger, file, { cwd }); if (event?.toolName === "subagent" && launches.has(event.toolCallId)) { const revision = launches.get(event.toolCallId)!; launches.delete(event.toolCallId); const rows = event?.details?.results; if (Array.isArray(rows)) for (const row of rows) if (row?.agent === "taste") ledger.capture(row, revision); } } catch (error) { unavailable(error); } });
-	pi.on("agent_settled", async (_event: any, ctx: any) => { try { session(ctx); if (finalTurn.stop !== "stop" || isSessionStopped(ctx) || ctx?.signal?.aborted || ctx?.hasPendingMessages?.() || resumesElsewhere(ctx?.sessionManager) || nudges >= 3 || waiver === ledger.revision()) return; const receipts = tasteReceipts(ledger); const row = receipts.find(item => !/for \d+ overlapping rounds/.test(item.line)); if (!row) return; const key = `${ledger.revision()}:${row.state}`; if (nudged.has(key)) return; nudged.add(key); nudges++; await pi.sendMessage({ customType: "taste-followup", content: row.line, display: false }, { deliverAs: "followUp", triggerTurn: true }); } catch (error) { unavailable(error); } });
+	pi.on("agent_settled", async (_event: any, ctx: any) => { try { session(ctx); if (finalTurn.stop !== "stop" || isSessionStopped(ctx) || ctx?.signal?.aborted || ctx?.hasPendingMessages?.() || resumesElsewhere(ctx?.sessionManager) || nudges >= 3 || waiver === ledger.revision()) return; const receipts = tasteReceipts(ledger); const row = receipts.find(item => item.state !== "outage" && !/for \d+ overlapping rounds/.test(item.line)); if (!row) return; const key = `${ledger.revision()}:${row.state}`; if (nudged.has(key)) return; nudged.add(key); nudges++; await pi.sendMessage({ customType: "taste-followup", content: row.line, display: false }, { deliverAs: "followUp", triggerTurn: true }); } catch (error) { unavailable(error); } });
 	return false;
 }
