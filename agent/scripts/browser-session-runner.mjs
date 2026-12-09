@@ -29,6 +29,11 @@ export { safeBrowserUrl } from "./browser-diagnostics.mjs";
 const require = createRequire(new URL("../npm/package.json", import.meta.url));
 const { chromium } = require("playwright");
 export const BROWSER_REQUEST_MAX_BYTES = 192 * 1024;
+// A page script may loop over a site's own API (checking twenty domains, paging a table): 15 s cut those off
+// mid-mutation, leaving "effects may have occurred". Scripts get up to a minute; every other step keeps 15 s.
+export const STEP_MAX_MS = 15_000;
+export const EVALUATE_MAX_MS = 60_000;
+const maxTimeoutFor = (action) => action === "evaluate" ? EVALUATE_MAX_MS : STEP_MAX_MS;
 const fault = (message) => new RequestFault(message);
 
 // Snapshot collects visible controls only. Keep this selector aligned with
@@ -578,8 +583,8 @@ export async function runBrowserSession(input, output) {
         lease.consume(action === 'find' ? 'snapshot' : action === 'verify' && p.kind === 'function' ? 'evaluate' : action);
         armExpiry();
         const timeout = p.timeoutMs ?? (action === "evaluate" ? 15_000 : 5000);
-        if (!Number.isInteger(timeout) || timeout < 100 || timeout > 15000)
-          throw fault("Invalid timeoutMs: use 100–15000");
+        if (!Number.isInteger(timeout) || timeout < 100 || timeout > maxTimeoutFor(action))
+          throw fault(`Invalid timeoutMs: use 100–${maxTimeoutFor(action)}`);
         if (action === "close") {
           await close();
           output.write(
@@ -1190,9 +1195,11 @@ export async function runBrowserSession(input, output) {
               throw fault(`Unsupported batch step action: ${stepAction}. A batch takes navigate, reload, viewport, click, fill, press, select, upload, check, hover, scroll, drag, wait, verify, evaluate and dialog; send anything else as its own call`);
             if (s.files !== undefined && stepAction !== "upload") throw fault(`batch step ${i + 1}: files is only valid for upload`);
             lease.consume(stepAction === "verify" && s.kind === "function" ? "evaluate" : stepAction);
-            const stepTimeout = s.timeoutMs ?? p.timeoutMs ?? (stepAction === "evaluate" ? 15_000 : 5000);
-            if (!Number.isInteger(stepTimeout) || stepTimeout < 100 || stepTimeout > 15_000)
-              throw fault("Invalid timeoutMs: use 100–15000");
+            // A batch-wide timeoutMs sized for a script is capped for the other steps instead of failing the batch.
+            const inherited = p.timeoutMs === undefined ? undefined : Math.min(p.timeoutMs, maxTimeoutFor(stepAction));
+            const stepTimeout = s.timeoutMs ?? inherited ?? (stepAction === "evaluate" ? 15_000 : 5000);
+            if (!Number.isInteger(stepTimeout) || stepTimeout < 100 || stepTimeout > maxTimeoutFor(stepAction))
+              throw fault(`Invalid timeoutMs: use 100–${maxTimeoutFor(stepAction)}`);
             stage = `batch:${stepAction}`;
             batch.mutated ||= mayMutate(stepAction, s.kind);
             if (!changeStarted && CHANGE_ACTIONS.has(stepAction)) {

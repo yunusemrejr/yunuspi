@@ -182,6 +182,8 @@ export function browserFailure(error, stage, action, waitKind, batch) {
             ? "Inspect current state and choose one exact target."
             : action === 'verify' && kind === 'invalid-request'
               ? "Use verify with one observed target and text for exact text comparison, state:visible|hidden|attached|detached for an element, or kind:function and script returning a boolean. Inspect current state before retrying a function because its effects may have occurred."
+            : kind === "timeout" && (action === "evaluate" || stage === "batch:evaluate")
+              ? `The script ran past its timeoutMs (default 15 s, up to 60 s). Check what it already changed, then rerun only the rest with a larger timeoutMs or in smaller parts.`
             : !scriptError && /Stale browser reference/.test(text)
               ? "Capture snapshot or markers again; the old reference no longer identifies a live node in this tab."
             : mutation

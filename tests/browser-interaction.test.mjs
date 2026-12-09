@@ -151,7 +151,7 @@ async function runBrowserFixture(t, requests) {
   return { results, deadlines, locatorBudgets, waitBudgets };
 }
 
-test("evaluate gets 15 seconds by default in the runner and in the parent's batch budget", async t => {
+test("evaluate gets 15 seconds by default and up to 60 in the runner and in the parent's batch budget", async t => {
   const { browserRequestDeadlineMs } = await load("extensions/lib/browser-session.ts");
   const evaluate = { action: "evaluate", script: "return 42" };
   const wait = { action: "wait", kind: "text", text: "ready" };
@@ -160,7 +160,7 @@ test("evaluate gets 15 seconds by default in the runner and in the parent's batc
     evaluate, { ...evaluate, timeoutMs: 120 }, wait,
     { action: "batch", steps: [wait, evaluate, { ...evaluate, timeoutMs: 140 }] },
     { action: "batch", timeoutMs: 200, steps: [evaluate, { ...evaluate, timeoutMs: 220 }] },
-    { action: "batch", steps: [{ ...evaluate, timeoutMs: 15_001 }] },
+    { action: "batch", steps: [{ ...evaluate, timeoutMs: 60_001 }] },
   ]);
   assert.deepEqual(deadlines, [15_000, 120, 15_000, 140, 200, 220]);
   assert.deepEqual(locatorBudgets, deadlines, "Playwright's locator must not impose its shorter default");
@@ -169,6 +169,9 @@ test("evaluate gets 15 seconds by default in the runner and in the parent's batc
   assert.equal(results.at(-1).failure.kind, "invalid-request");
   assert.ok(browserRequestDeadlineMs(longBatch) > 150_000, "all ten sequential evaluates fit");
   assert.ok(browserRequestDeadlineMs({ action: "batch", steps: Array(5).fill({ ...evaluate, timeoutMs: 12_000 }) }) > 60_000);
+  // A script may run a minute; the parent waits past it. Other steps keep the 15 s ceiling.
+  assert.ok(browserRequestDeadlineMs({ ...evaluate, timeoutMs: 60_000 }) > 60_000);
+  assert.ok(browserRequestDeadlineMs({ action: "batch", timeoutMs: 60_000, steps: [evaluate, wait] }) >= 60_000 + 15_000);
 });
 
 test("evaluate reports thrown script errors, not invalid selectors or transport timeouts", async t => {
