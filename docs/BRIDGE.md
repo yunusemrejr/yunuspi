@@ -48,7 +48,9 @@ Every file is written to a temporary name in the same directory and renamed into
 - `wakes`: `true` when a message reaches an idle model without anyone typing (YunusPi, yunusclaude); `false` when it waits for the session's next turn (yunusantigravity).
 - `shared`: `true` when `pid` is a process that outlives the conversation (the Antigravity app's language server hosts many conversations).
 
-A session is live when its `pid` exists and, where `/proc` exists, its start time still equals `procStart`. A `shared` session is live only while it also had a heartbeat within the last 2 hours of awake time (`awake` and `boot` match this boot), or of wall time where `awake` is empty. Any participant may delete the record and the inbox of a session that is not live. A session deletes its own record and inbox when it ends.
+A session creates its inbox (and `.taken/`) before it writes its record. A sender never creates an inbox: a missing inbox means the session is gone and the send is refused. Every directory in the tree must be a real directory owned by the user, never a symlink; anything else is treated as absent.
+
+A session is live when its `pid` exists and, where `/proc` exists, its start time still equals `procStart`. A `shared` session is live only while it also had a heartbeat within the last 2 hours of awake time (`awake` and `boot` match this boot), or of wall time where `awake` is empty. Any participant may delete the record and the inbox of a session that is not live, and an inbox without a record once it is older than 60 s. A session deletes its own record and inbox when it ends.
 
 ## Message
 
