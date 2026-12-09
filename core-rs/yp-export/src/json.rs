@@ -67,7 +67,11 @@ fn number(value: f64) -> String {
     let body = if count <= point && point <= 21 {
         format!("{digits}{}", "0".repeat((point - count) as usize))
     } else if 0 < point && point <= 21 {
-        format!("{}.{}", &digits[..point as usize], &digits[point as usize..])
+        format!(
+            "{}.{}",
+            &digits[..point as usize],
+            &digits[point as usize..]
+        )
     } else if -6 < point && point <= 0 {
         format!("0.{}{digits}", "0".repeat((-point) as usize))
     } else {
@@ -94,7 +98,8 @@ pub fn stringify(value: &Value) -> String {
 /// The position a key takes in a JavaScript object if it is an array index: `"0"`, `"7"`,
 /// `"4294967294"`, but not `"07"` or `"-1"`. Such keys come first, in numeric order.
 fn index_key(key: &str) -> Option<u32> {
-    let canonical = key == "0" || (!key.starts_with('0') && key.bytes().all(|b| b.is_ascii_digit()));
+    let canonical =
+        key == "0" || (!key.starts_with('0') && key.bytes().all(|b| b.is_ascii_digit()));
     canonical
         .then(|| key.parse::<u32>().ok())
         .flatten()
@@ -135,6 +140,8 @@ mod tests {
 
     use super::*;
 
+    // The ties are written out in full on purpose: each is exactly halfway between two candidates.
+    #[allow(clippy::excessive_precision)]
     #[test]
     fn numbers_print_as_javascript_prints_them() {
         let cases = [
@@ -171,7 +178,12 @@ mod tests {
 
     #[test]
     fn integers_beyond_the_exact_range_print_as_the_nearest_double() {
-        let value = json!([9007199254740991u64, 9007199254740993u64, u64::MAX, -9007199254740993i64]);
+        let value = json!([
+            9007199254740991u64,
+            9007199254740993u64,
+            u64::MAX,
+            -9007199254740993i64
+        ]);
         assert_eq!(
             stringify(&value),
             "[9007199254740991,9007199254740992,18446744073709552000,-9007199254740992]"
@@ -201,4 +213,3 @@ mod tests {
         assert_eq!(index_key(""), None);
     }
 }
-

@@ -66,11 +66,16 @@ pub fn write(target: &Path, contents: &str, source: Option<&Path>) -> Result<Pat
     {
         return Err(Error::OverwritesSource);
     }
-    let folder = target.parent().map_or_else(|| target.clone(), Path::to_path_buf);
+    let folder = target
+        .parent()
+        .map_or_else(|| target.clone(), Path::to_path_buf);
     private_directories()
         .create(&folder)
         .map_err(io_error("create", &folder))?;
-    let scratch = folder.join(format!(".session-export-{}", &Uuid::new_v4().simple().to_string()[..8]));
+    let scratch = folder.join(format!(
+        ".session-export-{}",
+        &Uuid::new_v4().simple().to_string()[..8]
+    ));
     private_directories()
         .create(&scratch)
         .map_err(io_error("create", &scratch))?;

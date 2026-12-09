@@ -11,9 +11,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 use uuid::Uuid;
-use yp_protocol::{
-    EntryBody, NewEntry, Role, SessionEntry, SessionHeader, Usage, migrate,
-};
+use yp_protocol::{EntryBody, NewEntry, Role, SessionEntry, SessionHeader, Usage, migrate};
 
 use crate::index::{Index, Tree, visible};
 use crate::load::{Loaded, load};

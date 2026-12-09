@@ -17,11 +17,14 @@ use serde_json::{Map, Value};
 pub use theme::Theme;
 pub use write::{Error, write};
 
-const TEMPLATE: &str = include_str!("../../../core/coding-agent/src/core/export-html/template.html");
+const TEMPLATE: &str =
+    include_str!("../../../core/coding-agent/src/core/export-html/template.html");
 const STYLES: &str = include_str!("../../../core/coding-agent/src/core/export-html/template.css");
 const SCRIPT: &str = include_str!("../../../core/coding-agent/src/core/export-html/template.js");
-const MARKED: &str = include_str!("../../../core/coding-agent/src/core/export-html/vendor/marked.min.js");
-const HIGHLIGHT: &str = include_str!("../../../core/coding-agent/src/core/export-html/vendor/highlight.min.js");
+const MARKED: &str =
+    include_str!("../../../core/coding-agent/src/core/export-html/vendor/marked.min.js");
+const HIGHLIGHT: &str =
+    include_str!("../../../core/coding-agent/src/core/export-html/vendor/highlight.min.js");
 
 /// The page for a session: its header, the entries without the header, and the entry the
 /// conversation currently ends at.

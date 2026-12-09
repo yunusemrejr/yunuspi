@@ -71,8 +71,9 @@ fn token<'a>(value: Option<&'a Value>, longest: usize, extra: &str) -> Option<&'
 }
 
 fn hex8(value: Option<&Value>) -> Option<&str> {
-    text(value)
-        .filter(|held| held.len() == 8 && held.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+    text(value).filter(|held| {
+        held.len() == 8 && held.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    })
 }
 
 fn entry(entry: &Fields) -> Value {
@@ -122,7 +123,14 @@ fn message_entry(entry: &Fields) -> Option<Value> {
     }
     let mut message = pick(
         source,
-        &["role", "timestamp", "provider", "model", "api", "stopReason"],
+        &[
+            "role",
+            "timestamp",
+            "provider",
+            "model",
+            "api",
+            "stopReason",
+        ],
     );
     let blocks: Vec<&Fields> = match source.get("content") {
         Some(Value::Array(blocks)) => blocks.iter().filter_map(Value::as_object).collect(),
@@ -137,13 +145,18 @@ fn message_entry(entry: &Fields) -> Option<Value> {
     } else {
         let kept: Vec<Value> = match source.get("content") {
             Some(Value::String(held)) => vec![json!({ "type": "text", "text": held })],
-            _ => blocks.iter().filter_map(|block| content_block(block)).collect(),
+            _ => blocks
+                .iter()
+                .filter_map(|block| content_block(block))
+                .collect(),
         };
         message.insert("content".to_owned(), Value::Array(kept));
     }
     let thinking = match source.get("content") {
         Some(Value::String(_)) => false,
-        _ => blocks.iter().any(|block| text(block.get("type")) == Some("thinking")),
+        _ => blocks
+            .iter()
+            .any(|block| text(block.get("type")) == Some("thinking")),
     };
     if let Some(usage) = source.get("usage").filter(|usage| truthy(Some(usage))) {
         message.insert("usage".to_owned(), usage_of(usage, thinking));
@@ -180,7 +193,14 @@ fn usage_of(usage: &Value, thinking: bool) -> Value {
     };
     let mut out = numbers(
         Some(usage),
-        &["input", "output", "cacheRead", "cacheWrite", "totalTokens", "reasoning"],
+        &[
+            "input",
+            "output",
+            "cacheRead",
+            "cacheWrite",
+            "totalTokens",
+            "reasoning",
+        ],
     );
     out.insert(
         "cost".to_owned(),
@@ -203,7 +223,10 @@ fn diagnostic(entry: &Fields) -> Option<Fields> {
     }
     let kind = text(entry.get("customType"))?;
     let none = Fields::new();
-    let data = entry.get("data").and_then(Value::as_object).unwrap_or(&none);
+    let data = entry
+        .get("data")
+        .and_then(Value::as_object)
+        .unwrap_or(&none);
     let kept = match kind {
         "session-metrics-v1" => session_metrics(data),
         "subagent-cost-v1" | "subagent-lifecycle-v1" => subagent(data),
@@ -246,9 +269,7 @@ fn session_metrics(data: &Fields) -> Fields {
     }
     let mut events = Fields::new();
     for field in ["swarms", "fusions", "recoveries", "aborted"] {
-        let held = data
-            .get("events")
-            .and_then(|events| events.get(field));
+        let held = data.get("events").and_then(|events| events.get(field));
         if let Some(held) = number(held) {
             events.insert(field.to_owned(), held);
         }
@@ -271,8 +292,17 @@ fn session_metrics(data: &Fields) -> Fields {
 fn hook_row(fields: &Fields) -> Fields {
     let mut row = Fields::new();
     for field in [
-        "calls", "errors", "ms", "changed", "removedChars", "addedChars", "charsChanged",
-        "tokensChanged", "changedAt", "revision", "cacheAgeMs",
+        "calls",
+        "errors",
+        "ms",
+        "changed",
+        "removedChars",
+        "addedChars",
+        "charsChanged",
+        "tokensChanged",
+        "changedAt",
+        "revision",
+        "cacheAgeMs",
     ] {
         if let Some(held) = number(fields.get(field)) {
             row.insert(field.to_owned(), held);
@@ -306,7 +336,14 @@ fn result_row(row: &Value) -> Value {
         return json!({});
     };
     let mut out = Fields::new();
-    for field in ["index", "status", "state", "exitCode", "attemptCount", "turns"] {
+    for field in [
+        "index",
+        "status",
+        "state",
+        "exitCode",
+        "attemptCount",
+        "turns",
+    ] {
         let held = row.get(field);
         if let Some(short) = token(held, 32, "_-") {
             out.insert(field.to_owned(), short.into());
@@ -470,32 +507,51 @@ mod tests {
         });
         assert_eq!(data, expected);
         // Equal values may differ in key order, which the page shows.
-        assert_eq!(serde_json::to_string(&data).unwrap(), serde_json::to_string(&expected).unwrap());
+        assert_eq!(
+            serde_json::to_string(&data).unwrap(),
+            serde_json::to_string(&expected).unwrap()
+        );
     }
 
     #[test]
     fn usage_keeps_only_non_negative_numbers() {
-        let kept = redacted(json!({ "type": "message", "id": "a", "message": { "role": "assistant", "content": [],
-            "usage": { "input": -1, "output": "5", "cacheRead": 2, "totalTokens": 0, "reasoning": 7, "cost": { "total": -0.1, "input": 1 } } } }));
+        let kept = redacted(
+            json!({ "type": "message", "id": "a", "message": { "role": "assistant", "content": [],
+            "usage": { "input": -1, "output": "5", "cacheRead": 2, "totalTokens": 0, "reasoning": 7, "cost": { "total": -0.1, "input": 1 } } } }),
+        );
         assert_eq!(
             kept["message"]["usage"],
             json!({ "cacheRead": 2, "totalTokens": 0, "reasoning": 7, "cost": { "input": 1 } })
         );
         // Truthy but not an object: nothing of it is kept, and a thinking block makes reasoning unknown.
-        let kept = redacted(json!({ "type": "message", "id": "a", "message": { "role": "assistant", "usage": "x",
-            "content": [{ "type": "thinking", "thinking": "t" }] } }));
-        assert_eq!(kept["message"]["usage"], json!({ "cost": {}, "reasoning": null }));
+        let kept = redacted(
+            json!({ "type": "message", "id": "a", "message": { "role": "assistant", "usage": "x",
+            "content": [{ "type": "thinking", "thinking": "t" }] } }),
+        );
+        assert_eq!(
+            kept["message"]["usage"],
+            json!({ "cost": {}, "reasoning": null })
+        );
         // Falsy usage is not written at all.
-        let kept = redacted(json!({ "type": "message", "id": "a", "message": { "role": "assistant", "usage": 0, "content": [] } }));
+        let kept = redacted(
+            json!({ "type": "message", "id": "a", "message": { "role": "assistant", "usage": 0, "content": [] } }),
+        );
         assert!(kept["message"].get("usage").is_none());
     }
 
     #[test]
     fn a_text_string_is_one_text_block_and_odd_blocks_are_dropped() {
-        let kept = redacted(json!({ "type": "message", "id": "a", "message": { "role": "user", "content": "plain" } }));
-        assert_eq!(kept["message"]["content"], json!([{ "type": "text", "text": "plain" }]));
-        let kept = redacted(json!({ "type": "message", "id": "a", "message": { "role": "assistant",
-            "content": [null, 3, [], { "type": "text", "text": 5 }, { "type": "toolCall", "id": 7 }, { "type": "audio", "data": "x" }] } }));
+        let kept = redacted(
+            json!({ "type": "message", "id": "a", "message": { "role": "user", "content": "plain" } }),
+        );
+        assert_eq!(
+            kept["message"]["content"],
+            json!([{ "type": "text", "text": "plain" }])
+        );
+        let kept = redacted(
+            json!({ "type": "message", "id": "a", "message": { "role": "assistant",
+            "content": [null, 3, [], { "type": "text", "text": 5 }, { "type": "toolCall", "id": 7 }, { "type": "audio", "data": "x" }] } }),
+        );
         assert_eq!(
             kept["message"]["content"],
             json!([{ "type": "toolCall", "id": 7, "arguments": {} }])
@@ -504,14 +560,16 @@ mod tests {
 
     #[test]
     fn diagnostic_entries_keep_counts_hashes_and_short_names_only() {
-        let kept = redacted(json!({ "type": "custom", "id": "d", "customType": "session-metrics-v1", "data": {
+        let kept = redacted(
+            json!({ "type": "custom", "id": "d", "customType": "session-metrics-v1", "data": {
             "version": 1, "segment": FAKE[5], "startedAt": 12,
             "hooks": {
                 "context": { "calls": 3, "ms": 1.5, "beforeHash": "0123abcd", "afterHash": "ABCDEF01", "note": FAKE[5] },
                 "bad name": { "calls": 1 }, "7": { "errors": 2 }, "text": "x",
             },
             "events": { "swarms": 2, "other": FAKE[5] },
-        } }));
+        } }),
+        );
         assert_eq!(
             kept["data"],
             json!({
@@ -520,7 +578,8 @@ mod tests {
                 "events": { "swarms": 2 },
             })
         );
-        let kept = redacted(json!({ "type": "custom", "id": "d", "customType": "subagent-cost-v1", "data": {
+        let kept = redacted(
+            json!({ "type": "custom", "id": "d", "customType": "subagent-cost-v1", "data": {
             "runId": "run-1", "mode": "a b", "state": "done",
             "results": [
                 { "index": 0, "status": "ok", "exitCode": 1, "task": FAKE[5],
@@ -528,7 +587,8 @@ mod tests {
                   "evidence": { "version": 1, "outcomeReason": "no_underscore", "attemptCount": 2, "output": "present", "text": FAKE[5] } },
                 7, null,
             ],
-        } }));
+        } }),
+        );
         assert_eq!(
             kept["data"],
             json!({
@@ -540,26 +600,38 @@ mod tests {
                 ],
             })
         );
-        let kept = redacted(json!({ "type": "custom", "id": "d", "customType": "quality-review-v1", "data": {
-            "revision": 3, "reviewed": -1, "disposition": "needs_work", "note": FAKE[5] } }));
-        assert_eq!(kept["data"], json!({ "revision": 3, "disposition": "needs_work" }));
-        let kept = redacted(json!({ "type": "custom", "id": "d", "customType": "quality-review-v1", "data": { "disposition": "has space" } }));
+        let kept = redacted(
+            json!({ "type": "custom", "id": "d", "customType": "quality-review-v1", "data": {
+            "revision": 3, "reviewed": -1, "disposition": "needs_work", "note": FAKE[5] } }),
+        );
+        assert_eq!(
+            kept["data"],
+            json!({ "revision": 3, "disposition": "needs_work" })
+        );
+        let kept = redacted(
+            json!({ "type": "custom", "id": "d", "customType": "quality-review-v1", "data": { "disposition": "has space" } }),
+        );
         assert_eq!(kept["data"], json!({}));
     }
 
     #[test]
     fn a_hook_named_proto_is_dropped_as_javascript_drops_it() {
-        let data: Value = serde_json::from_str(
-            r#"{"hooks":{"__proto__":{"calls":9},"keep":{"calls":1}}}"#,
-        )
-        .unwrap();
-        let kept = redacted(json!({ "type": "custom", "id": "d", "customType": "session-metrics-v1", "data": data }));
+        let data: Value =
+            serde_json::from_str(r#"{"hooks":{"__proto__":{"calls":9},"keep":{"calls":1}}}"#)
+                .unwrap();
+        let kept = redacted(
+            json!({ "type": "custom", "id": "d", "customType": "session-metrics-v1", "data": data }),
+        );
         assert_eq!(kept["data"]["hooks"], json!({ "keep": { "calls": 1 } }));
     }
 
     #[test]
     fn an_entry_that_is_not_a_known_message_is_not_exported() {
-        for message in [json!("text"), json!(null), json!({ "role": "system", "content": FAKE[5] })] {
+        for message in [
+            json!("text"),
+            json!(null),
+            json!({ "role": "system", "content": FAKE[5] }),
+        ] {
             let kept = redacted(json!({ "type": "message", "id": "a", "message": message }));
             assert_eq!(kept["customType"], "export-redacted");
             assert!(!kept.to_string().contains(FAKE[5]));

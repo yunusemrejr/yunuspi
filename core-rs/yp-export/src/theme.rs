@@ -8,7 +8,8 @@ use std::path::Path;
 use serde_json::{Map, Value};
 
 const DARK: &str = include_str!("../../../core/coding-agent/src/modes/interactive/theme/dark.json");
-const LIGHT: &str = include_str!("../../../core/coding-agent/src/modes/interactive/theme/light.json");
+const LIGHT: &str =
+    include_str!("../../../core/coding-agent/src/modes/interactive/theme/light.json");
 
 /// Colour tokens a theme may leave out; every other token of `dark.json` is required.
 const OPTIONAL: [&str; 5] = [
@@ -63,12 +64,12 @@ impl Theme {
             }
             _ => {
                 let file = themes_dir.join(format!("{name}.json"));
-                std::fs::read_to_string(&file)
-                    .map_err(|_| format!("Theme not found: {name}"))?
+                std::fs::read_to_string(&file).map_err(|_| format!("Theme not found: {name}"))?
             }
         };
-        let document: Value = serde_json::from_str(source.strip_prefix('\u{feff}').unwrap_or(&source))
-            .map_err(|error| format!("Failed to parse theme {name}: {error}"))?;
+        let document: Value =
+            serde_json::from_str(source.strip_prefix('\u{feff}').unwrap_or(&source))
+                .map_err(|error| format!("Failed to parse theme {name}: {error}"))?;
         if !matches!(name, "dark" | "light") {
             validate(name, &document)?;
         }
@@ -77,11 +78,7 @@ impl Theme {
 
     /// The theme of a front end that shows the `theme` setting: that theme when it loads, else
     /// dark, and with no setting the one that suits the terminal.
-    pub fn from_setting(
-        setting: Option<&str>,
-        themes_dir: &Path,
-        colorfgbg: Option<&str>,
-    ) -> Self {
+    pub fn from_setting(setting: Option<&str>, themes_dir: &Path, colorfgbg: Option<&str>) -> Self {
         match setting {
             // An automatic setting (`light/dark`) names no theme here.
             Some(name) if !name.contains('/') => Self::named(name, themes_dir)
@@ -95,7 +92,11 @@ impl Theme {
         let vars = document.get("vars").and_then(Value::as_object);
         let colors = resolve_colors(document, vars)?;
         // Terminal default colours have no colour on a page.
-        let default_text = if name == "light" { "#000000" } else { "#e5e5e7" };
+        let default_text = if name == "light" {
+            "#000000"
+        } else {
+            "#e5e5e7"
+        };
         let css: Vec<(&str, String)> = colors
             .iter()
             .map(|(key, colour)| {
@@ -113,11 +114,8 @@ impl Theme {
             .find(|(key, _)| *key == "userMessageBg")
             .map_or("#343541", |(_, text)| text.as_str());
         let derived = derive(base);
-        let [page_bg, card_bg, info_bg] = [0, 1, 2].map(|at| {
-            explicit[at]
-                .clone()
-                .unwrap_or_else(|| derived[at].clone())
-        });
+        let [page_bg, card_bg, info_bg] =
+            [0, 1, 2].map(|at| explicit[at].clone().unwrap_or_else(|| derived[at].clone()));
         let mut lines: Vec<String> = css
             .iter()
             .map(|(key, text)| format!("--{key}: {text};"))
@@ -160,20 +158,29 @@ fn validate(label: &str, document: &Value) -> Result<(), String> {
         }
         Some(_) => {}
     }
-    if root.get("$schema").is_some_and(|schema| !schema.is_string()) {
+    if root
+        .get("$schema")
+        .is_some_and(|schema| !schema.is_string())
+    {
         return Err(invalid("\"$schema\" must be a string".to_owned()));
     }
     let Some(colors) = root.get("colors").and_then(Value::as_object) else {
         return Err(invalid("\"colors\" must be an object".to_owned()));
     };
     let reference: Value = serde_json::from_str(DARK).expect("the built-in themes are valid JSON");
-    let required = reference["colors"].as_object().into_iter().flat_map(Map::keys);
+    let required = reference["colors"]
+        .as_object()
+        .into_iter()
+        .flat_map(Map::keys);
     let missing: Vec<&String> = required
         .filter(|token| !OPTIONAL.contains(&token.as_str()) && !colors.contains_key(*token))
         .collect();
     if !missing.is_empty() {
         let names: Vec<&str> = missing.iter().map(|token| token.as_str()).collect();
-        return Err(invalid(format!("missing colour tokens: {}", names.join(", "))));
+        return Err(invalid(format!(
+            "missing colour tokens: {}",
+            names.join(", ")
+        )));
     }
     for key in ["vars", "export"] {
         if root.get(key).is_some_and(|table| !table.is_object()) {
@@ -183,14 +190,21 @@ fn validate(label: &str, document: &Value) -> Result<(), String> {
     let export = root.get("export").and_then(Value::as_object);
     let given = colors
         .values()
-        .chain(root.get("vars").and_then(Value::as_object).into_iter().flat_map(Map::values))
+        .chain(
+            root.get("vars")
+                .and_then(Value::as_object)
+                .into_iter()
+                .flat_map(Map::values),
+        )
         .chain(
             ["pageBg", "cardBg", "infoBg"]
                 .iter()
                 .filter_map(|key| export.and_then(|section| section.get(*key))),
         );
     if given.into_iter().any(|value| !is_colour_value(value)) {
-        return Err(invalid("a colour must be text or an integer from 0 to 255".to_owned()));
+        return Err(invalid(
+            "a colour must be text or an integer from 0 to 255".to_owned(),
+        ));
     }
     Ok(())
 }
@@ -223,7 +237,10 @@ fn follow(value: &Value, vars: Option<&Fields>, seen: &mut Vec<String>) -> Resul
 
 /// All colour tokens, followed to a colour, in the order the JavaScript core lists them: the
 /// theme's own order, then the optional tokens it left out.
-fn resolve_colors(document: &Value, vars: Option<&Fields>) -> Result<Vec<(String, Colour)>, String> {
+fn resolve_colors(
+    document: &Value,
+    vars: Option<&Fields>,
+) -> Result<Vec<(String, Colour)>, String> {
     let mut colors = document
         .get("colors")
         .and_then(Value::as_object)
@@ -344,7 +361,9 @@ fn terminal_is_light(colorfgbg: Option<&str>) -> bool {
         .find_map(|part| {
             let trimmed = part.trim();
             let digits = trimmed.strip_prefix('+').unwrap_or(trimmed);
-            let end = digits.find(|c: char| !c.is_ascii_digit()).unwrap_or(digits.len());
+            let end = digits
+                .find(|c: char| !c.is_ascii_digit())
+                .unwrap_or(digits.len());
             digits[..end].parse::<u8>().ok()
         });
     background
@@ -370,7 +389,12 @@ fn derive(base: &str) -> [String; 3] {
         [
             scaled(0.96),
             base.to_owned(),
-            format!("rgb({}, {}, {})", (r + 10).min(255), (g + 5).min(255), b.saturating_sub(20)),
+            format!(
+                "rgb({}, {}, {})",
+                (r + 10).min(255),
+                (g + 5).min(255),
+                b.saturating_sub(20)
+            ),
         ]
     } else {
         [

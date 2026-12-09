@@ -4,10 +4,10 @@ use std::path::Path;
 
 use yp_protocol::{SessionEntry, SessionHeader, migrate};
 
+use crate::Error;
 use crate::index::{Index, visible};
 use crate::load::read;
 use crate::store::random_entry_id;
-use crate::Error;
 
 /// What the file holds now. Nothing is written back: the tail an interrupted write left stays
 /// as it is, no lock is taken, and an older format is upgraded in memory only.

@@ -23,7 +23,10 @@ pub fn destination(output: Option<&str>, session_file: &Path, cwd: &Path) -> Pat
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            let name = name.strip_suffix(".jsonl").filter(|rest| !rest.is_empty()).unwrap_or(&name);
+            let name = name
+                .strip_suffix(".jsonl")
+                .filter(|rest| !rest.is_empty())
+                .unwrap_or(&name);
             cwd.join(format!("yunuspi-session-{name}.html"))
         }
     }
