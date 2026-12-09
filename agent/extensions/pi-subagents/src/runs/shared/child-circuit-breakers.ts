@@ -11,8 +11,10 @@
  * Each one trips independently and reports a reason; the runner decides how to
  * stop the child (per-child stop) and records the reason as the terminal cause.
  *
- * Pure module: no I/O, no clock. `now` is always supplied by the caller.
+ * No I/O. `now` is always supplied by the caller; the awake clock only credits time the machine
+ * spent suspended, so a laptop sleep never counts as a child's silence.
  */
+import { awakeClock, type AwakeClock } from "../../../../lib/awake-clock.ts";
 
 export type ChildBreakerReason =
 	| "provider_failure_streak"
@@ -122,9 +124,12 @@ export function resolveChildBreakerPolicy(env: NodeJS.ProcessEnv = process.env, 
 export function evaluateChildBreakers(
 	observation: ChildBreakerObservation,
 	policy: ChildBreakerPolicy = DEFAULT_CHILD_BREAKER_POLICY,
+	clock: Pick<AwakeClock, "credit"> = awakeClock,
 ): ChildBreakerVerdict {
 	if (observation.terminal || observation.stopRequested) return { tripped: false };
 	const now = num(observation.now) || Date.now();
+	/** A timestamp moved forward by the suspend time after it: silence counts awake time only. */
+	const awakeAt = (at: number): number => (at > 0 ? clock.credit(at, now) : at);
 
 	if (num(observation.consecutiveProviderFailures) >= Math.max(1, policy.maxConsecutiveProviderFailures)) {
 		return {
@@ -172,7 +177,7 @@ export function evaluateChildBreakers(
 			evidence: { costUsd: num(observation.costUsd), limit: policy.maxCostUsd },
 		};
 	}
-	const lastProgressAt = num(observation.lastProgressAt) || num(observation.lastActivityAt) || num(observation.startedAt);
+	const lastProgressAt = awakeAt(num(observation.lastProgressAt) || num(observation.lastActivityAt) || num(observation.startedAt));
 	if (policy.noProgressMs > 0 && lastProgressAt > 0 && now - lastProgressAt >= policy.noProgressMs) {
 		return {
 			tripped: true,
@@ -181,7 +186,7 @@ export function evaluateChildBreakers(
 			evidence: { idleMs: now - lastProgressAt, limitMs: policy.noProgressMs },
 		};
 	}
-	const lastActivityAt = num(observation.lastActivityAt) || num(observation.lastProgressAt) || num(observation.startedAt);
+	const lastActivityAt = awakeAt(num(observation.lastActivityAt) || num(observation.lastProgressAt) || num(observation.startedAt));
 	if (policy.staleActivityMs > 0 && lastActivityAt > 0 && now - lastActivityAt >= policy.staleActivityMs) {
 		return {
 			tripped: true,

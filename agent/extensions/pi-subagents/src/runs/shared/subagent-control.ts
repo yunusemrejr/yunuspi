@@ -9,6 +9,7 @@ import {
 import { isToolTimeoutExempt } from "./tool-timeout.ts";
 import { createHash } from "node:crypto";
 import { previewDisplayText } from "../../shared/display-text.ts";
+import { awakeClock, type AwakeClock } from "../../../../lib/awake-clock.ts";
 
 const CONTROL_EVENT_TYPES: ControlEventType[] = ["active_long_running", "needs_attention"];
 const CONTROL_NOTIFICATION_CHANNELS: ControlNotificationChannel[] = ["event", "async", "intercom"];
@@ -110,10 +111,12 @@ export function deriveActivityState(input: {
 	thinking?: string | false;
 	taskPreview?: string;
 	now?: number;
+	/** Credits time the machine spent suspended; the shared awake clock unless a test supplies one. */
+	clock?: Pick<AwakeClock, "credit">;
 }): ActivityState | undefined {
 	if (!input.config.enabled || input.currentTool) return undefined;
 	const now = input.now ?? Date.now();
-	const lastActivity = input.lastActivityAt ?? input.startedAt;
+	const lastActivity = (input.clock ?? awakeClock).credit(input.lastActivityAt ?? input.startedAt, now);
 	const ageMs = Math.max(0, now - lastActivity);
 	return ageMs > scaledNeedsAttentionAfterMs(input.config, input.thinking, input.taskPreview) ? "needs_attention" : undefined;
 }

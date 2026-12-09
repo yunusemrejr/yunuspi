@@ -4,8 +4,9 @@
  * one timer per task, armed for the moment the silence would reach the
  * threshold. A task whose output grows again can be reported again later; the
  * same silence is never reported twice. The watch only observes; it never
- * stops a task.
+ * stops a task. Time the machine spent suspended is not silence: it is credited back.
  */
+import { awakeClock, type AwakeClock } from "../../../lib/awake-clock.ts";
 
 export const DEFAULT_STALL_MINUTES = 10;
 /** setTimeout's ceiling is 2^31 ms; a day is far beyond any useful stall threshold. */
@@ -41,11 +42,19 @@ export interface StallWatchOptions {
   active: () => boolean;
   onStall: (silentMs: number) => void;
   now?: () => number;
+  /** Credits suspend time; the shared awake clock unless a test supplies one. */
+  clock?: Pick<AwakeClock, "credit">;
 }
 
 /** Start watching; the returned function ends the watch. A threshold of 0 or less watches nothing. */
 export function watchStall(options: StallWatchOptions): () => void {
   const now = options.now ?? Date.now;
+  const clock = options.clock ?? awakeClock;
+  /** How long the task has been silent, awake time only. */
+  const silentSince = (last: number): number => {
+    const at = now();
+    return at - clock.credit(last, at);
+  };
   if (!(options.thresholdMs > 0)) return () => {};
   let handle: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
@@ -59,14 +68,14 @@ export function watchStall(options: StallWatchOptions): () => void {
     handle = undefined;
     if (stopped || !options.active()) return;
     const last = options.lastOutputAt();
-    const silent = now() - last;
+    const silent = silentSince(last);
     if (reportedFor !== last && silent >= options.thresholdMs) {
       reportedFor = last;
       options.onStall(silent);
     }
     arm(reportedFor === last ? options.thresholdMs : options.thresholdMs - silent);
   };
-  arm(options.thresholdMs - (now() - options.lastOutputAt()));
+  arm(options.thresholdMs - silentSince(options.lastOutputAt()));
   return () => {
     stopped = true;
     if (handle) clearTimeout(handle);
