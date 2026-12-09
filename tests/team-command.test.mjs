@@ -74,8 +74,8 @@ test('/team show prints the defaults when no team block exists', async () => {
   assert.match(text, /^Helper thinking ceiling\s+xhigh$/m);
   assert.match(text, /^Legwork thinking ceiling\s+high$/m);
   assert.match(text, /^Side calls\s+legwork$/m);
-  assert.match(text, /^Run checkpoint minutes\s+60$/m);
-  assert.match(text, /^Run checkpoint dollars\s+5$/m);
+  assert.match(text, /^Run checkpoint minutes\s+180$/m);
+  assert.match(text, /^Run checkpoint dollars\s+15$/m);
   for (const [agent, role] of [['scout', 'legwork'], ['researcher', 'legwork'], ['delegate', 'legwork'], ['worker', 'helper'], ['reviewer', 'helper'], ['oracle', 'main'], ['taste', 'taste']]) {
     assert.match(text, new RegExp(`^\\s+${agent}\\s+${role}$`, 'm'), `${agent} shows its built-in role`);
   }
@@ -219,11 +219,11 @@ test('the picker shows every row with its exact label and current value', async 
     `${ROW_LABELS.legworkThinking} — high`,
     `${ROW_LABELS.sideCalls} — legwork`,
     `${ROW_LABELS.free} — on · quota not read yet · no model measured yet`,
-    `${ROW_LABELS.subscriptionPoints} — 3`,
+    `${ROW_LABELS.subscriptionPoints} — 8`,
     `${ROW_LABELS.paidVendors} — block`,
-    `${ROW_LABELS.minutes} — 60`,
-    `${ROW_LABELS.usd} — 5`,
-    `${ROW_LABELS.ceiling} — 25`,
+    `${ROW_LABELS.minutes} — 180`,
+    `${ROW_LABELS.usd} — 15`,
+    `${ROW_LABELS.ceiling} — 75`,
     `${ROW_LABELS.roles} — built-in`,
   ]);
   assert.equal(options.at(-1), 'Done');
@@ -369,7 +369,7 @@ test('/team show prints the new keys', async () => {
   await defaults.command.handler('show', defaults.ctx);
   assert.match(defaults.notices[0].message, /^Sub-legwork model\s+same as legwork$/m);
   assert.match(defaults.notices[0].message, /^Consultant model\s+off$/m);
-  assert.match(defaults.notices[0].message, /^ChatGPT quota points per session\s+3$/m);
+  assert.match(defaults.notices[0].message, /^ChatGPT quota points per session\s+8$/m);
   assert.match(defaults.notices[0].message, /^Paid Claude, GPT, Gemini\s+block$/m);
 });
 

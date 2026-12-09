@@ -35,10 +35,10 @@ test('no block resolves to today: every role inherits the session model', () => 
   const cwd = reset();
   const config = team.loadTeamConfig(cwd);
   assert.deepEqual(config.team, {
-    helper: 'inherit', legwork: 'inherit', taste: 'inherit', sublegwork: 'inherit', advisor: 'off', consultant: 'off', decision: 'auto', decisionSubagent: 'inherit', decisionSubsubagent: 'inherit', subscriptionPoints: 3, roles: {},
+    helper: 'inherit', legwork: 'inherit', taste: 'inherit', sublegwork: 'inherit', advisor: 'off', consultant: 'off', decision: 'auto', decisionSubagent: 'inherit', decisionSubsubagent: 'inherit', subscriptionPoints: 8, roles: {},
     maxThinking: { helper: 'xhigh', legwork: 'high' }, sideCalls: 'legwork', free: 'on', paidVendors: 'block',
   });
-  assert.deepEqual(config.run, { softMinutes: 60, softUsd: 5, hardUsd: 25 });
+  assert.deepEqual(config.run, { softMinutes: 180, softUsd: 15, hardUsd: 75 });
   for (const role of team.TEAM_ROLES) assert.equal(team.resolveRoleRoute(role, config.team, session), 'test/main-model');
   assert.equal(team.sideCallModel({ model: session, modelRegistry: { getAvailable: () => [session, legwork] } }, config), session);
 });
@@ -54,7 +54,7 @@ test('the project file overrides the global file key by key and never wipes the 
   assert.equal(config.team.taste, 'test/small-model', 'a project taste model wins over the global one');
   assert.deepEqual(config.team.roles, { scout: 'main', worker: 'helper' });
   assert.deepEqual(config.team.maxThinking, { helper: 'xhigh', legwork: 'medium' });
-  assert.deepEqual(config.run, { softMinutes: 30, softUsd: 0, hardUsd: 25 }, '0 is a value, not a missing key');
+  assert.deepEqual(config.run, { softMinutes: 30, softUsd: 0, hardUsd: 75 }, '0 is a value, not a missing key');
 });
 
 test('invalid values fail loudly with the file and what is accepted', () => {

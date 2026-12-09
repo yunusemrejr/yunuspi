@@ -135,14 +135,14 @@ export const DEFAULT_TEAM_CONFIG: Readonly<TeamConfig> = Object.freeze({
 		decision: "auto",
 		decisionSubagent: "inherit",
 		decisionSubsubagent: "inherit",
-		subscriptionPoints: 3,
+		subscriptionPoints: 8,
 		roles: Object.freeze({}) as Record<string, TeamRole>,
 		maxThinking: Object.freeze({ helper: "xhigh", legwork: "high" }) as { helper: ThinkingLevel; legwork: ThinkingLevel },
 		sideCalls: "legwork",
 		free: "on",
 		paidVendors: "block",
 	}) as TeamSettings,
-	run: Object.freeze({ softMinutes: 60, softUsd: 5, hardUsd: 25 }),
+	run: Object.freeze({ softMinutes: 180, softUsd: 15, hardUsd: 75 }),
 });
 
 const MODEL_ID = /^[^\s/]+\/\S+$/;

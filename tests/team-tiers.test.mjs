@@ -106,7 +106,7 @@ test('the new team keys merge key by key and default to off, inherit and 3 point
   assert.equal(merged.team.consultant, 'openai-codex/latest-astra');
   assert.equal(merged.team.sublegwork, 'openrouter/qwen/qwen3.8-flash');
   assert.equal(merged.team.subscriptionPoints, 0, '0 is a value: never fall back');
-  assert.deepEqual([team.DEFAULT_TEAM_CONFIG.team.consultant, team.DEFAULT_TEAM_CONFIG.team.sublegwork, team.DEFAULT_TEAM_CONFIG.team.subscriptionPoints], ['off', 'inherit', 3]);
+  assert.deepEqual([team.DEFAULT_TEAM_CONFIG.team.consultant, team.DEFAULT_TEAM_CONFIG.team.sublegwork, team.DEFAULT_TEAM_CONFIG.team.subscriptionPoints], ['off', 'inherit', 8]);
   const parsed = team.parseTeamPatch({ team: { consultant: 'a/b', sublegwork: 'inherit', subscriptionPoints: 2.5 } }, 'settings.json');
   assert.deepEqual(parsed.team, { consultant: 'a/b', sublegwork: 'inherit', subscriptionPoints: 2.5 });
 });

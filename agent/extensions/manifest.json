@@ -51,10 +51,12 @@
     "needed-check.ts",
     "check-gate.ts",
     "yuncontext.ts",
-    "keep-awake.ts"
+    "keep-awake.ts",
+    "antisabotage-flags.ts"
   ],
   "lib": [
     "basics.ts",
+    "antisabotage-flags.ts",
     "yunusbridge.ts",
     "awake-clock.ts",
     "bearings.ts",

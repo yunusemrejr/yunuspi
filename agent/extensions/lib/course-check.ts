@@ -27,7 +27,7 @@ export const SPIRAL_REPEATS = 3;
 /** An early check waits for this many tool results since the last one. */
 export const SPIRAL_SPACING = 10;
 /** Spend since the last verified progress that calls for one; doubles after each check it caused. */
-export const SPIRAL_USD = 2;
+export const SPIRAL_USD = 5;
 const DIGEST_CALLS = 12;
 const DIGEST_CHARS = 2500;
 const WRITE_TOOLS = new Set(["write", "edit"]);

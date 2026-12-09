@@ -2843,6 +2843,11 @@
   "tools": {
     "commandRegistrations": [
       {
+        "name": "antisabotage",
+        "source": "agent/extensions/antisabotage-flags.ts",
+        "line": 233
+      },
+      {
         "name": "bg",
         "source": "agent/extensions/pi-background-tasks/src/extension.ts",
         "line": 645
@@ -2891,6 +2896,11 @@
         "name": "export-json",
         "source": "agent/extensions/session-export-json.ts",
         "line": 72
+      },
+      {
+        "name": "flag",
+        "source": "agent/extensions/antisabotage-flags.ts",
+        "line": 248
       },
       {
         "name": "goal",
@@ -3128,6 +3138,11 @@
         "line": 1157
       },
       {
+        "name": "vanilla",
+        "source": "agent/extensions/antisabotage-flags.ts",
+        "line": 218
+      },
+      {
         "name": "websearch",
         "source": "agent/extensions/pi-web-access/index.ts",
         "line": 107
@@ -3308,6 +3323,18 @@
         "line": 29,
         "kind": "configured-default",
         "configurable": true
+      },
+      {
+        "name": "flag_raise",
+        "source": "agent/extensions/antisabotage-flags.ts",
+        "line": 117,
+        "kind": "literal"
+      },
+      {
+        "name": "flag_vote",
+        "source": "agent/extensions/antisabotage-flags.ts",
+        "line": 173,
+        "kind": "literal"
       },
       {
         "name": "get_search_content",
@@ -3732,6 +3759,18 @@
         "name": "deliverable_check",
         "source": "agent/extensions/deliverables.ts",
         "line": 135,
+        "kind": "literal"
+      },
+      {
+        "name": "flag_raise",
+        "source": "agent/extensions/antisabotage-flags.ts",
+        "line": 117,
+        "kind": "literal"
+      },
+      {
+        "name": "flag_vote",
+        "source": "agent/extensions/antisabotage-flags.ts",
+        "line": 173,
         "kind": "literal"
       },
       {
@@ -4187,11 +4226,11 @@
       }
     ],
     "coverage": {
-      "sourceFiles": 759,
-      "registrationSites": 68,
+      "sourceFiles": 761,
+      "registrationSites": 70,
       "indirectRegistrationSites": 21,
-      "stableRegistrationRows": 84,
-      "uniqueStableTools": 83,
+      "stableRegistrationRows": 86,
+      "uniqueStableTools": 85,
       "dynamicOwnerCount": 17,
       "excludedGeneratedDirectories": [
         "dist",
@@ -4216,6 +4255,10 @@
       },
       {
         "path": "agent/extensions/agentmail.ts",
+        "exists": true
+      },
+      {
+        "path": "agent/extensions/antisabotage-flags.ts",
         "exists": true
       },
       {
@@ -4418,6 +4461,10 @@
       },
       {
         "path": "agent/extensions/lib/adaptive-workflows-impl.ts",
+        "exists": true
+      },
+      {
+        "path": "agent/extensions/lib/antisabotage-flags.ts",
         "exists": true
       },
       {
