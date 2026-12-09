@@ -603,8 +603,10 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn the_boot_clock_is_read_and_is_never_behind_the_monotonic_one() {
-        let boot = boottime().expect("CLOCK_BOOTTIME is readable");
+        // The monotonic clock is read first: on a machine that has never suspended (a fresh CI
+        // runner) the two clocks are equal, and the later reading must not be the smaller one.
         let monotonic = clock(libc::CLOCK_MONOTONIC).expect("CLOCK_MONOTONIC is readable");
+        let boot = boottime().expect("CLOCK_BOOTTIME is readable");
         assert!(boot >= monotonic, "{boot:?} < {monotonic:?}");
         let later = Clocks::read(Instant::now());
         assert!(later.boot.is_some());

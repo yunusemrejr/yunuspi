@@ -131,7 +131,7 @@ class Core {
 		return new Promise((resolve, reject) => {
 			const timer = setTimeout(() => {
 				this.child.kill("SIGKILL");
-				reject(new Error(`no ${what}; got ${JSON.stringify(this.lines.slice(from).map((line) => line.type + (line.method ? `:${line.method}:${line.message ?? ""}` : "")))}; stderr ${this.stderr.slice(-2000)}`));
+				reject(new Error(`no ${what}; ${this.digest(from)}; stderr ${this.stderr.slice(-1000)}`));
 			}, timeout);
 			const check = () => {
 				const found = this.lines.slice(from).find(match);
@@ -140,6 +140,15 @@ class Core {
 			};
 			if (!check()) this.waiters.push(check);
 		});
+	}
+
+	/** A bounded account of the run since `from`, for a failure message: a run that loops would otherwise print every event. */
+	digest(from) {
+		const lines = this.lines.slice(from);
+		const turns = lines.filter((line) => line.type === "turn_start").length;
+		const last = lines.slice(-12).map((line) => line.type + (line.method ? `:${line.method}` : ""));
+		const notices = lines.filter((line) => line.type === "extension_ui_request" && line.method === "notify").map((line) => String(line.message).slice(0, 200));
+		return `${lines.length} events and ${turns} turns since the step began; last ${JSON.stringify(last)}; notices ${JSON.stringify(notices.slice(-6))}; ${modelView()}`;
 	}
 
 	async ask(command) {
@@ -168,6 +177,8 @@ function lastToolResult(request) {
 	if (!reply?.tool_calls || result?.role !== "tool") return undefined;
 	return { name: reply.tool_calls.find((call) => call.id === result.tool_call_id)?.function.name, text: String(result.content) };
 }
+/** What the model last saw, so a goal that cannot close shows why. */
+const modelView = () => `${seen.length} requests; the last tool results ${JSON.stringify(seen.slice(-3).map(lastToolResult).map((result) => result && { name: result.name, text: result.text.slice(0, 600) }))}`;
 /** The text of every message after the model's last reply. */
 const sinceLastReply = (request) => {
 	const at = request.messages.findLastIndex((entry) => entry.role === "assistant");
