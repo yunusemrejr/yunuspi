@@ -3,7 +3,7 @@ name: build
 description: "Code, systems, APIs and data — one short method for building, debugging and verifying software, with a rigor checklist before reporting."
 ---
 
-# Build — code, systems, data, ML
+# Build — code, systems, data
 
 Good code does what the person needs, the next reader understands it, and it fails loudly instead of quietly. The project's own conventions win.
 

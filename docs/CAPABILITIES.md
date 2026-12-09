@@ -1497,6 +1497,7 @@ The manifest is the source of truth for the shipped extension, library, fork, su
 - [`agent/extensions/lib/lean-policy.ts`](../agent/extensions/lib/lean-policy.ts)
 - [`agent/extensions/lib/local-intelligence.mjs`](../agent/extensions/lib/local-intelligence.mjs)
 - [`agent/extensions/lib/local-models.ts`](../agent/extensions/lib/local-models.ts)
+- [`agent/extensions/lib/machine-facts.ts`](../agent/extensions/lib/machine-facts.ts)
 - [`agent/extensions/lib/media-model-routing.ts`](../agent/extensions/lib/media-model-routing.ts)
 - [`agent/extensions/lib/media-process.ts`](../agent/extensions/lib/media-process.ts)
 - [`agent/extensions/lib/media-timeline.ts`](../agent/extensions/lib/media-timeline.ts)

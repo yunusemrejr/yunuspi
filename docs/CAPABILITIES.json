@@ -4776,6 +4776,10 @@
         "exists": true
       },
       {
+        "path": "agent/extensions/lib/machine-facts.ts",
+        "exists": true
+      },
+      {
         "path": "agent/extensions/lib/media-model-routing.ts",
         "exists": true
       },

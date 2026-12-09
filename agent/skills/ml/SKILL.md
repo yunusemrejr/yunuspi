@@ -1,6 +1,6 @@
 ---
 name: ml
-description: "Machine-learning experiments and training: where to run them (remote GPUs on Kaggle through kaggle-run, a Colab notebook handed to the user, small CPU runs here), the experiment loop (baseline first, one change per run, seeds, logged config, held-out evaluation), datasets and leakage, LLM fine-tuning (LoRA, QLoRA, DPO), RAG retrieval metrics, serving and quantization."
+description: "ML experiments and training: where to run them (Kaggle GPUs via kaggle-run, a Colab notebook handed to the user, small CPU runs here), the experiment loop, leakage-safe evaluation, LLM fine-tuning, RAG metrics."
 ---
 
 # ML experiments
@@ -36,7 +36,7 @@ node <this skill>/scripts/kaggle-run.mjs run job/ --timeout-min 90 --out results
 
 ### Colab
 
-There is no supported headless route for free Colab, and driving its page with automation breaks its terms. Put the notebook in the user's repository and give them `https://colab.research.google.com/github/<owner>/<repo>/blob/<branch>/<path>.ipynb`, with the runtime type it needs and the cells to run. Results come back as files they download or commit.
+There is no supported headless route for free Colab, and Colab's terms restrict automating free runtimes. Put the notebook in the user's repository and give them `https://colab.research.google.com/github/<owner>/<repo>/blob/<branch>/<path>.ipynb`, with the runtime type it needs and the cells to run. Results come back as files they download or commit.
 
 ## The experiment loop
 

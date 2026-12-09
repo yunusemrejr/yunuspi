@@ -136,6 +136,7 @@
     "jev-fusion.ts",
     "local-intelligence.mjs",
     "local-models.ts",
+    "machine-facts.ts",
     "media-process.ts",
     "media-timeline.ts",
     "media-work.ts",
