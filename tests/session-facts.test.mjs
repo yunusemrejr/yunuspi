@@ -513,6 +513,21 @@ test('the Where line goes with the first prompt, then only when it changed', asy
 	assert.match((await f.humanMessage('Six.'))[0].message.content, where, 'a new session starts over');
 });
 
+test('the Machine line goes with the first prompt, and comes back after a compaction or a new session', async (t) => {
+	const f = fixture(t, { entries: [assistantEntry()] });
+	registerSessionFacts(f.pi);
+	const machine = /\nMachine: /;
+	assert.match((await f.humanMessage('One.'))[0].message.content, machine, 'the first prompt carries it');
+	assert.doesNotMatch((await f.humanMessage('Two.'))[0].message.content, machine, 'not sent again');
+	await f.emit('session_compact', {});
+	assert.match((await f.humanMessage('Three.'))[0].message.content, machine, 'a compacted history may have dropped it');
+	assert.doesNotMatch((await f.humanMessage('Four.'))[0].message.content, machine);
+	await f.emit('session_start', {});
+	assert.match((await f.humanMessage('Five.'))[0].message.content, machine, 'a new session starts over');
+	await f.emit('session_switch', {});
+	assert.match((await f.humanMessage('Six.'))[0].message.content, machine, 'so does a switch');
+});
+
 test('a hurry steer into a running run sends the speed note once', async (t) => {
 	const f = fixture(t, { entries: [assistantEntry()] });
 	registerSessionFacts(f.pi);

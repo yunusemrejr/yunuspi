@@ -727,6 +727,7 @@ export default function sessionFacts(pi: ExtensionAPI): void {
 		guidesNamed.clear();
 		whereSent = undefined;
 		slowSent = false;
+		machineSent = false;
 		slowKnown = false;
 		roots.clear();
 		bashCalls.clear();
@@ -762,7 +763,7 @@ export default function sessionFacts(pi: ExtensionAPI): void {
 	pi.on("session_start", baselineQuota);
 	pi.on("session_switch", baselineQuota);
 	// A compacted history may no longer hold the line that was sent.
-	pi.on("session_compact", () => { whereSent = undefined; slowSent = false; guidesNamed.clear(); });
+	pi.on("session_compact", () => { whereSent = undefined; slowSent = false; machineSent = false; guidesNamed.clear(); });
 	pi.on("session_shutdown", () => {
 		reset();
 		try {

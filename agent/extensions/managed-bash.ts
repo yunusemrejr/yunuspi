@@ -135,6 +135,8 @@ let jobSeq = 0;
 const shellWatch = createShellWatch();
 /** Tool results the two shell notes may ride on. */
 const SHELL_RESULT_TOOLS = new Set(["bash", "process", "bg_run", "bg_status", "bg_logs"]);
+/** Tools whose results can carry command output: the credential mask applies to every one of them. */
+const CREDENTIAL_MASKED_TOOLS = new Set([...SHELL_RESULT_TOOLS, "bg_wait"]);
 
 const PYTHON_MISSING_RE = /No module named '?([A-Za-z0-9_.-]+)'?/;
 const PYTHON_MODULE_RUN_RE = /\bpython(?:3(?:\.\d+)?)?\s+-m\s+([A-Za-z0-9_.-]+)/;
@@ -845,7 +847,7 @@ export default function (pi: ExtensionAPI) {
 		try {
 			const name = String(event?.toolName ?? "");
 			const lines: string[] = [];
-			if (name === "bash" && content)
+			if (CREDENTIAL_MASKED_TOOLS.has(name) && content)
 				content = content.map((block: any) => {
 					const text = block?.type === "text" && typeof block.text === "string" ? maskCredentials(block.text) : undefined;
 					if (text === undefined || text === block.text) return block;

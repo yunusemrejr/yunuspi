@@ -7,7 +7,7 @@ import { cpus, freemem, platform as osPlatform, release, totalmem } from "node:o
 import { delimiter, join } from "node:path";
 import { parseProcMeminfo } from "./system-pressure.ts";
 
-/** Commands whose presence changes how a task is approached; checked on PATH only, never run. */
+/** Commands whose presence changes how a task is approached; looked up on PATH (and where installers put them), never run. */
 export const KEY_TOOLS = ["git", "gh", "python3", "uv", "docker", "ffmpeg", "pdftotext", "libreoffice", "cargo", "kaggle"] as const;
 
 export interface MachineProbe {
@@ -15,7 +15,7 @@ export interface MachineProbe {
 	cpus: number;
 	memTotalGb: number;
 	memFreeGb: number;
-	/** A CUDA or ROCm device with its memory, or the integrated vendor, or nothing known. */
+	/** The CUDA devices `nvidia-smi` lists with their memory, or else the vendor of the display device, or nothing known. */
 	gpu?: string;
 	cudaGpu: boolean;
 	diskFreeGb?: number;
@@ -32,13 +32,18 @@ export function parseOsRelease(text: string): string | undefined {
 	return match?.[2].trim() || undefined;
 }
 
-/** `nvidia-smi --query-gpu=name,memory.total --format=csv,noheader,nounits` → "NVIDIA RTX 4090 24 GB". */
+/** `nvidia-smi --query-gpu=name,memory.total --format=csv,noheader,nounits` → "NVIDIA RTX 4090 24 GB", or "2× NVIDIA RTX 4090 24 GB" for two alike, models joined by commas. */
 export function parseNvidiaSmi(text: string): string | undefined {
-	const first = text.split(/\r?\n/).map(line => line.trim()).find(Boolean);
-	if (!first) return undefined;
-	const [name, mib] = first.split(",").map(part => part.trim());
-	const memory = Number(mib);
-	return name ? `${name}${Number.isFinite(memory) && memory > 0 ? ` ${Math.round(memory / 1024)} GB` : ""}` : undefined;
+	const counts = new Map<string, number>();
+	for (const line of text.split(/\r?\n/).map(row => row.trim()).filter(Boolean)) {
+		const comma = line.lastIndexOf(",");
+		const name = (comma < 0 ? line : line.slice(0, comma)).trim();
+		const memory = comma < 0 ? NaN : Number(line.slice(comma + 1));
+		if (!name) continue;
+		const label = `${name}${Number.isFinite(memory) && memory > 0 ? ` ${Math.round(memory / 1024)} GB` : ""}`;
+		counts.set(label, (counts.get(label) ?? 0) + 1);
+	}
+	return counts.size ? [...counts].map(([label, count]) => (count > 1 ? `${count}× ${label}` : label)).join(", ") : undefined;
 }
 
 const VENDORS: Record<string, string> = { "0x8086": "Intel", "0x1002": "AMD", "0x10de": "NVIDIA" };
@@ -59,6 +64,25 @@ export function onPath(name: string, path = process.env.PATH ?? "", platform: No
 	const extensions = platform === "win32" ? (process.env.PATHEXT ?? ".EXE;.CMD;.BAT").split(";").map(ext => ext.toLowerCase()) : [""];
 	return path.split(platform === "win32" ? ";" : delimiter).filter(Boolean)
 		.some(dir => extensions.some(ext => exists(join(dir, name + ext))));
+}
+
+/** The command names a tool goes by on a platform: Windows ships Python as python or py, LibreOffice starts as soffice. */
+function toolNames(tool: string, platform: NodeJS.Platform): string[] {
+	if (tool === "python3" && platform === "win32") return ["python3", "python", "py"];
+	if (tool === "libreoffice") return ["libreoffice", "soffice"];
+	return [tool];
+}
+
+/** Where an installer puts LibreOffice without adding it to PATH. */
+function libreOfficeOutsidePath(platform: NodeJS.Platform, exists: (file: string) => boolean): boolean {
+	if (platform === "darwin") return exists("/Applications/LibreOffice.app/Contents/MacOS/soffice");
+	if (platform === "win32") return [process.env.ProgramFiles, process.env["ProgramFiles(x86)"]].some(dir => Boolean(dir) && exists(join(dir!, "LibreOffice", "program", "soffice.exe")));
+	return false;
+}
+
+/** Whether a key tool is installed: on PATH under any of its names, or in its installer's usual place. */
+export function toolInstalled(tool: string, platform: NodeJS.Platform = process.platform, path = process.env.PATH ?? "", exists: (file: string) => boolean = existsSync): boolean {
+	return toolNames(tool, platform).some(name => onPath(name, path, platform, exists)) || (tool === "libreoffice" && libreOfficeOutsidePath(platform, exists));
 }
 
 function osName(platform: NodeJS.Platform): string {
@@ -82,7 +106,7 @@ export function probeMachine(cwd: string, platform: NodeJS.Platform = osPlatform
 	let gpu: string | undefined, cudaGpu = false;
 	if (onPath("nvidia-smi")) {
 		try {
-			gpu = parseNvidiaSmi(execFileSync("nvidia-smi", ["--query-gpu=name,memory.total", "--format=csv,noheader,nounits"], { encoding: "utf8", timeout: 3000, stdio: ["ignore", "pipe", "ignore"] }));
+			gpu = parseNvidiaSmi(execFileSync("nvidia-smi", ["--query-gpu=name,memory.total", "--format=csv,noheader,nounits"], { encoding: "utf8", timeout: 1500, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] }));
 			cudaGpu = Boolean(gpu);
 		} catch { /* driver present but not answering: no CUDA claim */ }
 	}
@@ -96,11 +120,11 @@ export function probeMachine(cwd: string, platform: NodeJS.Platform = osPlatform
 		: process.env.WAYLAND_DISPLAY || process.env.XDG_SESSION_TYPE === "wayland" ? "wayland"
 		: process.env.DISPLAY ? "x11" : "headless";
 	const present: string[] = [], missing: string[] = [];
-	for (const tool of KEY_TOOLS) (onPath(tool) ? present : missing).push(tool);
+	for (const tool of KEY_TOOLS) (toolInstalled(tool, platform) ? present : missing).push(tool);
 	return { os: osName(platform), cpus: cpus().length, memTotalGb: gb(totalmem()), memFreeGb, gpu, cudaGpu, diskFreeGb, display, tools: { present, missing } };
 }
 
-/** `Machine: Ubuntu 26.04, 12 CPUs, 21 of 38 GB RAM free, no CUDA GPU (Intel graphics), 120 GB free disk here, Wayland desktop; has git uv ffmpeg; not installed: gh docker.` */
+/** `Machine: Ubuntu 26.04, 12 CPUs, 21 of 38 GB RAM free, no CUDA GPU (Intel graphics), 120 GB free disk here, Wayland desktop; has git uv ffmpeg; not on PATH: gh docker.` */
 export function machineLine(probe: MachineProbe): string {
 	const parts = [probe.os, `${probe.cpus} CPUs`, `${probe.memFreeGb} of ${probe.memTotalGb} GB RAM free`];
 	parts.push(probe.cudaGpu ? `GPU ${probe.gpu}` : `no CUDA GPU${probe.gpu ? ` (${probe.gpu})` : ""}`);
@@ -108,6 +132,6 @@ export function machineLine(probe: MachineProbe): string {
 	if (probe.display) parts.push(probe.display === "headless" ? "no display" : `${probe.display === "wayland" ? "Wayland" : "X11"} desktop`);
 	let line = `Machine: ${parts.join(", ")}`;
 	if (probe.tools.present.length) line += `; has ${probe.tools.present.join(" ")}`;
-	if (probe.tools.missing.length) line += `; not installed: ${probe.tools.missing.join(" ")}`;
+	if (probe.tools.missing.length) line += `; not on PATH: ${probe.tools.missing.join(" ")}`;
 	return `${line}.`;
 }

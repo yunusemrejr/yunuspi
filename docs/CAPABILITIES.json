@@ -3197,7 +3197,7 @@
       {
         "name": "bash",
         "source": "agent/extensions/managed-bash.ts",
-        "line": 795,
+        "line": 797,
         "kind": "sdk-factory",
         "evidence": "createBashToolDefinition() supplies the builtin bash definition"
       },
@@ -3428,7 +3428,7 @@
       {
         "name": "process",
         "source": "agent/extensions/managed-bash.ts",
-        "line": 915,
+        "line": 917,
         "kind": "literal"
       },
       {
@@ -3810,7 +3810,7 @@
       {
         "name": "process",
         "source": "agent/extensions/managed-bash.ts",
-        "line": 915,
+        "line": 917,
         "kind": "literal"
       },
       {
@@ -4013,7 +4013,7 @@
           "registration receives the SDK createBashToolDefinition() for the active cwd"
         ],
         "lines": [
-          798
+          800
         ],
         "knownNames": [
           "bash",
