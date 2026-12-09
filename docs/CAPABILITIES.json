@@ -2860,7 +2860,7 @@
       {
         "name": "catalog-status",
         "source": "agent/extensions/live-models.ts",
-        "line": 1887
+        "line": 1910
       },
       {
         "name": "commands",
@@ -2971,6 +2971,11 @@
         "name": "lens-widget-toggle",
         "source": "agent/extensions/pi-lens/dist/index.js",
         "line": 113894
+      },
+      {
+        "name": "local-models",
+        "source": "agent/extensions/live-models.ts",
+        "line": 1892
       },
       {
         "name": "logs",
@@ -7156,6 +7161,10 @@
       {
         "name": "LOCAL-INTELLIGENCE.md",
         "path": "docs/LOCAL-INTELLIGENCE.md"
+      },
+      {
+        "name": "LOCAL-MODELS.md",
+        "path": "docs/LOCAL-MODELS.md"
       },
       {
         "name": "MEDIA-CREATION.md",
