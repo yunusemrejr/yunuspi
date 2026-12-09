@@ -892,7 +892,10 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 			if (errors !== 0 || paths.size !== 0 || advice.difficulty !== "routine" || !advice.mechanical) effort.reset();
 			if (errors === 0 && paths.size === 0 && advice.difficulty === "routine" && advice.mechanical && advice.streak >= 2) {
 				const stepped = lowerThinking(effortCeiling);
-				const currentLevel = String(pi.getThinkingLevel());
+				let currentLevel = effortCeiling;
+				try {
+					if (typeof pi.getThinkingLevel === "function") currentLevel = String(pi.getThinkingLevel());
+				} catch { /* keep ceiling fallback */ }
 				if (stepped && stepped !== "minimal" && stepped !== "off" && levelRank(stepped) < levelRank(currentLevel)) {
 					applyEffort(stepped, ctx, "routine mechanical read streak", "routine");
 					routineSteppedDown = true;
@@ -940,6 +943,7 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 			const next = lowerThinking(String(pi.getThinkingLevel()));
 			if (next && effortInitialized) {
 				applyEffort(next, ctx, "reply used the whole output limit on reasoning", "overrun");
+				routineSteppedDown = false;
 				lowered = String(pi.getThinkingLevel());
 			}
 		} catch { /* the follow-up alone still asks for an answer */ }

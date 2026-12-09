@@ -418,15 +418,21 @@ function digestMessage(digest: string): GovernedMessage {
 	};
 }
 
-/** Prune only the original folded tail; appended reminders must remain stable. */
+const isSupersedableReminder = (message: GovernedMessage | undefined): boolean =>
+	message?.role === "custom" &&
+	message.customType === "reminders" &&
+	message.display !== true &&
+	!(message.details && typeof message.details === "object" && "reminderDelivery" in (message.details as Record<string, unknown>));
+
+/** Prune only hidden ambient reminder steers in the original folded tail; manual reminders and appended steers remain stable. */
 export function pruneFoldedTailReminders(tail: readonly GovernedMessage[], cutoff: number, foldEnd?: number): GovernedMessage[] {
 	if (foldEnd === undefined) return [...tail];
 	const end = Math.max(0, Math.min(tail.length, foldEnd - cutoff));
 	let latest = -1;
 	for (let i = 0; i < end; i++) {
-		if (tail[i]?.role === "custom" && tail[i]?.customType === "reminders") latest = i;
+		if (isSupersedableReminder(tail[i])) latest = i;
 	}
-	return tail.filter((message, i) => i >= end || i === latest || message.role !== "custom" || message.customType !== "reminders");
+	return tail.filter((message, i) => i >= end || i === latest || !isSupersedableReminder(message));
 }
 
 /**
