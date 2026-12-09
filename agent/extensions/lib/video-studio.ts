@@ -19,6 +19,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { agentDir } from "./basics.ts";
+import { OPENROUTER_API } from "./free-models.ts";
 const AGENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 export const VIDEO_PATHS = {
   synth: path.join(AGENT_ROOT, "skills/audio/scripts/synth.py"),
@@ -456,6 +457,38 @@ function localChoice() {
   return voice ? `The local backend works without ElevenLabs: call narration_tts again with backend:"piper" voice:"${voice}", without voiceId or model.`
     : 'Local speech needs Piper: run narration_tts action:install, then call again with backend:"piper", without voiceId or model.';
 }
+/** A key ElevenLabs rejected with HTTP 401 stays rejected until it changes or a day passes; the state holds the reason, the time and a short fingerprint of the key, never the key. */
+const REJECTION_TTL_MS = 24 * 3_600_000;
+const rejectionFile = () => path.join(agentDir(), "narration-provider-state.json");
+const keyFingerprint = () => createHash("sha256").update(process.env.ELEVENLABS_API_KEY || process.env.PI_ELEVENLABS_API_KEY || process.env.XI_API_KEY || "").digest("hex").slice(0, 12);
+async function rejectedElevenKey(now = Date.now()): Promise<{ reason: string; at: string } | undefined> {
+  try {
+    const row = JSON.parse(await fs.readFile(rejectionFile(), "utf8"))?.elevenlabs;
+    if (row?.status === 401 && row.key === keyFingerprint() && now - Date.parse(row.at) < REJECTION_TTL_MS) return { reason: String(row.reason), at: row.at };
+  } catch { /* no state yet, or unreadable: the provider is tried */ }
+  return undefined;
+}
+async function rememberElevenRejection(reason: string, now = new Date()) {
+  try {
+    await fs.mkdir(path.dirname(rejectionFile()), { recursive: true, mode: 0o700 });
+    await fs.writeFile(rejectionFile(), JSON.stringify({ elevenlabs: { status: 401, reason: reason.slice(0, 300), at: now.toISOString(), key: keyFingerprint() } }) + "\n", { mode: 0o600 });
+  } catch { /* advisory: the next call simply tries the provider again */ }
+}
+
+/** OpenRouter models that output audio, read live. Listing only: narration_tts has no OpenRouter backend, so status says so instead of leaving a model to hand-roll the HTTP call. */
+async function openrouterAudioRoutes(signal?: AbortSignal) {
+  try {
+    const response = await fetch(`${OPENROUTER_API}/models?output_modalities=audio`, { signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(8_000)]) });
+    if (!response.ok) throw Error(`HTTP ${response.status}`);
+    const body: any = await response.json();
+    const routes = (Array.isArray(body?.data) ? body.data : []).filter((row: any) => typeof row?.id === "string").slice(0, 40)
+      .map((row: any) => ({ id: row.id, name: String(row.name ?? row.id).slice(0, 80) }));
+    return { routes, note: "These OpenRouter models can output audio, but narration_tts has no OpenRouter backend: speak with backend elevenlabs or piper. Do not call OpenRouter audio by hand-written HTTP; an OpenRouter speech route needs its own tool." };
+  } catch (error) {
+    return { routes: [], error: `OpenRouter's audio model list could not be read: ${error instanceof Error ? error.message : String(error)}` };
+  }
+}
+
 /** Why an ElevenLabs refusal leaves local speech as the way forward, or undefined.
  * Paid audio already retained for this cache keeps the provider error for recovery. */
 async function elevenFallback(error: any, dir: string): Promise<ElevenFallback | undefined> {
@@ -476,9 +509,12 @@ async function narrationFallback(params: any, cwd: string, signal: AbortSignal |
 export async function narrationSpeak(params: any, cwd: string, signal?: AbortSignal, progress?: Progress, onUsage?: ElevenUsageSink) {
   if (narrationBackend(params) !== 'elevenlabs') return narrationPiper(params, cwd, signal, progress);
   const automatic = automaticBackend(params), voice = params.voice ?? 'en_US-ryan-high';
-  if (automatic && !elevenStatus().configured) {
-    if (!piperReady(voice)) throw withPiperHint(new Error(elevenStatus().setup));
-    return narrationFallback(params, cwd, signal, progress, { from: { backend: 'elevenlabs', reason: 'ElevenLabs is not configured' }, advice: 'set ELEVENLABS_API_KEY to use ElevenLabs' });
+  const rejected = automatic && elevenStatus().configured ? await rejectedElevenKey() : undefined;
+  if (automatic && (!elevenStatus().configured || rejected)) {
+    if (!piperReady(voice)) throw withPiperHint(new Error(rejected ? `ElevenLabs rejected this key (${rejected.reason}) at ${rejected.at}` : elevenStatus().setup));
+    return narrationFallback(params, cwd, signal, progress, rejected
+      ? { from: { backend: 'elevenlabs', status: 401, reason: `ElevenLabs rejected this key earlier (${rejected.reason})` }, advice: 'fix the ElevenLabs account or change the key, or wait a day, to use ElevenLabs again' }
+      : { from: { backend: 'elevenlabs', reason: 'ElevenLabs is not configured' }, advice: 'set ELEVENLABS_API_KEY to use ElevenLabs' });
   }
   const plan = planNarration(params), dir = await studioFolder(await namedOutput(params, cwd), cwd, 'narration');
   try {
@@ -494,6 +530,7 @@ export async function narrationSpeak(params: any, cwd: string, signal?: AbortSig
     await fs.writeFile(path.join(dir, 'narration.json'), JSON.stringify(delivery, null, 2) + '\n'); return delivery;
   } catch (error) {
     const fallback = await elevenFallback(error, dir);
+    if (fallback?.from.status === 401) await rememberElevenRejection(String((error as any)?.message ?? 'HTTP 401'));
     if (automatic && fallback && piperReady(voice)) { await fs.rm(dir, { recursive: true, force: true }); return narrationFallback(params, cwd, signal, progress, fallback); }
     const hinted = (failure: unknown) => fallback ? withPiperHint(failure, automatic ? PIPER_HINT : localChoice()) : failure;
     const retained = await retainedSpeechError(dir, error);
@@ -543,7 +580,7 @@ export async function narrationTts(params: any, cwd: string, signal?: AbortSigna
   }
   if (action === "speak") return narrationSpeak(params, cwd, signal, progress, onUsage);
   let voice = params.voice ?? "en_US-ryan-high";
-  if (action === "status") return { ...await piperStatus(), preferredBackend: narrationBackend(params), elevenlabs: elevenStatus() };
+  if (action === "status") return { ...await piperStatus(), preferredBackend: narrationBackend(params), elevenlabs: { ...elevenStatus(), rejectedKey: await rejectedElevenKey() ?? null }, openrouter: await openrouterAudioRoutes(signal) };
   if (action === 'voices') return narrationVoices(params, signal);
   if (action === "install") {
     await fs.mkdir(path.join(piperHome(), "voices"), { recursive: true, mode: 0o700 });

@@ -99,6 +99,8 @@ test('automatic ElevenLabs 401, 402, 403 and 429 fall back to Piper after exactl
   setEnv(t, { PI_CODING_AGENT_DIR: await installPiper(dir, wav), ELEVENLABS_API_KEY: KEY });
   const m = mockFetch(t);
   for (const status of [401, 402, 403, 429]) {
+    // A 401 is remembered per agent folder, so each status gets its own.
+    process.env.PI_CODING_AGENT_DIR = await installPiper(await workspace(t), wav);
     m.reply(failure(status));
     const work = await workspace(t), before = m.calls.length, result = await video.narrationTts({ action: 'speak', text: 'Hello there.' }, work);
     assert.equal(m.calls.length - before, 1, 'one ElevenLabs attempt per request');
@@ -209,4 +211,32 @@ test('a payment refusal on explicit ElevenLabs says how to select the local voic
   await assert.rejects(video.narrationTts({ action: 'speak', text: 'Hello there.', backend: 'elevenlabs' }, dir),
     err => /payment_issue/.test(err.message) && err.message.includes(`backend:"piper" voice:"${VOICE}"`));
   assert.equal(m.calls.length, 1);
+});
+
+test('a 401 is remembered: automatic speech skips ElevenLabs until the key changes, and status says so', async t => {
+  const dir = await workspace(t), { wav } = await fixtures(dir), home = await installPiper(dir, wav);
+  setEnv(t, { PI_CODING_AGENT_DIR: home, ELEVENLABS_API_KEY: KEY });
+  const m = mockFetch(t);
+  m.reply(() => Response.json({ detail: { status: 'payment_issue', message: 'Your subscription has a payment issue.' } }, { status: 401 }));
+  await video.narrationTts({ action: 'speak', text: 'Hello there.' }, await workspace(t));
+  const stored = await fs.readFile(path.join(home, 'narration-provider-state.json'), 'utf8');
+  assert.match(stored, /payment_issue/);
+  assert.doesNotMatch(stored, new RegExp(KEY), 'the key itself is never stored');
+
+  const before = m.calls.length, again = await video.narrationTts({ action: 'speak', text: 'Hello again.' }, await workspace(t));
+  assert.equal(m.calls.length, before, 'no second ElevenLabs request');
+  assert.equal(again.backend, 'piper');
+  assert.match(again.note, /ElevenLabs rejected this key earlier \(.*payment_issue/);
+
+  m.reply(() => Response.json({ data: [{ id: 'openai/gpt-audio', name: 'GPT Audio' }] }));
+  const status = await video.narrationTts({ action: 'status' }, dir);
+  assert.match(status.elevenlabs.rejectedKey.reason, /payment_issue/);
+  assert.deepEqual(status.openrouter.routes, [{ id: 'openai/gpt-audio', name: 'GPT Audio' }]);
+  assert.match(status.openrouter.note, /no OpenRouter backend/);
+
+  process.env.ELEVENLABS_API_KEY = `${KEY}_new`;
+  const afterStatus = m.calls.length;
+  m.reply(failure(401));
+  await video.narrationTts({ action: 'speak', text: 'A new key is tried.' }, await workspace(t));
+  assert.equal(m.calls.length, afterStatus + 1, 'a changed key is tried again');
 });
