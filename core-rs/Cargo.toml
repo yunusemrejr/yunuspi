@@ -1,5 +1,5 @@
 [workspace]
-members = ["yp-agent", "yp-ai", "yp-host", "yp-policy", "yunuspi-core", "yp-protocol", "yp-session", "yp-tools"]
+members = ["yp-agent", "yp-ai", "yp-export", "yp-host", "yp-policy", "yunuspi-core", "yp-protocol", "yp-session", "yp-tools"]
 resolver = "3"
 
 [workspace.package]
@@ -15,6 +15,7 @@ yp-policy = { path = "yp-policy" }
 yp-session = { path = "yp-session" }
 yp-agent = { path = "yp-agent" }
 yp-ai = { path = "yp-ai" }
+yp-export = { path = "yp-export" }
 yp-tools = { path = "yp-tools" }
 yp-host = { path = "yp-host" }
 serde = { version = "1.0", features = ["derive"] }

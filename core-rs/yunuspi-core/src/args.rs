@@ -25,6 +25,8 @@ pub struct Args {
     /// `--approve` and `--no-approve`: whether project files may shape the session.
     pub trusted: bool,
     pub messages: Vec<String>,
+    /// `--export <session.jsonl>`: write that session as an HTML page (named by the first message) and stop.
+    pub export: Option<String>,
     /// `--no-extensions`: no extension host, and with it no command-safety checks.
     pub no_extensions: bool,
     /// What the extension host decides on: resources, tools and extension flags.
@@ -77,6 +79,7 @@ pub fn parse(arguments: impl Iterator<Item = String>) -> Result<Args, String> {
         no_session: false,
         trusted: false,
         messages: Vec::new(),
+        export: None,
         no_extensions: false,
         host: HostArgs::default(),
     };
@@ -99,6 +102,7 @@ pub fn parse(arguments: impl Iterator<Item = String>) -> Result<Args, String> {
                     other => return Err(format!("Unknown mode: {other}")),
                 }
             }
+            "--export" => args.export = Some(value()?),
             "--provider" => args.provider = Some(value()?),
             "--model" => args.model = Some(value()?),
             "--thinking" => args.thinking = Some(value()?),
@@ -135,6 +139,11 @@ pub fn parse(arguments: impl Iterator<Item = String>) -> Result<Args, String> {
             flag if flag.starts_with('-') => return Err(format!("Unknown option: {flag}")),
             _ => args.messages.push(argument),
         }
+    }
+    // Writing a page needs no model and no mode, as in the JavaScript core, which handles
+    // `--export` before it looks at the rest.
+    if args.export.is_some() {
+        return Ok(args);
     }
     if args.provider.is_none() && args.model.as_deref() == Some("auto") {
         return Err("yunuspi-core cannot choose a model automatically yet; pick one".to_owned());
@@ -226,6 +235,20 @@ mod tests {
         assert_eq!(host.append_system_prompt.as_deref(), Some("t"));
         assert!(host.flags.is_empty());
         assert_eq!(args.messages, ["hi"]);
+    }
+
+    #[test]
+    fn export_names_a_session_and_needs_no_print_flag() {
+        let args = parse_line(&["--export", "s.jsonl", "out.html"]).unwrap();
+        assert_eq!(args.export.as_deref(), Some("s.jsonl"));
+        assert_eq!(args.messages, ["out.html"]);
+        assert_eq!(
+            parse_line(&["--export"]).unwrap_err(),
+            "--export needs a value"
+        );
+        // Nothing about a model or a mode is checked, because no model runs.
+        assert!(parse_line(&["--export", "s.jsonl", "--model", "auto"]).is_ok());
+        assert!(parse_line(&["--export", "s.jsonl", "--mode", "text"]).is_ok());
     }
 
     #[test]

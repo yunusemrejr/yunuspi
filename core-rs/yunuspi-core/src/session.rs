@@ -4,6 +4,7 @@
 mod actions;
 mod compaction;
 mod desktop_queue;
+mod export;
 mod hooks;
 mod host_models;
 mod host_tools;

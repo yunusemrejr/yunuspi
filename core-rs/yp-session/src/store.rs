@@ -12,10 +12,10 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 use uuid::Uuid;
 use yp_protocol::{
-    EntryBody, EntryKind, NewEntry, Role, SessionEntry, SessionHeader, Usage, migrate,
+    EntryBody, NewEntry, Role, SessionEntry, SessionHeader, Usage, migrate,
 };
 
-use crate::index::{Index, Tree};
+use crate::index::{Index, Tree, visible};
 use crate::load::{Loaded, load};
 use crate::lock::WriteLock;
 use crate::{Error, clock, platform};
@@ -140,12 +140,7 @@ impl SessionStore {
 
     /// All entries without the header. Recovered costs of another session are left out.
     pub fn entries(&self) -> impl Iterator<Item = &SessionEntry> {
-        self.entries.iter().filter(|entry| {
-            entry.kind() != EntryKind::Session
-                && entry
-                    .recovered_for_session()
-                    .is_none_or(|owner| owner == self.session_id)
-        })
+        visible(&self.entries, &self.session_id)
     }
 
     pub fn entry(&self, id: &str) -> Option<&SessionEntry> {
@@ -358,7 +353,7 @@ fn absolute(path: &Path) -> Result<PathBuf, Error> {
     std::path::absolute(path).map_err(Error::io("resolve", path))
 }
 
-fn random_entry_id() -> String {
+pub(crate) fn random_entry_id() -> String {
     let mut id = Uuid::new_v4().simple().to_string();
     id.truncate(8);
     id

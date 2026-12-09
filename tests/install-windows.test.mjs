@@ -126,6 +126,9 @@ test('chooses the core from YUNUSPI_CORE, the installed default and the binary',
   assert.deepEqual([print.core, print.binary, print.args, print.notice], ['rust', binary, ['-p', 'hi'], null]);
   // The desktop worker starts rpc-entry.js, which the binary serves as --mode rpc.
   assert.deepEqual(choose({ YUNUSPI_CORE: 'rust' }, rpc, ['--no-session']).args, ['--mode', 'rpc', '--no-session']);
+  // --export writes a session as HTML, which the binary serves without a session of its own.
+  const exported = choose({ YUNUSPI_CORE: 'rust' }, cli, ['--export', 'session.jsonl', 'out.html']);
+  assert.deepEqual([exported.core, exported.args], ['rust', ['--export', 'session.jsonl', 'out.html']]);
   // --gui and --version stay on the JavaScript core but pass the choice on to the desktop.
   for (const args of [['--gui'], ['--version'], []]) {
     const kept = choose({ YUNUSPI_CORE: 'rust' }, cli, args);

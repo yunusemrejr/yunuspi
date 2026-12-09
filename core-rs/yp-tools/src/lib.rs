@@ -24,6 +24,7 @@ mod shell;
 mod text;
 mod write;
 
+pub use paths::resolve_literal;
 pub use shell::kill_running_commands;
 
 /// The rewrite of a call's arguments that happens before they are validated.

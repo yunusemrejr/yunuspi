@@ -8,9 +8,11 @@ mod index;
 mod load;
 mod lock;
 mod platform;
+mod snapshot;
 mod store;
 
 pub use error::Error;
 pub use index::{Index, Tree, TreeNode};
 pub use load::{Loaded, read};
+pub use snapshot::Snapshot;
 pub use store::{CreateOptions, SessionStore};

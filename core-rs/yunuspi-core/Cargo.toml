@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 yp-agent.workspace = true
 yp-ai.workspace = true
+yp-export.workspace = true
 yp-host.workspace = true
 yp-policy.workspace = true
 yp-protocol.workspace = true

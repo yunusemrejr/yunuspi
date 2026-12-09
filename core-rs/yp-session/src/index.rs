@@ -30,6 +30,20 @@ pub struct Tree<'a> {
     pub roots: Vec<usize>,
 }
 
+/// The records of a session without its header. A recovered cost that belongs to another
+/// session is left out.
+pub(crate) fn visible<'a>(
+    entries: &'a [SessionEntry],
+    session_id: &'a str,
+) -> impl Iterator<Item = &'a SessionEntry> {
+    entries.iter().filter(move |entry| {
+        entry.kind() != EntryKind::Session
+            && entry
+                .recovered_for_session()
+                .is_none_or(|owner| owner == session_id)
+    })
+}
+
 impl Index {
     pub fn build(entries: &[SessionEntry]) -> Self {
         let mut index = Self::default();

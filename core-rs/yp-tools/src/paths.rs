@@ -111,7 +111,14 @@ pub fn resolve(input: &str, cwd: &Path) -> PathBuf {
             other => other,
         })
         .collect();
-    let path = expand(spaced.strip_prefix('@').unwrap_or(&spaced));
+    resolve_literal(spaced.strip_prefix('@').unwrap_or(&spaced), cwd)
+}
+
+/// `resolve` for a path the user typed on the command line or sent in a command, as the
+/// JavaScript core's `resolvePath` reads it with no options: no `@` prefix and no spaces
+/// rewritten, a file name is what it says.
+pub fn resolve_literal(input: &str, cwd: &Path) -> PathBuf {
+    let path = expand(input);
     let mut base = expand(&cwd.to_string_lossy());
     // Node resolves a rooted path on its own, so on Windows `\dir` takes the process's drive.
     if path.has_root()

@@ -7,6 +7,7 @@ mod args;
 mod config;
 mod current;
 mod desktop;
+mod export;
 mod host;
 mod output;
 mod port;
@@ -37,6 +38,12 @@ async fn main() -> ExitCode {
 
 async fn run() -> Result<ExitCode, String> {
     let args = args::parse(std::env::args().skip(1))?;
+    if let Some(input) = &args.export {
+        let path = export::from_file(input, args.messages.first().map(String::as_str))
+            .map_err(|error| format!("Error: {error}"))?;
+        println!("Exported to: {}", path.display());
+        return Ok(ExitCode::SUCCESS);
+    }
     stop_commands_on_signal()?;
     // The host's pipe and the front ends run as local tasks.
     LocalSet::new().run_until(serve(args)).await

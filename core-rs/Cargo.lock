@@ -1783,6 +1783,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "yp-export"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "ryu",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "uuid",
+]
+
+[[package]]
 name = "yp-host"
 version = "0.1.0"
 dependencies = [
@@ -1852,6 +1864,7 @@ dependencies = [
  "uuid",
  "yp-agent",
  "yp-ai",
+ "yp-export",
  "yp-host",
  "yp-policy",
  "yp-protocol",

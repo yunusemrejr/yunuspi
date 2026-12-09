@@ -423,6 +423,17 @@ impl Server {
         Ok(json!({ "recovery": self.session.recover_queue(id)? }))
     }
 
+    /// Writes the session as an HTML page at `outputPath`, or in the working folder.
+    fn export_html(&self, command: &Value) -> Result<Value, String> {
+        let output = match &command["outputPath"] {
+            Value::Null => None,
+            Value::String(path) => Some(path.as_str()),
+            _ => return Err("The command needs a string \"outputPath\"".to_owned()),
+        };
+        let path = self.session.export_html(output)?;
+        Ok(json!({ "path": path.to_string_lossy() }))
+    }
+
     /// Handles one command; every path answers.
     async fn handle(&mut self, line: &[u8]) {
         let command: Value = match serde_json::from_slice(line) {
@@ -495,7 +506,7 @@ impl Server {
                 Err(error) => Err(error),
             },
             "clear_queue" => self.clear_queue(&command).map(Some),
-            "export_html" => Err("yunuspi-core cannot export a session to HTML yet".to_owned()),
+            "export_html" => self.export_html(&command).map(Some),
             "set_model" => {
                 match field(&command, "provider").and_then(|p| Ok((p, field(&command, "modelId")?)))
                 {
