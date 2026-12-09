@@ -21,3 +21,14 @@ test('a missing media path is reported as missing, not as a URL', () => {
   assert.throws(() => textPath('https://example.com/a.mp4'), /not a URL or protocol/);
   assert.equal(textPath('clip.mp4'), 'clip.mp4');
 });
+
+// A motion, sync or audio pass skips the appearance check, so the report path reached inputFile unnamed.
+test('record, status and supersede name the missing field in the tool itself', async () => {
+  const { videoQa } = await import('../agent/extensions/lib/video-studio.ts');
+  const cwd = process.cwd();
+  const pass = [{ criterion: 'motion', verdict: 'pass', evidence: 'sequence', note: 'smooth' }];
+  await assert.rejects(videoQa({ action: 'record', path: 'take.mp4', reviews: pass }, cwd), /report is required/);
+  await assert.rejects(videoQa({ action: 'status', path: 'take.mp4' }, cwd), /report is required/);
+  await assert.rejects(videoQa({ action: 'record', report: 'qa.json', reviews: pass }, cwd), /path is required/);
+  await assert.rejects(videoQa({ action: 'supersede', path: 'a.mp4', report: 'qa.json' }, cwd), /replacement is required/);
+});

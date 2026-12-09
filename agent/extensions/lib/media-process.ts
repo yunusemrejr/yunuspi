@@ -19,8 +19,9 @@ export function integer(value: unknown, fallback: number, min: number, max: numb
   if (!Number.isInteger(n)) throw new Error(`${name} must be an integer`);
   return n;
 }
-export function textPath(value: unknown): string {
-  if (value === undefined || value === null || value === "") throw new Error("A file path is required here");
+/** `field` names the argument in the error, so a model that left it out knows which one to send. */
+export function textPath(value: unknown, field?: string): string {
+  if (value === undefined || value === null || value === "") throw new Error(field ? `${field} is required: a local file path` : "A file path is required here");
   if (typeof value !== "string" || value.length > 4096 || /[\x00-\x1f]/.test(value) || hasProtocolPrefix(value)) throw new Error("Use a local filesystem path, not a URL or protocol");
   return value;
 }

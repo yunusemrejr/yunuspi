@@ -3,7 +3,7 @@
 import { venvPython } from "./film.ts";
 import { createWriteStream, existsSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
-import { namedOutput, FFMPEG_FLAGS, inputArgs, inputFile, probe, produced, run, number } from "./media-process.ts";
+import { namedOutput, FFMPEG_FLAGS, inputArgs, inputFile, textPath, probe, produced, run, number } from "./media-process.ts";
 import { studioFolder } from "./design-studio.ts";
 import { containsPath, selfMutationDenial } from "./self-mutation-guard.ts";
 import { runGuarded, type Progress } from "./guarded-process.ts";
@@ -211,6 +211,8 @@ async function qaIdentity(file: string, dir: string | undefined, signal?: AbortS
 /** Existing QA artifacts own their reviews. Technical passes never populate
  * perceptual verdicts, and edited bytes invalidate every prior attestation. */
 async function qaReview(params: any, cwd: string, signal?: AbortSignal) {
+  // Name a missing argument before any file is read: it used to surface as an unnamed path error.
+  for(const field of params.action==='supersede' ? ['report','path','replacement'] : ['report','path']) textPath(params[field],field);
   const reportPath=await inputFile(params.report,cwd), file=await inputFile(params.path,cwd);
   if((await fs.stat(reportPath)).size>2*1024*1024)throw Error('QA report exceeds 2 MiB');
   const report=JSON.parse(await fs.readFile(reportPath,'utf8'));
