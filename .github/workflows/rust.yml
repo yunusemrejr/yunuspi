@@ -20,6 +20,8 @@ on:
       - 'core/coding-agent/src/core/tools/**'
       - 'core/coding-agent/src/core/guardian/guardian-prose.js'
       - 'core/coding-agent/src/utils/**'
+      # The host tests (core-host, core-host-goal-resume) load these extensions through the real host.
+      - 'agent/extensions/**'
 permissions:
   contents: read
 concurrency:
