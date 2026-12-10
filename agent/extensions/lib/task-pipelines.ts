@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import { intentText } from './goal-state.ts';
 import { classifyExecution, type ExecutionProfile } from './adaptive-execution.ts';
 import { seoTaskIntent } from './seo-policy.ts';
-import { uiFileCue } from './ui-doctrine.ts';
+import { uiFileCue, uiPromptCue, isNoUiPrompt, isDocOnlyPrompt } from './ui-doctrine.ts';
+import { goalRequestText, mediaWork } from './media-work.ts';
 import { skillActionSegments, skillIntentSegments, skillTaskText } from './skill-routing.ts';
 
 export type TaskPipelineId = 'php' | 'node' | 'frontend' | 'vanilla-frontend' | 'react-cdn' | 'react-node' |
@@ -220,7 +221,7 @@ const IGNORED_FILE = /(?:^|\/)(?:node_modules|vendor|\.git|skills)(?:\/|$)|(?:^|
 
 /** Metadata-only routing: no models, commands, project crawling, or skill-body injection. */
 export function selectTaskPipelines(input: TaskPipelineInput): PipelineSelection {
-  const prompt = bounded(skillTaskText(intentText(typeof input?.prompt === 'string' ? input.prompt : '')), 24000);
+  const prompt = bounded(skillTaskText(intentText(goalRequestText(typeof input?.prompt === 'string' ? input.prompt : ''))), 24000);
   const constraints = bounded(input?.constraints, 32768) || prompt;
   const excluded = (pattern: RegExp) => featureExcluded(constraints, pattern) || Boolean(input.inheritedConstraints && featureExcluded(input.inheritedConstraints, pattern));
   const files = (Array.isArray(input?.files) ? input.files : []).slice(-64)
@@ -241,12 +242,17 @@ export function selectTaskPipelines(input: TaskPipelineInput): PipelineSelection
     return { ids, fingerprint: 'none', skills: [], tools: [], stages: [] };
 
   const cdn = /\breact(?:\.js)?\b/i.test(prompt) && /\b(?:cdn|no[- ]build|import[- ]map|script[- ]tag)\b/i.test(prompt);
-  const react = /\breact(?:\.js)?\b/i.test(prompt) || has(/\.(?:jsx|tsx)$/i) || dependencies.has('react');
-  const backendOnly = /\b(?:backend|api|authentication|database)\b/i.test(prompt) && !/\b(?:front[- ]?end|layout|palette|css|html|visual|form|screen|UI|UX|render)\b/i.test(prompt);
-  const frontend = (!backendOnly && /\b(?:front[- ]?end|browser|webpage|web page|website|webapp|landing page|home ?page|html|css|DOM|vanilla javascript|vanilla js)\b/i.test(prompt)) || has(/\.(?:html|css|jsx|tsx|vue|svelte)$/i) || react || signals.has('ui');
+  const noUi = isNoUiPrompt(prompt) || mediaWork(prompt) || isDocOnlyPrompt(prompt);
+  const backendOnly = /\b(?:backend|api|authentication|database)\b/i.test(prompt)
+    && !/\b(?:front[- ]?end|layout|palette|css|html|visual|form|screen|UI|UX|render|landing page|home ?page|web ?app)\b/i.test(prompt)
+    && !/\b(?:build|create|design|redesign|restyle|make|revamp)\b[^.\n]{0,40}\b(?:web ?sites?|web ?pages?)\b/i.test(prompt);
+  const node = /\bnode(?:\.js|js)?\b/i.test(prompt) || has(/\.(?:mjs|cjs)$/i) || (has(/(?:^|\/)package\.json$/i) && !cdn) || dependencies.has('express') || dependencies.has('fastify');
+  const explicitFrontend = /\b(?:front[- ]?end|browser|webpage|web page|website|webapp|landing page|home ?page|html|css|DOM|vanilla javascript|vanilla js)\b/i.test(prompt) || uiPromptCue(prompt).strength === 'strong' || has(/\.(?:html|css|jsx|tsx|vue|svelte)$/i) || signals.has('ui');
+  const react = !noUi && !backendOnly && (/\breact(?:\.js)?\b/i.test(prompt) || has(/\.(?:jsx|tsx)$/i) || (dependencies.has('react') && (!node || explicitFrontend)));
+  const frontend = !noUi && !backendOnly && (explicitFrontend || react);
   add('php', /\bphp(?:\s*8(?:\.\d+)?\+?)?\b/i.test(prompt) || has(/\.(?:php|phtml)$/i) || has(/(?:^|\/)composer\.json$/i));
-  add('node', /\bnode(?:\.js|js)?\b/i.test(prompt) || has(/\.(?:mjs|cjs)$/i) || (has(/(?:^|\/)package\.json$/i) && !cdn) || dependencies.has('express') || dependencies.has('fastify'));
-  add('frontend', frontend || /\b(?:javascript|js)\b/i.test(prompt) || has(/\.(?:js|ts)$/i));
+  add('node', node);
+  add('frontend', !noUi && (frontend || (!node && !backendOnly && (/(?<!node\.)\b(?:javascript|js)\b/i.test(prompt) || has(/\.(?:js|ts)$/i)))));
   add('vanilla-frontend', frontend && !react && (/\bvanilla\b|\bstatic (?:site|page|website)\b/i.test(prompt) || has(/\.(?:html|css)$/i)));
   add('react-cdn', cdn);
   add('react-node', react && !cdn);
@@ -267,8 +273,8 @@ export function selectTaskPipelines(input: TaskPipelineInput): PipelineSelection
   add('ai-ml', tuning || rl || edge || /\b(?:machine learning|deep learning|neural networks?|AI\/ML|ML (?:models?|algorithms?|training)|model (?:training|evaluation)|embedding models?|local (?:LM|LLM))\b/i.test(prompt) || ['torch', 'tensorflow', 'scikit-learn', 'sklearn', 'transformers', 'jax', 'onnxruntime'].some(name => dependencies.has(name)));
   add('research', research); add('reinforcement-learning', rl); add('edge-ml', edge);
   add('finetuning', tuning);
-  const ui = frontend || files.some(file => uiFileCue(file)) || /\b(?:UI|UX|user interface|dashboard|app screen|desloppification|deslop|visual design|responsive design|mobile layout|design[- ]systems?|typography|palette|spacing)\b|\b(?:anti[- ]?(?:ai[- ]?)?slop|design slop)\b[^.\n]{0,60}\b(?:design|interface|layout)\b/i.test(prompt)
-    || !backendOnly && requested(/\b(?:interface|layout|hero)\b/i) && !/\b(?:command[- ]line interface|network interfaces?|api interface|class interface|type interface|(?:typescript|java|go) interfaces?|interface (?:types|contracts|definitions)|memory layout|disk layout)\b/i.test(prompt);
+  const ui = !noUi && (frontend || files.some(file => uiFileCue(file)) || /\b(?:UI|UX|user interface|dashboard|app screen|desloppification|deslop|visual design|responsive design|mobile layout|design[- ]systems?|typography|palette|spacing)\b|\b(?:anti[- ]?(?:ai[- ]?)?slop|design slop)\b[^.\n]{0,60}\b(?:design|interface|layout)\b/i.test(prompt)
+    || !backendOnly && requested(/\b(?:interface|layout|hero)\b/i) && !/\b(?:command[- ]line interface|cli interface|kernel interface|network interfaces?|api interface|class interface|type interface|(?:typescript|java|go|rust) interfaces?|interface (?:types|contracts|definitions)|(?:memory|disk|tensor|directory|struct|file) layout)\b/i.test(prompt));
   add('ui-quality', ui);
   const broadDesign = ui && requested(/\b(?:build|create|design|redesign|restyle|revamp|rework|moderni[sz]e|polish)\b|\b(?:shared (?:ui|components?|owners?|tokens?)|design systems?|multi[- ](?:page|route|component))\b/i);
   const uiMotion = ui && !excluded(/\b(?:motion|animations?|animated|gsap|framer.motion)\b/i) &&

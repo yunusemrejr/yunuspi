@@ -17,6 +17,8 @@
  * what that level permits (the signature-experience skill owns how to build it).
  */
 import type { PromptAnalysis } from "./prompt-interpretation.ts";
+import { goalRequestText, mediaWork } from "./media-work.ts";
+import { isNoUiPrompt, NARRATIVE } from "./ui-doctrine.ts";
 
 /** How much expression a brief and its subject call for. */
 export type Ambition = "restrained" | "balanced" | "immersive";
@@ -31,7 +33,7 @@ export interface DesignBrief {
 	source: "analysis" | "heuristic";
 }
 
-const VISUAL_SUBJECT = /\b(?:web ?sites?|landing ?pages?|home ?pages?|web ?apps?|front[- ]?end|user interfaces?|ui|ux|interfaces?|dashboards?|screens?|layouts?|themes?|logos?|brand(?:ing)?|visual identity|posters?|banners?|mockups?|illustrations?|animations?|motion graphics|slides?|decks?|icons?|typography|color palettes?|design systems?|portfolio|storefront|blog|gui|(?:mobile|desktop|native) apps?|games?|look and feel|visuals?)\b/i;
+const VISUAL_SUBJECT = /\b(?:web ?sites?|landing ?pages?|home ?pages?|(?:marketing|product|company|personal|agency|launch)\s+sites?|web ?apps?|front[- ]?end|user interfaces?|ui|ux|interfaces?|dashboards?|screens?|layouts?|themes?|logos?|brand(?:ing)?|visual identity|posters?|banners?|mockups?|illustrations?|animations?|motion graphics|slides?|decks?|icons?|typography|color palettes?|design systems?|portfolio|storefront|blog|gui|(?:mobile|desktop|native) apps?|games?|look and feel|visuals?)\b/i;
 /** New work leaves the direction open; refinement keeps the existing language. */
 const NEW_WORK = /\b(?:create|build|make|design|redesign|restyle|develop|craft|produce|generate|launch|set up|new|revamp|from scratch)\b/i;
 const REFINEMENT = /\b(?:polish|improve|improvements?|modernize|overhaul|upgrade|refresh|fix|tweak|adjust|clean up|tidy)\b/i;
@@ -56,7 +58,7 @@ const FUNCTIONAL_SUBJECT = /\b(?:dashboards?|admin(?: panel)?|settings|forms?|ta
  * Spectacle cues ask for it outright; quality cues ("stunning") mean spectacle for a site that is looked at
  * and craft for one that is used; restraint cues or "no animations" win over both when nothing else asks. */
 export function heuristicAmbition(prompt: string): Ambition {
-	const text = String(prompt ?? "").slice(0, 32_000);
+	const text = goalRequestText(String(prompt ?? "").slice(0, 32_000));
 	if (NO_MOTION.test(text)) return "restrained";
 	const spectacle = (text.match(SPECTACLE_CUES) ?? []).length;
 	const quality = (text.match(QUALITY_CUES) ?? []).length;
@@ -71,9 +73,11 @@ export function heuristicAmbition(prompt: string): Ambition {
 /** Deterministic reading, used alone when the model analysis is unavailable. */
 export function heuristicDesignBrief(prompt: string): DesignBrief | undefined {
 	if (typeof prompt !== "string" || !prompt.trim()) return undefined;
-	const text = prompt.slice(0, 32_000);
+	const text = goalRequestText(prompt.slice(0, 32_000));
+	if (isNoUiPrompt(text) || NARRATIVE.test(text) || mediaWork(text)) return undefined;
 	const newWork = NEW_WORK.test(text);
-	const visualDesign = VISUAL_SUBJECT.test(text) && (newWork || REFINEMENT.test(text));
+	const visualSubject = text.replace(/\b(?:command[- ]line interface|cli interface|api interface|kernel interface|network interfaces?|(?:class|type|typescript|java|go|rust|c\+\+) interfaces?|(?:memory|disk|tensor|directory|struct|file) layout|(?:tmux|split|terminal) screen)\b/gi, '');
+	const visualDesign = VISUAL_SUBJECT.test(visualSubject) && (newWork || REFINEMENT.test(text));
 	if (!visualDesign) return undefined;
 	const styleReferences = [...new Set([...text.matchAll(STYLE_REFERENCE)].map((match) => clean(match[1] ?? "")).filter(Boolean))].slice(0, 4);
 	const styleKeys = new Set(styleReferences.map((ref) => ref.toLowerCase()));
@@ -143,8 +147,8 @@ export function designDirectionGuidance(brief: DesignBrief | undefined): string 
 	}
 	if (brief.visualDesign && brief.ambition) lines.push(AMBITION_GUIDANCE[brief.ambition]);
 	if (brief.contextReferences.length) lines.push(`- Context-only references: ${brief.contextReferences.map((ref) => JSON.stringify(ref)).join(", ")}. Use them for what the user named (links, credit, deployment, conventions); they are not design sources — do not borrow their fonts, palette, layout or copy${brief.visualDesign ? "; the new work needs its own identity" : ""}.`);
-	if (brief.visualDesign) lines.push(`- Decide against these generated-UI tells while choosing the direction, not after building it (the ui-design skill explains why and gives the swap test): ${UI_PREFLIGHT_TELLS.join("; ")}.`);
 	if (brief.styleReferences.length) lines.push(`- Explicit style references: ${brief.styleReferences.map((ref) => JSON.stringify(ref)).join(", ")}. Learn their principles; do not copy them wholesale.`);
+	if (brief.visualDesign) lines.push(`- Decide against these generated-UI tells while choosing the direction, not after building it (the ui-design skill explains why and gives the swap test): ${UI_PREFLIGHT_TELLS.join("; ")}.`);
 	return lines.join("\n").slice(0, DESIGN_GUIDANCE_CAP);
 }
 

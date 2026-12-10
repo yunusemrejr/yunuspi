@@ -23,7 +23,7 @@ import {
 } from "./lib/micro-intelligence/span-sensor.ts";
 import { needleWarmup, needleHandle } from "./lib/needle-runtime.ts";
 import { runPromptAnalysis } from "./lib/prompt-analysis-runtime.ts";
-import { detectDesignBrief, designDirectionGuidance, designDirectionSummary } from "./lib/design-direction.ts";
+import { detectDesignBrief, heuristicDesignBrief, designDirectionGuidance, designDirectionSummary } from "./lib/design-direction.ts";
 import { priorArtIntent, priorArtDirective } from "./lib/prior-art.ts";
 import {
   promptAnalysisEvent,
@@ -713,7 +713,7 @@ export default function (pi: any, deps: MicroDependencies = { warmup: needleWarm
       // references are marked context-only so they cannot become templates.
       // Follow-ups inherit the scope, so only the first request qualifies
       // unless the follow-up itself starts new visual work.
-      const designBrief = detectDesignBrief(prompt, kind === "initial" || analysis.visualDesign ? analysis : { ...analysis, source: "model", visualDesign: false, openEnded: false });
+      const designBrief = detectDesignBrief(prompt, kind === "initial" || analysis.visualDesign || heuristicDesignBrief(prompt)?.visualDesign ? analysis : { ...analysis, source: "model", visualDesign: false, openEnded: false });
       const designGuidance = skipped === "steering" ? "" : designDirectionGuidance(designBrief);
       // Prior-art scouting: one bounded advisory paragraph when the prompt
       // qualifies (comparison, open-ended improvement, new software). The

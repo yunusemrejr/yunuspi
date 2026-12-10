@@ -958,6 +958,10 @@ export async function projectTestFacts(cwd, signal, options = {}) {
         const absolute = path.join(dir, entry.name),
           relative = path.relative(root, absolute).split(path.sep).join("/");
         if (entry.isDirectory()) {
+          let nestedGit = false;
+          try { await fs.lstat(path.join(absolute, '.git')); nestedGit = true; }
+          catch (error) { if (error.code !== 'ENOENT') { result.truncated = true; nestedGit = true; } }
+          if (nestedGit) continue;
           if (depth < maxDepth) queue.push({ dir: absolute, depth: depth + 1 });
           else result.truncated = true;
         } else if (entry.isFile()) {

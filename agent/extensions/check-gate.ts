@@ -10,7 +10,7 @@
  * When nothing of that is owed, finished work gets one self-review (lib/self-review.ts).
  * PI_CHECK_GATE=0 turns it all off; PI_LOOK_GATE=0 only the look part.
  */
-import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { ExtensionAPI } from "@yunuspi/coding-agent";
@@ -22,6 +22,7 @@ import { isSessionStopped } from "./lib/session-stop.ts";
 import { isDeployCommand } from "./lib/session-hooks.ts";
 import { inspectChildResult } from "./lib/child-inspection.ts";
 import { backupTargets, endBearings, type ReachFacts } from "./lib/bearings.ts";
+import { isConfirmedPrintOnlyCss, uiPromptCue } from "./lib/ui-doctrine.ts";
 
 const WRITE_TOOLS = new Set(["edit", "write"]);
 /** Tools whose successful result shows pixels of the real output. */
@@ -64,6 +65,7 @@ function taskEnd(task: any): { id: string; failed: boolean | undefined } | undef
 
 function isLook(name: string, input: Record<string, unknown> | undefined, content: unknown, cwd: string | undefined, changedAt: number): boolean {
 	if (LOOK_TOOLS.has(name)) return !["plan", "status", "list"].includes(String(input?.action ?? ""));
+	if (name === "deliverable_check") return Array.isArray(content) && content.some((part: any) => part?.type === "image");
 	if (name === "browser_session") return input?.action === "screenshot";
 	if (name === "office_doc") return ["render", "inspect"].includes(String(input?.action ?? ""));
 	if (name === "read") {
@@ -83,6 +85,7 @@ export default function checkGate(pi: ExtensionAPI, getReach?: (cwd: string) => 
 	armCheckGate();
 	const switches = () => ({ check: checkGateOn(), look: lookGateOn() });
 	let publishRan = false, subagents = 0;
+	let uiPromptActive = false;
 	const backups = new Set<string>(), unanswered: string[] = [];
 	/** Browser sign-in copies: announced by the command review, kept once that command has run. */
 	const reviewed = new Map<string, string[][]>(), signInCopies: string[][] = [];
@@ -91,7 +94,7 @@ export default function checkGate(pi: ExtensionAPI, getReach?: (cwd: string) => 
 	const resetFacts = () => { publishRan = false; subagents = 0; backups.clear(); unanswered.length = 0; reviewed.clear(); signInCopies.length = 0; factsSince = Date.now(); };
 
 	for (const name of ["session_start", "session_switch", "session_tree"] as const) pi.on(name as any, () => { ledger.reset(); resetFacts(); selfReview.newPrompt(); finalTurn.report = ""; finalTurn.stop = undefined; });
-	pi.on("input", (event: any) => { if (event?.source !== "extension") { ledger.newPrompt(typeof event.text === "string" ? event.text : ""); resetFacts(); selfReview.newPrompt(); clearHeld(); finalTurn.report = ""; } });
+	pi.on("input", (event: any) => { if (event?.source !== "extension") { const prompt = typeof event.text === "string" ? event.text : ""; uiPromptActive = uiPromptCue(prompt).strength !== "none"; ledger.newPrompt(prompt); resetFacts(); selfReview.newPrompt(); clearHeld(); finalTurn.report = ""; } });
 	pi.on("message_end", (event: any) => {
 		if (event?.message?.role !== "assistant") return;
 		ledger.turnEnded();
@@ -124,7 +127,11 @@ export default function checkGate(pi: ExtensionAPI, getReach?: (cwd: string) => 
 			if (name === "ask_user" && !event.isError && ["auto", "dismissed"].includes(event.details?.outcome) && typeof event.details?.question === "string") unanswered.push(event.details.question);
 			if (WRITE_TOOLS.has(name)) {
 				const file = event.details?.fileMutation?.resolved ?? input?.path;
-				if (!event.isError && typeof file === "string") { ledger.change(file, ctx?.cwd); publishRan = false; }
+				if (!event.isError && typeof file === "string") {
+					let visible = true;
+					if (ctx?.cwd && /\.(?:css|scss|sass|less)$/i.test(file)) try { visible = !isConfirmedPrintOnlyCss(file, readFileSync(resolve(ctx.cwd, file), 'utf8'), ctx.cwd, { uiPromptActive }); } catch { /* retain the look when uncertain */ }
+					ledger.change(file, ctx?.cwd, { visible }); publishRan = false;
+				}
 				return;
 			}
 			if (!event.isError && isLook(name, input, event.content, ctx?.cwd, ledger.visibleChangedAt())) ledger.look();

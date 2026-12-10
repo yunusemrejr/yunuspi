@@ -33,7 +33,9 @@ import { registerContinuationSource, resumesElsewhere } from "./lib/continuation
 import { createCreativeEvidence } from "./lib/creative-evidence.ts";
 import { declinedKinds } from "./lib/declined-evidence.ts";
 import { sessionObservability } from "./lib/session-observability.ts";
-import { uiFileCue, uiPromptCue } from "./lib/ui-doctrine.ts";
+import { uiFileCue, uiPromptCue, isConfirmedPrintOnlyCss, isInsideNestedGitRepo, isNoUiPrompt, isDocOnlyPrompt } from "./lib/ui-doctrine.ts";
+import { mediaWork } from "./lib/media-work.ts";
+import { resolveRoutingTask } from "./lib/task-pipelines.ts";
 import { createContextAnchor } from "./lib/context-anchor.ts";
 import { isSessionStopped } from "./lib/session-stop.ts";
 import { captureToFile } from "./render-and-wait.ts";
@@ -81,6 +83,7 @@ interface SessionCreative {
   unavailableTold?: string;
   /** The user's own messages declined the rendered-page check. */
   declined?: boolean;
+  lastPrompt?: string;
 }
 
 const isChild = () => process.env.PI_SUBAGENT_CHILD === "1";
@@ -289,17 +292,21 @@ export default function artDirection(pi: any) {
     }
     return state;
   };
-  const observePaths = async (paths: string[], ctx: any) => {
+  const observePaths = async (paths: string[], ctx: any, { fromWorkspaceScan = false } = {}) => {
     if (!automatic()) return;
     const { state } = sessionOf(ctx);
     const ticket = epoch;
-    const candidates = paths.filter(file => /\.(?:svg|html?|css|scss|sass|less|jsx|tsx|vue|svelte|astro|twig|erb|hbs|php|phtml|[cm]?[jt]s)$/i.test(file));
+    const candidates = paths.filter(file => /\.(?:svg|html?|css|scss|sass|less|jsx|tsx|vue|svelte|astro|twig|erb|hbs|php|phtml|[cm]?[jt]s)$/i.test(file) && (!fromWorkspaceScan || !isInsideNestedGitRepo(ctx.cwd, file)));
     if (candidates.length > 64) state.evidence.incompleteChangeCoverage();
     for (const raw of candidates.slice(0, 64)) {
       try {
         const row = await hashFile(raw, ctx.cwd, { digests: state.fileDigests });
         if (ticket !== epoch) return;
         if (state.verifiedHashes.get(row.file) === row.hash) continue;
+        if (row.kind === 'ui' && /\.(?:css|scss|sass|less)$/i.test(row.file)) {
+          const content = await fs.readFile(path.resolve(ctx.cwd, row.file), 'utf8');
+          if (isConfirmedPrintOnlyCss(row.file, content, ctx.cwd, { uiPromptActive: Boolean(state.uiPromptActive) })) continue;
+        }
         if (row.kind) state.evidence.observe(row.file, row.hash, row.kind);
       } catch { /* the native mutation owner records unavailable paths */ }
     }
@@ -337,6 +344,16 @@ export default function artDirection(pi: any) {
   pi.on?.('input', (event: any, ctx: any) => {
     if (event.source === 'extension' || !ctx?.cwd) return;
     const { state } = sessionOf(ctx);
+    const prompt = String(event.text ?? '');
+    const explicitNonUiSwitch = isNoUiPrompt(prompt) || mediaWork(prompt) || isDocOnlyPrompt(prompt)
+      || /\b(?:new task|different task|unrelated(?: task)?|start (?:over|fresh)|forget (?:that|the previous))\b/i.test(prompt)
+      || /\b(?:build|create|make|install|write|implement|set up)\s+(?:me\s+)?(?:a|an|some|new|another|different)\b/i.test(prompt);
+    if (state.lastPrompt && !resolveRoutingTask(state.lastPrompt, prompt).continuing && explicitNonUiSwitch && uiPromptCue(prompt).strength === 'none') {
+      epoch++; observationTail = Promise.resolve(); calls.clear();
+      state.evidence = createCreativeEvidence(evidenceTools); state.blockingRuns.clear(); state.receipts = [];
+      state.said = undefined; state.fileDigests.clear(); state.browserOrigins.clear(); state.uiPromptActive = false;
+    }
+    state.lastPrompt = prompt;
     state.followups = 0;
     state.declined = false;
     if (!state.evidence.gaps().length && !state.blockingRuns.size && !creativeVerificationLines(state.receipts, state.direction, state.mediaReviewed).length) {
@@ -455,7 +472,7 @@ export default function artDirection(pi: any) {
     const job = observationTail.then(async () => {
       if (ticket !== epoch) return;
       if (workspace) sessionOf(ctx).state.evidence.workspace(`${event.revision}:${event.tree ?? 'unknown'}:${event.complete === true}`);
-      await observePaths(event.paths ?? [], ctx);
+      await observePaths(event.paths ?? [], ctx, { fromWorkspaceScan: workspace });
     });
     observationTail = job.catch(() => {});
     return job;

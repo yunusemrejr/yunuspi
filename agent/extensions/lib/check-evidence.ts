@@ -478,12 +478,12 @@ export function createCheckLedger() {
 	};
 	return {
 		/** A file the agent wrote or edited. */
-		change(file: string, cwd?: string) {
+		change(file: string, cwd?: string, options: { visible?: boolean } = {}) {
 			anyThisPrompt = true;
 			revision++;
 			if (cwd) root = cwd.replaceAll("\\", "/").replace(/\/+$/, "");
 			if (isCodeFile(file, cwd)) { unchecked.set(projectPath(file, cwd), revision); codeThisPrompt = true; }
-			if (isVisibleFile(file, cwd)) { unlooked.add(projectPath(file, cwd)); visibleThisPrompt = true; visibleChangedAt = Date.now(); }
+			if (options.visible !== false && isVisibleFile(file, cwd)) { unlooked.add(projectPath(file, cwd)); visibleThisPrompt = true; visibleChangedAt = Date.now(); }
 		},
 		/** A command that ran. Returns what it meant for the gate; undefined when it was not a check. A check started in the background proves nothing until `backgroundEnded`. */
 		check(command: string, result: CheckResult): CheckOutcome | undefined {

@@ -15,7 +15,8 @@ import { priorArtIntent, PRIOR_ART_TOOLS } from './prior-art.ts';
 import { seoTaskIntent } from './seo-policy.ts';
 import { currentExecutionProfile, adaptiveExecutionEnabled, classifyExecution } from './adaptive-execution.ts';
 import { wireWarmth } from './wire-warmth.ts';
-import { uiPromptCue } from './ui-doctrine.ts';
+import { uiPromptCue, isNoUiPrompt } from './ui-doctrine.ts';
+import { mediaWork } from './media-work.ts';
 
 import { choices } from "./tool-schema.ts";
 /** Multi-stage re-rank: large shortlists go straight to batched Jev;
@@ -215,7 +216,7 @@ export function intentBundleTools(prompt: unknown, images = 0): string[] {
     const pictured = bundle.skill === 'frontend' && images > 0 && WEB_TARGET.test(text) && IMAGE_ASK.test(text);
     if (routed || pictured) for (const name of bundle.tools) out.add(name);
   }
-  for (const bundle of DIRECT_BUNDLES) if ((!bundle.tools.includes('seo_toolkit') || seoTaskIntent(text).relevant) && (bundle.acting ? clauses : segments).some(part => bundle.pattern.test(part))) for (const name of bundle.tools) if (name !== 'git_info' || !pipelineGitExcluded(text)) out.add(name);
+  for (const bundle of DIRECT_BUNDLES) if ((!bundle.tools.includes('seo_toolkit') || seoTaskIntent(text).relevant) && (!bundle.tools.includes('render_see') || !mediaWork(text) && !isNoUiPrompt(text)) && (bundle.acting ? clauses : segments).some(part => bundle.pattern.test(part))) for (const name of bundle.tools) if (name !== 'git_info' || !pipelineGitExcluded(text)) out.add(name);
   // Clearly-UI work gets the visual tools with its first request: added after the first web-file write
   // they change the tool list mid-task and re-bill the cached prefix.
   // Read from the whole request: "Polish the dashboard" has no action clause for the bundles above to match.
