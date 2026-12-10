@@ -100,11 +100,12 @@ class Core {
 		const flags = ["--mode", "rpc", "--session-id", "desk-1", "--session-dir", box.sessions, "--no-approve", "--provider", "fake", "--model", "m1", "--thinking", thinking];
 		this.child = spawn(rustCli, flags, {
 			cwd: box.cwd,
+			// The host-pressure guard holds shell commands while the machine is loaded; a shared runner's load average is not this test's to depend on.
 			// A plain PATH: the shells of other tools on this one wrap commands in sandboxes of their own.
 			// HOME lies outside the run folder, so the run folder is a dedicated harness root that holds the project: bash runs unwrapped,
 			// as for a maintainer working in their checkout. The read-only wrapper binds every entry beside a protected folder under
 			// /tmp, and a busy /tmp is past bubblewrap's 9000-argument cap.
-			env: { PATH: `${dirname(process.execPath)}:/usr/local/bin:/usr/bin:/bin`, HOME: box.home, PI_CODING_AGENT_DIR: box.agent, PI_OFFLINE: "1", PI_WORKING_NOTES: "off", PI_DESKTOP_SESSION: "1", YUNUSPI_EXTENSION_HOST: realHost },
+			env: { PATH: `${dirname(process.execPath)}:/usr/local/bin:/usr/bin:/bin`, HOME: box.home, PI_CODING_AGENT_DIR: box.agent, PI_OFFLINE: "1", PI_WORKING_NOTES: "off", PI_SYSTEM_PRESSURE: "off", PI_DESKTOP_SESSION: "1", YUNUSPI_EXTENSION_HOST: realHost },
 		});
 		this.child.stderr.on("data", (data) => (this.stderr += data));
 		let buffered = "";
@@ -148,7 +149,8 @@ class Core {
 		const turns = lines.filter((line) => line.type === "turn_start").length;
 		const last = lines.slice(-12).map((line) => line.type + (line.method ? `:${line.method}` : ""));
 		const notices = lines.filter((line) => line.type === "extension_ui_request" && line.method === "notify").map((line) => String(line.message).slice(0, 200));
-		return `${lines.length} events and ${turns} turns since the step began; last ${JSON.stringify(last)}; notices ${JSON.stringify(notices.slice(-6))}; ${modelView()}`;
+		// What the model was told comes first: CI clips the annotation, and the answers explain a loop where the event types do not.
+		return `${modelView()}; ${lines.length} events and ${turns} turns since the step began; notices ${JSON.stringify(notices.slice(-3))}; last ${JSON.stringify(last.slice(-6))}`;
 	}
 
 	async ask(command) {
