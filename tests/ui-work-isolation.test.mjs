@@ -180,6 +180,18 @@ test('goal-wrapped non-UI, technical non-UI, and film briefs do not trigger UI p
   const siteWithAuth = selectTaskPipelines({ prompt: 'Build a website with database authentication', dependencies: ['react'] });
   assert.ok(siteWithAuth.ids.includes('frontend') && siteWithAuth.ids.includes('ui-quality') && siteWithAuth.ids.includes('react-node'), 'explicit website build with auth keeps frontend/ui-quality/react-node');
 
+  const apiForSite = selectTaskPipelines({ prompt: 'Build an API for the website', dependencies: ['react'] });
+  assert.ok(!apiForSite.ids.includes('frontend') && !apiForSite.ids.includes('ui-quality') && !apiForSite.ids.includes('react-node'), 'API for website must not select frontend/ui-quality');
+
+  const reactDashWithAuth = selectTaskPipelines({ prompt: 'Build a React dashboard with authentication', dependencies: ['react'] });
+  assert.ok(reactDashWithAuth.ids.includes('frontend') && reactDashWithAuth.ids.includes('react-node') && reactDashWithAuth.ids.includes('ui-quality'), 'React dashboard with auth keeps react-node and ui-quality');
+
+  const pythonInReact = selectTaskPipelines({ prompt: 'Fix the Python parser', dependencies: ['react'] });
+  assert.deepEqual(pythonInReact.ids, ['python'], 'Python task in React repo selects python only');
+
+  const reactCdnDocs = selectTaskPipelines({ prompt: 'Write documentation only about loading React from a CDN' });
+  assert.deepEqual(reactCdnDocs.ids, [], 'docs-only React CDN prompt must not select react-cdn or frontend');
+
   const nodeScript = selectTaskPipelines({ prompt: 'Write a Node.js script to rotate logs' });
   assert.ok(nodeScript.ids.includes('node') && !nodeScript.ids.includes('frontend') && !nodeScript.ids.includes('ui-quality'), 'Node.js script must not select frontend');
 });

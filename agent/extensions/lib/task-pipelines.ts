@@ -243,18 +243,22 @@ export function selectTaskPipelines(input: TaskPipelineInput): PipelineSelection
 
   const cdn = /\breact(?:\.js)?\b/i.test(prompt) && /\b(?:cdn|no[- ]build|import[- ]map|script[- ]tag)\b/i.test(prompt);
   const noUi = isNoUiPrompt(prompt) || mediaWork(prompt) || isDocOnlyPrompt(prompt);
+  const buildsWebsite = /\b(?:build|create|design|redesign|restyle|make|revamp)\s+(?:(?:a|an|the|my|our|new)\s+){0,2}(?:[\w-]+\s+){0,2}(?:web ?sites?|web ?pages?)\b/i.test(prompt)
+    && !/\b(?:api|backend|endpoint|service|server|auth(?:entication)?|database)\s+(?:for|on|of)\s+(?:the\s+)?(?:web ?sites?|web ?pages?)\b/i.test(prompt);
   const backendOnly = /\b(?:backend|api|authentication|database)\b/i.test(prompt)
-    && !/\b(?:front[- ]?end|layout|palette|css|html|visual|form|screen|UI|UX|render|landing page|home ?page|web ?app)\b/i.test(prompt)
-    && !/\b(?:build|create|design|redesign|restyle|make|revamp)\b[^.\n]{0,40}\b(?:web ?sites?|web ?pages?)\b/i.test(prompt);
+    && !/\b(?:front[- ]?end|layout|palette|css|html|visual|form|screen|UI|UX|render|react(?:\.js)?|dashboard|landing page|home ?page|web ?app)\b/i.test(prompt)
+    && !buildsWebsite;
   const node = /\bnode(?:\.js|js)?\b/i.test(prompt) || has(/\.(?:mjs|cjs)$/i) || (has(/(?:^|\/)package\.json$/i) && !cdn) || dependencies.has('express') || dependencies.has('fastify');
-  const explicitFrontend = /\b(?:front[- ]?end|browser|webpage|web page|website|webapp|landing page|home ?page|html|css|DOM|vanilla javascript|vanilla js)\b/i.test(prompt) || uiPromptCue(prompt).strength === 'strong' || has(/\.(?:html|css|jsx|tsx|vue|svelte)$/i) || signals.has('ui');
-  const react = !noUi && !backendOnly && (/\breact(?:\.js)?\b/i.test(prompt) || has(/\.(?:jsx|tsx)$/i) || (dependencies.has('react') && (!node || explicitFrontend)));
+  const otherLang = /\b(?:python|rust|golang|java|php|bash|shell script|c\+\+|cpp|c language|c programming)\b/i.test(prompt) || has(/\.(?:py|rs|go|java|php|sh|c|cpp|cc|cxx|hpp)$/i);
+  const explicitFrontend = /\b(?:front[- ]?end|browser|webpage|web page|website|webapp|landing page|home ?page|dashboard|html|css|DOM|vanilla javascript|vanilla js)\b/i.test(prompt) || uiPromptCue(prompt).strength === 'strong' || has(/\.(?:html|css|jsx|tsx|vue|svelte)$/i) || signals.has('ui');
+  const reactDepRelevant = dependencies.has('react') && !node && !otherLang && (explicitFrontend || has(/\.(?:[cm]?[jt]sx?|html|css|vue|svelte)$/i) || /\b(?:javascript|typescript|component|app|page|button|form|modal|nav|style|ui)\b/i.test(prompt));
+  const react = !noUi && !backendOnly && (/\breact(?:\.js)?\b/i.test(prompt) || has(/\.(?:jsx|tsx)$/i) || reactDepRelevant);
   const frontend = !noUi && !backendOnly && (explicitFrontend || react);
   add('php', /\bphp(?:\s*8(?:\.\d+)?\+?)?\b/i.test(prompt) || has(/\.(?:php|phtml)$/i) || has(/(?:^|\/)composer\.json$/i));
   add('node', node);
   add('frontend', !noUi && (frontend || (!node && !backendOnly && (/(?<!node\.)\b(?:javascript|js)\b/i.test(prompt) || has(/\.(?:js|ts)$/i)))));
   add('vanilla-frontend', frontend && !react && (/\bvanilla\b|\bstatic (?:site|page|website)\b/i.test(prompt) || has(/\.(?:html|css)$/i)));
-  add('react-cdn', cdn);
+  add('react-cdn', !noUi && !backendOnly && cdn);
   add('react-node', react && !cdn);
   add('go', /\bGo\b/.test(prompt) || /\b(?:golang|go (?:language|service|server|module|application|app|cli|code|test|build)|(?:in|using) go)\b/i.test(prompt) || has(/\.go$|(?:^|\/)go\.mod$/i));
   add('rust', /\brust\b/i.test(prompt) || has(/\.rs$|(?:^|\/)Cargo\.(?:toml|lock)$/i));
