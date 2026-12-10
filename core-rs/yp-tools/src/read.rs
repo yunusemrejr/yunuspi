@@ -182,6 +182,20 @@ impl Selection {
         }
     }
 
+    fn report_spill(&mut self, output: &mut String, details: &mut Map<String, Value>) {
+        if let Some((path, _)) = self.spill.take() {
+            let shown = path.to_string_lossy().into_owned();
+            text::keep_spill(path, self.bytes);
+            output.push_str(&format!("\n\n[Full untruncated output: {shown}]"));
+            details.insert("fullOutputPath".into(), json!(shown));
+        } else {
+            let code = self.spill_error.take().unwrap_or_default();
+            let failure = format!("Could not save full read output ({code}).");
+            output.push_str(&format!("\n\n[{failure}]"));
+            details.insert("captureError".into(), json!(failure));
+        }
+    }
+
     fn lines(&self) -> u64 {
         self.newlines + u64::from(self.bytes > 0 && !self.ends_with_newline)
     }
@@ -244,14 +258,15 @@ fn read_text(args: &Args, mut source: impl Read, absolute: &Path, abort: &Abort)
     let mut details = Map::new();
     let first_line_too_long = truncation.first_line_exceeds_limit;
     let output = if first_line_too_long {
-        selected.discard();
         details.insert("truncation".into(), json!(truncation));
-        format!(
+        let mut output = format!(
             "[Line {shown_start} is {}, exceeds {} limit. Use bash: sed -n '{shown_start}p' {} | head -c {MAX_BYTES}]",
             format_size(selected.first_line_bytes),
             format_size(MAX_BYTES),
             args.path
-        )
+        );
+        selected.report_spill(&mut output, &mut details);
+        output
     } else if truncation.truncated {
         let shown_end = shown_start + truncation.output_lines - 1;
         let next = shown_end + 1;
@@ -269,17 +284,7 @@ fn read_text(args: &Args, mut source: impl Read, absolute: &Path, abort: &Abort)
             // Cut by line count alone: everything selected is still in memory.
             selected.open_spill();
         }
-        if let Some((path, _)) = selected.spill.take() {
-            let shown = path.to_string_lossy().into_owned();
-            text::keep_spill(path, selected.bytes);
-            output.push_str(&format!("\n\n[Full untruncated output: {shown}]"));
-            details.insert("fullOutputPath".into(), json!(shown));
-        } else {
-            let code = selected.spill_error.take().unwrap_or_default();
-            let failure = format!("Could not save full read output ({code}).");
-            output.push_str(&format!("\n\n[{failure}]"));
-            details.insert("captureError".into(), json!(failure));
-        }
+        selected.report_spill(&mut output, &mut details);
         output
     } else if let Some(shown) = limited.filter(|shown| start + shown < total) {
         let remaining = total - (start + shown);
@@ -299,4 +304,31 @@ fn read_text(args: &Args, mut source: impl Read, absolute: &Path, abort: &Abort)
     }
     let details = (!details.is_empty()).then_some(Value::Object(details));
     Ok(Output::text(output, details))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn oversized_first_line_keeps_full_selected_output() {
+        let content = format!("{}\nnext line", "x".repeat(MAX_BYTES as usize + 1));
+        let args = Args {
+            path: "input.txt".into(),
+            offset: None,
+            limit: None,
+        };
+        let output = read_text(
+            &args,
+            content.as_bytes(),
+            Path::new("input.txt"),
+            &Abort::default(),
+        )
+        .unwrap();
+        let details = output.details.unwrap();
+        let path = details["fullOutputPath"].as_str().expect("spill path");
+        assert!(output.content[0]["text"].as_str().unwrap().contains(path));
+        assert_eq!(std::fs::read_to_string(path).unwrap(), content);
+        std::fs::remove_file(path).unwrap();
+    }
 }

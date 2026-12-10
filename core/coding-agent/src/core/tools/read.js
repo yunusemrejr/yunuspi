@@ -12,6 +12,9 @@ import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, formatSize, truncateHead } from "
 import { spillToolOutput } from "./spill-output.js";
 import { documentReadEvidence } from "../guardian/guardian-prose.js";
 import { readNativeFile } from "./read-ranges.js";
+import { splitBom } from "../../utils/text.js";
+import { normalizeToLF } from "./edit-diff.js";
+import { __piContentHash } from "./edit.js";
 const readSchema = Type.Object({
     path: Type.String({ description: "Relative or absolute." }),
     offset: Type.Optional(Type.Number({ description: "First line, 1-indexed." })),
@@ -167,6 +170,9 @@ export function createReadToolDefinition(cwd, options) {
                                 outputText = truncation.content;
                             }
                             content = [{ type: "text", text: outputText }];
+                            if ((offset === undefined || offset === 1) && !truncation.truncated && !truncation.firstLineExceedsLimit && (userLimitedLines === undefined || userLimitedLines >= totalFileLines)) {
+                                details = { ...details, contentHash: __piContentHash(normalizeToLF(splitBom(textContent).text)) };
+                            }
                             const documentRead = documentReadEvidence(absolutePath, textContent, startLine === 0 && !truncation.truncated && !truncation.firstLineExceedsLimit && (userLimitedLines === undefined || userLimitedLines >= totalFileLines));
                             if (documentRead) details = { ...details, documentRead };
                         }

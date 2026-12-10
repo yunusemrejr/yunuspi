@@ -234,7 +234,7 @@ export function piWithStreamIdle(model, options, start) {
             const source = await wait(Promise.resolve().then(() => {
                 if (!finished) {
                     started = true;
-                    return start({ ...options, signal: controller.signal, ...(options?.onPayload ? { onPayload } : {}) });
+                    return start({ ...options, signal: controller.signal, _streamIdleManaged: true, ...(options?.onPayload ? { onPayload } : {}) });
                 }
             }).then((source) => {
                 if (finished && source) dispose(source[Symbol.asyncIterator]());

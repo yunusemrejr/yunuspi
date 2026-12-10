@@ -501,11 +501,14 @@ const health = (data: Record<string, unknown>) => {
 function registerServer(pi: any, server: LocalServer, runtime: LocalModelsRuntime): () => void {
   let cache: any[] = [];
   let last = 0;
+  let consecutiveAbsent = 0;
+  let lastOutcome: 'ok-models' | 'ok-empty' | 'absent' | 'unavailable' | undefined;
+  let lastHealthSig: string | undefined;
   let retired = false;
   // Refreshes may be requested concurrently by startup and a manual model
   // reload. Keep the network request shared, but never let one caller's
   // cancellation abort the request for the other callers.
-  let pending: { promise: Promise<any[]>; controller: AbortController; waiters: number } | undefined;
+  let pending: { promise: Promise<any[]>; controller: AbortController; waiters: number; force: boolean } | undefined;
   const awaitRefresh = (entry: NonNullable<typeof pending>, signal?: AbortSignal): Promise<any[]> => {
     entry.waiters++;
     let released = false;
@@ -527,8 +530,15 @@ function registerServer(pi: any, server: LocalServer, runtime: LocalModelsRuntim
   };
   const fetchModels = async (ctx: any) => {
     if (retired || ctx.signal?.aborted || ctx.allowNetwork === false || process.env.PI_OFFLINE === '1') return cache;
-    if (!ctx.force && Date.now() - last < 15000) return cache;
-    if (pending && !pending.controller.signal.aborted) return awaitRefresh(pending, ctx.signal);
+    if (ctx.force) consecutiveAbsent = 0;
+    const ttl = lastOutcome === 'ok-models' ? 15_000 : lastOutcome === 'ok-empty' ? 60_000
+      : lastOutcome === 'absent' ? Math.min(300_000, 30_000 * Math.pow(2, Math.max(0, consecutiveAbsent - 1)))
+      : 30_000;
+    if (!ctx.force && lastOutcome !== undefined && Date.now() - last < ttl) return cache;
+    if (pending && !pending.controller.signal.aborted) {
+      if (ctx.force) pending.force = true;
+      return awaitRefresh(pending, ctx.signal);
+    }
     if (pending?.controller.signal.aborted) pending = undefined;
     const controller = new AbortController();
     const work = async () => {
@@ -541,15 +551,24 @@ function registerServer(pi: any, server: LocalServer, runtime: LocalModelsRuntim
       last = Date.now();
       if (probe.ok) {
         cache = probe.models.map(({ tooSmall: _tooSmall, ...model }) => model);
-        health({ route: server.id, outcome: probe.notes.length ? 'needs-context' : 'ok', count: cache.length });
+        consecutiveAbsent = 0;
+        lastOutcome = cache.length ? 'ok-models' : 'ok-empty';
       } else {
         cache = [];
-        health({ route: server.id, outcome: probe.absent ? 'not-running' : 'unavailable', ...(probe.absent ? {} : { isError: true }) });
+        lastOutcome = probe.absent ? 'absent' : 'unavailable';
+        if (probe.absent) consecutiveAbsent++;
+      }
+      const outcome = probe.ok ? (probe.notes.length ? 'needs-context' : 'ok') : probe.absent ? 'not-running' : 'unavailable';
+      const isError = !probe.ok && !probe.absent;
+      const sig = `${outcome}:${cache.length}:${isError ? 1 : 0}`;
+      if (ctx.force || (pending?.controller === controller && pending.force) || sig !== lastHealthSig) {
+        health({ route: server.id, outcome, ...(probe.ok ? { count: cache.length } : {}), ...(isError ? { isError: true } : {}) });
+        lastHealthSig = sig;
       }
       return cache;
     };
     const promise = work();
-    pending = { promise, controller, waiters: 0 };
+    pending = { promise, controller, waiters: 0, force: !!ctx.force };
     // The controller is intentionally separate from every caller signal;
     // cancellation happens only after the last waiter leaves.
     const entry = pending;

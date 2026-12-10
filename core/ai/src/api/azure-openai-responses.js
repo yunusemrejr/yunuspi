@@ -79,7 +79,7 @@ export const stream = (model, context, options) => {
             }
             const requestOptions = {
                 ...(options?.signal ? { signal: options.signal } : {}),
-                ...(options?.timeoutMs !== undefined ? { timeout: options.timeoutMs } : {}),
+                ...(options?.timeoutMs !== undefined && !options?._streamIdleManaged ? { timeout: options.timeoutMs } : {}),
                 maxRetries: 0,
             };
             const { data: openaiStream, response } = await retryProviderRequest(() => client.responses.create(params, requestOptions).withResponse(), {

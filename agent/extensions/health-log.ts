@@ -33,7 +33,7 @@ export default function healthLog(pi:any) {
  const activity=createActivityIndicators((message,options)=>pi.sendMessage(message,options),{set:text=>{try{pulseUi?.setStatus?.('02-harness-pulse',text);}catch{/* the UI can close before a late helper event */}},available:()=>typeof pulseUi?.setStatus==='function'});
  let log:ReturnType<typeof createHealthLog>|undefined;
  let timer:ReturnType<typeof setInterval>|undefined;
- const calls=new Map<string,number>();
+ const calls=new Map<string,{at:number;tool?:string}>();
  let activeSessionId:string|undefined;
  let activeSessionOwner:object|undefined;
  let helperUsage:ReturnType<typeof createHelperUsageLedger>|undefined,helperView:any;
@@ -116,14 +116,15 @@ export default function healthLog(pi:any) {
  pi.on('session_compact',(e:any)=>emit('compaction',{reason:e.reason,tokensBefore:e.compactionEntry?.tokensBefore,fromExtension:e.fromExtension===true}));
  pi.on('message_start',(e:any)=>{if(e.message?.role==='assistant')streamAt=Date.now();});
  pi.on('session_before_switch',flushHelperUsage);pi.on('session_before_compact',flushHelperUsage);
- pi.on('tool_call',(e:any)=>{if(calls.size<1024)calls.set(e.toolCallId,Date.now());emit('tool.call',{tool:e.toolName,chars:argumentChars(e.input)});});
+ pi.on('tool_call',(e:any)=>{if(calls.size<1024)calls.set(e.toolCallId,{at:Date.now(),tool:typeof e.toolName==='string'&&e.toolName?e.toolName:undefined});emit('tool.call',{tool:e.toolName,chars:argumentChars(e.input)});});
  pi.on('tool_result',(e:any)=>{
-  const began=calls.get(e.toolCallId);calls.delete(e.toolCallId);
-  emit('tool.result',{tool:e.toolName,isError:!!e.isError,durationMs:began===undefined?undefined:Date.now()-began,chars:contentChars(e.content),...(e.isError?{error:contentHead(e.content)}:{})});
+  const call=calls.get(e.toolCallId);calls.delete(e.toolCallId);
+  const toolName=(typeof e.toolName==='string'&&e.toolName)?e.toolName:call?.tool;
+  emit('tool.result',{tool:toolName,isError:!!e.isError,durationMs:call===undefined?undefined:Date.now()-call.at,chars:contentChars(e.content),...(e.isError?{error:contentHead(e.content)}:{})});
   // Shadow capability health: observations accumulate for audits; nothing gates yet.
-  if(typeof e.toolName==='string'&&e.toolName)sharedCapabilityHealth().observe(`tool:${e.toolName}`,{ok:e.isError!==true});
-  if(e.toolName==='read'&&typeof e.input?.path==='string'&&/SKILL\.md$/.test(e.input.path)){const skill=skillNameFromPath(e.input.path)??createHash('sha256').update(e.input.path).digest('hex').slice(0,16),partial=!!e.input.limit||e.input.offset>1||!!e.details?.truncation?.truncated;emit('skill.read',{skill,isError:!!e.isError,partial});sharedCapabilityHealth().observe(`skill:${skill}`,{ok:e.isError!==true,useful:e.isError!==true&&!partial});}
-  if(e.toolName==='subagent')emit('subagent.result',{isError:!!e.isError,count:e.details?.results?.length??0});
+  if(toolName)sharedCapabilityHealth().observe(`tool:${toolName}`,{ok:e.isError!==true});
+  if(toolName==='read'&&typeof e.input?.path==='string'&&/SKILL\.md$/.test(e.input.path)){const skill=skillNameFromPath(e.input.path)??createHash('sha256').update(e.input.path).digest('hex').slice(0,16),partial=!!e.input.limit||e.input.offset>1||!!e.details?.truncation?.truncated;emit('skill.read',{skill,isError:!!e.isError,partial});sharedCapabilityHealth().observe(`skill:${skill}`,{ok:e.isError!==true,useful:e.isError!==true&&!partial});}
+  if(toolName==='subagent')emit('subagent.result',{isError:!!e.isError,count:e.details?.results?.length??0});
  });
  pi.on('message_end',(e:any)=>{
   const message=e.message,now=Date.now();

@@ -34,7 +34,8 @@
  *   PI_CONTEXT_GOVERNOR=off          disable folding, caps and budget
  *   PI_CONTEXT_BUDGET=<tokens>       explicit fold threshold (overrides cache-first)
  *   PI_CONTEXT_KEEP=<tokens>         recent tail kept verbatim (default 20000)
- *   PI_TOOL_RESULT_MAX=<chars>       bash/search result cap (default 24000)
+ *   PI_TOOL_RESULT_MAX=<chars>       per-result cap (default 24000)
+ *   PI_TURN_TOOL_RESULT_MAX=<chars>  aggregate turn target (default 48000)
  *   PI_COST_BUDGET_USD=<amount|off>  soft budget for economy mode (default: off)
  */
 import * as fs from "node:fs";
@@ -381,6 +382,7 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 	let foldedTotalTokens = 0;
 	let toolCaps = 0;
 	let toolCharsSaved = 0;
+	let turnToolResultChars = 0;
 	let lastModelKey = "";
 	let budgetUsd = defaultBudgetUsd();
 	let budgetOverride: number | undefined;
@@ -451,9 +453,7 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 		// 32KB and fetch_content 30KB in real sessions. They are capped like a
 		// read; image blocks survive and oversized text spills to a file.
 		if (TEXT_HEAVY_TOOLS.has(toolName)) return Math.min(base, TEXT_HEAVY_TOOL_MAX);
-		// A read gets what a shell command gets: with less, paging a file through the shell is the better reader.
-		if (toolName === "read" || toolName === "read_many" || toolName === "bash" || toolName === "powershell") return base;
-		return 0; // write/edit/test and structured MCP tools keep their contracts
+		return base;
 	};
 
 	const notify = (ctx: any, text: string) => {
@@ -473,6 +473,7 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 		foldedTotalTokens = 0;
 		toolCaps = 0;
 		toolCharsSaved = 0;
+		turnToolResultChars = 0;
 		lastModelKey = "";
 		budgetOverride = undefined;
 		economy = false;
@@ -649,6 +650,9 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 	};
 
 	pi.on("session_start", (_event, ctx) => restore(ctx, true));
+	pi.on("session_switch", () => { turnToolResultChars = 0; });
+	pi.on("agent_start", () => { turnToolResultChars = 0; });
+	pi.on("turn_start", () => { turnToolResultChars = 0; });
 	pi.on("session_tree", (_event, ctx) => restore(ctx));
 	pi.on("session_compact", () => {
 		fold = undefined;
@@ -1098,34 +1102,46 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 				applyEffort(effortCeiling, ctx, `${effortTurnErrors} tool errors; configured level restored`, "jev");
 			}
 		}
-		const cap = effectiveToolMax(String(event?.toolName ?? ""));
-		if (!cap) return undefined;
+		const perResultCap = effectiveToolMax(String(event?.toolName ?? ""));
+		const base = economy ? Math.min(toolResultMax(), ECONOMY_TOOL_MAX) : toolResultMax();
+		const turnMax = positiveInt(process.env.PI_TURN_TOOL_RESULT_MAX, Math.max(base * 2, economy ? 20_000 : 48_000), 1_000, 8_000_000);
+		const remaining = turnMax - turnToolResultChars;
+		const cap = Math.min(perResultCap, Math.max(2_000, remaining));
+		const tightened = cap < perResultCap;
 		const content = Array.isArray(event.content) ? event.content : [];
 		const textBlocks = content.filter((part: any) => part?.type === "text" && typeof part.text === "string");
 		if (!textBlocks.length) return undefined;
-		// Leave image/structured Read results and any provider metadata alone.
-		if (["read", "read_many"].includes(String(event?.toolName ?? "")) && textBlocks.length !== content.length) return undefined;
 		const fullText = textBlocks.map((part: any) => part.text).join("\n\n");
-		if (fullText.length <= cap) return undefined;
-		if (event?.toolName === "read") {
+		// Leave image/structured Read results and any provider metadata alone.
+		if ((["read", "read_many"].includes(String(event?.toolName ?? "")) && textBlocks.length !== content.length) || fullText.length <= cap) {
+			turnToolResultChars += fullText.length;
+			return undefined;
+		}
+		if (event?.toolName === "read" && !tightened) {
 			const first = Number(event.input?.offset);
 			const lines = capReadText(fullText, cap, Number.isSafeInteger(first) && first > 0 ? first : 1);
 			if (lines.capped) {
 				toolCaps += 1;
 				toolCharsSaved += fullText.length - lines.text.length;
-				return { content: [{ type: "text", text: lines.text }] };
+				turnToolResultChars += lines.text.length;
+				return { content: [{ type: "text", text: lines.text }], details: event.details };
 			}
 		}
 		let fullPath: string | undefined = typeof event.details?.fullOutputPath === "string" ? event.details.fullOutputPath : undefined;
-		if (!fullPath) fullPath = writeSpill(fullText, ctx);
-		if (!fullPath && ["read", "read_many"].includes(String(event?.toolName ?? ""))) return undefined;
-		const marker = `\n\n[... context governor: ${fullText.length - cap > 0 ? fullText.length - cap : fullText.length} chars omitted from this ${event.toolName} result to protect the context budget. Full output: ${fullPath ?? "unavailable; re-run a narrower command"} — use read with offset/limit if the exact content is needed.]\n\n`;
+		if (!fullPath) {
+			try { fullPath = writeSpill(fullText, ctx); } catch { /* keep the preview bounded even if capture fails */ }
+		}
+		const captureNotice = fullPath
+			? `Full output: ${fullPath} — use read with offset/limit if the exact content is needed.`
+			: "Capture error: full output could not be spilled; re-run a narrower command.";
+		const marker = `\n\n[... context governor: ${fullText.length - cap > 0 ? fullText.length - cap : fullText.length} chars omitted from this ${event.toolName} result to protect the context budget. ${captureNotice}]\n\n`;
 		const capped = capText(fullText, cap, marker);
 		if (!capped.capped) return undefined;
 		toolCaps += 1;
 		toolCharsSaved += fullText.length - capped.text.length;
-		const images = content.filter((part: any) => part?.type === "image");
-		return { content: [...images, { type: "text", text: capped.text }] };
+		turnToolResultChars += capped.text.length;
+		const otherBlocks = content.filter((part: any) => part?.type !== "text" || typeof part.text !== "string");
+		return { content: [...otherBlocks, { type: "text", text: capped.text }], details: fullPath ? { ...(event.details ?? {}), fullOutputPath: fullPath } : event.details };
 	});
 
 	pi.registerCommand("budget", {

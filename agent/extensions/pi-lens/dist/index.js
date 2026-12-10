@@ -99155,40 +99155,43 @@ async function handleToolResult(deps) {
     // sequentially inside this awaited handler, holding the tool result hostage
     // (288 files ≈ 9 min — the 2026-09-01 timeout). Bound it with the same
     // env-knob convention as lsp-budget (PI_LENS_*).
-    const sweepCap = (() => { const r = Number(process.env.PI_LENS_TOOL_RESULT_SWEEP_CAP); return Number.isFinite(r) && r > 0 ? Math.floor(r) : 25; })();
-    const sweepBudgetMs = (() => { const r = Number(process.env.PI_LENS_TOOL_RESULT_SWEEP_BUDGET_MS); return Number.isFinite(r) && r > 0 ? Math.floor(r) : 20000; })();
+    const sweepCap = (() => { const r = Number(process.env.PI_LENS_TOOL_RESULT_SWEEP_CAP); return Number.isFinite(r) && r > 0 ? Math.floor(r) : 8; })();
+    const sweepBudgetMs = (() => { const r = Number(process.env.PI_LENS_TOOL_RESULT_SWEEP_BUDGET_MS); return Number.isFinite(r) && r > 0 ? Math.floor(r) : 3500; })();
+    const sweepConcurrency = (() => { const r = Number(process.env.PI_LENS_TOOL_RESULT_SWEEP_CONCURRENCY); return Number.isFinite(r) && r > 0 ? Math.max(1, Math.min(6, Math.floor(r))) : 3; })();
     const sweepStarted = Date.now();
-    let sweepProcessed = 0;
-    let sweepSkipped = 0;
     for (const wp of written) {
       if (!getFlag("no-read-guard"))
         deps.readGuard?.recordWritten(wp);
-      // recordWritten above still fires for every file (drive-by-write tracking
-      // must not regress); only the expensive pipeline is skipped past the cap.
-      const nextIdx = sweepProcessed + sweepSkipped;
-      if (!(nextIdx < sweepCap) || Date.now() - sweepStarted > sweepBudgetMs) { sweepSkipped++; continue; }
-      sweepProcessed++;
-      const receipt2 = runtime2.recordMutationToolReceipt;
-      const autofixMode2 = receipt2 ? receipt2.call(runtime2, wp, "write").autofixMode : "immediate";
-      const isOpaque = opaqueSet.has(wp);
-      const syntheticEvent = {
-        ...event,
-        toolName: "write",
-        input: { path: wp },
-        isError: false
-      };
-      const syntheticResult = await handleToolResult({
-        ...deps,
-        event: syntheticEvent,
-        _bypassDebounce: true,
-        _autofixMode: autofixMode2,
-        _attachmentBudget: syntheticAttachmentBudget,
-        _mutationSourceOverride: "opaque-script"
-      });
-      if (syntheticResult) {
-        syntheticWriteContent.push(...syntheticResult.content.slice(event.content.length));
+    }
+    let sweepProcessed = 0;
+    const sweepLimit = Math.min(written.length, sweepCap);
+    while (sweepProcessed < sweepLimit && Date.now() - sweepStarted <= sweepBudgetMs) {
+      const batch = written.slice(sweepProcessed, Math.min(sweepProcessed + sweepConcurrency, sweepLimit));
+      sweepProcessed += batch.length;
+      const results = await Promise.all(batch.map(async (wp) => {
+        const receipt2 = runtime2.recordMutationToolReceipt;
+        const autofixMode2 = receipt2 ? receipt2.call(runtime2, wp, "write").autofixMode : "immediate";
+        const syntheticEvent = {
+          ...event,
+          toolName: "write",
+          input: { path: wp },
+          isError: false
+        };
+        return handleToolResult({
+          ...deps,
+          event: syntheticEvent,
+          _bypassDebounce: true,
+          _autofixMode: autofixMode2,
+          _attachmentBudget: syntheticAttachmentBudget,
+          _mutationSourceOverride: "opaque-script"
+        });
+      }));
+      for (const syntheticResult of results) {
+        if (syntheticResult)
+          syntheticWriteContent.push(...syntheticResult.content.slice(event.content.length));
       }
     }
+    const sweepSkipped = written.length - sweepProcessed;
     if (sweepSkipped > 0) {
       syntheticWriteContent.push({
         type: "text",

@@ -54,8 +54,10 @@ export function readRetryAfterMs(headers, now = Date.now()) {
     const hint = retryHeader(headers, "retry-after");
     const seconds = numericRetryDelay(hint, 1000);
     if (seconds !== undefined) return seconds;
-    if (typeof hint !== "string" || !/^[a-z]{3},\s/i.test(hint)) return undefined;
-    const date = Date.parse(hint);
+    if (typeof hint !== "string" || !hint.trim()) return undefined;
+    const trimmed = hint.trim();
+    // HTTP asctime dates omit the zone but are defined in GMT.
+    const date = Date.parse(/^[a-z]{3} [a-z]{3}\s+\d{1,2} \d{2}:\d{2}:\d{2} \d{4}$/i.test(trimmed) ? `${trimmed} GMT` : trimmed);
     return Number.isFinite(date) && date >= now ? date - now : undefined;
 }
 /** Keep only typed transport retry advice. SDK response bodies can contain

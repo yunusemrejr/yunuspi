@@ -41,23 +41,23 @@ function prepareEditArguments(input) {
     if (!input || typeof input !== "object") {
         return input;
     }
-    const args = input;
+    let args = input;
     // Some models (Opus 4.6, GLM-5.1) send edits as a JSON string instead of an array.
     // Others send a single edit object instead of a one-element edits array.
     if (typeof args.edits === "string") {
         try {
             const parsed = JSON.parse(args.edits);
             if (Array.isArray(parsed)) {
-                args.edits = parsed;
+                args = { ...args, edits: parsed };
             }
             else if (isSingleEditInput(parsed)) {
-                args.edits = [parsed];
+                args = { ...args, edits: [parsed] };
             }
         }
         catch { }
     }
     else if (isSingleEditInput(args.edits)) {
-        args.edits = [args.edits];
+        args = { ...args, edits: [args.edits] };
     }
     const legacy = args;
     if (typeof legacy.oldText !== "string" || typeof legacy.newText !== "string") {
@@ -69,7 +69,7 @@ function prepareEditArguments(input) {
     return { ...rest, edits };
 }
 function validateEditInput(input) {
-    if (!Array.isArray(input.edits) || input.edits.length === 0) {
+    if (!input || typeof input !== "object" || !Array.isArray(input.edits) || input.edits.length === 0) {
         throw new Error("Edit tool input is invalid. edits must contain at least one replacement.");
     }
     return { path: input.path, edits: input.edits };
@@ -169,7 +169,7 @@ function __piMutationPath(raw) { /* PI_MUTATION_PATH_BOUNDARY */
 }
 
 
-function __piContentHash(text){ /* PI_EDIT_OPTIMISTIC_CONCURRENCY:hash */
+export function __piContentHash(text){ /* PI_EDIT_OPTIMISTIC_CONCURRENCY:hash */
   let h1=-2128831035,h2=16777619,h3=-1657305572;
   const length=text.length;
   for(let i=0;i<length;i++){const code=text.charCodeAt(i);

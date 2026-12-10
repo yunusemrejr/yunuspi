@@ -29,6 +29,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { randomUUID } from "node:crypto";
 import type {
 	ExtensionAPI,
 	ExtensionContext,
@@ -590,19 +591,113 @@ export function readState(sid: string): CheckpointState {
 }
 
 let lastStateWriteWarnAt = 0;
+let readyStateDir: string | undefined;
+let stateGen = 0;
+type PendingState = { gen: number; snapshot?: string; timer?: NodeJS.Timeout; running?: Promise<void>; temp?: string };
+const pendingStates = new Map<string, PendingState>();
+
+function ensureStateDir(): void {
+	if (readyStateDir === STATE_DIR) return;
+	fs.mkdirSync(STATE_DIR, { recursive: true, mode: 0o700 });
+	fs.chmodSync(STATE_DIR, 0o700);
+	readyStateDir = STATE_DIR;
+}
+
+function stateWriteFailed(sid: string, error: unknown): void {
+	readyStateDir = undefined;
+	shadowLog(sid, "state-write-failed", errorCode(error));
+	warnStateWriteFailed(sid, error);
+}
 
 export function writeState(st: CheckpointState): void {
+	const pending = pendingStates.get(st.sid);
+	const gen = ++stateGen;
+	if (pending) {
+		pending.gen = gen;
+		if (pending.timer) clearTimeout(pending.timer);
+		pending.timer = undefined;
+		pending.snapshot = undefined;
+	}
 	try {
-		fs.mkdirSync(STATE_DIR, { recursive: true, mode: 0o700 });
-		fs.chmodSync(STATE_DIR, 0o700);
+		// An already submitted async rename can race a synchronous write. Removing
+		// its source first makes either rename or unlink win before this write.
+		if (pending?.temp) {
+			try { fs.unlinkSync(pending.temp); }
+			catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+		}
+		ensureStateDir();
 		writeFileAtomicDurable(stateFile(st.sid), JSON.stringify(st));
 	} catch (error) {
 		// Checkpoints must never break a session, but a lost restore point
 		// must leave a trace: shadow log first, throttled stderr warn when
 		// even the shadow write is impossible.
-		shadowLog(st.sid, "state-write-failed", errorCode(error));
-		warnStateWriteFailed(st.sid, error);
+		stateWriteFailed(st.sid, error);
 	}
+}
+
+export function scheduleWriteState(st: CheckpointState): void {
+	const pending = pendingStates.get(st.sid) ?? { gen: 0 };
+	pendingStates.set(st.sid, pending);
+	pending.gen = ++stateGen;
+	pending.snapshot = JSON.stringify(st);
+	if (pending.timer) clearTimeout(pending.timer);
+	pending.timer = setTimeout(() => {
+		pending.timer = undefined;
+		void drainState(st.sid, pending);
+	}, 250);
+	pending.timer.unref();
+}
+
+function drainState(sid: string, pending: PendingState): Promise<void> {
+	if (pending.running) return pending.running;
+	const run = async () => {
+		let retriedMissingDir = false;
+		while (pending.snapshot !== undefined) {
+			const gen = pending.gen;
+			const snapshot = pending.snapshot;
+			const temp = path.join(STATE_DIR, `.state-${process.pid}-${randomUUID()}.tmp`);
+			pending.temp = temp;
+			try {
+				ensureStateDir();
+				await fs.promises.writeFile(temp, snapshot, { mode: 0o600, flag: "wx" });
+				if (pending.gen !== gen) continue;
+				await fs.promises.rename(temp, stateFile(sid));
+				if (pending.gen === gen) pending.snapshot = undefined;
+			} catch (error) {
+				readyStateDir = undefined;
+				if (pending.gen === gen) {
+					if ((error as NodeJS.ErrnoException).code === "ENOENT" && !retriedMissingDir) {
+						retriedMissingDir = true;
+						continue;
+					}
+					stateWriteFailed(sid, error);
+					pending.snapshot = undefined;
+				}
+			} finally {
+				try { await fs.promises.unlink(temp); } catch { /* absent after rename or invalidation */ }
+				if (pending.temp === temp) pending.temp = undefined;
+			}
+		}
+	};
+	pending.running = run().finally(() => {
+		pending.running = undefined;
+		if (!pending.snapshot && !pending.timer) pendingStates.delete(sid);
+	});
+	return pending.running;
+}
+
+export async function flushPendingState(sid?: string, durable = false): Promise<void> {
+	const entries = sid === undefined ? [...pendingStates.entries()] : [...pendingStates.entries()].filter(([key]) => key === sid);
+	await Promise.all(entries.map(async ([key, pending]) => {
+		if (pending.timer) clearTimeout(pending.timer);
+		pending.timer = undefined;
+		if (durable && pending.snapshot !== undefined) {
+			writeState(JSON.parse(pending.snapshot) as CheckpointState);
+		}
+		if (pending.running) await pending.running;
+		if (!durable && pending.snapshot !== undefined) await drainState(key, pending);
+		if (!pending.running && !pending.snapshot && !pending.timer) pendingStates.delete(key);
+	}));
 }
 
 function warnStateWriteFailed(sid: string, error: unknown): void {
@@ -616,8 +711,7 @@ function warnStateWriteFailed(sid: string, error: unknown): void {
 
 function shadowLog(sid: string, kind: string, detail: string): void {
 	try {
-		fs.mkdirSync(STATE_DIR, { recursive: true, mode: 0o700 });
-		fs.chmodSync(STATE_DIR, 0o700);
+		ensureStateDir();
 		const file = path.join(STATE_DIR, `shadow-${sid.replace(/[^A-Za-z0-9_-]/g, "-")}.jsonl`);
 		try { fs.chmodSync(file, 0o600); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
 		fs.appendFileSync(
@@ -627,6 +721,7 @@ function shadowLog(sid: string, kind: string, detail: string): void {
 			{ mode: 0o600 },
 		);
 	} catch {
+		readyStateDir = undefined;
 		/* best-effort */
 	}
 }
@@ -720,6 +815,9 @@ export default function checkpointsExtension(pi: ExtensionAPI) {
 	// One reminder per message from the user when a run changed files and no check passed after.
 	let verifyNudged = false;
 	let runMutations = 0;
+	pi.on("turn_end", (_event, ctx) => { void flushPendingState(sidOf(ctx), false); });
+	pi.on("agent_end", async (_event, ctx) => { await flushPendingState(sidOf(ctx), true); });
+	pi.on("session_before_switch", async () => { await flushPendingState(undefined, true); });
 	pi.on("message_end", (event: any) => {
 		if (event?.message?.customType === "project-test-followup") verifyNudged = true;
 	});
@@ -873,7 +971,7 @@ export default function checkpointsExtension(pi: ExtensionAPI) {
 				const due = verifyResult(s, failed);
 				if (due) {
 					s.verifyCheckpoints += 1;
-					writeState(s);
+					scheduleWriteState(s);
 					emit(
 						pending,
 						sid,
@@ -881,7 +979,7 @@ export default function checkpointsExtension(pi: ExtensionAPI) {
 						`[checkpoints] ${s.verifyStrikes} consecutive bash calls failed. If these were checks, fix the smallest failure or report the blocker. A command's exit status alone does not prove task completion.`,
 					);
 				} else {
-					writeState(s);
+					scheduleWriteState(s);
 				}
 				return;
 			}
@@ -895,7 +993,7 @@ export default function checkpointsExtension(pi: ExtensionAPI) {
 					s.pendingReadbackPaths.includes(checkpointPath(event.input.path, ctx.cwd))
 				) {
 					commandRan(s, false);
-					writeState(s);
+					scheduleWriteState(s);
 				}
 				return;
 			}
@@ -912,7 +1010,7 @@ export default function checkpointsExtension(pi: ExtensionAPI) {
 						]),
 					].slice(-128);
 				const due = editMade(s);
-				writeState(s);
+				scheduleWriteState(s);
 				if (due)
 					emit(
 						pending,
@@ -1015,6 +1113,7 @@ export default function checkpointsExtension(pi: ExtensionAPI) {
 	}
 
 	pi.on("session_shutdown", async (_event, ctx) => {
+		await flushPendingState(undefined, true);
 		projectTests.shutdown();
 		quality.shutdown();
 		await snapshotWorktree(ctx, "shutdown");

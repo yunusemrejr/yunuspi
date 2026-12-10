@@ -2860,7 +2860,7 @@
       {
         "name": "budget",
         "source": "agent/extensions/cost-governor.ts",
-        "line": 1131
+        "line": 1147
       },
       {
         "name": "catalog-status",
@@ -2935,52 +2935,52 @@
       {
         "name": "lens-allow-edit",
         "source": "agent/extensions/pi-lens/dist/index.js",
-        "line": 114183
+        "line": 114186
       },
       {
         "name": "lens-context-toggle",
         "source": "agent/extensions/pi-lens/dist/index.js",
-        "line": 113887
+        "line": 113890
       },
       {
         "name": "lens-drift",
         "source": "agent/extensions/pi-lens/dist/index.js",
-        "line": 113944
+        "line": 113947
       },
       {
         "name": "lens-health",
         "source": "agent/extensions/pi-lens/dist/index.js",
-        "line": 113979
+        "line": 113982
       },
       {
         "name": "lens-map",
         "source": "agent/extensions/pi-lens/dist/index.js",
-        "line": 113956
+        "line": 113959
       },
       {
         "name": "lens-perf",
         "source": "agent/extensions/pi-lens/dist/index.js",
-        "line": 114098
+        "line": 114101
       },
       {
         "name": "lens-tdi",
         "source": "agent/extensions/pi-lens/dist/index.js",
-        "line": 113912
+        "line": 113915
       },
       {
         "name": "lens-toggle",
         "source": "agent/extensions/pi-lens/dist/index.js",
-        "line": 113880
+        "line": 113883
       },
       {
         "name": "lens-tools",
         "source": "agent/extensions/pi-lens/dist/index.js",
-        "line": 114117
+        "line": 114120
       },
       {
         "name": "lens-widget-toggle",
         "source": "agent/extensions/pi-lens/dist/index.js",
-        "line": 113894
+        "line": 113897
       },
       {
         "name": "local-models",
@@ -3284,7 +3284,7 @@
       {
         "name": "checkpoint_read",
         "source": "agent/extensions/checkpoints.ts",
-        "line": 233,
+        "line": 234,
         "kind": "literal"
       },
       {
@@ -3484,7 +3484,7 @@
       {
         "name": "read_many",
         "source": "agent/extensions/cost-governor.ts",
-        "line": 300,
+        "line": 301,
         "kind": "literal"
       },
       {
@@ -3526,7 +3526,7 @@
       {
         "name": "session_stop",
         "source": "agent/extensions/checkpoints.ts",
-        "line": 388,
+        "line": 389,
         "kind": "literal"
       },
       {
@@ -3746,7 +3746,7 @@
       {
         "name": "checkpoint_read",
         "source": "agent/extensions/checkpoints.ts",
-        "line": 233,
+        "line": 234,
         "kind": "literal"
       },
       {
@@ -3878,7 +3878,7 @@
       {
         "name": "read_many",
         "source": "agent/extensions/cost-governor.ts",
-        "line": 300,
+        "line": 301,
         "kind": "literal"
       },
       {
@@ -3920,7 +3920,7 @@
       {
         "name": "session_stop",
         "source": "agent/extensions/checkpoints.ts",
-        "line": 388,
+        "line": 389,
         "kind": "literal"
       },
       {
@@ -6574,7 +6574,6 @@
       {
         "source": "agent/extensions/cost-governor.ts",
         "signals": [
-          "MCP",
           "wrapper/adapter"
         ]
       },

@@ -336,7 +336,7 @@ export class AgentSession {
                 }
                 return {
                     content: normalizedContent,
-                    details: hookResult?.details,
+                    details: hookResult?.details !== undefined ? hookResult.details : result.details,
                     isError: hookResult?.isError ?? isError,
                     usage: hookResult?.usage,
                 };

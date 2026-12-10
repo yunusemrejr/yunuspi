@@ -1,7 +1,9 @@
 //! What the loop asks of the session.
 
+use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedSender;
@@ -69,14 +71,42 @@ impl SessionHooks {
             return Ok(None);
         }
         let kind = event["type"].as_str().unwrap_or_default().to_owned();
-        let pending = port.emit(event);
-        tokio::select! {
-            biased;
-            () = signal.aborted() => Ok(None),
-            answer = pending => answer
-                .map(Some)
-                .map_err(|error| self.state.host_failed(&kind, &error)),
-        }
+        let timeout_ms = hook_timeout_ms(std::env::var("YUNUSPI_HOOK_TIMEOUT_MS").ok().as_deref());
+        ask_pending(port.emit(event), signal, timeout_ms)
+            .await
+            .map_err(|error| self.state.host_failed(&kind, &error))
+    }
+}
+
+const DEFAULT_HOOK_TIMEOUT_MS: u64 = 60_000;
+
+fn hook_timeout_ms(value: Option<&str>) -> u64 {
+    value
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(DEFAULT_HOOK_TIMEOUT_MS)
+}
+
+async fn ask_pending(
+    pending: impl Future<Output = Result<Value, String>>,
+    signal: &Signal,
+    timeout_ms: u64,
+) -> Result<Option<Value>, String> {
+    tokio::select! {
+        biased;
+        () = signal.aborted() => Ok(None),
+        answer = async {
+            if timeout_ms == 0 {
+                Some(pending.await)
+            } else {
+                tokio::time::timeout(Duration::from_millis(timeout_ms), pending).await.ok()
+            }
+        } => match answer {
+            Some(answer) => answer.map(Some),
+            None => {
+                eprintln!("Warning: extension hook timed out after {timeout_ms} ms; continuing without its result.");
+                Ok(None)
+            }
+        },
     }
 }
 
@@ -272,5 +302,40 @@ pub fn tool_context(
             thinking_level: Some(lock(&state.thinking).clone()),
         });
         context
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn timed_out_hook_drops_its_waiter() {
+        let (_aborter, signal) = yp_agent::abort_pair();
+        let (sender, receiver) = tokio::sync::oneshot::channel::<Result<Value, String>>();
+        let result = tokio::time::timeout(
+            Duration::from_secs(1),
+            ask_pending(
+                async { receiver.await.expect("sender remains alive") },
+                &signal,
+                10,
+            ),
+        )
+        .await
+        .expect("hook must not hang");
+        assert_eq!(result.unwrap(), None);
+        assert!(
+            sender.is_closed(),
+            "timed-out request waiter must be dropped"
+        );
+    }
+
+    #[test]
+    fn timeout_config_defaults_and_allows_zero() {
+        assert_eq!(hook_timeout_ms(None), 60_000);
+        assert_eq!(hook_timeout_ms(Some("invalid")), 60_000);
+        assert_eq!(hook_timeout_ms(Some("-1")), 60_000);
+        assert_eq!(hook_timeout_ms(Some("0")), 0);
+        assert_eq!(hook_timeout_ms(Some("12")), 12);
     }
 }
