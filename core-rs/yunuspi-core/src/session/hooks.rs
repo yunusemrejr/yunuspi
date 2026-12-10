@@ -200,36 +200,7 @@ impl Hooks for SessionHooks {
                 "type": "tool_call", "toolName": context.call["name"],
                 "toolCallId": context.call["id"], "input": args.clone(),
             });
-            let answer = match self.ask_host(event, signal).await {
-                Ok(Asked::Answer(answer)) => answer,
-                Ok(Asked::Unasked) => return Ok(Verdict::default()),
-                // The handlers that guard tools cannot be skipped: a silent guard stops this
-                // call, and the run goes on so the model can try again or change course.
-                Ok(Asked::TimedOut) => {
-                    return Ok(Verdict {
-                        block: true,
-                        reason: Some(GUARD_SILENT.to_owned()),
-                        terminate: false,
-                    });
-                }
-                // The run ends with the failure; the tool does not run and the loop stops
-                // after this batch.
-                Err(_) => {
-                    return Ok(Verdict {
-                        block: true,
-                        reason: Some(HOST_STOPPED.to_owned()),
-                        terminate: true,
-                    });
-                }
-            };
-            if answer["input"].is_object() {
-                *args = answer["input"].clone();
-            }
-            Ok(Verdict {
-                block: answer["block"] == true,
-                reason: answer["reason"].as_str().map(str::to_owned),
-                terminate: answer["terminate"] == true,
-            })
+            Ok(tool_call_verdict(self.ask_host(event, signal).await, args))
         })
     }
 
@@ -263,6 +234,37 @@ impl Hooks for SessionHooks {
                 is_error: answer["isError"].as_bool(),
             })
         })
+    }
+}
+
+/// What the handlers that guard tools decided about one call, and the arguments they left it with.
+fn tool_call_verdict(asked: Result<Asked, String>, args: &mut Value) -> Verdict {
+    match asked {
+        Ok(Asked::Answer(answer)) => {
+            if answer["input"].is_object() {
+                *args = answer["input"].clone();
+            }
+            Verdict {
+                block: answer["block"] == true,
+                reason: answer["reason"].as_str().map(str::to_owned),
+                terminate: answer["terminate"] == true,
+            }
+        }
+        Ok(Asked::Unasked) => Verdict::default(),
+        // The handlers that guard tools cannot be skipped: a silent guard stops this call, and
+        // the run goes on so the model can try again or change course.
+        Ok(Asked::TimedOut) => Verdict {
+            block: true,
+            reason: Some(GUARD_SILENT.to_owned()),
+            terminate: false,
+        },
+        // The run ends with the failure; the tool does not run and the loop stops after this
+        // batch.
+        Err(_) => Verdict {
+            block: true,
+            reason: Some(HOST_STOPPED.to_owned()),
+            terminate: true,
+        },
     }
 }
 
@@ -362,6 +364,30 @@ mod tests {
             sender.is_closed(),
             "timed-out request waiter must be dropped"
         );
+    }
+
+    #[test]
+    fn a_silent_guard_blocks_the_call_without_ending_the_run() {
+        let mut args = json!({ "command": "ls" });
+        let verdict = tool_call_verdict(Ok(Asked::TimedOut), &mut args);
+        assert!(verdict.block && !verdict.terminate);
+        assert_eq!(verdict.reason.as_deref(), Some(GUARD_SILENT));
+        assert_eq!(args, json!({ "command": "ls" }));
+    }
+
+    #[test]
+    fn an_unasked_or_stopped_host_and_an_answer_keep_their_verdicts() {
+        let mut args = json!({ "command": "ls" });
+        let open = tool_call_verdict(Ok(Asked::Unasked), &mut args);
+        assert!(!open.block && !open.terminate && open.reason.is_none());
+        let stopped = tool_call_verdict(Err("gone".into()), &mut args);
+        assert!(stopped.block && stopped.terminate);
+        assert_eq!(stopped.reason.as_deref(), Some(HOST_STOPPED));
+        let answer = json!({ "block": true, "reason": "no", "input": { "command": "pwd" } });
+        let decided = tool_call_verdict(Ok(Asked::Answer(answer)), &mut args);
+        assert!(decided.block && !decided.terminate);
+        assert_eq!(decided.reason.as_deref(), Some("no"));
+        assert_eq!(args, json!({ "command": "pwd" }));
     }
 
     #[test]
