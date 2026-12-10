@@ -63,10 +63,10 @@ test('spiral triggers: five errors in a row, the same failing call three times, 
   const money = new cc.CourseWatch();
   money.begin(0);
   money.record('read', { path: 'a' }, false);
-  assert.equal(money.spiral(1.9), undefined);
-  assert.equal(money.spiral(2.1)?.spend, true, '$2 since the last strong progress');
-  money.progress('evidence', 2.1);
-  assert.equal(money.spiral(3), undefined, 'strong progress resets the spend clock');
+  assert.equal(money.spiral(cc.SPIRAL_USD - 0.1), undefined);
+  assert.equal(money.spiral(cc.SPIRAL_USD + 0.1)?.spend, true, 'the spend trigger since the last strong progress');
+  money.progress('evidence', cc.SPIRAL_USD + 0.1);
+  assert.equal(money.spiral(cc.SPIRAL_USD + 1), undefined, 'strong progress resets the spend clock');
   assert.equal(money.facts().evidence, 1);
 });
 
@@ -75,8 +75,8 @@ test('a spend figure that is not a number never becomes the baseline of the spen
   watch.begin(Number.NaN);
   watch.begin(1);
   watch.record('read', { path: 'a' }, false);
-  assert.equal(watch.spiral(2.9), undefined, '$1.90 since the first real figure');
-  assert.equal(watch.spiral(3.1)?.reason, '$2.10 spent since the last verified progress');
+  assert.equal(watch.spiral(cc.SPIRAL_USD + 0.9), undefined, 'under the trigger since the first real figure');
+  assert.equal(watch.spiral(cc.SPIRAL_USD + 1.1)?.reason, `$${(cc.SPIRAL_USD + 0.1).toFixed(2)} spent since the last verified progress`);
   watch.progress('check', Number.NaN);
   assert.equal(watch.spiral(Number.NaN), undefined);
   assert.equal(watch.spiral(50), undefined, 'progress at an unknown spend leaves no baseline to measure from');

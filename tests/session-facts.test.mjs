@@ -244,11 +244,11 @@ test('unreadable team settings give the run the default budget', async (t) => {
 	registerSessionFacts(f.pi);
 	const liveRun = () => globalThis[Symbol.for('yunus-pi.run.v1')]();
 	await f.humanMessage('First.');
-	assert.deepEqual(liveRun().limits, { softMinutes: 2, softUsd: 0.5, hardUsd: 25 });
+	assert.deepEqual(liveRun().limits, { softMinutes: 2, softUsd: 0.5, hardUsd: 75 });
 	fs.writeFileSync(path.join(process.env.PI_CODING_AGENT_DIR, 'settings.json'), JSON.stringify({ team: { helper: 'no-provider' } }));
 	const [second] = await f.humanMessage('Second.');
 	assert.ok(second?.message, 'the message still gets its line');
-	assert.deepEqual(liveRun().limits, { softMinutes: 60, softUsd: 5, hardUsd: 25 }, 'a new run starts, on the default checkpoints');
+	assert.deepEqual(liveRun().limits, { softMinutes: 180, softUsd: 15, hardUsd: 75 }, 'a new run starts, on the default checkpoints');
 });
 
 test('a child process registers nothing', async () => {

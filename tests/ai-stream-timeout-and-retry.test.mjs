@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { piWithStreamIdle } from '../core/ai/src/utils/event-stream.js';
-import { readRetryAfterMs } from '../core/ai/src/utils/provider-retry.js';
+import { MAX_RETRY_TIMER_MS, readRetryAfterMs } from '../core/ai/src/utils/provider-retry.js';
+import { assistantRetryDelay } from '../core/ai/src/utils/retry.js';
 
 const model = { api: 'openai-completions', provider: 'test', id: 'test' };
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -57,4 +58,10 @@ test('Retry-After accepts numeric and HTTP dates and rejects invalid or past dat
     assert.equal(parse('Sun, 06 Nov 1994 08:48:00 GMT'), undefined);
     assert.equal(readRetryAfterMs({ 'retry-after-ms': '2.1', 'retry-after': '9' }, now), 3);
     assert.equal(parse('999999999999999999999'), Number.MAX_SAFE_INTEGER);
+});
+
+test('a long run of doubled backoffs never exceeds the timer limit', () => {
+    assert.equal(assistantRetryDelay({}, 2000 * 2 ** 40), MAX_RETRY_TIMER_MS);
+    assert.equal(assistantRetryDelay({}, 2000), 2000);
+    assert.equal(assistantRetryDelay({ providerRetry: { retryAfterMs: 5000 } }, 2000), 5000);
 });

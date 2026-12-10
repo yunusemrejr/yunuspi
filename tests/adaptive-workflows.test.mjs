@@ -893,7 +893,8 @@ test('inspected local source and dependency evidence stages tools while tool pro
   const f=fixture(t,{discovery:true}); await f.emit('session_start'); await f.start('Fix the affected project owner');
   assert.ok(!f.active().includes('creative_direct'));
   fs.writeFileSync(path.join(f.cwd,'package.json'),JSON.stringify({dependencies:{react:'19',three:'0.180',gsap:'3'}}));
-  await f.call('read',{path:'package.json'}); await f.emit('turn_end');
+  fs.mkdirSync(path.join(f.cwd,'src'),{recursive:true}); fs.writeFileSync(path.join(f.cwd,'src/Scene.tsx'),'export const Scene=()=>null;');
+  await f.call('read',{path:'package.json'}); await f.call('read',{path:'src/Scene.tsx'}); await f.emit('turn_end');
   assert.ok((await f.status()).pipelines.includes('web-3d') && f.active().includes('creative_direct'));
   const plain=fixture(t,{discovery:true}); await plain.emit('session_start'); await plain.start('Fix a JavaScript helper');
   fs.writeFileSync(path.join(plain.cwd,'helper.js'),'export const helper=1;');

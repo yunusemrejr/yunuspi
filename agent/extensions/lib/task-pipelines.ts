@@ -208,7 +208,7 @@ const RECIPES: Record<TaskPipelineId, Recipe> = {
 
 const unique = <T>(items: readonly T[]): T[] => [...new Set(items)];
 const bounded = (value: unknown, max: number): string => typeof value === 'string' ? value.slice(0, max) : '';
-const WORK = /\b(?:build|create|implement|fix|debug|improve|refactor|edit|change|update|test|validate|verify|review|audit|write|develop|deploy|publish|release|train|finetune|fine[- ]tune|prepare|design|optimize|optimise|run|add|remove|make|render|mix|compose|denoise|normalize|synthesize|time[- ]stretch)\b/i;
+const WORK = /\b(?:build|create|implement|fix|debug|improve|refactor|edit|change|update|test|validate|verify|review|audit|write|develop|deploy|publish|release|train|finetune|fine[- ]tune|prepare|design|re-?design|re-?style|revamp|rework|moderni[sz]e|tweak|optimize|optimise|run|add|remove|make|render|mix|compose|denoise|normalize|synthesize|time[- ]stretch)\b/i;
 /** Further action verbs. Measured: 23 of 24 ordinary imperative prompts ("Generate a REST API in Go",
  * "Export the Blender scene", "Migrate the PHP app", "Cut the interview video") matched no pipeline because
  * none of the verbs above appeared, so their skills, evidence stages and tool schemas never activated.

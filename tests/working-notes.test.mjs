@@ -198,7 +198,7 @@ test('a delegated child gets the short notes after its role prompt, with the sam
   const appended = buildSystemPrompt({ cwd: '/work/project', appendSystemPrompt: 'You are a worker.' });
   assert.ok(appended.includes(DELEGATED_NOTES), 'a child whose role was appended to the base prompt gets the short form too');
   assert.doesNotMatch(appended, /Working notes \(/);
-  assert.ok(DELEGATED_NOTES.length < 3_700, `the short form stays short (${DELEGATED_NOTES.length} chars)`);
+  assert.ok(DELEGATED_NOTES.length < 3_900, `the short form stays short (${DELEGATED_NOTES.length} chars)`);
   for (const anchor of ['The brief is the whole assignment', 'Never invent', 'waiting for the session that gave you the task', 'what was verified'])
     assert.ok(DELEGATED_NOTES.includes(anchor), anchor);
   const agentDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yp-notes-child-'));

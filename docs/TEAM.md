@@ -41,7 +41,7 @@ Put the block in the agent settings file (`settings.json`). A project's settings
 - `helper`, `legwork`, `taste`: `"inherit"` (the session's model, the default) or a model, below. Taste has no thinking ceiling: it is a top-tier judge, so give it a model that can see images.
 - `sublegwork`: `"inherit"` (the default: the same model as `legwork`) or a model. It applies to a child launched by a legwork child.
 - `advisor`, `consultant`: `"off"` (the default) or a model. The consultant is a second model for the same kind of question, below.
-- `subscriptionPoints`: how many points of the weekly ChatGPT quota one session may add before helpers on an `openai-codex` model run on the legwork model instead. `3` is the default; `0` never falls back.
+- `subscriptionPoints`: how many points of the weekly ChatGPT quota one session may add before helpers on an `openai-codex` model run on the legwork model instead. `8` is the default; `0` never falls back.
 - `paidVendors`: `"block"` (the default) or `"allow"`, below.
 - `maxThinking`: the highest thinking level a helper or legwork child may use. It joins the session's own ceiling and the agent's caps; the lowest applies.
 - `sideCalls`: where the observer's notes and the memory summary at exit run, `"legwork"` or `"session"`. Calls that judge what you allowed always use the session's model.

@@ -185,6 +185,8 @@ export const extensions = [
     'Coordinates sessions on the same checkout and rejects overlapping writes.'),
   standalone('filesystem-safety', 'Filesystem safety', 'filesystem-safety.ts', 'safety', 'gates',
     'Checks file and shell effects before they run, and asks when a command is risky.'),
+  standalone('antisabotage-flags', 'Anti-sabotage flags', 'antisabotage-flags.ts', 'safety', 'tool-run',
+    'Raises and settles non-halting policy flags, with /flag and /antisabotage.', ['agent/extensions/lib/antisabotage-flags.ts']),
   standalone('harness-backup', 'Harness backup', 'harness-backup.ts', 'safety', 'result',
     'Backs up the harness on demand with /harness-backup.'),
   standalone('live-models', 'Live models', 'live-models.ts', 'models', 'model',

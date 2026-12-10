@@ -184,3 +184,12 @@ test('byte truncation keeps grouped rows and the spilled form rebuildable', asyn
     );
   }
 });
+
+test('a directory whose name starts with two dots keeps its path in the result', async () => {
+  const dir = root();
+  put(dir, 'tree/..cfg/a.txt', ['needle one']);
+  put(dir, 'tree/ok/b.txt', ['needle two']);
+  const text = body((await run(dir, { pattern: 'needle', path: 'tree' })).content[0].text);
+  assert.match(text, /^\.\.cfg\/a\.txt:1: needle one$/m);
+  assert.match(text, /^ok\/b\.txt:1: needle two$/m);
+});

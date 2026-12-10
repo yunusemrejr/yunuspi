@@ -28,6 +28,13 @@ test('a direct question and an explicit workflow opt-out have no pipeline overhe
   }
 });
 
+test('redesign, restyle and revamp requests select the same frontend pipelines as design and update', () => {
+  const expected = selected('design the landing page').ids;
+  assert.ok(expected.includes('frontend'), 'the baseline prompt selects the frontend pipeline');
+  for (const verb of ['redesign', 'Restyle', 'revamp', 'rework', 'modernize'])
+    assert.deepEqual(selected(`${verb} the landing page`).ids, expected, verb);
+});
+
 test('relevant file metadata selects language pipelines without scanning tool prose or skill paths', () => {
   const expected = new Map([
     ['src/index.php', 'php'], ['src/worker.mjs', 'node'], ['src/main.go', 'go'], ['src/main.rs', 'rust'],

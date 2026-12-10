@@ -8,13 +8,13 @@ import { pathToFileURL } from "node:url";
 
 const root = path.resolve(import.meta.dirname, "..");
 const expected = [
-  "3d", "anatomy", "bg", "bg-clear", "budget", "catalog-status", "commands", "cost", "curator",
-  "effort", "errors", "export-json", "goal", "google-account", "graph", "harness-backup", "hook-audit", "kill",
+  "3d", "anatomy", "antisabotage", "bg", "bg-clear", "budget", "catalog-status", "commands", "cost", "curator",
+  "effort", "errors", "export-json", "flag", "goal", "google-account", "graph", "harness-backup", "hook-audit", "kill",
   "lens-allow-edit", "lens-context-toggle", "lens-drift", "lens-health", "lens-map", "lens-perf", "lens-tdi", "lens-toggle", "lens-tools", "lens-widget-toggle",
-  "logs", "memory-prime", "metrics", "nobug", "noslop", "obs", "observer-book", "project-memory", "prompt-workflow", "provider", "provider-health", "question", "reminder", "run", "search", "self",
+  "local-models", "logs", "memory-prime", "metrics", "nobug", "noslop", "obs", "observer-book", "project-memory", "prompt-workflow", "provider", "provider-health", "question", "reminder", "run", "search", "self",
   "models", "subagent-cost", "subagents", "subagents-detach", "subagents-doctor", "subagents-fleet", "subagents-inspect-rpc",
   "subagents-refine", "subagents-steer", "subagents-stop", "subagents-watchdog",
-  "sys-prompt", "tasks", "task-state", "team", "todos", "used", "video", "websearch",
+  "sys-prompt", "tasks", "task-state", "team", "todos", "used", "vanilla", "video", "websearch",
 ].sort();
 
 test("the installed extension graph registers every shipped command without load errors", { timeout: 90000 }, () => {
@@ -60,7 +60,7 @@ process.env.PI_LEAN_GATES ??= 'on'; // these tests exercise the lean-gated layer
     assert.deepEqual(result.errors, []);
     assert.deepEqual(result.invalid, []);
     assert.deepEqual(result.badEnums, []);
-    assert.equal(result.extensions, 59);
+    assert.equal(result.extensions, 60);
     assert.deepEqual(result.commands, expected);
     assert.equal(new Set(result.commands).size, expected.length, "no duplicate command registrations hide a plain command name");
   } finally {

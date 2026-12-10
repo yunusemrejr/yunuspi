@@ -144,6 +144,8 @@ export function usesProviderCooldown(message) {
 
 /** Honor a provider's minimum wait within the configured budget. */
 export function assistantRetryDelay(message, backoffMs, maxRetryDelayMs = 60_000) {
+    // setTimeout fires after 1 ms when its delay exceeds the 32-bit limit, which a long run of doubled backoffs reaches.
+    backoffMs = Math.min(backoffMs, MAX_RETRY_TIMER_MS);
     const requested = message.providerRetry?.retryAfterMs;
     if (!Number.isFinite(requested) || requested < 0) return backoffMs;
     if (requested > MAX_RETRY_TIMER_MS || maxRetryDelayMs > 0 && requested > maxRetryDelayMs) return undefined;

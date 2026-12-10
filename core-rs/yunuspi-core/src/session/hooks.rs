@@ -56,6 +56,9 @@ impl ModelStream for Billed {
 const HOST_STOPPED: &str =
     "The extension host has stopped; tools are blocked until YunusPi restarts.";
 
+/// Shown for a tool call whose guarding handlers did not answer in time.
+const GUARD_SILENT: &str = "The extension handlers that guard tools did not answer in time, so this call was not run. Try it again.";
+
 /// The conversion for the model, and the extension handlers' say over context and tools.
 pub struct SessionHooks {
     pub state: Arc<State>,
@@ -63,18 +66,35 @@ pub struct SessionHooks {
 }
 
 impl SessionHooks {
-    /// The handlers' answer, or `None` when no host is attached or the run was aborted meanwhile
-    /// (the loop then ends the call itself).
-    async fn ask(&self, event: Value, signal: &Signal) -> Result<Option<Value>, String> {
+    /// What the handlers answered, or that nobody was asked: no host is attached, or the run was
+    /// aborted meanwhile (the loop then ends the call itself). A host that stays silent past the
+    /// deadline is reported as such, because what that costs depends on the hook.
+    async fn ask_host(&self, event: Value, signal: &Signal) -> Result<Asked, String> {
         let port = &self.state.port;
         if !port.is_attached() {
-            return Ok(None);
+            return Ok(Asked::Unasked);
         }
         let kind = event["type"].as_str().unwrap_or_default().to_owned();
         let timeout_ms = hook_timeout_ms(std::env::var("YUNUSPI_HOOK_TIMEOUT_MS").ok().as_deref());
         ask_pending(port.emit(event), signal, timeout_ms)
             .await
             .map_err(|error| self.state.host_failed(&kind, &error))
+    }
+
+    /// The handlers' answer, or `None` when no host is attached, the run was aborted meanwhile
+    /// or the host stayed silent: a hook that only adds to a result or the context is skipped.
+    async fn ask(&self, event: Value, signal: &Signal) -> Result<Option<Value>, String> {
+        let kind = event["type"].as_str().unwrap_or_default().to_owned();
+        Ok(match self.ask_host(event, signal).await? {
+            Asked::Answer(answer) => Some(answer),
+            Asked::Unasked => None,
+            Asked::TimedOut => {
+                eprintln!(
+                    "Warning: extension hook {kind} timed out; continuing without its result."
+                );
+                None
+            }
+        })
     }
 }
 
@@ -86,14 +106,24 @@ fn hook_timeout_ms(value: Option<&str>) -> u64 {
         .unwrap_or(DEFAULT_HOOK_TIMEOUT_MS)
 }
 
+/// How a request to the extension host ended.
+#[derive(Debug, PartialEq)]
+enum Asked {
+    Answer(Value),
+    /// Nobody was asked: no host is attached, or the run was aborted.
+    Unasked,
+    /// No answer by the deadline; the request's waiter is dropped.
+    TimedOut,
+}
+
 async fn ask_pending(
     pending: impl Future<Output = Result<Value, String>>,
     signal: &Signal,
     timeout_ms: u64,
-) -> Result<Option<Value>, String> {
+) -> Result<Asked, String> {
     tokio::select! {
         biased;
-        () = signal.aborted() => Ok(None),
+        () = signal.aborted() => Ok(Asked::Unasked),
         answer = async {
             if timeout_ms == 0 {
                 Some(pending.await)
@@ -101,11 +131,8 @@ async fn ask_pending(
                 tokio::time::timeout(Duration::from_millis(timeout_ms), pending).await.ok()
             }
         } => match answer {
-            Some(answer) => answer.map(Some),
-            None => {
-                eprintln!("Warning: extension hook timed out after {timeout_ms} ms; continuing without its result.");
-                Ok(None)
-            }
+            Some(answer) => answer.map(Asked::Answer),
+            None => Ok(Asked::TimedOut),
         },
     }
 }
@@ -173,8 +200,18 @@ impl Hooks for SessionHooks {
                 "type": "tool_call", "toolName": context.call["name"],
                 "toolCallId": context.call["id"], "input": args.clone(),
             });
-            let answer = match self.ask(event, signal).await {
-                Ok(answer) => answer,
+            let answer = match self.ask_host(event, signal).await {
+                Ok(Asked::Answer(answer)) => answer,
+                Ok(Asked::Unasked) => return Ok(Verdict::default()),
+                // The handlers that guard tools cannot be skipped: a silent guard stops this
+                // call, and the run goes on so the model can try again or change course.
+                Ok(Asked::TimedOut) => {
+                    return Ok(Verdict {
+                        block: true,
+                        reason: Some(GUARD_SILENT.to_owned()),
+                        terminate: false,
+                    });
+                }
                 // The run ends with the failure; the tool does not run and the loop stops
                 // after this batch.
                 Err(_) => {
@@ -184,9 +221,6 @@ impl Hooks for SessionHooks {
                         terminate: true,
                     });
                 }
-            };
-            let Some(answer) = answer else {
-                return Ok(Verdict::default());
             };
             if answer["input"].is_object() {
                 *args = answer["input"].clone();
@@ -323,7 +357,7 @@ mod tests {
         )
         .await
         .expect("hook must not hang");
-        assert_eq!(result.unwrap(), None);
+        assert_eq!(result.unwrap(), Asked::TimedOut);
         assert!(
             sender.is_closed(),
             "timed-out request waiter must be dropped"

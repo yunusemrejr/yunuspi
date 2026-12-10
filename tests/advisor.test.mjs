@@ -451,15 +451,15 @@ test('a consultant on the subscription stops once the week has moved subscriptio
 	assert.match((await run({ question: 'After the reading', to: 'consultant' })).content[0].text, /weekly quota/, 'the reading after the call (99) closes the session');
 }));
 
-test('the default is 3 points, and 0 switches the points check off', async (t) => {
+test('the default is 8 points, and 0 switches the points check off', async (t) => {
 	await withTeam(t, { consultant: 'openai-codex/latest-astra' }, async () => {
 		usageFetch(t, 50);
 		const { run } = harness({ available: [codexModel], apiKey: token });
-		writeUsage(20.9, { baseline: 18 });
-		assert.equal((await run({ question: 'Under 3', to: 'consultant' })).isError, undefined);
+		writeUsage(25.9, { baseline: 18 });
+		assert.equal((await run({ question: 'Under 8', to: 'consultant' })).isError, undefined);
 		await settle();
-		writeUsage(21, { baseline: 18 });
-		assert.equal((await run({ question: 'At 3', to: 'consultant' })).isError, true);
+		writeUsage(26, { baseline: 18 });
+		assert.equal((await run({ question: 'At 8', to: 'consultant' })).isError, true);
 	});
 	await withTeam(t, { consultant: 'openai-codex/latest-astra', subscriptionPoints: 0 }, async () => {
 		usageFetch(t, 50);

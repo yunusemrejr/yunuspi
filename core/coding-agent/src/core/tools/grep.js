@@ -107,7 +107,7 @@ export function createGrepToolDefinition(cwd, options) {
                         const formatPath = (filePath) => {
                             if (isDirectory) {
                                 const relative = path.relative(searchPath, filePath);
-                                if (relative && !relative.startsWith("..")) {
+                                if (relative && relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative)) {
                                     return relative.replace(/\\/g, "/");
                                 }
                             }
