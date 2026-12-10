@@ -77,7 +77,8 @@ jobs:
         shell: bash
         run: |
           case "$RUNNER_OS" in
-            Linux) sudo apt-get update && sudo apt-get install -y ripgrep fd-find ;;
+            # The runner's mirrors fail now and then (apt exits 100): retry before the job does.
+            Linux) for attempt in 1 2 3; do sudo apt-get update -o Acquire::Retries=3 && sudo apt-get install -y -o Acquire::Retries=3 ripgrep fd-find && break; [ "$attempt" = 3 ] && exit 1; sleep 15; done ;;
             macOS) brew install ripgrep fd ;;
             Windows) choco install ripgrep fd -y --no-progress ;;
           esac
