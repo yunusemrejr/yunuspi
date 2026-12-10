@@ -168,10 +168,11 @@ function refreshCatalogs(input) {
   })().finally(() => { catalogRefresh = null; });
   return catalogRefresh;
 }
-// Providers signed in with OAuth: a subscription login, which the vendor policy allows.
+// Providers signed in with OAuth: a subscription login, which the vendor policy allows (the Codex CLI's ChatGPT login counts).
 async function oauthProviders() {
   const { AuthStorage } = await coreModule('auth-storage.js');
-  const credentials = await AuthStorage.create(path.join(agentDir, 'auth.json')).list();
+  const { withCodexCliLogin } = await coreModule('codex-cli-login.js');
+  const credentials = await withCodexCliLogin(AuthStorage.create(path.join(agentDir, 'auth.json'))).list();
   return new Set(credentials.filter(credential => credential.type === 'oauth').map(credential => credential.providerId));
 }
 async function teamSettingsManager() {

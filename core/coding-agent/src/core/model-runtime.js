@@ -9,6 +9,7 @@ import { FileModelsStore, InMemoryCodingAgentModelsStore } from "./models-store.
 import { composeModelProvider, configuredRequestAuthStatus, resolveCompatibilityRequestConfig, resolveConfiguredModelHeaders, validateExtensionProvider, } from "./provider-composer.js";
 import { withRemoteCatalog } from "./remote-catalog-provider.js";
 import { withOpenAICodexCatalog } from "./codex-catalog-provider.js";
+import { adoptsCodexCliLogin, withCodexCliLogin } from "./codex-cli-login.js";
 import { vendorModelAlias } from "./model-aliases.js";
 import { RuntimeCredentials } from "./runtime-credentials.js";
 /** Internal provenance for a summary carrying its already-resolved OAuth bearer. */
@@ -93,7 +94,7 @@ export class ModelRuntime {
         this.rebuildProviders();
     }
     static async create(options = {}) {
-        const credentials = new RuntimeCredentials(options.credentials ?? DefaultAuthStorage.create(options.authPath));
+        const credentials = new RuntimeCredentials(options.credentials ?? withCodexCliLogin(DefaultAuthStorage.create(options.authPath), { enabled: options.authPath === undefined && adoptsCodexCliLogin() }));
         const modelsPath = options.modelsPath === null ? undefined : (options.modelsPath ?? join(getAgentDir(), "models.json"));
         const config = await ModelConfig.load(modelsPath);
         const modelsStore = options.modelsStore ??
