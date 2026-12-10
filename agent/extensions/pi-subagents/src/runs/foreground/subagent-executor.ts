@@ -1,7 +1,7 @@
 import { confirmApproval, UNANSWERED_APPROVAL } from "../../../../lib/approval.ts";
 import { fileVerificationSummary } from "../shared/file-verification.ts";
 import { attachTaskStateSliceDeep, expandCommonTask, taskSliceFocus } from "../shared/common-task.ts";
-import { launchChildren, refuseTwinLaunch, rememberLaunch, withSiblingBlocks } from "../shared/session-siblings.ts";
+import { generalPeak, generalSlots, launchChildren, refuseOverGeneralLimit, holdGeneral, refuseTwinLaunch, rememberGeneral, rememberLaunch, withSiblingBlocks } from "../shared/session-siblings.ts";
 import { currentTaskStateService } from "../../../../lib/task-state/service.ts";
 import { currentExecutionProfile } from "../../../../lib/adaptive-execution.ts";
 import { adaptiveDispatchDefaults } from "../shared/adaptive-dispatch.ts";
@@ -40,8 +40,8 @@ import { runSync } from "./execution.ts";
 import { handleWatchdogToolAction, WATCHDOG_TOOL_ACTIONS } from "../../watchdog/tool-actions.ts";
 import type { MainWatchdogRuntime } from "../../watchdog/runtime.ts";
 import { startCandidates } from "../shared/pi-args.ts";
-import { normalizeParentModel, resolveChildRoute, sessionChildModel, validateCallRoles, withCallRole, type ChildRoute, type ParentModel } from "../shared/session-model.ts";
-import { agentForRole, type TeamRole } from "../../../../lib/team.ts";
+import { GENERAL_AGENTS, isGeneralChild, normalizeParentModel, resolveChildRoute, resolveNamedModel, sessionChildModel, validateCallRoles, withCallRole, type ChildRoute, type ParentModel } from "../shared/session-model.ts";
+import { agentForRole, loadTeamConfig, type TeamRole } from "../../../../lib/team.ts";
 import { formatRetainedChildren, listRetainedChildren } from "../background/retained-children.ts";
 import { recordRun } from "../shared/run-history.ts";
 import {
@@ -269,6 +269,8 @@ interface TaskParam {
 
 export interface SubagentParamsLike {
 	role?: TeamRole;
+	/** The model a call names for its sub-agents that run on the session's model (provider/id). */
+	model?: string;
 	commonTask?: string;
 	action?: string;
 	id?: string;
@@ -4727,11 +4729,15 @@ export function createSubagentExecutor(deps: ExecutorDeps): {
 	const delegatedZeroToolBudgets = new WeakSet<object>();
 	const delegatedExecutions = new WeakSet<object>();
 	const publicExecutions = new WeakSet<object>();
+	/** Lines about the general sub-agents a call launched (the model they run on), read when its result is returned. */
+	const generalLaunchNotes = new WeakMap<object, string[]>();
+	/** Releases of the slots a call holds for its general children until it returns, keyed by the call's params. */
+	const generalHolds = new WeakMap<object, () => void>();
 	const workflowResourcePermits = new WeakMap<object, WorkflowResourcePermit>();
 	const workflowPermitContexts = new WeakMap<object, { root: WorkflowChildPermit } | { child: WorkflowChildPermitContext }>();
 	const warnedArtifactPackageDirs = new Set<string>();
 	const scheduledOwnerExecutors = new Map<string, ReturnType<typeof createSubagentExecutor>>();
-	const execute = async (
+	const executeCall = async (
 		_id: string,
 		params: SubagentParamsLike,
 		signal: AbortSignal,
@@ -6385,7 +6391,7 @@ export function createSubagentExecutor(deps: ExecutorDeps): {
 		const effectiveCwd = effectiveParams.cwd ?? ctx.cwd;
 		const parentSessionFile = ctx.sessionManager.getSessionFile() ?? null;
 		const discovered = deps.discoverAgents(effectiveCwd, scope, requestParentModel?.provider);
-		const discoveredAgents = discovered.agents;
+		let discoveredAgents = discovered.agents;
 		const unknownAgentDiagnosticContext = diagnosticContextFromDiscovery(discovered, effectiveCwd, scope);
 		const canonicalParams = canonicalizeExecutionParams(effectiveParams, discoveredAgents, discovered.agentDiagnostics, unknownAgentDiagnosticContext);
 		if (canonicalParams.error) return buildRequestedModeError(effectiveParams, canonicalParams.error);
@@ -6394,6 +6400,65 @@ export function createSubagentExecutor(deps: ExecutorDeps): {
 		const roleError = validateCallRoles(effectiveParams);
 		if (roleError) return buildRequestedModeError(effectiveParams, roleError);
 		effectiveParams = withCallRole(effectiveParams);
+		// The model's own sub-agents: at most two at once, none from inside a sub-agent, on the model it names when that is usable.
+		let generalChildSlots: ReturnType<typeof generalSlots> = [];
+		// Children a workflowScript launches come through here as delegated calls, so the cap covers them too.
+		if (!effectiveParams.workflowScript) {
+			let team: ReturnType<typeof loadTeamConfig>["team"] | undefined;
+			try {
+				team = loadTeamConfig(effectiveCwd).team;
+			} catch {
+				// An unreadable team setting is reported by the launch itself, with the same message.
+			}
+			let firstGeneral: Record<string, unknown> | undefined;
+			const isGeneral = (item: Record<string, unknown>) => {
+				const general = team !== undefined && isGeneralChild(item, team, discoveredAgents);
+				if (general) firstGeneral ??= item;
+				return general;
+			};
+			const peak = generalPeak(effectiveParams, isGeneral);
+			if (peak > 0 && team) {
+				if (depth >= 1) {
+					return buildRequestedModeError(effectiveParams, `A sub-agent cannot start another general sub-agent (depth ${depth}). Do the task yourself, or use role:"legwork" for searches and reads.`);
+				}
+				const overLimit = refuseOverGeneralLimit(deps.state, peak);
+				if (overLimit) return buildRequestedModeError(effectiveParams, overLimit);
+				generalChildSlots = generalSlots(effectiveParams, isGeneral);
+				generalHolds.set(params, holdGeneral(deps.state, generalChildSlots, peak));
+				const notes: string[] = [];
+				let available: ModelInfo[] | undefined;
+				let lookupFailure = "";
+				try {
+					available = ctx.modelRegistry.getAvailable().map(toModelInfo);
+				} catch (error) {
+					lookupFailure = error instanceof Error ? error.name : "error";
+				}
+				if (effectiveParams.model !== undefined) {
+					const named = !available
+						? { reason: `the models with credentials could not be read (${lookupFailure})` }
+						: effectiveParams.context === "fork"
+							? { reason: "a forked context runs on your own model" }
+							: resolveNamedModel(effectiveParams.model, available, requestParentModel, team.paidVendors);
+					if ("model" in named) {
+						// Only the general sub-agents run on it: they start fresh, since the conversation is cached on the session's model only, and their siblings keep their own routes and context.
+						if (named.model.provider !== requestParentModel?.provider || named.model.id !== requestParentModel?.id) {
+							discoveredAgents = discoveredAgents.map((agent) => GENERAL_AGENTS.has(agent.name) ? { ...agent, generalModel: named.model } : agent);
+						}
+					} else {
+						notes.push(`Requested model '${effectiveParams.model}' was not used: ${named.reason}.`);
+					}
+				}
+				const agent = discoveredAgents.find((candidate) => candidate.name === firstGeneral?.agent);
+				if (agent && available) {
+					try {
+						notes.unshift(`General sub-agent model: ${resolveChildRoute({ agent, callRole: firstGeneral?.role as TeamRole | undefined, forked: false, parentModel: requestParentModel, availableModels: available, cwd: effectiveCwd, sessionId: requestPiSessionId }).model}.`);
+					} catch {
+						// A route the team settings refuse is reported by the launch itself, with the same message.
+					}
+				}
+				generalLaunchNotes.set(params, notes);
+			}
+		}
 		// An explicit fork keeps the session's model, so no role's model is looked at.
 		let freshAgents = new Set<string>();
 		try {
@@ -6909,7 +6974,11 @@ export function createSubagentExecutor(deps: ExecutorDeps): {
 			const asyncResult = await runAsyncPath(execData, deps);
 			if (asyncResult) {
 				asyncLaunchFailed = asyncResult.isError === true;
-				if (!asyncLaunchFailed) rememberLaunch(deps.state, asyncRunId, launchedChildren);
+				if (!asyncLaunchFailed) {
+					rememberLaunch(deps.state, asyncRunId, launchedChildren);
+					rememberGeneral(deps.state, asyncRunId, generalChildSlots);
+					generalHolds.get(params)?.();
+				}
 				return attachMission(withRunFanoutBudget(withResolvedContext(withForkThinkingNotes(asyncResult, forkThinkingDowngrades), contextPolicy.contextSummary), runFanoutBudget));
 			}
 			if (foregroundControl) {
@@ -6947,6 +7016,16 @@ export function createSubagentExecutor(deps: ExecutorDeps): {
 			isError: true,
 			details: { mode: "single" as const, results: [] },
 		}, contextPolicy.contextSummary);
+	};
+
+	/** Every launch goes through here: a call holds its general sub-agent slots until it returns (a background launch hands them to the job tracker sooner). */
+	const execute = async (...args: Parameters<typeof executeCall>): ReturnType<typeof executeCall> => {
+		try {
+			return await executeCall(...args);
+		} finally {
+			generalHolds.get(args[1])?.();
+			generalHolds.delete(args[1]);
+		}
 	};
 
 	const executeWithSingleDispatchGuard = async (
@@ -6998,6 +7077,7 @@ export function createSubagentExecutor(deps: ExecutorDeps): {
 		publicExecutions.add(loaded.params!);
 		return executeWithSingleDispatchGuard(id, loaded.params!, signal, onUpdate, ctx).then((result) => {
 			const notes = [...new Set((result.details?.results ?? []).map((child) => fileVerificationSummary(child.acceptance)).filter(Boolean))];
+			if (!result.isError) notes.unshift(...(generalLaunchNotes.get(loaded.params!) ?? []));
 			return notes.length ? { ...result, content: [...result.content, { type: "text" as const, text: notes.join("\n") }] } : result;
 		});
 	};

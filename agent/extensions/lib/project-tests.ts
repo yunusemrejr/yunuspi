@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto';
 import { Type } from 'typebox';
 import { projectTestFacts, isProjectTestSource } from '../../scripts/workspace-facts.mjs';
 import { tokenizeSimple } from './bash-routing.ts';
+import { commandMayProduceFiles } from './deliverable-ledger.ts';
 import { commandArgv, isTestLikeCommand, joinCheckBody, peelCheckPrefix, PIPED_FILTER } from './task-state/ingest.ts';
 import { registerContinuationSource, resumesElsewhere } from './continuation-notice.ts';
 import { isSessionStopped } from './session-stop.ts';
@@ -45,6 +46,8 @@ const textOf = (content: any) => typeof content === 'string' ? content : Array.i
  * the conservative restore path. */
 const PROJECT_HASH_LIMIT = 1 << 20;
 const PROJECT_HASH_FILES = 64;
+/** How long after a walk a read-only shell result may skip the next one. */
+const READONLY_SCAN_WINDOW_MS = 30_000;
 type SourceDigests = Map<string, { version: string; hash: string }>;
 const sourceVersion = ({ dev, ino, size, mtimeNs, ctimeNs }: fs.BigIntStats) => `${dev}:${ino}:${size}:${mtimeNs}:${ctimeNs}`;
 function projectContentHash(root: string, file: string, digests?: SourceDigests): string | undefined {
@@ -433,13 +436,19 @@ export function createWorkspaceRevision(): WorkspaceRevision {
   };
 }
 
-export function createProjectTestLifecycle(pi: any, options: { shadow?: boolean; discover?: typeof projectTestFacts; onFacts?: (facts: any, observeChanges: boolean, token: string) => void; revision?: WorkspaceRevision } = {}) {
+export function createProjectTestLifecycle(pi: any, options: { shadow?: boolean; discover?: typeof projectTestFacts; onFacts?: (facts: any, observeChanges: boolean, token: string) => void; revision?: WorkspaceRevision; now?: () => number } = {}) {
   const workspaceRevision = options.revision ?? createWorkspaceRevision();
   let scanSequence = 0;
   let disposeContinuationNotice = () => {};
   let state = fresh(), facts: any, baseline: Record<string, string> | undefined, epoch = 0, active = true;
   let pauseReason: 'error' | 'stop' | 'reload' | undefined;
   let scanTail = Promise.resolve(), notedRevision = -1, delivered = '', deliveryInFlight = '', deliveryVersion = 0;
+  // The project walk is a stat of every source file. A read-only shell result skips it while the last walk is recent;
+  // the next walk of any kind then observes what changed meanwhile, so a change by someone else is seen within
+  // READONLY_SCAN_WINDOW_MS or at the next tool that can change files, check or turn.
+  const now = options.now ?? Date.now;
+  // Each skip owes one observation; a walk settles only the skips that came before it started.
+  let skipGeneration = 0, observedGeneration = 0, lastWalkAt: number | undefined;
   let hashes: Record<string, string> = {};
   const sourceDigests: SourceDigests = new Map();
   let lastCtx: any;
@@ -493,11 +502,15 @@ export function createProjectTestLifecycle(pi: any, options: { shadow?: boolean;
     }
     save();
   };
+  const announceSources = (ctx: any) => {
+    try { pi.events?.emit?.('project-source-observed', { ctx, revision: workspaceRevision.current, tree: state.tree, complete: state.treeComplete, unavailable: false, paths: state.changed }); } catch { /* observation cannot prevent tools */ }
+  };
   const scan = async (ctx: any, observeChanges = false) => {
     if ((!enabled() && !options.onFacts) || !active || !ctx?.cwd) return;
     const ticket = epoch;
     const perform = async () => {
       if (ticket !== epoch) return;
+      const walkGeneration = skipGeneration, owedObservation = walkGeneration > observedGeneration;
       const token = `scan:${++scanSequence}`;
       let next: any;
       try { next = await discover(ctx.cwd, ctx.signal); }
@@ -510,6 +523,8 @@ export function createProjectTestLifecycle(pi: any, options: { shadow?: boolean;
         return;
       }
       if (ticket !== epoch || !active) return;
+      lastWalkAt = now();
+      if (owedObservation) { observedGeneration = walkGeneration; observeChanges = true; }
       options.onFacts?.(next, observeChanges, token);
       if (state.root && state.root !== next.root) { state = fresh(next.root); baseline = undefined; hashes = {}; sourceDigests.clear(); starts.clear(); }
       state.root = next.root;
@@ -540,7 +555,7 @@ export function createProjectTestLifecycle(pi: any, options: { shadow?: boolean;
       // Publish the existing scan after both owners have observed it. Runtime
       // workflow indexing consumes this receipt instead of scanning again or
       // assuming an opaque shell command left its source unchanged.
-      try { pi.events?.emit?.('project-source-observed', { ctx, revision: workspaceRevision.current, tree: state.tree, complete: state.treeComplete, unavailable: false, paths: state.changed }); } catch { /* observation cannot prevent tools */ }
+      announceSources(ctx);
     };
     const run = scanTail.then(perform, perform); scanTail = run.catch(() => {}); await run;
   };
@@ -668,7 +683,7 @@ export function createProjectTestLifecycle(pi: any, options: { shadow?: boolean;
       sourceDigests.clear();
       disposeContinuationNotice();
       disposeContinuationNotice = registerContinuationSource({ session: ctx.sessionManager, name: 'project tests', verification: () => projectTestsVerificationLine(), verificationReceipts: () => projectTestsVerificationReceipt(), pending: () => enabled() && active && !options.shadow && capable() && !isSessionStopped(ctx) && state.followups < MAX_FOLLOWUPS && advice() ? ['resolve pending verification scope and current execution evidence'] : [] });
-      snapshots.reset(); epoch++; deliveryVersion++; active = true; state = fresh(); hashes = {}; pauseReason = undefined; facts = undefined; baseline = undefined; notedRevision = -1; delivered = ''; deliveryInFlight = ''; starts.clear(); earlyTerminals.clear(); unmatched = { revision: -1, commands: [] };
+      snapshots.reset(); epoch++; deliveryVersion++; active = true; skipGeneration = observedGeneration = 0; lastWalkAt = undefined; state = fresh(); hashes = {}; pauseReason = undefined; facts = undefined; baseline = undefined; notedRevision = -1; delivered = ''; deliveryInFlight = ''; starts.clear(); earlyTerminals.clear(); unmatched = { revision: -1, commands: [] };
       const ticket = epoch;
       let restoredTree: string | undefined, restoredChecks = false;
       // The session branch remains the only durable owner, and a reload
@@ -793,7 +808,13 @@ export function createProjectTestLifecycle(pi: any, options: { shadow?: boolean;
       const start = starts.get(event.toolCallId); starts.delete(event.toolCallId);
       const mutationPath = event.details?.fileMutation?.resolved ?? event.input?.path;
       const previousHash = typeof mutationPath === 'string' ? hashes[path.relative(state.root || ctx.cwd, path.resolve(ctx.cwd, mutationPath))] : undefined;
-      if (['write', 'edit', 'bash', 'bg_run'].includes(event.toolName)) {
+      // `commandMayProduceFiles` is false only when every literal segment is a known read-only command (no redirection,
+      // expansion or background job); a command that earned a receipt always walks.
+      const readOnlyShell = event.toolName === 'bash' && !start && lastWalkAt !== undefined && now() - lastWalkAt < READONLY_SCAN_WINDOW_MS
+        && typeof event.input?.command === 'string' && !commandMayProduceFiles(event.input.command);
+      // Listeners (workflow indexing) still receive the receipt of the last walk, which a read-only command leaves true.
+      if (readOnlyShell) { skipGeneration++; announceSources(ctx); }
+      else if (['write', 'edit', 'bash', 'bg_run'].includes(event.toolName)) {
         const before = state.revision;
         await scan(ctx, true);
         if (ticket !== epoch || !active) return;

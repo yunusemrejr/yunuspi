@@ -185,7 +185,7 @@ test("read: text, ranges, limits, spills and errors", async () => {
     "src/components/Button.tsx": "export {};\n",
     "dir/inside.txt": "x",
   };
-  await same(files, [
+  const calls = [
     read("a.txt"), read("a.txt", { offset: 2 }), read("a.txt", { limit: 1 }), read("a.txt", { offset: 4 }),
     read("a.txt", { offset: 9 }), read("a.txt", { limit: 0 }), read("@a.txt", { offset: 0, limit: 10 }),
     read("crlf.txt"), read("empty.txt"), read("bytes.bin"), read("long.txt"), read("long.txt", { offset: 100, limit: 3 }),
@@ -194,7 +194,22 @@ test("read: text, ranges, limits, spills and errors", async () => {
     read("dir"), read("missing.txt"), read("src/component/button.tsx"), read("a.txt/inside"), read("lib/Button.tsx"),
     // Rooted but without a drive on Windows, and absolute with one.
     read("/no-such-yp/a.txt"), read(path.join(scratch, "no-such-yp", "a.txt")),
-  ]);
+    // The hash an edit's expectedHash names comes only with the whole file, offset 1 or none.
+    read("a.txt", { offset: 1 }), read("a.txt", { limit: 10 }), read("crlf.txt", { offset: 1, limit: 3 }), read("crlf.txt", { limit: 1 }),
+  ];
+  const results = await same(files, calls);
+  const result = (...call) => results[calls.findIndex((other) => isDeepStrictEqual(other, read(...call)))];
+  for (const whole of [result("a.txt"), result("a.txt", { offset: 1 }), result("a.txt", { limit: 10 }), result("crlf.txt")]) {
+    assert.match(whole.details.contentHash, /^[0-9a-f]{24}$/);
+  }
+  assert.equal(result("crlf.txt", { offset: 1, limit: 3 }).details.contentHash, result("crlf.txt").details.contentHash);
+  for (const partial of [result("a.txt", { offset: 2 }), result("a.txt", { limit: 1 }), result("crlf.txt", { limit: 1 }), result("long.txt")]) {
+    assert.equal(partial.details?.contentHash, undefined);
+  }
+  // The first line alone is over the limit: the notice names a bash fallback and nothing is saved.
+  const huge = result("huge-line.txt");
+  assert.match(huge.content[0].text, /^\[Line 1 is .* exceeds .* limit\. Use bash: sed -n '1p' /);
+  assert.deepEqual(Object.keys(huge.details), ["truncation"]);
   if (!windows) {
     await same({ "real.txt": "linked\n" }, [read("link.txt"), read("gone")], {
       setup: (root) => {
@@ -292,6 +307,8 @@ test("edit: matching, endings, errors and receipts", async () => {
     { tool: "edit", args: { path: "a.js", oldText: "a + b", newText: "legacy" } },
     { tool: "edit", args: { path: "a.js", edits: JSON.stringify([change("a + b", "string")]) } },
     { tool: "edit", args: { path: "a.js", edits: change("a + b", "single") } },
+    // Input that is not an object, or names no replacement, gets the one message.
+    ...[null, 3, "bad", {}, { path: "a.js" }, { path: "a.js", edits: "[]" }, { path: "a.js", edits: "not json" }].map((args) => ({ tool: "edit", args })),
     edit("crlf.txt", [change("beta\ngamma", "BETA\nnew\ngamma")]),
     edit("mixed.txt", [change("two\nthree", "2\n3"), change("four", "4\n")]),
     edit("fancy.txt", [change('He said "hello" - twice.', "She waved.")]),

@@ -88,7 +88,8 @@
   overflow-wrap: anywhere;
 }
 
-.message .empty-hint {
+.message .empty-hint,
+.message .retried-hint {
   margin: var(--s-2) 0 0;
   padding: 0;
   font-family: var(--font-ui);

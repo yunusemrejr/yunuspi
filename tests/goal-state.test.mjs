@@ -695,6 +695,38 @@ test('a taste outage is reported but never enforced, whether or not the taste ow
  assert.match(await unknown.call({action:'complete'}),/refused/,'a state the gate does not know is enforced as before');
 });
 
+test('identical refused closes end on the agent\'s assurance: missing reviews close as unverified, a failed check stops the goal',async t=>{
+ const goalOf=h=>h.entries.filter(entry=>entry.data?.criteria).at(-1).data;
+ const missing={source:'taste',id:'none',state:'none',line:'No taste verdict has been recorded for the current revision abc.',requiresUserWaiver:true};
+ const reason='Docs and installs only; no interface changed, so a taste review cannot apply.';
+ const h=await settledGoal(t,{receipts:[missing]});
+ assert.match(await h.call({action:'complete',reason}),/refused/);
+ const second=await h.call({action:'complete',reason});
+ assert.match(second,/refused/);assert.match(second,/your assurance closes the goal/,'the second refusal names the way out');
+ assert.match(await h.call({action:'complete',reason}),/Goal closed on your assurance/);
+ assert.equal(goalOf(h).status,'achieved');
+ assert.match(goalOf(h).note,/Completed with unverified checks/);assert.match(goalOf(h).note,/No taste verdict/);assert.match(goalOf(h).note,/cannot apply/);
+
+ const bare=await settledGoal(t,{receipts:[missing]});
+ for(let i=0;i<4;i++)assert.match(await bare.call({action:'complete'}),/refused/,'without a stated reason the claim is not an assurance');
+ assert.equal(goalOf(bare).status,'active');
+
+ const edited=await settledGoal(t,{receipts:[missing]});
+ await edited.call({action:'complete',reason});await edited.call({action:'complete',reason});
+ await edited.emit('tool_result',{toolName:'edit',input:{path:'a.ts'}});
+ assert.match(await edited.call({action:'complete',reason}),/refused/,'a change between attempts starts the count again');
+ assert.equal(goalOf(edited).status,'active');
+
+ const failed=await settledGoal(t,{receipts:[RECEIPTS.taste]});
+ for(let i=0;i<2;i++)assert.match(await failed.call({action:'complete',reason}),/refused/);
+ assert.match(await failed.call({action:'complete',reason}),/Goal stopped as blocked/,'a check that ran and failed is never closed on assurance');
+ assert.equal(goalOf(failed).status,'blocked');assert.match(goalOf(failed).note,/checks failed: taste: the verdict asks for a revision/);
+ const closeWith=async state=>{const g=await settledGoal(t,{receipts:[{...missing,id:state,state,line:`Review state ${state}.`}]});for(let i=0;i<3;i++)await g.call({action:'complete',reason});return goalOf(g).status;};
+ assert.equal(await closeWith('needs_work'),'blocked','a failure word in any spelling stops the goal');
+ assert.equal(await closeWith('terminal-blocked'),'blocked');
+ assert.equal(await closeWith('unblocked'),'achieved','a word that only contains a failure word is no failure');
+});
+
 // --- the session log -----------------------------------------------------------------------------------------------------
 test('the session log hears each change of a goal and nothing from an unchanged save',async t=>{
  const sink=Symbol.for('yunus-pi.health.v1'),before=globalThis[sink],heard=[];

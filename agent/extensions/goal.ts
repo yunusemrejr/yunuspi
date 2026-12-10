@@ -36,6 +36,7 @@ import {
 import {
 	block, complete, createGoal, goalAnchor, goalCompletionGate, goalCompletionReceipts, goalIsLive, goalKickoff, goalRestoreNotice, goalStatusText, goalSummary,
 	parseGoalArgs, GOAL_USAGE, recordEvidence, recordEvidenceBatch, restoreGoal, setCriteria, stopGate, reopenRejectedGoal, MAX_CRITERIA, MAX_GOAL_TEXT, MAX_STALLS, type GoalState,
+	assuredClose, countCloseAttempt, goalGateReceipts, ASSURANCE_HINT, ASSURED_CLOSE_AFTER, type CloseAttempts,
 	goalCeiling, goalResumeMessage, goalSpend, raiseCeiling, setAsideOutages, stalledContinuations, withSpendBaseline,
 } from "./lib/goal-state.ts";
 import { sessionObservability } from "./lib/session-observability.ts";
@@ -101,6 +102,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 		while (map.size > 64) map.delete(map.keys().next().value!);
 	};
 	const refused = new Set<string>();
+	let closeAttempts: CloseAttempts | undefined;
 	let lastStop: string | undefined;
 	let lastError: string | undefined;
 	// Spend, time and trouble of the live goal; the course check reads them (lib/course-check.ts).
@@ -323,7 +325,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 	const resetChecks = () => {
 		checkStatic = createStaticCompletionCheck();
 		checkStarts.clear(); backgroundChecks.clear(); planCandidates.clear(); passedPlanCalls.clear();
-		lastCtx = undefined; uncounted = undefined; pointedOut = -1; refused.clear();
+		lastCtx = undefined; uncounted = undefined; pointedOut = -1; refused.clear(); closeAttempts = undefined;
 	};
 	const startGoal = (next: GoalState, ctx: ExtensionContext) => {
 		resetChecks();
@@ -783,16 +785,31 @@ export default function goalExtension(pi: ExtensionAPI): void {
 					const { enforced: gated, outages } = setAsideOutages(await withoutDeclined(ctx, pi, [...currentVerification(ctx), ...verification], { signal }));
 					signal?.throwIfAborted();
 					if (goal !== closing || ctx.hasPendingMessages()) return text("Goal or queued input changed during completion. Use the current instructions.");
-					const decision = goalCompletionGate(goal, { unverifiedWrites: debt(), writeRevision: goal.verification?.revision, uncounted, refused, verification: gated });
+					const gate = { unverifiedWrites: debt(), writeRevision: goal.verification?.revision, uncounted, refused, verification: gated };
+					const decision = goalCompletionGate(goal, gate);
 					const why = String(params.reason ?? "").trim();
-					if (decision.block) {
-						refused.add(decision.key);
-						return text(decision.reason ?? "Completion refused: verification is unresolved.");
-					}
 					// A repeated call must not waive silently: models repeat it on their own. A waiver
 					// needs the reason each gap cannot close here; it is recorded on the goal and shown
 					// to the user.
-					if (decision.waived && why.length < 12) return text("The same checks are still unresolved. Resolve the ones that bear on the requested deliverable, or call complete again with reason naming each remaining item and why. That waiver is recorded and shown to the user.");
+					if (decision.block || decision.waived && why.length < 12) {
+						closeAttempts = countCloseAttempt(closeAttempts, `${goal.verification?.revision ?? 0}\0${decision.key}`);
+						if (closeAttempts.count >= ASSURED_CLOSE_AFTER && why.length >= 12) {
+							const closed = assuredClose(goal, goalGateReceipts(goal, gate), closeAttempts.count, why);
+							closeAttempts = undefined;
+							refused.clear();
+							persist(closed, ctx);
+							noteSessionStopped(ctx, `goal:${closed.id}:${closed.status}`);
+							ctx.ui?.notify?.(`Goal ${closed.id} ${closed.status === "achieved" ? "closed" : "stopped"}: ${closed.note}`, "warning");
+							return text(closed.status === "achieved"
+								? "Goal closed on your assurance. In the final report, name each unverified check and why it does not apply."
+								: `Goal stopped as blocked: ${closed.note} Report the failed checks to the user and stop.`);
+						}
+						if (decision.block) refused.add(decision.key);
+						const refusal = decision.block ? decision.reason ?? "Completion refused: verification is unresolved."
+							: "The same checks are still unresolved. Resolve the ones that bear on the requested deliverable, or call complete again with reason naming each remaining item and why. That waiver is recorded and shown to the user.";
+						return text(closeAttempts.count >= ASSURED_CLOSE_AFTER - 1 ? `${refusal}\n${ASSURANCE_HINT}` : refusal);
+					}
+					closeAttempts = undefined;
 					if (reviewFirst()) return text(`${SELF_REVIEW} Then call complete again.`);
 					refused.clear();
 					const done = decision.waived ? { ...complete(goal, true), note: `Completed with a recorded waiver: ${why.slice(0, 380)}` } : complete(goal, false);

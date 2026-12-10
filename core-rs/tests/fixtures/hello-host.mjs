@@ -23,6 +23,7 @@
 // `{ t: "res", m, ok, v|e }`, and only then is the event answered.
 // An entry `{ "n": "<method>", "p": {...} }` sends a notice instead and does not wait; `once` entries go out one time.
 // `$commands` is the answer to the `commands` request (default `{ "commands": [] }`).
+// `$handlers` is `{ answer }` for the `handlers` request (default `{ "has": true }`).
 import { appendFileSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
@@ -118,6 +119,7 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
 		return send({ t: "res", id: frame.id, ok: true, v: rule.answer ?? defaults[frame.m] });
 	}
 	if (frame.m === "commands") return send({ t: "res", id: frame.id, ok: true, v: script.$commands ?? { commands: [] } });
+	if (frame.m === "handlers") return send({ t: "res", id: frame.id, ok: true, v: script.$handlers?.answer ?? { has: true } });
 	if (frame.m === "models") {
 		const models = catalog();
 		const available = models.map((model) => ({ provider: model.provider, id: model.id }));

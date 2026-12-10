@@ -191,7 +191,7 @@ test('a team setting the launch cannot use is reported under its own code, not a
 
 test('a child with no agent, or one named only by its role, gets that role\'s default agent', () => {
   const none = () => false;
-  assert.deepEqual(team.agentForRole(undefined, undefined, none), { agent: 'delegate' });
+  assert.deepEqual(team.agentForRole(undefined, undefined, none), { agent: 'delegate', role: 'main' }, 'no agent and no role is a general sub-agent on the session\'s model');
   assert.deepEqual(team.agentForRole(undefined, 'legwork', none), { agent: 'delegate' });
   assert.deepEqual(team.agentForRole(undefined, 'helper', none), { agent: 'worker' });
   assert.deepEqual(team.agentForRole(undefined, 'main', none), { agent: 'delegate' });

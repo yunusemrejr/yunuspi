@@ -15,9 +15,9 @@ const {projectCheckCommand,createProjectTestLifecycle,andChainChecks}=await impo
 const samePath=(left,right)=>{try{return fs.realpathSync.native(left)===fs.realpathSync.native(right);}catch{return false;}};
 
 test('non-check shell calls scan on result only; real checks still bind the current tree before execution',async t=>{
- const cwd=fs.mkdtempSync(path.join(os.tmpdir(),'test-scan-count-')),tools={};let scans=0;
+ const cwd=fs.mkdtempSync(path.join(os.tmpdir(),'test-scan-count-')),tools={};let scans=0,clock=1000;
  const ctx={cwd};
- const api=createProjectTestLifecycle({registerTool:d=>tools[d.name]=d,getActiveTools:()=>['project_tests','bash'],appendEntry(){}},{discover:async()=>{scans++;return {root:cwd,sources:{'value.js':String(fs.statSync(path.join(cwd,'value.js')).mtimeMs)},tests:[],manifests:[],scripts:[]};}});
+ const api=createProjectTestLifecycle({registerTool:d=>tools[d.name]=d,getActiveTools:()=>['project_tests','bash'],appendEntry(){}},{discover:async()=>{scans++;return {root:cwd,sources:{'value.js':String(fs.statSync(path.join(cwd,'value.js')).mtimeMs)},tests:[],manifests:[],scripts:[]};},now:()=>clock});
  fs.writeFileSync(path.join(cwd,'value.js'),'export const value=1;');
  t.after(()=>{api.shutdown();fs.rmSync(cwd,{recursive:true,force:true});});
  await api.restore(ctx);api.input({source:'interactive',text:'Fix the value and verify its regression'});
@@ -26,7 +26,11 @@ test('non-check shell calls scan on result only; real checks still bind the curr
  await api.call(read,ctx);assert.equal(scans,before,'no duplicate pre-probe project scan');
  fs.writeFileSync(path.join(cwd,'value.js'),'export const value=2;');
  await api.result({...read,isError:false,details:{exitCode:0},content:[]},ctx);
- assert.equal(scans,before+1);assert.ok(api.snapshot().changed.includes('value.js'),'external mutations are still observed on result');
+ assert.equal(scans,before,'a read-only result within 30 s of the last walk does not walk again');
+ assert.ok(!api.snapshot().changed.includes('value.js'),'an external change made right after a walk stays unseen inside the window');
+ clock+=30_000;
+ await api.result({...read,toolCallId:'read-later',isError:false,details:{exitCode:0},content:[]},ctx);
+ assert.equal(scans,before+1);assert.ok(api.snapshot().changed.includes('value.js'),'external mutations are observed on the first read-only result after the window');
  const run={toolName:'bash',toolCallId:'test',input:{command:'node --test'}};
  await api.call(run,ctx);assert.equal(scans,before+2,'verification still captures a fresh source identity');
  fs.writeFileSync(path.join(cwd,'value.js'),'export const value=3;');
@@ -34,11 +38,54 @@ test('non-check shell calls scan on result only; real checks still bind the curr
  assert.notEqual(api.snapshot().need,null,'an edit during a passing check still invalidates that receipt');
 });
 
+test('a change made inside the window is observed by the next walk of any kind, and a mutating shell result always walks',async t=>{
+ const cwd=fs.mkdtempSync(path.join(os.tmpdir(),'test-scan-window-')),file=path.join(cwd,'value.js');let scans=0;
+ const api=createProjectTestLifecycle({registerTool(){},getActiveTools:()=>['project_tests','bash'],appendEntry(){}},{discover:async()=>{scans++;return {root:cwd,sources:{'value.js':String(fs.statSync(file).mtimeMs)},tests:[],manifests:[],scripts:[]};},now:()=>1000});
+ fs.writeFileSync(file,'export const value=1;');
+ t.after(()=>{api.shutdown();fs.rmSync(cwd,{recursive:true,force:true});});
+ const ctx={cwd};await api.restore(ctx);await api.call({toolName:'bash',toolCallId:'seed',input:{command:'node --test'}},ctx);
+ const read=id=>({toolName:'bash',toolCallId:id,input:{command:'git status --short'},isError:false,details:{exitCode:0},content:[]});
+ const walked=scans;
+ fs.writeFileSync(file,'export const value=2;');
+ await api.result(read('r1'),ctx);
+ assert.equal(scans,walked);assert.deepEqual(api.snapshot().changed,[]);
+ // The next walk, whatever asked for it, still observes the change as an external one.
+ await api.call({toolName:'bash',toolCallId:'check',input:{command:'node --test'}},ctx);
+ assert.equal(scans,walked+1);assert.deepEqual(api.snapshot().changed,['value.js']);
+ // A shell command that may write files walks inside the window and sees a change made meanwhile.
+ fs.writeFileSync(file,'export const value=3;\n');
+ await api.result({...read('w1'),input:{command:'echo hi > out.txt'}},ctx);
+ assert.equal(scans,walked+2);
+});
+
+test('a read-only result skipped while a walk is in flight is still owed to the following walk',async t=>{
+ const cwd=fs.mkdtempSync(path.join(os.tmpdir(),'test-scan-inflight-')),file=path.join(cwd,'value.js');let scans=0,hold;const observed=[];
+ const api=createProjectTestLifecycle({registerTool(){},getActiveTools:()=>['project_tests','bash'],appendEntry(){}},{discover:async()=>{scans++;const gate=hold;if(gate)await gate.promise;return {root:cwd,sources:{'value.js':String(fs.statSync(file).mtimeMs)},tests:[],manifests:[],scripts:[]};},onFacts:(_facts,observe)=>observed.push(observe),now:()=>1000});
+ fs.writeFileSync(file,'export const value=1;');
+ t.after(()=>{api.shutdown();fs.rmSync(cwd,{recursive:true,force:true});});
+ const ctx={cwd};await api.restore(ctx);
+ const read=id=>({toolName:'bash',toolCallId:id,input:{command:'git status --short'},isError:false,details:{exitCode:0},content:[]});
+ const check=id=>({toolName:'bash',toolCallId:id,input:{command:'node --test'}});
+ await api.result(read('r0'),ctx);
+ const settled=scans;let release;hold={promise:new Promise(resolve=>{release=resolve;})};observed.length=0;
+ const walking=api.call(check('check-1'),ctx);
+ while(scans===settled)await new Promise(resolve=>setImmediate(resolve));
+ await api.result(read('r1'),ctx);
+ assert.equal(scans,settled+1,'the skipped result starts no walk');
+ hold=undefined;release();await walking;
+ assert.deepEqual(observed,[true],'the running walk settles only the skip that came before it');
+ await api.call(check('check-2'),ctx);
+ assert.deepEqual(observed,[true,true],'the following walk observes changes, as the skip during the walk owed');
+ await api.call(check('check-3'),ctx);
+ assert.deepEqual(observed,[true,true,false],'and only once');
+});
+
 test('verification rescans reuse unchanged bytes and invalidate a same-size rewrite with restored mtime', async t => {
  const cwd=fs.mkdtempSync(path.join(os.tmpdir(),'test-source-digest-'));
  const file=path.join(cwd,'value.js'),ctx={cwd};
  const tools={};
- const api=createProjectTestLifecycle({registerTool:d=>tools[d.name]=d,getActiveTools:()=>['project_tests','bash'],appendEntry(){}});
+ let clock=1000;
+ const api=createProjectTestLifecycle({registerTool:d=>tools[d.name]=d,getActiveTools:()=>['project_tests','bash'],appendEntry(){}},{now:()=>clock});
  const open=fs.openSync,read=fs.readFileSync;
  let sourceReads=0;
  fs.openSync=(filename,...args)=>{if(samePath(filename,file))sourceReads++;return open(filename,...args);};
@@ -61,6 +108,7 @@ test('verification rescans reuse unchanged bytes and invalidate a same-size rewr
  const rewritten=fs.statSync(file,{bigint:true});
  assert.equal(rewritten.mtimeNs,stat.mtimeNs);
  assert.equal(rewritten.size,stat.size);
+ clock+=30_000;
  await api.result(probe,ctx);
  assert.ok(sourceReads>afterScan,'a changed source version is read again');
  assert.notEqual(api.snapshot().tree,before);

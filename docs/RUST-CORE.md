@@ -50,6 +50,8 @@ These live in the core and move to Rust, each with a test:
 - the active tools, the system prompt, the model and the thinking level read at every request of a run, so a tool an extension activates, or a model it selects, is used from the next request
 - within one assistant message, `bash`, `write`, `edit` and `powershell` run alone and in the order given, while the read-only built-ins (`read`, `grep`, `find`, `ls`) and extension tools overlap; an extension tool that declares `executionMode: "sequential"` runs alone too
 - the transient provider wordings that are retried, and the two that ask for compaction (`tests/provider-error-retry.test.mjs`)
+- a later failure in a run gets the full retry budget again; a lost connection keeps retrying for about four and a half minutes (`retry.networkMaxRetries`, default 12) and says so; a cut stream retries the same request without keeping the partial answer
+- a failure waiting cannot fix (payment, credits, a refused key, a missing model, a rate limit retries did not clear) moves the same message to another model with credentials that is not cooling, fits the context and, for account faults, sits on another provider; at most three switches a run, each with one notice, and the desktop keeps the turn open meanwhile (`core-rs/session/fallback.rs`, `core-rs/tests/core-retry-fallback.test.mjs`)
 - searches ignoring the user's ripgrep config (`rg --no-config`)
 
 This list is a start. Before a module is replaced, its git history and tests are read, and every behaviour found there gets a Rust test.

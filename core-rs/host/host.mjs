@@ -345,8 +345,10 @@ export class ExtensionHost {
     return {
       hello: (p) => this.#hello(p),
       emit: afterHello("emit", async (p, ctx) => {
+        // The branch as of this request: the notices that arrive while earlier events finish are later than it.
+        const branch = p.event?.type === "session_before_compact" ? this.manager.getBranch() : undefined;
         await this.eventTail;
-        return (await this.#dispatch(p.event, ctx.signal)) ?? {};
+        return (await this.#dispatch(p.event, ctx.signal, branch)) ?? {};
       }),
       input: afterHello("input", (p, ctx) => this.#input(p, ctx.signal)),
       system_prompt: afterHello("system_prompt", (p) => this.#systemPrompt(p)),
@@ -360,12 +362,17 @@ export class ExtensionHost {
         emitEvent: (event) => this.peer.notify("stream_event", { id: ctx.id, event }),
       })),
       commands: afterHello("commands", () => ({ commands: this.#commandList() })),
+      // Whether an event has a handler, for the core to skip a payload nobody would read.
+      handlers: afterHello("handlers", (p) => {
+        if (typeof p?.event !== "string") throw new Error("handlers needs an event name");
+        return { has: this.session.extensionRunner.hasHandlers(p.event) };
+      }),
       user_bash: afterHello("user_bash", (p) => this.#userBash(p)),
       shutdown: afterHello("shutdown", (p) => this.#shutdown(p)),
     };
   }
 
-  async #dispatch(event, signal) {
+  async #dispatch(event, signal, branch) {
     const session = this.session;
     const runner = session.extensionRunner;
     if (!event || typeof event.type !== "string") throw new Error("emit needs an event with a type");
@@ -419,6 +426,19 @@ export class ExtensionHost {
       case "resources_discover":
         // `session_start` already applies them, as bindExtensions does.
         return {};
+      case "session_before_compact": {
+        // Handlers add to `preparation` in place (a plan to keep, notes to weigh); the core has its own copy, so what they changed goes back.
+        const lists = (preparation) => JSON.stringify([preparation?.messagesToSummarize, preparation?.turnPrefixMessages]);
+        const before = lists(event.preparation);
+        // The host holds the branch the core compacts; it is not sent again with every compaction.
+        event.branchEntries ??= branch ?? this.manager.getBranch();
+        const result = await runner.emit(event);
+        const { messagesToSummarize, turnPrefixMessages } = event.preparation ?? {};
+        return {
+          ...(result && typeof result === "object" ? result : {}),
+          ...(lists(event.preparation) === before ? {} : { preparation: { messagesToSummarize, turnPrefixMessages } }),
+        };
+      }
       case "delivery_check":
         return this.#deliveryCheck(event.deliveryId);
       case "pi_provider_recovery": {

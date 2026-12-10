@@ -62,6 +62,7 @@ A write from an extension is applied to the copy at once and sent to the core as
 | `models` | `{refresh?: bool}` | `{models, available, errors}`: the composed catalog the JavaScript core shows; `available` lists `{provider, id}` of the models with credentials |
 | `auth` | `{provider, modelId}` | `{ok, apiKey?, headers?, baseUrl?, subscription?, error?}`; OAuth tokens are refreshed here; `subscription` is true when the provider is signed in with a flat-rate plan, and the core marks the cost of its native requests with it (responses of `stream` carry the host's own mark, which the core keeps); asked for every request, compaction summaries included |
 | `stream` | `{model, context, options}` | the final assistant message; events come as `stream_event` notices with the request id; a compaction summary of such a model is one of these requests, without tools |
+| `handlers` | `{event}` | `{has}`: whether any extension handles that event |
 | `user_bash` | `{command, excludeFromContext, cwd}` | the first handler result, as `emitUserBash` |
 | `shutdown` | `{reason}` | `{}` after `session_shutdown` handlers ran; the host then exits |
 
@@ -79,7 +80,8 @@ Notices from the core: `abort {id}` cancels a request in progress (its signal ab
 | `before_provider_request` | `{payload}` replaces the request body |
 | `before_provider_headers` | `{headers}` replace the headers (`null` removes one) |
 | `message_end` | `{message?}`: the core forwards every finished message, with `requestedModel` for a response; a replacement message is not applied yet |
-| `session_before_switch`, `_fork`, `_compact`, `_tree` | `{cancel?, ...}` as in JavaScript |
+| `session_before_switch`, `_fork`, `_compact`, `_tree` | `{cancel?, ...}` as in JavaScript. The core sends `session_before_switch` (`reason: "new"`) before a `new_session` command and `session_before_compact` with `{preparation, customInstructions, reason, willRetry}` before every compaction, after asking the host with `handlers {event}` (answer `{has}`) whether any extension listens; the host adds `branchEntries` from its own copy of the session, so the branch is not sent again. `session_before_compact` may also answer `{compaction: {summary, firstKeptEntryId, tokensBefore, usage?, details?}}` to supply the summary, and `{preparation: {messagesToSummarize?, turnPrefixMessages?}}` when a handler changed those lists (the host sends them only then) |
+| `session_compact`, `session_compact_failed`, `session_abort` | observed: after a compaction `{compactionEntry, fromExtension, reason, willRetry}`; after one that failed or was stopped `{reason, aborted, errorMessage?, willRetry, fromExtension}`; after an `abort` `{reason}` |
 | `pi_provider_recovery` | `{decision?, modelChanged}` |
 | every other event | ignored; the core still waits for the answer, so handlers finish in order, as they do in JavaScript |
 

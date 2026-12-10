@@ -18,8 +18,18 @@ export interface LaunchedChild {
 	key?: string;
 }
 
+/** A general sub-agent of a launched run: its place among the run's children and what it was asked. */
+interface GeneralSlot {
+	index: number;
+	label: string;
+}
+
 interface Memory {
 	launches: Map<string, { startedAt: number; children: LaunchedChild[] }>;
+	/** Runs holding general sub-agent slots; a slot lasts as long as its child is at work. */
+	general: Map<string, { startedAt: number; slots: GeneralSlot[] }>;
+	/** General children of calls still being launched or running in the foreground; released when the call returns. */
+	held: Set<GeneralSlot[]>;
 	/** Key of a call refused once, with the run it was refused for; the same call sent again runs. */
 	refused: Map<string, string>;
 }
@@ -43,7 +53,7 @@ const flat = (text: string): string => text.replace(/\s+/g, " ").trim();
 
 function memoryOf(state: SessionState): Memory {
 	let memory = memories.get(state);
-	if (!memory) memories.set(state, (memory = { launches: new Map(), refused: new Map() }));
+	if (!memory) memories.set(state, (memory = { launches: new Map(), general: new Map(), held: new Set(), refused: new Map() }));
 	return memory;
 }
 
@@ -100,6 +110,93 @@ function running(state: SessionState): { id: string; startedAt: number; child: L
 		});
 	}
 	return alive;
+}
+
+/** At most this many general sub-agents (the model's own sub-agents, on its own model) run at once in a session. */
+export const GENERAL_CHILD_LIMIT = 2;
+
+type ChildPicker = (item: Item) => boolean;
+
+/**
+ * How many of a call's general children run at the same time: a `tasks` batch and a
+ * parallel group run together, chain steps one after another. A dynamic parallel step
+ * has no count to read before it runs, so it is unbounded.
+ */
+export function generalPeak(params: object, isGeneral: ChildPicker): number {
+	const call = params as Item;
+	const object = (value: unknown): value is Item => !!value && typeof value === "object" && !Array.isArray(value);
+	const together = (items: unknown[]): number => items.filter((item) => object(item) && isGeneral(item)).length;
+	if (Array.isArray(call.tasks)) return together(call.tasks);
+	if (Array.isArray(call.chain)) {
+		return Math.max(0, ...call.chain.map((step) => {
+			if (!object(step)) return 0;
+			if (Array.isArray(step.parallel)) return together(step.parallel);
+			if (object(step.parallel)) return isGeneral(step.parallel) ? Number.POSITIVE_INFINITY : 0;
+			return isGeneral(step) ? 1 : 0;
+		}));
+	}
+	return isGeneral(call) ? 1 : 0;
+}
+
+/** The indexes (launch order, as `mapChildren` counts) of a call's children that are general. */
+export function generalSlots(params: object, isGeneral: ChildPicker): GeneralSlot[] {
+	const slots: GeneralSlot[] = [];
+	mapChildren(params, (item, index) => {
+		if (isGeneral(item)) {
+			const task = typeof item.task === "string" ? item.task : "";
+			const mark = task.lastIndexOf(CHILD_TASK_MARK);
+			slots.push({ index, label: flat(mark >= 0 ? task.slice(mark + CHILD_TASK_MARK.length) : task).slice(0, LABEL_CHARS) });
+		}
+		return item;
+	});
+	return slots;
+}
+
+/** Hold general sub-agent slots for a started run until its children finish. */
+export function rememberGeneral(state: SessionState, runId: string, slots: GeneralSlot[]): void {
+	if (slots.length) memoryOf(state).general.set(runId, { startedAt: Date.now(), slots });
+}
+
+/** Hold slots for a call's general children until it returns (a foreground child runs inside its call). Only as many as run at once (the call's peak) are held: a chain's sequential steps share one. Returns the release. */
+export function holdGeneral(state: SessionState, slots: GeneralSlot[], peak: number): () => void {
+	const mine = slots.slice(0, peak);
+	if (!mine.length) return () => {};
+	const { held } = memoryOf(state);
+	held.add(mine);
+	return () => { held.delete(mine); };
+}
+
+function runningGeneral(state: SessionState): { id: string; label: string }[] {
+	const { general, held } = memoryOf(state);
+	const alive: { id: string; label: string }[] = [];
+	for (const slots of held) for (const slot of slots) alive.push({ id: "this-session", label: slot.label });
+	for (const [id, held] of general) {
+		const job = state.asyncJobs.get(id);
+		if (!job || !ALIVE.has(job.status)) {
+			general.delete(id);
+			continue;
+		}
+		for (const slot of held.slots) {
+			const step = job.steps?.[slot.index];
+			if (!step || STEP_AT_WORK.has(step.status)) alive.push({ id, label: slot.label });
+		}
+	}
+	return alive;
+}
+
+/**
+ * The refusal for a call that would leave more than GENERAL_CHILD_LIMIT general
+ * sub-agents at work in this session, naming the ones running, or undefined.
+ * Background runs count while their job is at work, foreground and launching calls while held.
+ */
+export function refuseOverGeneralLimit(state: SessionState, peak: number): string | undefined {
+	if (peak === 0) return undefined;
+	const alive = runningGeneral(state);
+	if (peak <= GENERAL_CHILD_LIMIT - alive.length) return undefined;
+	const rule = `At most ${GENERAL_CHILD_LIMIT} general sub-agents run at once in a session.`;
+	if (peak > GENERAL_CHILD_LIMIT) return `${rule} This call would run ${Number.isFinite(peak) ? peak : "an open number of them"} together; send at most ${GENERAL_CHILD_LIMIT}, or use role:"legwork" for searches and reads.`;
+	const named = alive.map(({ id, label }) => `${id === "this-session" ? "foreground" : id.slice(0, 8)}${label ? ` (${label})` : ""}`).join(", ");
+	return `${rule} ${alive.length} running now: ${named}. Their reports arrive on their own; launch this one after one finishes, stop one with subagent({action:"stop", id}), or do the work yourself.`;
 }
 
 /**

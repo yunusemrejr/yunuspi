@@ -7,13 +7,14 @@
  * always runs on the session's model: the history it replays is cached only
  * there. Its effort controller (Jev) picks the thinking level at launch, from
  * the session's ceiling lowered by the caps and the role's own ceiling. */
-import { loadTeamConfig, resolveAgentRole, resolveRoleRoute, resolveTeamModel, roleThinkingCeiling, TEAM_ROLES, type TeamRole, type TeamSettings } from "../../../../lib/team.ts";
+import { loadTeamConfig, resolveAgentRole, resolveModelSetting, resolveRoleRoute, resolveTeamModel, roleThinkingCeiling, TEAM_ROLES, type TeamRole, type TeamSettings } from "../../../../lib/team.ts";
+import { forbiddenPaidRoute } from "../../../../lib/vendor-policy.ts";
 import { codexSessionOverBudget } from "../../../../lib/codex-usage.ts";
 import { agentWritesFiles, isFreeRoute, pickFreeRoutes } from "../../../../lib/free-models.ts";
 import { SUBAGENT_ORCHESTRATOR_SESSION_ID_ENV, SUBAGENT_ROLE_ENV } from "./pi-args.ts";
 import { fallbackRoutesAfter } from "./route-fallback.ts";
 import { mapChildren } from "./session-siblings.ts";
-import { splitKnownThinkingSuffix, type ModelInfo as AvailableModelInfo, type ThinkingLevel } from "../../shared/model-info.ts";
+import { findModelInfo, getSupportedThinkingLevels, rememberModelThinkingLevels, splitKnownThinkingSuffix, type ModelInfo as AvailableModelInfo, type ThinkingLevel } from "../../shared/model-info.ts";
 
 export type { AvailableModelInfo };
 
@@ -39,6 +40,45 @@ export function sessionChildModel(parentModel: ParentModel | undefined): string 
 	return `${parentModel.provider}/${parentModel.id}`;
 }
 
+/** The generic agents a model's own sub-agent runs as; a child of one of them with role `main` is a general sub-agent. */
+export const GENERAL_AGENTS: ReadonlySet<string> = new Set(["delegate", "worker"]);
+
+/** Whether a child is a general sub-agent: a generic agent on the session's own model. */
+export function isGeneralChild(
+	item: { agent?: unknown; role?: unknown },
+	team: Pick<TeamSettings, "roles">,
+	agents: readonly { name: string; extraFields?: Record<string, string> }[],
+): boolean {
+	if (typeof item.agent !== "string" || !GENERAL_AGENTS.has(item.agent)) return false;
+	const role = (TEAM_ROLES as readonly unknown[]).includes(item.role) ? (item.role as TeamRole) : undefined;
+	return resolveAgentRole(agents.find((agent) => agent.name === item.agent) ?? { name: item.agent }, team, role) === "main";
+}
+
+/**
+ * The model a call names for its children, or why it cannot be used. Usable means the
+ * registry lists it with credentials (`available` is the list of models with a key), the
+ * paid-vendor rule allows it, and a bare id picks one model. A `:thinking` suffix is dropped:
+ * the launch sets each child's level. The caller then runs the children on the session's model.
+ */
+export function resolveNamedModel(
+	requested: unknown,
+	available: readonly AvailableModelInfo[] | undefined,
+	sessionModel: ParentModel | undefined,
+	paidVendors: TeamSettings["paidVendors"],
+): { model: ParentModel } | { reason: string } {
+	if (typeof requested !== "string" || !requested.trim()) return { reason: "model must be a provider/id text" };
+	const { baseModel } = splitThinkingSuffix(requested.trim());
+	if (!available || available.length === 0) return { reason: `no model list with credentials is known here to check '${baseModel}' against` };
+	const info = baseModel.includes("/") ? undefined : findModelInfo(baseModel, [...available], sessionModel?.provider);
+	if (!baseModel.includes("/") && !info) return { reason: `'${baseModel}' names no single available model; write provider/id` };
+	const route = resolveModelSetting(info?.fullId ?? baseModel, available.map((model) => ({ provider: model.provider, id: model.id })));
+	if (!route) return { reason: `'${baseModel}' is not among the models with credentials` };
+	const forbidden = forbiddenPaidRoute(route);
+	if (forbidden && paidVendors !== "allow") return { reason: `'${route}' ${forbidden}` };
+	const slash = route.indexOf("/");
+	return { model: { provider: route.slice(0, slash), id: route.slice(slash + 1) } };
+}
+
 export interface ChildRoute {
 	model: string;
 	/** The routes the child may start on, `model` first; only when there is more than one. With free models leading, they come first and the role's own model last; otherwise the same model on another provider the user has configured, then the session's model (see route-fallback.ts). */
@@ -50,7 +90,7 @@ export interface ChildRoute {
 }
 
 export function resolveChildRoute(input: {
-	agent: { name: string; extraFields?: Record<string, string>; tools?: readonly string[] };
+	agent: { name: string; extraFields?: Record<string, string>; tools?: readonly string[]; generalModel?: ParentModel };
 	callRole?: TeamRole;
 	forked: boolean;
 	parentModel: ParentModel | undefined;
@@ -66,21 +106,23 @@ export function resolveChildRoute(input: {
 	const team = input.team ?? loadTeamConfig(input.cwd).team;
 	const role = resolveAgentRole(input.agent, team, input.callRole);
 	const maxThinking = roleThinkingCeiling(role, team);
+	// The model the call named for its general sub-agents is theirs alone: it stands in for the session's for them (see GENERAL_AGENTS), not for a sibling of another role.
+	const parentModel = input.agent.generalModel && GENERAL_AGENTS.has(input.agent.name) && role === "main" ? input.agent.generalModel : input.parentModel;
 	// A legwork child launched by a legwork child is the nested tier; it never picks free models.
 	const nested = role === "legwork" && process.env[SUBAGENT_ROLE_ENV] === "legwork" && team.sublegwork !== undefined && team.sublegwork !== "inherit";
 	let roleModel = nested
 		? resolveTeamModel("sublegwork", team.sublegwork, typeof input.availableModels === "function" ? input.availableModels() : input.availableModels, team.paidVendors)
-		: resolveRoleRoute(role, team, input.parentModel, input.availableModels);
+		: resolveRoleRoute(role, team, parentModel, input.availableModels);
 	if (role === "helper" && roleModel.startsWith("openai-codex/") && team.subscriptionPoints > 0) {
 		const overBudget = input.overBudget ?? codexSessionOverBudget;
 		if (overBudget(process.env[SUBAGENT_ORCHESTRATOR_SESSION_ID_ENV] || input.sessionId, team.subscriptionPoints)) {
-			roleModel = resolveRoleRoute("legwork", team, input.parentModel, input.availableModels);
+			roleModel = resolveRoleRoute("legwork", team, parentModel, input.availableModels);
 		}
 	}
 	// Legwork runs on the best measured free OpenRouter model while the day's free requests last, and falls back through the next ones to the role's own model.
 	const free = role === "legwork" && !nested && team.free === "on" ? pickFreeRoutes({ writes: agentWritesFiles(input.agent.tools) }).map((pick) => pick.route) : [];
 	// A configured role model needs no session model; only the comparison with it does.
-	const sessionRoute = input.parentModel ? sessionChildModel(input.parentModel) : undefined;
+	const sessionRoute = parentModel ? sessionChildModel(parentModel) : undefined;
 	// A route the Team settings chose can fail to start; the session's own route is the user's primary and gets no fallback. A free-led run keeps its own list (it ends on the role's model and the child recovers along it).
 	const alternatives = free.length || isFreeRoute(roleModel) || roleModel === sessionRoute ? [] : fallbackRoutesAfter({
 		primary: roleModel,
@@ -90,11 +132,20 @@ export function resolveChildRoute(input: {
 	});
 	const routes = [...new Set([...free, roleModel, ...alternatives])];
 	const model = routes[0]!;
+	// A child runs at no level its model lacks: launch and report clamp to the highest it supports (see clampThinkingForModel).
+	let known: AvailableModelInfo[] | undefined;
+	try { known = typeof input.availableModels === "function" ? input.availableModels() : input.availableModels; } catch { /* the launch reads the registry again and reports the failure */ }
+	for (const route of routes) {
+		const info = findModelInfo(route, known);
+		if (info?.reasoning !== undefined) rememberModelThinkingLevels(route, getSupportedThinkingLevels(info));
+	}
 	const onSessionModel = sessionRoute !== undefined && model === sessionRoute;
+	// A general sub-agent runs as the main role whatever its agent's own role says, so the child is told so even on the session's model.
+	const general = GENERAL_AGENTS.has(input.agent.name) && role === "main";
 	return {
 		model,
 		...(routes.length > 1 ? { routes } : {}),
-		...(!onSessionModel ? { shownRole: role } : {}),
+		...(!onSessionModel || general ? { shownRole: role } : {}),
 		...(maxThinking ? { maxThinking } : {}),
 	};
 }

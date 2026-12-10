@@ -32,7 +32,7 @@ import {
 	type ResolvedToolBudget,
 	type RunFanoutBudgetDescriptor,
 } from "../../shared/types.ts";
-import { THINKING_LEVELS, splitKnownThinkingSuffix } from "../../shared/model-info.ts";
+import { THINKING_LEVELS, clampThinkingForModel, splitKnownThinkingSuffix } from "../../shared/model-info.ts";
 import { decodeThinkingCeiling, intersectThinkingCeilings, SUBAGENT_THINKING_CEILING_ENV } from "../../shared/thinking-ceiling.ts";
 import { encodeRunFanoutBudgetDescriptor, RUN_FANOUT_BUDGET_ENV } from "./run-fanout-budget.ts";
 import {
@@ -284,21 +284,20 @@ export function applyThinkingSuffix(
 	thinking: string | false | undefined,
 	replaceExisting = false,
 ): string | undefined {
-	if (!model || !thinking) return model;
+	if (!model) return model;
+	const { baseModel, thinkingSuffix } = splitKnownThinkingSuffix(model);
+	// A suffix the model already carries stays unless the caller replaces it; either way the child gets a level its model supports.
+	const requested = thinkingSuffix && !replaceExisting ? thinkingSuffix.slice(1) : thinking;
+	if (!requested) return model;
+	const level = clampThinkingForModel(model, requested);
 	// "off" (and its "none" alias) is the absence of thinking: the
 	// thinkingLevelMap maps it to null = no suffix. Emitting a literal
 	// ":off" produces model IDs the child resolver rejects ("Model X:off
 	// not found") on several providers, which then wrongly excludes the
 	// healthy base model. Strip instead of appending.
-	if (thinking === "off" || thinking === "none") return replaceExisting ? stripThinkingSuffix(model) : model;
-	const colonIdx = model.lastIndexOf(":");
-	if (
-		colonIdx !== -1 &&
-		THINKING_LEVELS.some((level) => level === model.substring(colonIdx + 1))
-	) {
-		return replaceExisting ? `${model.slice(0, colonIdx)}:${thinking}` : model;
-	}
-	return `${model}:${thinking}`;
+	if (level === "off" || level === "none") return thinkingSuffix && (replaceExisting || level !== requested) ? baseModel : model;
+	if (thinkingSuffix) return level === requested && !replaceExisting ? model : `${baseModel}:${level}`;
+	return `${model}:${level}`;
 }
 
 /** The routes a child may start on (see ChildRoute.routes) as launch candidates carrying the launch's thinking suffix; none when the route has no alternatives. A fast-mode child stays on its one route: the priority-tier request it adds is not valid on another provider. */

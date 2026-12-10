@@ -321,6 +321,13 @@ async function workerFor(id) {
         if (remembered) {
           try { store.update(id, { thinkingLevel: remembered }); } catch { /* a stale cache is recoverable next start */ }
         }
+        // A failed answer the core will retry leaves the turn open; retries that run out end it.
+        if (event.type === 'agent_start' || event.type === 'agent_settled') worker.retryHeld = false;
+        if (event.type === 'agent_end') worker.retryHeld = event.willRetry === true && !event.aborted;
+        if (event.type === 'auto_retry_end' && event.success === false && worker.retryHeld) {
+          worker.retryHeld = false;
+          saveTurnState(id, 'interrupted', 'failed', String(event.finalError || 'The model returned an error.'));
+        }
         if (event.type === 'agent_start' || event.type === 'agent_end' && !event.willRetry) {
           if (event.type === 'agent_start') saveTurnState(id, 'running');
           else if (event.aborted) saveTurnState(id, 'interrupted', 'stopped');

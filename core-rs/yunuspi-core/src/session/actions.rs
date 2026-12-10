@@ -220,7 +220,10 @@ impl Session {
             }),
             "abort" => {
                 self.abort();
-                done(json!({}))
+                Box::pin(async move {
+                    this.announce_abort().await?;
+                    Ok(json!({}))
+                })
             }
             "compact" => Box::pin(async move {
                 if this.is_running() {

@@ -117,7 +117,19 @@ pub fn event(mut record: Value) -> Option<Value> {
     match record["type"].as_str().unwrap_or_default() {
         "tool_execution_update" => return None,
         "message_start" if record["message"]["role"] == "toolResult" => return None,
-        kind @ ("agent_end" | "turn_end") => return Some(json!({ "type": kind })),
+        // The app is told a run that ended will go on, so it does not show the failure as final.
+        "agent_end" => {
+            // A final end stays the bare `{type}` the JavaScript core sends.
+            let mut end = json!({ "type": "agent_end" });
+            if record["willRetry"] == true {
+                end["willRetry"] = json!(true);
+                if record["reason"].is_string() {
+                    end["reason"] = record["reason"].clone();
+                }
+            }
+            return Some(end);
+        }
+        "turn_end" => return Some(json!({ "type": "turn_end" })),
         kind @ ("message_start" | "message_end") => {
             if kind == "message_start" && record["message"]["role"] == "assistant" {
                 record["message"]["content"] = json!([]);

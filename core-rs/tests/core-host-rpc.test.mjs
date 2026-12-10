@@ -194,3 +194,92 @@ test("the real host: an extension command opens a dialog, the client answers it,
 		await core.finish();
 	}
 });
+
+test("the real host: a session_before_switch handler may ask the person, whose answer arrives while new_session waits", async () => {
+	const box = sandbox();
+	mkdirSync(join(box.agent, "extensions"));
+	writeFileSync(join(box.agent, "extensions", "leave.js"), `export default function (pi) {
+  pi.on("session_before_switch", async (_event, ctx) => {
+    const leave = await ctx.ui.confirm("Leave this session?", "Unsaved notes stay here.");
+    return leave ? undefined : { cancel: true };
+  });
+}
+`);
+	const core = new Core(box, {});
+	try {
+		for (const [id, leave] of [["n1", true], ["n2", false]]) {
+			core.send({ id, type: "new_session" });
+			const dialog = await core.next((line) => line.type === "extension_ui_request" && line.method === "confirm" && line.title === "Leave this session?" && !line.answered, "confirm request", 60_000);
+			dialog.answered = true;
+			core.send({ type: "extension_ui_response", id: dialog.id, confirmed: leave });
+			const response = await core.next((line) => line.type === "response" && line.id === id, "new_session response");
+			assert.equal(response.success, true, response.error);
+			assert.equal(response.data.cancelled, !leave);
+		}
+	} finally {
+		await core.finish();
+	}
+});
+
+const leaveExtension = (box, body) => {
+	mkdirSync(join(box.agent, "extensions"));
+	writeFileSync(join(box.agent, "extensions", "leave.js"), `export default function (pi) {
+  pi.on("session_before_switch", async (_event, ctx) => {
+${body}
+  });
+}
+`);
+};
+const confirmLeave = `    const leave = await ctx.ui.confirm("Leave this session?", "Unsaved notes stay here.");
+    return leave ? undefined : { cancel: true };`;
+const leaveDialog = (core, seen) => core.next((line) => line.type === "extension_ui_request" && line.method === "confirm" && !seen.has(line.id), "confirm request", 60_000);
+const withinSeconds = (seconds, promise, what) => Promise.race([promise, new Promise((_, fail) => setTimeout(() => fail(new Error(`${what} took over ${seconds} s`)), seconds * 1000))]);
+
+test("the real host: new_session commands sent together are checked one after the other", async () => {
+	const box = sandbox();
+	leaveExtension(box, confirmLeave);
+	const core = new Core(box, {});
+	try {
+		core.send({ id: "n1", type: "new_session" });
+		core.send({ id: "n2", type: "new_session" });
+		const first = await leaveDialog(core, new Set());
+		core.send({ type: "extension_ui_response", id: first.id, confirmed: true });
+		const done = await core.next((line) => line.type === "response" && line.id === "n1", "first response");
+		const second = await leaveDialog(core, new Set([first.id]));
+		core.send({ type: "extension_ui_response", id: second.id, confirmed: true });
+		const last = await core.next((line) => line.type === "response" && line.id === "n2", "second response");
+		assert.deepEqual([done.success, done.data.cancelled, last.success, last.data.cancelled], [true, false, true, false]);
+		assert.ok(core.lines.indexOf(done) < core.lines.indexOf(second), "the second check starts once the first command is answered");
+	} finally {
+		await core.finish();
+	}
+});
+
+test("the real host: a dialog left open when the input ends is dismissed and the core exits", async () => {
+	const box = sandbox();
+	leaveExtension(box, confirmLeave);
+	const core = new Core(box, {});
+	core.send({ id: "n1", type: "new_session" });
+	await leaveDialog(core, new Set());
+	core.child.stdin.end();
+	await withinSeconds(20, core.exited, "the exit");
+	const response = core.lines.find((line) => line.type === "response" && line.id === "n1");
+	assert.deepEqual([response?.success, response?.data?.cancelled], [true, true], JSON.stringify(response));
+});
+
+test("the real host: a check that never answers is dropped a few seconds after the input ends", async () => {
+	const box = sandbox();
+	leaveExtension(box, "    await new Promise(() => {});");
+	const core = new Core(box, {});
+	core.send({ id: "n1", type: "new_session" });
+	core.send({ id: "n2", type: "new_session" });
+	core.child.stdin.end();
+	const started = Date.now();
+	await withinSeconds(30, core.exited, "the exit");
+	assert.ok(Date.now() - started >= 4_000, "the check was given its time");
+	for (const id of ["n1", "n2"]) {
+		const response = core.lines.find((line) => line.type === "response" && line.id === id);
+		assert.deepEqual([response?.success, /input ended/.test(response?.error ?? "")], [false, true], JSON.stringify(response));
+	}
+	assert.match(core.stderr, /2 new_session command\(s\) waited for the extensions; dropped/);
+});

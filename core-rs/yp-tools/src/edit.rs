@@ -167,12 +167,12 @@ pub fn prepare(args: Value, context: Context) -> Result<Job> {
     }))
 }
 
-fn to_lf(text: &str) -> String {
+pub(crate) fn to_lf(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
 /// The 24-digit hash `expectedHash` names, over UTF-16 units.
-fn content_hash(text: &str) -> String {
+pub(crate) fn content_hash(text: &str) -> String {
     let (mut a, mut b, mut c) = (0x811c_9dc5u32, 16_777_619u32, (-1_657_305_572i32) as u32);
     for unit in text.encode_utf16() {
         let code = u32::from(unit);

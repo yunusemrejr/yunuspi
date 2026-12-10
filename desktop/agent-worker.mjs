@@ -106,7 +106,9 @@ export class AgentWorker extends EventEmitter {
       return;
     }
     if (event.type === 'agent_start') this.busy = true;
-    if (event.type === 'agent_end') this.busy = false;
+    // A failed answer the core will try again keeps the turn open until the retry settles.
+    if (event.type === 'agent_end') this.busy = event.willRetry === true && !event.aborted;
+    if (event.type === 'agent_settled' || event.type === 'auto_retry_end' && event.success === false) this.busy = false;
     this.emit('event', event, ++this.sequence);
   }
   write(value) {

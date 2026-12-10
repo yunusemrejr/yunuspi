@@ -640,6 +640,7 @@ mod tests {
         network_retries: 6,
         base_delay_ms: 2000.0,
         max_retry_delay_ms: None,
+        cooldown_delay_ms: 25_000.0,
     };
 
     #[test]

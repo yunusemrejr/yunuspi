@@ -59,7 +59,7 @@ test('an exact setting resolves to itself when listed, a retired id to the id th
   assert.equal(team.resolveModelSetting('no-slash', list), undefined);
 });
 
-test('a role route reads a tier selector from the model list, refuses one it cannot read, and passes an exact setting through with no list', () => {
+test('a role route reads a tier selector from the model list, refuses one it cannot read, refuses an exact setting when no model has credentials, and passes one through when no list was given', () => {
   const settings = { helper: 'openai-codex/latest-terra', legwork: 'inherit' };
   const session = { provider: 'test', id: 'main' };
   const list = models('openai-codex/gpt-5.6-terra', 'openai-codex/gpt-6-terra');
@@ -69,7 +69,7 @@ test('a role route reads a tier selector from the model list, refuses one it can
   assert.throws(() => team.resolveRoleRoute('helper', settings, session), /team\.helper is set to 'openai-codex\/latest-terra', a latest- selector/);
   assert.throws(() => team.resolveRoleRoute('helper', settings, session, []), /team\.helper is set to 'openai-codex\/latest-terra', a latest- selector/);
   assert.equal(team.resolveRoleRoute('helper', { helper: 'test/mid', legwork: 'inherit' }, session), 'test/mid');
-  assert.equal(team.resolveRoleRoute('helper', { helper: 'test/mid', legwork: 'inherit' }, session, []), 'test/mid');
+  assert.throws(() => team.resolveRoleRoute('helper', { helper: 'test/mid', legwork: 'inherit' }, session, []), { message: "team.helper is set to 'test/mid', which is not among the available models (no model has credentials). Pick another with /team." });
 });
 
 test('a role route to Claude, GPT or Gemini that is not a subscription is refused with the setting and the reason', () => {

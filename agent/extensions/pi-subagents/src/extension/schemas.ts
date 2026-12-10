@@ -55,6 +55,7 @@ const SubagentParamProperties = {
 	action: Type.Optional(Type.String({ minLength: 1, description: "Management/control action (list, get, status, resume, steer, create/update/delete, mission.*, watchdog.*, schedule.*). Omit for execution." })),
 	async: Type.Optional(Type.Boolean({ description: "true: background, a completion notification wakes you. false: block and return the result in this call. Default is the agent's own." })),
 	role: Type.Optional(Type.String({ enum: ["main", "helper", "legwork", "taste"], description: "Model role for this call's children, over the agent's own: main, helper, legwork or taste." })),
+	model: Type.Optional(Type.String({ description: "provider/id of a model with credentials for sub-agents that would run on your own model; an unusable one is reported and your own model runs them." })),
 	context: Type.Optional(Type.String({ enum: ["fresh", "fork", "profile"], description: "fresh/fork branch from the parent session; profile uses the agent's declared defaultContext. Omitted: config defaultSubagentContext wins." })),
 	cwd: Type.Optional(Type.String({ description: "Execution cwd (or target project directory for project.* actions)." })),
 	worktree: Type.Optional(Type.Boolean({ description: "Managed isolation: each workflow child gets a separate git worktree; per-child override allowed." })),

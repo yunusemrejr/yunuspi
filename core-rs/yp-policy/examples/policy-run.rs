@@ -58,6 +58,7 @@ impl RetryHost for Host {
                 max_attempts,
                 delay_ms,
                 error,
+                ..
             } => json!(["scheduled", attempt, max_attempts, delay_ms, error]),
             RetryEvent::AttemptStart => json!(["start"]),
             RetryEvent::Finished {
@@ -134,6 +135,7 @@ fn classify(case: &Value) -> Value {
     json!({
         "overflow": overflow, "recoverable": recoverable, "cooldown": cooldown,
         "delay": delay, "cooldownDelay": cooling, "retryable": retryable, "after": plain(&subject),
+        "failure": failure_kind(&subject).as_str(), "describe": describe_failure(&subject),
     })
 }
 
@@ -177,6 +179,7 @@ async fn retry_loop(case: &Value) -> Result<Value, Error> {
             .and_then(Value::as_f64)
             .unwrap_or(0.0),
         max_retry_delay_ms: policy.get("maxRetryDelayMs").and_then(Value::as_f64),
+        cooldown_delay_ms: 25_000.0,
     });
     let mut host = Host {
         now: 1_000_000.0,

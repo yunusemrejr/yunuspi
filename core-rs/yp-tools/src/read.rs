@@ -9,7 +9,7 @@ use serde_json::{Map, Value, json};
 
 use crate::files::{FsError, Turn, fs_error, open_existing};
 use crate::text::{self, MAX_BYTES, MAX_LINES, Utf8Stream, format_size, truncate_head};
-use crate::{Abort, Context, Job, Output, Result, ToolError, evidence, image_input, paths};
+use crate::{Abort, Context, Job, Output, Result, ToolError, edit, evidence, image_input, paths};
 
 #[derive(Deserialize)]
 pub struct Args {
@@ -258,15 +258,15 @@ fn read_text(args: &Args, mut source: impl Read, absolute: &Path, abort: &Abort)
     let mut details = Map::new();
     let first_line_too_long = truncation.first_line_exceeds_limit;
     let output = if first_line_too_long {
+        // As read.js: the notice points at a bash fallback and nothing is spilled.
+        selected.discard();
         details.insert("truncation".into(), json!(truncation));
-        let mut output = format!(
+        format!(
             "[Line {shown_start} is {}, exceeds {} limit. Use bash: sed -n '{shown_start}p' {} | head -c {MAX_BYTES}]",
             format_size(selected.first_line_bytes),
             format_size(MAX_BYTES),
             args.path
-        );
-        selected.report_spill(&mut output, &mut details);
-        output
+        )
     } else if truncation.truncated {
         let shown_end = shown_start + truncation.output_lines - 1;
         let next = shown_end + 1;
@@ -299,6 +299,17 @@ fn read_text(args: &Args, mut source: impl Read, absolute: &Path, abort: &Abort)
 
     let complete =
         start == 0 && !truncation.truncated && limited.is_none_or(|shown| shown >= total);
+    // As read.js: a whole-file read carries the hash an edit's `expectedHash` names.
+    if complete && !first_line_too_long && args.offset.is_none_or(|offset| offset == 1.0) {
+        let text = truncation
+            .content
+            .strip_prefix('\u{feff}')
+            .unwrap_or(&truncation.content);
+        details.insert(
+            "contentHash".into(),
+            json!(edit::content_hash(&edit::to_lf(text))),
+        );
+    }
     if let Some(proof) = evidence::read(absolute, &truncation.content, complete) {
         details.insert("documentRead".into(), proof);
     }
@@ -311,7 +322,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn oversized_first_line_keeps_full_selected_output() {
+    fn oversized_first_line_points_at_bash_and_spills_nothing() {
         let content = format!("{}\nnext line", "x".repeat(MAX_BYTES as usize + 1));
         let args = Args {
             path: "input.txt".into(),
@@ -325,10 +336,12 @@ mod tests {
             &Abort::default(),
         )
         .unwrap();
+        let text = output.content[0]["text"].as_str().unwrap();
+        assert!(text.starts_with("[Line 1 is "), "{text}");
+        assert!(!text.contains("Full untruncated output"), "{text}");
         let details = output.details.unwrap();
-        let path = details["fullOutputPath"].as_str().expect("spill path");
-        assert!(output.content[0]["text"].as_str().unwrap().contains(path));
-        assert_eq!(std::fs::read_to_string(path).unwrap(), content);
-        std::fs::remove_file(path).unwrap();
+        assert!(details.get("truncation").is_some());
+        assert!(details.get("fullOutputPath").is_none());
+        assert!(details.get("captureError").is_none());
     }
 }

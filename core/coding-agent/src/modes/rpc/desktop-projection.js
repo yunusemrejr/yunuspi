@@ -210,7 +210,12 @@ export function desktopEvent(event) {
     // Execution end already carries the provisional result. The final message
     // end can change it through extensions, so that event still goes out.
     if (event.type === 'message_start' && event.message?.role === 'toolResult') return undefined;
-    if (event.type === 'agent_end') return { type: 'agent_end' };
+    // A run the core will try again is not over: the app must not show it as failed or done.
+    if (event.type === 'agent_end') {
+        return event.willRetry === true
+            ? { type: 'agent_end', willRetry: true, ...(typeof event.reason === 'string' && event.reason ? { reason: event.reason } : {}) }
+            : { type: 'agent_end' };
+    }
     if (event.type === 'turn_end') return { type: 'turn_end' };
     if (event.type === 'message_start' || event.type === 'message_end') {
         // A provider's shared assistant partial can already contain updates

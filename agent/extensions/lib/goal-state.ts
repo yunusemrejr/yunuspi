@@ -255,9 +255,46 @@ export function setAsideOutages<T extends Pick<GateReceipt, "source" | "state" |
 	return { enforced: receipts.filter((receipt) => !outage(receipt)), outages: receipts.filter(outage).map((receipt) => receipt.line) };
 }
 
+/** Everything the completion gate weighs: the goal's own gaps and the verification sources. */
+export const goalGateReceipts = (goal: GoalState, context: CompletionContext): GateReceipt[] =>
+	[...goalCompletionReceipts(goal, context), ...(context.verification ?? [])];
+
+/** Identical refused closes in a row, nothing changed between them, after which the agent's stated assurance closes the goal. */
+export const ASSURED_CLOSE_AFTER = 3;
+/** Receipt states of a check that ran and said no. An assurance never closes over those. */
+// Receipt states are free strings ("failed", "terminal-blocked", "needs_work"): a state counts as a failed check
+// when one of its words says so, so "unblocked" or "unfailed-run" never does.
+const FAILED_WORDS = new Set(["fail", "failed", "failing", "revise", "blocked", "reject", "rejected"]);
+const ranAndFailed = (state: string) => {
+	const words = state.toLowerCase().split(/[^a-z]+/).filter(Boolean);
+	return words.some((word, at) => FAILED_WORDS.has(word) || word === "needs" && words[at + 1] === "work");
+};
+
+export interface CloseAttempts { key: string; count: number }
+
+/** The same refusal again (same gaps, same write revision) extends the streak; any change starts a new one. */
+export const countCloseAttempt = (previous: CloseAttempts | undefined, key: string): CloseAttempts =>
+	previous?.key === key ? { key, count: previous.count + 1 } : { key, count: 1 };
+
+export const ASSURANCE_HINT = `If you are certain the goal is met and these checks cannot apply to it, call complete again with reason saying why. After ${ASSURED_CLOSE_AFTER} identical refusals with nothing changed, your assurance closes the goal and each unverified check is reported to the user. A check that ran and failed is never closed this way.`;
+
+/**
+ * Repeated identical refusals mean the harness is looping, not the work: a misread task can demand reviews that
+ * do not apply and only the user may waive. The goal closes on the agent's assurance, recorded as completed with
+ * unverified checks so the report stays honest. A failed check is evidence against "done": then the goal stops
+ * as blocked with the failures named, and only the user can accept the work.
+ */
+export function assuredClose(goal: GoalState, receipts: readonly GateReceipt[], attempts: number, reason: string, now = Date.now()): GoalState {
+	const label = (receipt: GateReceipt) => clip(receipt.brief ?? receipt.line, 120);
+	const failed = receipts.filter((receipt) => ranAndFailed(receipt.state));
+	if (failed.length) return block(goal, `The agent reports the goal done, but these checks failed: ${failed.map(label).join("; ")}. Fix them, or /goal done accepts the work as it is.`, now);
+	const unverified = receipts.map(label).join("; ") || "none listed";
+	return { ...goal, status: "achieved", note: `Completed with unverified checks, on the agent's assurance after ${attempts} identical refused closes: ${unverified}. Reason given: ${clip(reason, 300)}`, updatedAt: now };
+}
+
 /** Completion is refused once per distinct set of gaps; the same call repeated is a recorded waiver so the user is never deadlocked. */
 export function goalCompletionGate(goal: GoalState, context: CompletionContext): GateDecision {
-	const receipts = [...goalCompletionReceipts(goal, context), ...(context.verification ?? [])];
+	const receipts = goalGateReceipts(goal, context);
 	// Every goal criterion needs its own result, including an explicit waiver.
 	const criteria = open(goal);
 	if (!criteria.length) return completionGateReceipts("plan-complete", receipts, context.refused);

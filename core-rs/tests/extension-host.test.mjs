@@ -68,6 +68,12 @@ const FIXTURES = {
     if (event.text.startsWith("up:")) return { action: "transform", text: event.text.slice(3).toUpperCase() };
   });
   pi.on("before_agent_start", () => ({ systemPrompt: "changed prompt", message: { customType: "fx-note", content: "hi", display: false } }));
+  // Adds to the preparation in place, as the plan and memory extensions do.
+  pi.on("session_before_compact", (event) => {
+    if (event.reason === "manual") event.preparation.messagesToSummarize.push({ role: "user", content: "PLAN", timestamp: 0 });
+    // The branch comes from the host's copy of the session, not from the core.
+    if (event.reason === "overflow") event.preparation.messagesToSummarize.push({ role: "user", content: event.branchEntries.map((entry) => entry.id).join(","), timestamp: 0 });
+  });
 }`,
   // Reads the theme in a handler, as the real extensions do through ctx.ui.theme.
   "d-theme.js": `export default function (pi) {
@@ -268,6 +274,23 @@ describe("extension host with fixture extensions", () => {
   test("context handlers chain in extension order", async () => {
     const answer = await core.ask("emit", { event: { type: "context", messages: [{ role: "user", content: "start", timestamp: 0 }] } });
     assert.deepEqual(answer.messages.map((message) => message.content), ["start", "ctx-b", "ctx-c:2"]);
+  });
+
+  test("session_before_compact: what a handler added to the preparation goes back, and nothing goes back when nothing changed", async () => {
+    const preparation = { firstKeptEntryId: "e2", messagesToSummarize: [{ role: "user", content: "old", timestamp: 0 }], turnPrefixMessages: [], isSplitTurn: false, tokensBefore: 10 };
+    const changed = await core.ask("emit", { event: { type: "session_before_compact", reason: "manual", preparation: structuredClone(preparation), branchEntries: [], willRetry: false } });
+    assert.deepEqual(changed.preparation.messagesToSummarize.map((message) => message.content), ["old", "PLAN"]);
+    assert.deepEqual(changed.preparation.turnPrefixMessages, []);
+    const untouched = await core.ask("emit", { event: { type: "session_before_compact", reason: "threshold", preparation: structuredClone(preparation), branchEntries: [], willRetry: false } });
+    assert.equal(untouched.preparation, undefined);
+    const branch = await core.ask("emit", { event: { type: "session_before_compact", reason: "overflow", preparation: structuredClone(preparation), willRetry: true } });
+    assert.deepEqual(branch.preparation.messagesToSummarize.at(-1).content, "e1,e2");
+  });
+
+  test("handlers: says whether an event has one", async () => {
+    assert.deepEqual(await core.ask("handlers", { event: "session_before_compact" }), { has: true });
+    assert.deepEqual(await core.ask("handlers", { event: "session_before_nothing" }), { has: false });
+    await assert.rejects(core.ask("handlers", {}), /needs an event name/);
   });
 
   test("input: handled, transform, template expansion and an extension command", async () => {

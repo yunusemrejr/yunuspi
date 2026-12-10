@@ -5,8 +5,9 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use yp_agent::{Message, Signal, message};
 use yp_policy::overflow::{is_context_overflow, is_recoverable_length};
-use yp_policy::retry::{RetryEvent, RetryHost, retry_assistant_call};
+use yp_policy::retry::{FailureKind, RetryEvent, RetryHost, retry_assistant_call};
 
+use super::fallback::Journey;
 use super::record::{Recorder, protocol};
 use super::{Session, lock, now_ms};
 
@@ -47,12 +48,23 @@ impl RetryHost for Host<'_> {
                 max_attempts,
                 delay_ms,
                 error,
+                kind,
+                reason,
             } => {
                 recorder.retry_attempt(attempt);
                 recorder.emit(&json!({
                     "type": "auto_retry_start", "attempt": attempt, "maxAttempts": max_attempts,
-                    "delayMs": delay_ms, "errorMessage": error,
+                    "delayMs": delay_ms, "errorMessage": error, "failureKind": kind.as_str(),
+                    "reason": reason, "rateLimited": kind == FailureKind::RateLimit,
                 }));
+                // A short wait passes unremarked; a long one, or a lost connection, is said once.
+                if attempt == 1 && (delay_ms >= 5_000.0 || kind == FailureKind::Connection) {
+                    let seconds = (delay_ms / 1000.0).ceil();
+                    recorder.notice(
+                        "warning",
+                        &format!("{reason}, retrying in {seconds} s (attempt {attempt} of {max_attempts})."),
+                    );
+                }
             }
             // The recorder announces success with the response itself.
             RetryEvent::AttemptStart | RetryEvent::Finished { success: true, .. } => {}
@@ -67,7 +79,8 @@ impl RetryHost for Host<'_> {
                 if let Some(error) = final_error {
                     record["finalError"] = error.into();
                 }
-                recorder.emit(&record);
+                // The failed run's end may be waiting for another model to be chosen.
+                recorder.emit_after_end(record);
             }
         }
     }
@@ -241,7 +254,17 @@ impl Session {
 
     /// One run of the loop, repeated while the retry rules ask for it. Without a prompt it
     /// continues the transcript. `true` means the request did not fit the context.
-    async fn answer(&self, mut input: Option<Vec<Message>>, stop: &Signal) -> Result<bool, String> {
+    async fn answer(&self, input: Option<Vec<Message>>, stop: &Signal) -> Result<bool, String> {
+        // A failed run's end waits here until it is known whether another model carries on.
+        let _ends = self.recorder.hold_ends();
+        self.answer_on_routes(input, stop).await
+    }
+
+    async fn answer_on_routes(
+        &self,
+        mut input: Option<Vec<Message>>,
+        stop: &Signal,
+    ) -> Result<bool, String> {
         let mut host = Host {
             stop,
             recorder: Some(&self.recorder),
@@ -249,6 +272,8 @@ impl Session {
         let mut first = true;
         // A failure still to be judged by a new series.
         let mut carried = None;
+        // Where this message has been; a failure that retries cannot clear moves it on.
+        let mut journey = Journey::default();
         loop {
             let mut runs = 0;
             let produce = async || {
@@ -305,7 +330,18 @@ impl Session {
                 Err(Halt::Restart(failure)) => carried = Some(failure),
                 Err(Halt::Overflow) => return Ok(true),
                 Err(Halt::Failed(error)) => return Err(error),
-                Ok(_) => return Ok(false),
+                Ok(response) => {
+                    let failed = response.stop_reason() == Some("error");
+                    if failed
+                        && !stop.is_aborted()
+                        && self.route_after_failure(&response, &mut journey).await
+                    {
+                        // The next try asks the new model for the answer the failed one owed.
+                        self.recorder.clear_response();
+                        continue;
+                    }
+                    return Ok(false);
+                }
             }
         }
     }

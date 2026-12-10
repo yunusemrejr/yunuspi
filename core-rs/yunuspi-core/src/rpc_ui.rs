@@ -25,6 +25,8 @@ pub struct UiRelay {
     rpc: Cell<bool>,
     /// Dialogs on screen, by request id.
     open: RefCell<HashMap<String, oneshot::Sender<Answer>>>,
+    /// Whether the client's input has ended, so no answer can come.
+    input_ended: Cell<bool>,
 }
 
 impl UiRelay {
@@ -35,16 +37,18 @@ impl UiRelay {
     /// A `ui` request from the host. The line is written now, so lines keep the host's order;
     /// the future is the answer for the host.
     pub fn request(&self, params: Value) -> impl Future<Output = Answer> + use<> {
-        let waiting = self.rpc.get().then(|| self.relay(&params)).flatten();
-        let outside_rpc = !self.rpc.get();
         let dialog = DIALOGS.contains(&params["method"].as_str().unwrap_or_default());
+        // No client to ask: a dialog is declined, the rest has nobody to tell.
+        let declined = dialog && (!self.rpc.get() || self.input_ended.get());
+        let waiting = (self.rpc.get() && !declined)
+            .then(|| self.relay(&params))
+            .flatten();
         async move {
             match waiting {
                 Some(answer) => answer
                     .await
                     .unwrap_or_else(|_| Ok(json!({ "cancelled": true }))),
-                // No client to ask: a dialog is declined, the rest has nobody to tell.
-                None if outside_rpc && dialog => Ok(json!({ "cancelled": true })),
+                None if declined => Ok(json!({ "cancelled": true })),
                 None => Ok(json!({})),
             }
         }
@@ -70,6 +74,15 @@ impl UiRelay {
         };
         if let Some(reply) = self.open.borrow_mut().remove(id) {
             let _ = reply.send(Ok(response.clone()));
+        }
+    }
+
+    /// The client's input ended: the dialogs on screen are answered as dismissed, and later ones
+    /// are declined without being shown, so no handler waits for a reply that cannot come.
+    pub fn input_ended(&self) {
+        self.input_ended.set(true);
+        for (_, reply) in self.open.borrow_mut().drain() {
+            let _ = reply.send(Ok(json!({ "cancelled": true })));
         }
     }
 
@@ -131,6 +144,20 @@ mod tests {
         );
         relay.closed(&json!({ "uiId": "a" }));
         assert_eq!(dialog.await, Ok(json!({ "cancelled": true })));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_end_of_input_dismisses_the_open_dialogs_and_declines_later_ones() {
+        let relay = UiRelay::default();
+        relay.set_rpc(true);
+        let open = relay.request(json!({ "id": "a", "method": "confirm", "title": "t" }));
+        relay.input_ended();
+        assert_eq!(open.await, Ok(json!({ "cancelled": true })));
+        let later = relay.request(json!({ "id": "b", "method": "select", "options": ["x"] }));
+        assert_eq!(later.await, Ok(json!({ "cancelled": true })));
+        assert!(relay.open.borrow().is_empty());
+        let notify = relay.request(json!({ "id": "c", "method": "notify" }));
+        assert_eq!(notify.await, Ok(json!({})));
     }
 
     #[tokio::test(flavor = "current_thread")]

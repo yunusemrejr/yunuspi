@@ -1,4 +1,4 @@
-import { createConversation, prependConversation, recentTools, stagePendingInput, settlePendingInput, applyAgentEvent, messageText, imageParts, toolIcon, toolLine, toolTrouble, duration, since, shortPath, kindIcon, workSummary, workBlocks, filesChanged } from './conversation.mjs';
+import { createConversation, prependConversation, recentTools, stagePendingInput, settlePendingInput, applyAgentEvent, messageText, imageParts, toolIcon, toolLine, toolTrouble, duration, since, shortPath, kindIcon, workSummary, workBlocks, filesChanged, shortReason } from './conversation.mjs';
 import { element, icon, markdown } from './markdown.mjs'; import { laneFor, laneInitials } from './lanes.mjs'; import { toolLanes } from './conversation.mjs';
 import { readCommand, goalFromStatus } from './command-lens.mjs';
 import { refreshSummary } from './catalog-refresh.mjs';
@@ -546,7 +546,7 @@ function renderMessage(message, existing) {
     }
     const body = element('div', 'prose'); body.append(markdown(messageText(message).slice(0, 500_000), url => tryAction(() => api.openExternal(url)))); node.append(body);
     if (imageParts(message).length) node.append(imageNodes(imageParts(message)));
-    if (message.error) node.append(element('p', 'empty-hint', strip(message.error)));
+    if (message.error) node.append(message.retried ? element('p', 'retried-hint', `Interrupted (${shortReason(message.error) || 'error'}), so the answer was tried again.`) : element('p', 'empty-hint', strip(message.error)));
   } else {
     if (messageText(message)) node.append(element('p', '', strip(messageText(message))));
     if (imageParts(message).length) node.append(imageNodes(imageParts(message)));

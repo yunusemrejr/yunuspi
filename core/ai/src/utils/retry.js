@@ -1,7 +1,10 @@
+import { isContextOverflow } from "./overflow.js";
 import { MAX_RETRY_TIMER_MS, getSharedProviderCooldown } from "./provider-retry.js";
 export { setSharedProviderCooldown } from "./provider-retry.js";
 
 export const COOLDOWN_RETRY_WINDOW_MS = 120_000;
+/** The wait before trying a rate-limited route again when no shared deadline says better. */
+export const DEFAULT_COOLDOWN_DELAY_MS = 25_000;
 
 function buildProviderErrorPattern(patterns) {
     return new RegExp(patterns.join("|"), "i");
@@ -153,11 +156,11 @@ export function assistantRetryDelay(message, backoffMs, maxRetryDelayMs = 60_000
 }
 
 /** Plan a same-route retry from the gate's deadline, if one was recorded. */
-export function assistantCooldownRetryDelay(message, attempt, maxRetryDelayMs = 60_000, windowUntil = Infinity, provider = message.provider) {
+export function assistantCooldownRetryDelay(message, attempt, maxRetryDelayMs = 60_000, windowUntil = Infinity, provider = message.provider, unknownMs = DEFAULT_COOLDOWN_DELAY_MS) {
     const now = Date.now();
     const until = getSharedProviderCooldown(message);
     const backoff = until === undefined
-        ? (provider === "ant-ling" ? Math.min(25_000, 8_000 * (attempt + 1)) : 25_000)
+        ? (provider === "ant-ling" ? Math.min(unknownMs, 8_000 * (attempt + 1)) : unknownMs)
         : Math.max(0, until - now);
     if (until !== undefined && (backoff > MAX_RETRY_TIMER_MS || maxRetryDelayMs > 0 && backoff > maxRetryDelayMs)) return undefined;
     const delay = assistantRetryDelay(message, backoff, maxRetryDelayMs);
@@ -248,7 +251,7 @@ export async function retryAssistantCall(produce, policy, signal, callbacks) {
         }
         rateLimitDeadline = rateLimited ? (rateLimitDeadline ?? Date.now() + COOLDOWN_RETRY_WINDOW_MS) : undefined;
         const delayMs = rateLimited
-            ? assistantCooldownRetryDelay(response, attempt, policy.maxRetryDelayMs, rateLimitDeadline)
+            ? assistantCooldownRetryDelay(response, attempt, policy.maxRetryDelayMs, rateLimitDeadline, response.provider, policy.cooldownDelayMs ?? DEFAULT_COOLDOWN_DELAY_MS)
             : assistantRetryDelay(response, policy.baseDelayMs * 2 ** attempt, policy.maxRetryDelayMs);
         if (delayMs === undefined) {
             if (lastRetry)
@@ -331,4 +334,53 @@ export function isRetryableAssistantError(message) {
     return message.providerRetry?.retryAllowed === true || status === 408 || status === 409 ||
         status === 429 || (Number.isInteger(status) && status >= 500 && status <= 599) ||
         RETRYABLE_PROVIDER_ERROR_PATTERN.test(errorMessage);
+}
+
+const PAYMENT_PATTERN = /payment required|insufficient[ _](?:credits?|balance|funds)|out of credits|credit balance|add credits|exceeded your (?:current )?quota/i;
+const CREDENTIALS_PATTERN = /invalid[ _-]api[ _-]key|incorrect api key|unauthori[sz]ed|forbidden|authentication[ _-](?:failed|error)|invalid[ _-]credentials|no api key|not logged in|permission denied/i;
+const MODEL_UNAVAILABLE_PATTERN = /model[ _-]not[ _-]found|unknown model|no endpoints found|no such model|not a valid model|model .{0,120} (?:does not exist|not found)/i;
+const NETWORK_PATTERN = /ETIMEDOUT|timed? out|timeout|network.?error|connection.?(?:error|refused|lost|reset)|ECONNRESET|fetch failed|getaddrinfo|ENOTFOUND|EAI_AGAIN|\bdns\b|other side closed|socket hang up|socket connection was closed|reset before headers|upstream.?connect|h2 protocol error|http2 request did not get a response|terminated|connection closed|EPIPE|websocket.?(?:closed|error)|ended the response before it was complete|stream disconnected before completion|stream ended (?:before|without)/i;
+/**
+ * What went wrong with a failed response, in the terms of what to do next: "connection" (no answer or
+ * a cut-off answer), "rate-limit", "server", "payment", "credentials", "model-unavailable" or "other".
+ * Mirrors `failure_kind` in `core-rs/yp-policy/src/retry.rs`.
+ */
+export function failureKind(message) {
+    const error = message.errorMessage ?? "";
+    const status = message.providerRetry?.status;
+    // Overflow is for compaction; an invalid request is about the request, not the account or the route.
+    if (isContextOverflow(message)) return "other";
+    if (status === 402 || NON_RETRYABLE_PROVIDER_LIMIT_ERROR_PATTERN.test(error) || PAYMENT_PATTERN.test(error)) return "payment";
+    if (Number.isInteger(status) && status >= 400 && status < 500 && ![401, 402, 403, 404, 408, 409, 425, 429].includes(status)) return "other";
+    // Where the status speaks, the words of the body do not override it.
+    if (status === 401 || status === 403 || (status === undefined && CREDENTIALS_PATTERN.test(error))) return "credentials";
+    if (status === 404 || (status === undefined && MODEL_UNAVAILABLE_PATTERN.test(error))) return "model-unavailable";
+    if ((status === undefined || message.providerRetry?.responseBodyInterrupted === true) && NETWORK_PATTERN.test(error)) return "connection";
+    if (status === 429 || /\b429\b|\b503\b|rate.?limit|too many requests|service.?unavailable|temporar(?:ily)? unavailable|upstream_unavailable|json error injected into sse stream|stream_read_error|finish_reason: error/i.test(error)) return "rate-limit";
+    if ((Number.isInteger(status) && status >= 500 && status <= 599) || RETRYABLE_PROVIDER_ERROR_PATTERN.test(error)) return "server";
+    return "other";
+}
+/** Waiting does not fix it; another route may answer at once. */
+export function needsOtherRoute(kind) {
+    return kind === "payment" || kind === "credentials" || kind === "model-unavailable";
+}
+/** Worth another route once the retries on this one are used up. A lost connection is not. */
+export function maySwitchWhenExhausted(kind) {
+    return needsOtherRoute(kind) || kind === "rate-limit" || kind === "server";
+}
+/** The failure in plain words, naming the provider and the model. */
+export function describeFailure(message) {
+    const provider = message.provider || undefined;
+    const who = provider ? provider[0].toUpperCase() + provider.slice(1) : "The provider";
+    const status = message.providerRetry?.status;
+    const code = status === undefined ? "" : ` (${status})`;
+    switch (failureKind(message)) {
+        case "payment": return `${who} refused: payment required${code}`;
+        case "credentials": return `${who} rejected the key or sign-in${code}`;
+        case "model-unavailable": return `${who} has no route for ${message.model || "this model"}${code}`;
+        case "rate-limit": return `${who} is rate-limiting this model${code}`;
+        case "server": return `${who} had a server error${code}`;
+        case "connection": return `The connection to ${provider ?? "the provider"} was lost`;
+        default: return `${who} failed`;
+    }
 }

@@ -6,9 +6,12 @@ use serde_json::{Map, Value};
 use yp_protocol::Message;
 
 use crate::js::{Pattern, is_blank};
+use crate::overflow::is_context_overflow;
 use crate::provider_retry::{DEFAULT_MAX_RETRY_DELAY_MS, MAX_RETRY_TIMER_MS};
 
 pub const COOLDOWN_RETRY_WINDOW_MS: f64 = 120_000.0;
+/// The wait before trying a rate-limited route again when no shared deadline says better.
+pub const DEFAULT_COOLDOWN_DELAY_MS: f64 = 25_000.0;
 
 const EMPTY_RESPONSE: &str =
     "Provider returned no actionable content (empty/thinking-only response)";
@@ -123,15 +126,146 @@ static NETWORK: LazyLock<Pattern> = LazyLock::new(|| {
         "fetch failed|getaddrinfo|ENOTFOUND|EAI_AGAIN|(?-u:\\b)dns(?-u:\\b)",
         "other side closed|socket hang up|socket connection was closed|reset before headers",
         "upstream.?connect|h2 protocol error|http2 request did not get a response",
+        // The answer began and the connection broke before it ended.
+        "terminated|connection closed|EPIPE|websocket.?(?:closed|error)",
+        "ended the response before it was complete|stream disconnected before completion|stream ended (?:before|without)",
+    ])
+});
+
+/// A provider refusing the route, which waiting does not lift: no funds, a rejected key, a model
+/// the route does not serve. Another route can still answer.
+static PAYMENT: LazyLock<Pattern> = LazyLock::new(|| {
+    Pattern::any(&[
+        "payment required|insufficient[ _](?:credits?|balance|funds)|out of credits|credit balance|add credits|exceeded your (?:current )?quota",
+    ])
+});
+
+static CREDENTIALS: LazyLock<Pattern> = LazyLock::new(|| {
+    Pattern::any(&[
+        "invalid[ _-]api[ _-]key|incorrect api key|unauthori[sz]ed|forbidden|authentication[ _-](?:failed|error)|invalid[ _-]credentials|no api key|not logged in|permission denied",
+    ])
+});
+
+static MODEL_UNAVAILABLE: LazyLock<Pattern> = LazyLock::new(|| {
+    Pattern::any(&[
+        "model[ _-]not[ _-]found|unknown model|no endpoints found|no such model|not a valid model|model .{0,120} (?:does not exist|not found)",
     ])
 });
 
 /// The longest wait between two tries of a network failure.
 const NETWORK_RETRY_CAP_MS: f64 = 30_000.0;
 
-/// A failure before the provider answered; a response with an HTTP status is not one.
+/// A failure before the provider answered, or an answer cut off while it arrived; a response with
+/// an HTTP status is not one.
 fn is_network_failure(message: &Message<'_>) -> bool {
-    status(message).is_none() && NETWORK.is_match(error_message(message))
+    (status(message).is_none() || body_interrupted(message)) && NETWORK.is_match(error_message(message))
+}
+
+/// What went wrong with a request, in the terms of what to do next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FailureKind {
+    /// No answer, or an answer cut off: the machine or the network, not the provider's account.
+    Connection,
+    RateLimit,
+    Server,
+    /// No credits, balance or quota left on the account.
+    Payment,
+    /// The key or the sign-in is refused.
+    Credentials,
+    /// The route does not serve this model.
+    ModelUnavailable,
+    Other,
+}
+
+impl FailureKind {
+    /// The name `failureKind` gives it in the JavaScript core.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Connection => "connection",
+            Self::RateLimit => "rate-limit",
+            Self::Server => "server",
+            Self::Payment => "payment",
+            Self::Credentials => "credentials",
+            Self::ModelUnavailable => "model-unavailable",
+            Self::Other => "other",
+        }
+    }
+
+    /// Waiting does not fix it; another route may answer at once.
+    pub fn needs_other_route(self) -> bool {
+        matches!(self, Self::Payment | Self::Credentials | Self::ModelUnavailable)
+    }
+
+    /// Worth another route once the retries on this one are used up. A lost connection is not: it
+    /// is the machine's, and every route fails the same way.
+    pub fn may_switch_when_exhausted(self) -> bool {
+        self.needs_other_route() || matches!(self, Self::RateLimit | Self::Server)
+    }
+}
+
+/// Reads the failure of an error response.
+///
+/// The status says what kind of failure it is; the words of the body only decide where there is no
+/// status, or for billing, which providers report under 400 and 429 as well. Context overflow is
+/// for compaction and a request the provider found invalid says something about the request, not
+/// about the account or the route, so neither sends the run to another model.
+pub fn failure_kind(message: &Message<'_>) -> FailureKind {
+    let error = error_message(message);
+    let code = status(message);
+    let is = |wanted: &[f64]| code.is_some_and(|code| wanted.contains(&code));
+    let invalid_request = code.is_some_and(|code| {
+        code.fract() == 0.0
+            && (400.0..500.0).contains(&code)
+            && ![401.0, 402.0, 403.0, 404.0, 408.0, 409.0, 425.0, 429.0].contains(&code)
+    });
+    if is_context_overflow(message, None) {
+        FailureKind::Other
+    } else if is(&[402.0]) || PROVIDER_LIMIT.is_match(error) || PAYMENT.is_match(error) {
+        FailureKind::Payment
+    } else if invalid_request {
+        FailureKind::Other
+    } else if is(&[401.0, 403.0]) || code.is_none() && CREDENTIALS.is_match(error) {
+        FailureKind::Credentials
+    } else if is(&[404.0]) || code.is_none() && MODEL_UNAVAILABLE.is_match(error) {
+        FailureKind::ModelUnavailable
+    } else if is_network_failure(message) {
+        FailureKind::Connection
+    } else if is(&[429.0]) || COOLDOWN.is_match(error) {
+        FailureKind::RateLimit
+    } else if code.is_some_and(|code| code.fract() == 0.0 && (500.0..=599.0).contains(&code)) || TRANSIENT.is_match(error) {
+        FailureKind::Server
+    } else {
+        FailureKind::Other
+    }
+}
+
+/// The failure in plain words for the person using the harness, naming the provider and the model.
+pub fn describe_failure(message: &Message<'_>) -> String {
+    let provider = message.provider().filter(|name| !name.is_empty());
+    let model = message.fields().get("model").and_then(Value::as_str);
+    let who = provider.map_or_else(
+        || "The provider".to_owned(),
+        |name| {
+            let mut letters = name.chars();
+            letters
+                .next()
+                .map_or_else(String::new, |first| first.to_uppercase().chain(letters).collect())
+        },
+    );
+    let code = status(message).map(|code| format!(" ({code})"));
+    let code = code.as_deref().unwrap_or_default();
+    match failure_kind(message) {
+        FailureKind::Payment => format!("{who} refused: payment required{code}"),
+        FailureKind::Credentials => format!("{who} rejected the key or sign-in{code}"),
+        FailureKind::ModelUnavailable => match model {
+            Some(model) => format!("{who} has no route for {model}{code}"),
+            None => format!("{who} has no route for this model{code}"),
+        },
+        FailureKind::RateLimit => format!("{who} is rate-limiting this model{code}"),
+        FailureKind::Server => format!("{who} had a server error{code}"),
+        FailureKind::Connection => format!("The connection to {} was lost", provider.unwrap_or("the provider")),
+        FailureKind::Other => format!("{who} failed"),
+    }
 }
 
 fn error_message<'a>(message: &'a Message<'_>) -> &'a str {
@@ -239,14 +373,35 @@ pub fn assistant_cooldown_retry_delay(
     window_until: f64,
     now_ms: f64,
 ) -> Option<f64> {
+    cooldown_retry_delay(
+        message,
+        attempt,
+        max_retry_delay_ms,
+        cooldown_until,
+        window_until,
+        now_ms,
+        DEFAULT_COOLDOWN_DELAY_MS,
+    )
+}
+
+/// `assistant_cooldown_retry_delay` with the wait used when no deadline is known.
+fn cooldown_retry_delay(
+    message: &Message<'_>,
+    attempt: u32,
+    max_retry_delay_ms: Option<f64>,
+    cooldown_until: Option<f64>,
+    window_until: f64,
+    now_ms: f64,
+    unknown_ms: f64,
+) -> Option<f64> {
     let max = max_retry_delay_ms.unwrap_or(DEFAULT_MAX_RETRY_DELAY_MS);
     let until = cooldown_until.filter(|until| *until > 0.0);
     let backoff = match until {
         Some(until) => (until - now_ms).max(0.0),
         None if message.provider() == Some("ant-ling") => {
-            (8_000.0 * (f64::from(attempt) + 1.0)).min(25_000.0)
+            (8_000.0 * (f64::from(attempt) + 1.0)).min(unknown_ms)
         }
-        None => 25_000.0,
+        None => unknown_ms,
     };
     if until.is_some() && (backoff > MAX_RETRY_TIMER_MS || (max > 0.0 && backoff > max)) {
         return None;
@@ -263,6 +418,8 @@ pub struct RetryPolicy {
     pub network_retries: u32,
     pub base_delay_ms: f64,
     pub max_retry_delay_ms: Option<f64>,
+    /// The wait between tries of a rate-limited route when no shared deadline is known.
+    pub cooldown_delay_ms: f64,
 }
 
 impl RetryPolicy {
@@ -283,6 +440,9 @@ pub enum RetryEvent<'a> {
         max_attempts: u32,
         delay_ms: f64,
         error: &'a str,
+        kind: FailureKind,
+        /// What happened, in plain words naming the provider and the model.
+        reason: &'a str,
     },
     AttemptStart,
     Finished {
@@ -347,13 +507,14 @@ pub async fn retry_assistant_call<H: RetryHost, E>(
         } else if cooling {
             let now = host.now_ms();
             let until = *window_until.get_or_insert(now + COOLDOWN_RETRY_WINDOW_MS);
-            assistant_cooldown_retry_delay(
+            cooldown_retry_delay(
                 &response,
                 attempt,
                 policy.max_retry_delay_ms,
                 host.cooldown_until(&response),
                 until,
                 now,
+                policy.cooldown_delay_ms,
             )
         } else {
             window_until = None;
@@ -377,11 +538,14 @@ pub async fn retry_assistant_call<H: RetryHost, E>(
             error => error,
         }
         .to_owned();
+        let reason = describe_failure(&response);
         host.on_event(RetryEvent::Scheduled {
             attempt,
             max_attempts,
             delay_ms,
             error: &reported,
+            kind: failure_kind(&response),
+            reason: &reason,
         });
         let out_of_window =
             |now: f64, wait: f64| window_until.is_some_and(|until| wait >= until - now);

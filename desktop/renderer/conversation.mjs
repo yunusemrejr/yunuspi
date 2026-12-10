@@ -28,13 +28,19 @@ export function filesChanged(messages) {
 const MAX_REASON = 48;
 
 /** A provider's error text cut to the few words that say why: `429 Too Many Requests: slow down…` -> `rate limit`. */
+/** The last answer failed and is being, or was, tried again: the app shows it as recovered, not as the final error. */
+function markRetried(state) {
+  const previous = state.messages.findLast((entry) => entry.kind !== 'notice' && entry.kind !== 'activity');
+  if (previous?.kind === 'assistant' && previous.error && !previous.retried) { previous.retried = true; previous.revision++; }
+}
+
 export function shortReason(text) {
   const raw = String(text ?? '').replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').replace(/\s+/g, ' ').trim();
   if (!raw) return '';
   if (/\b429\b|rate.?limit|too many requests|quota/i.test(raw)) return 'rate limit';
   if (/overload|\b529\b|capacity/i.test(raw)) return 'provider overloaded';
   if (/timed? ?out|timeout|ETIMEDOUT/i.test(raw)) return 'timed out';
-  if (/ECONN|ENOTFOUND|network|socket|fetch failed|connection/i.test(raw)) return 'connection lost';
+  if (/ECONN|ENOTFOUND|network|socket|fetch failed|connection|^terminated$/i.test(raw)) return 'connection lost';
   if (/\b5\d\d\b|server error|bad gateway|unavailable/i.test(raw)) return 'provider error';
   const first = raw.split(/[.:;]\s/)[0].replace(/^(error|request failed)\W*/i, '');
   return first.length > MAX_REASON ? `${first.slice(0, MAX_REASON - 1).trimEnd()}…` : first;
@@ -246,6 +252,8 @@ function appendMessage(state, message) {
   }
   if (message.role === 'assistant' || message.role === 'user') {
     const entry = { key: key(), kind: message.role, content: structuredClone(message.content ?? []), revision: 0 };
+    // An answer that follows a failed one without a user message between them is its retry: the failure was recovered.
+    if (message.role === 'assistant') markRetried(state);
     if (Number.isFinite(message.timestamp)) entry.at = message.timestamp;
     if (message.role === 'assistant') entry.error = message.errorMessage || '';
     else applyUserGoal(state, entry, message);
@@ -260,6 +268,11 @@ export function applyAgentEvent(state, event) {
   switch (event.type) {
     case 'agent_start': Object.assign(state, { busy: true, error: '', turnStarted: Date.now(), ended: undefined, resuming: false, phase: null, retry: null }); break;
     case 'agent_end': {
+      // The core will try the failed answer again: the turn goes on, and the retry event names the wait.
+      if (event.willRetry === true && !event.aborted) {
+        Object.assign(state, { busy: true, streaming: null, phase: null, ended: undefined, error: '' });
+        break;
+      }
       // How the turn ended, read from the event itself: the user stopped it, its last answer was an error, or it finished.
       const last = Array.isArray(event.messages) ? event.messages.findLast(message => message?.role === 'assistant') : undefined;
       const failed = !event.aborted && last?.stopReason === 'error';
@@ -350,12 +363,22 @@ export function applyAgentEvent(state, event) {
     case 'auto_compaction_start': state.compacting = true; break;
     case 'auto_compaction_end': state.compacting = false; break;
     case 'auto_retry_start': {
+      markRetried(state);
       const from = Date.now(), delay = Number.isFinite(event.delayMs) ? Math.min(Math.max(event.delayMs, 0), 3_600_000) : 0;
       state.retry = { attempt: Number.isInteger(event.attempt) ? event.attempt : 1, maxAttempts: Number.isInteger(event.maxAttempts) ? event.maxAttempts : event.attempt ?? 1, from, until: from + delay,
-        reason: event.rateLimited ? 'rate limit' : shortReason(event.errorMessage) };
+        // The core words the reason itself ("Cerebras refused: payment required (402)"); older events carry only the error.
+        reason: typeof event.reason === 'string' && event.reason.trim() ? event.reason.replace(/\s+/g, ' ').trim().slice(0, 140) : event.rateLimited ? 'rate limit' : shortReason(event.errorMessage) };
+      state.busy = true;
       break;
     }
-    case 'auto_retry_end': state.retry = null; break;
+    case 'auto_retry_end': {
+      state.retry = null;
+      // Retries ran out, so no further turn will end this one.
+      if (event.success === false && state.busy) Object.assign(state, { busy: false, streaming: null, phase: null, turnEnded: Date.now(), ended: 'failed', error: String(event.finalError || state.error || '') });
+      break;
+    }
+    // The run has settled; a turn held open for a retry that never came ends here.
+    case 'agent_settled': if (state.busy) Object.assign(state, { busy: false, streaming: null, phase: null, retry: null, turnEnded: Date.now(), ended: state.ended ?? 'done' }); break;
   }
   return state;
 }

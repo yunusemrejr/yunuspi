@@ -109,6 +109,8 @@ interface BuiltinAgentOverrideInfo {
 
 export interface AgentConfig {
 	name: string;
+	/** Set on a copy of the agent for one call: the model that call named for its general sub-agents (see resolveChildRoute). */
+	generalModel?: { provider: string; id: string };
 	runner?: AgentRunnerConfig;
 	localName?: string;
 	packageName?: string;

@@ -53,14 +53,32 @@ export function toModelInfo(model: RegistryModelLike): ModelInfo {
 	};
 }
 
+const modelThinkingLevels = new Map<string, readonly ThinkingLevel[]>();
+
+/** Record the thinking levels a model supports, as the registry reports them when a child route is resolved. A model the registry says nothing about keeps what was recorded. */
+export function rememberModelThinkingLevels(fullId: string, levels: readonly ThinkingLevel[] | undefined): void {
+	if (levels?.length) modelThinkingLevels.set(fullId, levels);
+}
+
+/** A thinking level lowered to the highest the model supports that is not above it ("off" for a model that does not reason), so the level a child launches at and reports is one its model has. A model with no recorded levels keeps the level asked for. */
+export function clampThinkingForModel<T extends string | false | undefined>(model: string | undefined, level: T): T | ThinkingLevel {
+	if (!model || typeof level !== "string") return level;
+	const supported = modelThinkingLevels.get(splitKnownThinkingSuffix(model).baseModel);
+	const wanted = THINKING_LEVELS.indexOf(level as ThinkingLevel);
+	if (!supported || wanted < 0 || supported.includes(level as ThinkingLevel)) return level;
+	for (let index = wanted - 1; index >= 0; index--) if (supported.includes(THINKING_LEVELS[index]!)) return THINKING_LEVELS[index]!;
+	return "off";
+}
+
 /** Resolve the effective thinking level from a model string (which may contain a known suffix like `:high`)
  * and an explicit thinking config value. Returns `undefined` when no thinking is applicable
  * (e.g. no model was specified, or the model has no suffix and no config was provided). */
 export function resolveEffectiveThinking(model: string | undefined, configThinking: string | false | undefined): string | undefined {
 	if (!model) return undefined;
 	const { thinkingSuffix } = splitKnownThinkingSuffix(model);
-	if (thinkingSuffix) return thinkingSuffix.slice(1);
-	return THINKING_LEVELS.find((level) => level === configThinking);
+	if (thinkingSuffix) return clampThinkingForModel(model, thinkingSuffix.slice(1));
+	const configured = THINKING_LEVELS.find((level) => level === configThinking);
+	return configured && clampThinkingForModel(model, configured);
 }
 
 export function splitKnownThinkingSuffix(model: string): { baseModel: string; thinkingSuffix: string } {

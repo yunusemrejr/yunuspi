@@ -105,6 +105,11 @@ test("classification and delays", async () => {
     }
     cases.push({ message: assistant({ providerRetry, errorMessage: "insufficient_quota" }) });
   }
+  for (const [status, errorMessage] of [
+    [400, "permission denied: unknown model"], [400, "credit balance is too low"], [400, "invalid_request_error: forbidden"], [500, "unauthorized upstream"],
+    [429, "forbidden"], [429, "insufficient_quota"], [422, "model not found"], [413, "request_too_large"], [404, "permission denied"], [403, "rate limit"],
+    [408, "timed out"], [undefined, "Unauthorized"], [undefined, "no endpoints found for x"], [undefined, "request_too_large"],
+  ]) cases.push({ message: assistant({ providerRetry: status === undefined ? {} : { status }, errorMessage }) });
   for (const attempt of [0, 1, 2, 3]) cases.push({ message: assistant({ provider: "ant-ling", errorMessage: "429" }), attempt });
   for (const content of [[], [{ type: "thinking", thinking: "x" }], [{ type: "text", text: " \n\uFEFF" }], [{ type: "text", text: "\u0085" }], [{ type: "text", text: "ok" }], [{ type: "toolCall" }]]) {
     cases.push({ message: assistant({ stopReason: "stop", content }) });
@@ -132,6 +137,8 @@ test("classification and delays", async () => {
       };
       out.retryable = retry.isRetryableAssistantError(message);
       out.after = message;
+      out.failure = retry.failureKind(message);
+      out.describe = retry.describeFailure(message);
       return { delay: null, cooldownDelay: null, ...plain(out) };
     });
   } finally {
@@ -220,7 +227,10 @@ test("provider backoff and retry advice", async () => {
   for (const headers of [
     {}, { "retry-after-ms": "1500" }, { "retry-after-ms": " 2.5 " }, { "retry-after-ms": "-1", "retry-after": "2" }, { "retry-after": "90" },
     { "Retry-After": "1.5" }, { "retry-after": "1." }, { "retry-after": "1e3" }, { "retry-after": "Sun, 06 Nov 1994 08:49:37 GMT" },
-    { "retry-after": "Sun, 06 Nov 1994 08:48:00 GMT" }, { "retry-after": "soon" }, { "x-should-retry": "true" }, { "x-should-retry": "false" }, { "x-should-retry": "maybe" },
+    { "retry-after": "Sun, 06 Nov 1994 08:48:00 GMT" }, { "retry-after": "soon" },
+    // The other two HTTP date shapes, a padded value, and dates that are not HTTP dates.
+    { "retry-after": " Sun, 06 Nov 1994 08:49:37 GMT " }, { "retry-after": "Sunday, 06-Nov-94 08:49:37 GMT" }, { "retry-after": "Sun Nov  6 08:49:37 1994" },
+    { "retry-after": "Nov 6" }, { "retry-after": "1994-11-06T08:49:37Z" }, { "x-should-retry": "true" }, { "x-should-retry": "false" }, { "x-should-retry": "maybe" },
   ]) {
     for (const status of [undefined, 200, 400, 408, 409, 429, 500, 700]) {
       for (const [index, maxDelay] of [[0, undefined], [3, 0], [9, 5000]]) cases.push({ op: "transport", headers, status, index, maxDelay, now });

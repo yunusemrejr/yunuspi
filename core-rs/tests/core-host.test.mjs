@@ -202,8 +202,8 @@ test("the host's copy of a new session starts with a session notice that carries
 test("an appended entry and a changed level reach the host in order, and a new session starts a new copy", () => {
 	const result = run([], {}, [{ id: "a", type: "set_thinking_level", level: "high" }, { id: "b", type: "new_session" }]);
 	assert.equal(result.status, 0, result.stderr);
-	assert.deepEqual(outline(result.events), ["hello", "session", "state", "models", "system_prompt", "emit:session_start", "entry:thinking_level_change", "state", "emit:thinking_level_select", "session", "state", "system_prompt", "emit:session_start", "shutdown"]);
-	const [, first, , , , , entry, state, , second] = result.events;
+	assert.deepEqual(outline(result.events), ["hello", "session", "state", "models", "system_prompt", "emit:session_start", "entry:thinking_level_change", "state", "emit:thinking_level_select", "emit:session_before_switch", "session", "state", "system_prompt", "emit:session_start", "shutdown"]);
+	const [, first, , , , , entry, state, , , second] = result.events;
 	assert.equal(entry.p.entry.thinkingLevel, "high");
 	assert.equal(entry.p.entry.parentId, first.p.leafId);
 	assert.equal(state.p.thinkingLevel, "high");

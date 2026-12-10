@@ -13,10 +13,13 @@ export interface RetryPolicy {
     baseDelayMs: number;
     /** Maximum accepted provider-requested delay. Zero removes the configured limit. */
     maxRetryDelayMs?: number;
+    /** The wait between tries of a rate-limited route when no shared deadline is known. Defaults to 25 s. */
+    cooldownDelayMs?: number;
 }
 export declare function usesProviderCooldown(message: AssistantMessage): boolean;
 export declare function assistantRetryDelay(message: AssistantMessage, backoffMs: number, maxRetryDelayMs?: number): number | undefined;
 export declare const COOLDOWN_RETRY_WINDOW_MS = 120000;
+export declare const DEFAULT_COOLDOWN_DELAY_MS = 25000;
 export { setSharedProviderCooldown } from "./provider-retry.ts";
 export declare function assistantCooldownRetryDelay(message: AssistantMessage, attempt: number, maxRetryDelayMs?: number, windowUntil?: number, provider?: string): number | undefined;
 /** Optional callbacks emitted by {@link retryAssistantCall} around each retry. */
@@ -57,3 +60,12 @@ export declare function retryAssistantCall(produce: () => Promise<AssistantMessa
  * before restarting the assistant turn.
  */
 export declare function isRetryableAssistantError(message: AssistantMessage): boolean;
+export type FailureKind = "connection" | "rate-limit" | "server" | "payment" | "credentials" | "model-unavailable" | "other";
+/** What went wrong with a failed response, in the terms of what to do next. */
+export declare function failureKind(message: AssistantMessage): FailureKind;
+/** Waiting does not fix it; another route may answer at once. */
+export declare function needsOtherRoute(kind: FailureKind): boolean;
+/** Worth another route once the retries on this one are used up. A lost connection is not. */
+export declare function maySwitchWhenExhausted(kind: FailureKind): boolean;
+/** The failure in plain words, naming the provider and the model. */
+export declare function describeFailure(message: AssistantMessage): string;

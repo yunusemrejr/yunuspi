@@ -5,6 +5,7 @@ mod actions;
 mod compaction;
 mod desktop_queue;
 mod export;
+mod fallback;
 mod hooks;
 mod host_models;
 mod host_tools;
@@ -109,15 +110,25 @@ impl State {
     /// Like `append`; `delivery` names the held message the entry is, so the extension that
     /// held it is told it was accepted.
     fn append_delivered(&self, entry: NewEntry, delivery: Option<&Value>) -> Result<(), String> {
+        self.append_saved(entry, delivery).map(drop)
+    }
+
+    /// Like `append_delivered`; returns the entry as written, for the events that carry it. Only
+    /// a session with a host reports it.
+    fn append_saved(
+        &self,
+        entry: NewEntry,
+        delivery: Option<&Value>,
+    ) -> Result<Option<Value>, String> {
         let written = self.write(entry)?;
-        if let Some(entry) = written {
+        if let Some(entry) = &written {
             let mut notice = json!({ "entry": entry });
             if let Some(delivery) = delivery {
                 notice["deliveryId"] = delivery.clone();
             }
             self.port.notify("entry", notice);
         }
-        Ok(())
+        Ok(written)
     }
 
     /// Notes that the host failed to answer `what`, so the run in progress ends with an error.
@@ -261,9 +272,13 @@ fn retry_policy(settings: &Value) -> Option<RetryPolicy> {
         network_retries: retry["networkMaxRetries"]
             .as_u64()
             .and_then(|n| u32::try_from(n).ok())
-            .unwrap_or(6),
+            .unwrap_or(12),
         base_delay_ms: retry["baseDelayMs"].as_f64().unwrap_or(2000.0),
         max_retry_delay_ms: retry["provider"]["maxRetryDelayMs"].as_f64(),
+        cooldown_delay_ms: retry["cooldownDelayMs"]
+            .as_f64()
+            .filter(|ms| *ms >= 0.0)
+            .unwrap_or(yp_policy::retry::DEFAULT_COOLDOWN_DELAY_MS),
     })
 }
 
@@ -572,15 +587,33 @@ impl Session {
 
     /// Hands an event to the extension handlers and waits for them; nothing without a host.
     async fn emit_event(&self, event: Value) -> Result<(), String> {
+        self.emit_answer(event).await.map(drop)
+    }
+
+    /// Like `emit_event`, and returns what the handlers answered (`{}` without a host).
+    async fn emit_answer(&self, event: Value) -> Result<Value, String> {
         let port = &self.runtime.port;
         if !port.is_attached() {
-            return Ok(());
+            return Ok(json!({}));
         }
         let kind = event["type"].as_str().unwrap_or_default().to_owned();
         port.emit(event)
             .await
-            .map(drop)
             .map_err(|error| self.state.host_failed(&kind, &error))
+    }
+
+    /// Lets `session_before_switch` handlers veto a switch; true when one did.
+    pub async fn switch_cancelled(&self, reason: &str) -> Result<bool, String> {
+        let answer = self
+            .emit_answer(json!({ "type": "session_before_switch", "reason": reason }))
+            .await?;
+        Ok(answer["cancel"] == true)
+    }
+
+    /// Tells `session_abort` handlers that the user stopped the work, as `AgentSession.abort` does.
+    pub async fn announce_abort(&self) -> Result<(), String> {
+        self.emit_event(json!({ "type": "session_abort", "reason": "user" }))
+            .await
     }
 
     /// The `session` notice: the whole session file as the host's copy starts from it, then the
@@ -658,6 +691,13 @@ impl Session {
     }
 
     pub async fn set_model(&self, provider: &str, id: &str) -> Result<Value, String> {
+        self.switch_model(provider, id, "set").await
+    }
+
+    /// Makes `provider`/`id` the model of the session. `source` tells the extensions why: a
+    /// person's choice (`set`) or the harness moving a run off a route that could not answer
+    /// (`fallback`).
+    async fn switch_model(&self, provider: &str, id: &str, source: &str) -> Result<Value, String> {
         let model = self.runtime.find_model(Some(provider), Some(id))?;
         if self.runtime.port.is_attached() {
             self.check_host_credentials(&model).await?;
@@ -686,7 +726,7 @@ impl Session {
         }
         self.state.announce_state();
         self.emit_event(json!({
-            "type": "model_select", "model": model, "previousModel": previous_model, "source": "set",
+            "type": "model_select", "model": model, "previousModel": previous_model, "source": source,
         }))
         .await?;
         if level_changed {
@@ -812,9 +852,9 @@ mod retry_policy_tests {
     use serde_json::json;
 
     #[test]
-    fn network_failures_get_six_tries_unless_settings_say_otherwise() {
+    fn network_failures_get_twelve_tries_unless_settings_say_otherwise() {
         let policy = retry_policy(&json!({})).unwrap();
-        assert_eq!((policy.max_retries, policy.network_retries), (3, 6));
+        assert_eq!((policy.max_retries, policy.network_retries), (3, 12));
         let policy =
             retry_policy(&json!({"retry": {"maxRetries": 2, "networkMaxRetries": 9}})).unwrap();
         assert_eq!((policy.max_retries, policy.network_retries), (2, 9));

@@ -6,7 +6,10 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Value, json};
 use yp_agent::{Agent, AgentEvent, BoxFuture, Listener, Message, ProviderRequest, Signal};
 use yp_policy::overflow::is_context_overflow;
-use yp_policy::retry::{RetryPolicy, is_retryable_assistant_error, uses_provider_cooldown};
+use yp_policy::retry::{
+    RetryPolicy, describe_failure, failure_kind, is_retryable_assistant_error,
+    uses_provider_cooldown,
+};
 use yp_protocol::NewEntry;
 
 use super::{State, lock};
@@ -38,6 +41,20 @@ struct Notes {
     inputs: Vec<(String, String)>,
     /// Context messages sent during a turn, kept until its tool results are in (see `hold`).
     held: Vec<Message>,
+    /// Whether the end of a run that failed on its route waits for the choice of another model.
+    hold_ends: bool,
+    /// The end events kept back by `hold_ends`.
+    held_ends: Vec<Value>,
+}
+
+/// While it lives, the end of a run that failed on its route is kept back (see `Recorder::hold_ends`).
+pub struct HeldEnds<'a>(&'a Recorder);
+
+impl Drop for HeldEnds<'_> {
+    fn drop(&mut self) {
+        self.0.release_ends();
+        lock(&self.0.notes).hold_ends = false;
+    }
 }
 
 pub struct Recorder {
@@ -194,10 +211,51 @@ impl Recorder {
         }
     }
 
-    fn will_retry(&self, messages: &[Message]) -> bool {
-        let Some(policy) = self.retry.as_ref().filter(|policy| policy.enabled) else {
+    /// Keeps the end of a run that failed on its route (`agent_end`, a retry series that gave up)
+    /// back until the run has chosen another model or given up; an app would otherwise show
+    /// the turn as over while it goes on. Dropping the guard sends what is still kept as it was.
+    pub fn hold_ends(&self) -> HeldEnds<'_> {
+        lock(&self.notes).hold_ends = true;
+        HeldEnds(self)
+    }
+
+    /// The run goes on with another model: the kept end says a new try follows, like a retry.
+    pub fn go_on_elsewhere(&self, why: &str) {
+        let kept = std::mem::take(&mut lock(&self.notes).held_ends);
+        for mut record in kept {
+            if record["type"] == "agent_end" {
+                record["willRetry"] = true.into();
+                record["reason"] = why.into();
+                self.emit(&record);
+            }
+        }
+    }
+
+    /// The run stops here: the kept ends go out as they were.
+    pub fn release_ends(&self) {
+        let kept = std::mem::take(&mut lock(&self.notes).held_ends);
+        for record in kept {
+            self.emit(&record);
+        }
+    }
+
+    /// An event that belongs after the end of the run: kept behind it while that is kept.
+    pub fn emit_after_end(&self, record: Value) {
+        {
+            let mut notes = lock(&self.notes);
+            if !notes.held_ends.is_empty() {
+                notes.held_ends.push(record);
+                return;
+            }
+        }
+        self.emit(&record);
+    }
+
+    /// Whether the answer the run ended on is a failure that another model could cure.
+    fn may_go_on_elsewhere(&self, messages: &[Message]) -> bool {
+        if !lock(&self.notes).hold_ends {
             return false;
-        };
+        }
         let Some(last) = messages
             .iter()
             .rev()
@@ -205,12 +263,33 @@ impl Recorder {
         else {
             return false;
         };
+        last["stopReason"] == "error" && failure_kind(&protocol(last)).may_switch_when_exhausted()
+    }
+
+    /// Why the run that just ended will be tried again, in plain words; `None` when it will not.
+    fn retry_reason(&self, messages: &[Message]) -> Option<String> {
+        let policy = self.retry.as_ref().filter(|policy| policy.enabled)?;
+        let last = messages
+            .iter()
+            .rev()
+            .find(|held| held["role"] == "assistant")?;
         let mut last = protocol(last);
         let window = lock(&self.state.model)["contextWindow"].as_f64();
-        !is_context_overflow(&last, window)
+        let retried = !is_context_overflow(&last, window)
             && is_retryable_assistant_error(&mut last)
             && (uses_provider_cooldown(&last)
-                || lock(&self.notes).retry_attempt < policy.max_attempts_for(&last))
+                || lock(&self.notes).retry_attempt < policy.max_attempts_for(&last));
+        retried.then(|| describe_failure(&last))
+    }
+
+    /// Tells the person something the run did on its own. Where no events are reported (text
+    /// print mode) it goes to standard error, so a command line that waits says why.
+    pub fn notice(&self, tone: &str, text: &str) {
+        if self.reporting() == Report::Quiet {
+            eprintln!("{text}");
+        } else {
+            self.emit(&json!({ "type": "notice", "tone": tone, "text": text }));
+        }
     }
 
     /// Keeps a custom message that arrived during a turn: recorded at once, it would sit between
@@ -334,13 +413,21 @@ impl Recorder {
             return Ok(());
         }
         let mut record = output::json_event(event);
+        let mut held = false;
         match event {
             AgentEvent::AgentStart if report == Report::Print => {
                 record["settlementEvent"] = "print_settled".into();
             }
             AgentEvent::AgentEnd {
                 messages, aborted, ..
-            } => record["willRetry"] = (!aborted && self.will_retry(messages)).into(),
+            } => {
+                let reason = self.retry_reason(messages).filter(|_| !aborted);
+                held = reason.is_none() && !aborted && self.may_go_on_elsewhere(messages);
+                record["willRetry"] = reason.is_some().into();
+                if let Some(reason) = reason {
+                    record["reason"] = reason.into();
+                }
+            }
             _ => {}
         }
         if let AgentEvent::MessageStart { message } = event
@@ -349,7 +436,11 @@ impl Recorder {
         {
             record["desktopInputId"] = id.into();
         }
-        self.emit(&record);
+        if held {
+            lock(&self.notes).held_ends.push(record);
+        } else {
+            self.emit(&record);
+        }
         if let Some(id) = delivered {
             self.emit(&json!({ "type": "desktop_input_delivered", "recoveryMessageId": id }));
         }

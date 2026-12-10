@@ -510,7 +510,8 @@ test("a child with no agent, or one named only by its role, runs that role's def
     assert.notEqual(result.isError, true, JSON.stringify(result.content));
     return launchModel(lastStart(f));
   };
-  assert.equal(await modelOf(noAgent), legworkRoute, "no agent, no role: delegate, a legwork agent");
+  assert.equal(await modelOf(noAgent), route, "no agent, no role: the general sub-agent, delegate on the session model");
+  assert.equal(await modelOf({ ...noAgent, role: "legwork" }), legworkRoute, "no agent with role legwork: delegate on the legwork model");
   assert.equal(await modelOf({ ...noAgent, role: "main" }), route, "no agent with role main: delegate on the session model");
   assert.equal(await modelOf(scoutCall({ agent: "legwork" })), legworkRoute, "agent given as a role name");
   assert.equal(await modelOf(scoutCall({ agent: "main" })), route, "agent main: delegate with role main");
@@ -518,10 +519,10 @@ test("a child with no agent, or one named only by its role, runs that role's def
   const { agent: _a, task: _t, ...base } = scoutCall();
   const tasks = await runCall(f, { ...base, async: true, tasks: [{ task: "one" }, { agent: "main", task: "two" }] });
   await awaitNativeBackground(f, tasks);
-  assert.deepEqual(f.records().filter(row => row.phase === "start").map(launchModel).slice(5).sort(), [legworkRoute, route].sort(), "tasks items default the same way");
+  assert.deepEqual(f.records().filter(row => row.phase === "start").map(launchModel).slice(6).sort(), [route, route], "tasks items default the same way");
   const chain = await runCall(f, { ...base, async: true, chain: [{ task: "first" }, { parallel: [{ agent: "legwork", task: "second" }] }] });
   await awaitNativeBackground(f, chain);
-  assert.deepEqual(f.records().filter(row => row.phase === "start").map(launchModel).slice(7), [legworkRoute, legworkRoute], "chain steps and their parallel members too");
+  assert.deepEqual(f.records().filter(row => row.phase === "start").map(launchModel).slice(8), [route, legworkRoute], "chain steps and their parallel members too");
 });
 
 test("malformed children are reported or defaulted, never thrown", { timeout: 60_000 }, async t => {

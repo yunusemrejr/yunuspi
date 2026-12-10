@@ -98,7 +98,7 @@ fn a_cyclic_session_is_an_error() {
 mod network_retries {
     use super::failed;
     use serde_json::json;
-    use yp_policy::retry::{RetryEvent, RetryHost, RetryPolicy, retry_assistant_call};
+    use yp_policy::retry::{FailureKind, RetryEvent, RetryHost, RetryPolicy, describe_failure, failure_kind, retry_assistant_call};
     use yp_protocol::Message;
 
     #[derive(Default)]
@@ -127,6 +127,7 @@ mod network_retries {
         network_retries: 6,
         base_delay_ms: 2000.0,
         max_retry_delay_ms: None,
+        cooldown_delay_ms: 25_000.0,
     };
 
     /// The waits before each retry of a response that fails the same way every time.
@@ -189,5 +190,102 @@ mod network_retries {
         let (delays, calls) = waits(failed("invalid_request: unsupported parameter"));
         assert!(delays.is_empty());
         assert_eq!(calls, 1);
+    }
+
+    fn answered(status: f64, error: &str) -> Message<'static> {
+        let reply = json!({
+            "role": "assistant", "stopReason": "error", "content": [], "errorMessage": error,
+            "provider": "cerebras", "model": "qwen-3.8-27b", "providerRetry": {"status": status},
+        });
+        Message::new(reply.as_object().unwrap().clone())
+    }
+
+    #[test]
+    fn a_stream_cut_while_the_answer_arrives_gets_the_network_series() {
+        let cut = json!({
+            "role": "assistant", "stopReason": "error", "content": [], "errorMessage": "terminated",
+            "providerRetry": {"responseBodyInterrupted": true, "status": 200.0},
+        });
+        let (delays, calls) = waits(Message::new(cut.as_object().unwrap().clone()));
+        assert_eq!(delays, [2000.0, 4000.0, 8000.0, 16000.0, 30000.0, 30000.0]);
+        assert_eq!(calls, 7);
+        for text in ["terminated", "Connection closed.", "write EPIPE", "stream disconnected before completion"] {
+            assert_eq!(failure_kind(&failed(text)), FailureKind::Connection, "{text}");
+        }
+    }
+
+    #[test]
+    fn what_waiting_does_not_fix_is_named_and_not_retried() {
+        let cases = [
+            (402.0, "402 status code (no body)", FailureKind::Payment, "Cerebras refused: payment required (402)"),
+            (401.0, "401 invalid api key", FailureKind::Credentials, "Cerebras rejected the key or sign-in (401)"),
+            (403.0, "403 forbidden", FailureKind::Credentials, "Cerebras rejected the key or sign-in (403)"),
+            (404.0, "404 No endpoints found for qwen", FailureKind::ModelUnavailable, "Cerebras has no route for qwen-3.8-27b (404)"),
+            (429.0, "429 insufficient_quota", FailureKind::Payment, "Cerebras refused: payment required (429)"),
+        ];
+        for (status, error, kind, plain) in cases {
+            let reply = answered(status, error);
+            assert_eq!(failure_kind(&reply), kind, "{error}");
+            assert!(kind.needs_other_route());
+            assert_eq!(describe_failure(&reply), plain);
+            let (delays, calls) = waits(reply);
+            assert!(delays.is_empty() && calls == 1, "{error} was retried");
+        }
+    }
+
+    #[test]
+    fn a_wait_that_helps_is_not_an_account_problem() {
+        let limited = answered(429.0, "429: Provider returned error ... temporarily rate-limited upstream. Please retry shortly");
+        assert_eq!(failure_kind(&limited), FailureKind::RateLimit);
+        assert!(!limited_needs_route(&limited));
+        assert!(FailureKind::RateLimit.may_switch_when_exhausted());
+        assert!(!FailureKind::Connection.may_switch_when_exhausted());
+        assert_eq!(failure_kind(&answered(503.0, "503 unavailable")), FailureKind::RateLimit);
+        assert_eq!(failure_kind(&answered(500.0, "internal error")), FailureKind::Server);
+        assert_eq!(failure_kind(&answered(400.0, "400 status code (no body)")), FailureKind::Other);
+    }
+
+    #[test]
+    fn the_status_is_not_overruled_by_words_the_body_quotes() {
+        // An invalid request is about the request: no other account or route fixes it.
+        for body in ["permission denied: unknown model", "invalid_request_error: forbidden", "The model foo does not exist"] {
+            assert_eq!(failure_kind(&answered(400.0, body)), FailureKind::Other, "{body}");
+        }
+        assert_eq!(failure_kind(&answered(422.0, "model not found")), FailureKind::Other);
+        // Billing is reported under 400 by some providers and under 429 by others.
+        assert_eq!(failure_kind(&answered(400.0, "Your credit balance is too low")), FailureKind::Payment);
+        assert_eq!(failure_kind(&answered(429.0, "insufficient_quota")), FailureKind::Payment);
+        // A wait or a server fault stays one, whatever else its body says.
+        assert_eq!(failure_kind(&answered(500.0, "unauthorized upstream")), FailureKind::Server);
+        assert_eq!(failure_kind(&answered(429.0, "forbidden")), FailureKind::RateLimit);
+        // Too large an input is for compaction, never for another model.
+        assert_eq!(failure_kind(&answered(413.0, "request_too_large")), FailureKind::Other);
+        // With no status the words decide.
+        let silent = json!({ "role": "assistant", "stopReason": "error", "content": [], "errorMessage": "Unauthorized" });
+        assert_eq!(failure_kind(&Message::new(silent.as_object().unwrap().clone())), FailureKind::Credentials);
+    }
+
+    fn limited_needs_route(message: &Message<'static>) -> bool {
+        failure_kind(message).needs_other_route()
+    }
+
+    #[test]
+    fn a_rate_limit_waits_the_configured_cooldown_not_a_fixed_twenty_five_seconds() {
+        let policy = RetryPolicy { cooldown_delay_ms: 40.0, ..POLICY };
+        let mut host = Recorder::default();
+        let mut calls = 0;
+        let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        runtime
+            .block_on(retry_assistant_call(
+                async || -> Result<Message<'static>, ()> {
+                    calls += 1;
+                    let ok = json!({ "role": "assistant", "stopReason": "stop", "content": [{ "type": "text", "text": "ok" }] });
+                    Ok(if calls == 1 { answered(429.0, "429 slow down") } else { Message::new(ok.as_object().unwrap().clone()) })
+                },
+                Some(&policy),
+                &mut host,
+            ))
+            .unwrap();
+        assert_eq!(host.delays.first(), Some(&40.0));
     }
 }

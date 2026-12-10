@@ -2905,7 +2905,7 @@
       {
         "name": "goal",
         "source": "agent/extensions/goal.ts",
-        "line": 666
+        "line": 668
       },
       {
         "name": "google-account",
@@ -3155,7 +3155,7 @@
           "registerCommand() receives a computed name"
         ],
         "lines": [
-          680
+          682
         ]
       },
       {
@@ -3472,7 +3472,7 @@
       {
         "name": "project_tests",
         "source": "agent/extensions/lib/project-tests.ts",
-        "line": 909,
+        "line": 930,
         "kind": "literal"
       },
       {
@@ -3866,7 +3866,7 @@
       {
         "name": "project_tests",
         "source": "agent/extensions/lib/project-tests.ts",
-        "line": 909,
+        "line": 930,
         "kind": "literal"
       },
       {

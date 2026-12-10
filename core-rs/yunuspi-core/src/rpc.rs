@@ -1,18 +1,25 @@
 //! The RPC protocol of `modes/rpc`: one JSON command per line in, responses and events out.
 
 use std::cell::Cell;
+use std::collections::VecDeque;
 use std::process::ExitCode;
 use std::rc::Rc;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::JoinHandle;
+use tokio::time::{Instant, timeout_at};
 use yp_agent::{Aborter, Message, abort_pair};
 
 use crate::current::Current;
 use crate::output;
 use crate::recovery;
 use crate::session::{Origin, Refresh, Report, Routed, Session, user_message};
+
+/// How long the end of input waits for the extensions to answer a `new_session` check.
+const DRAIN: Duration = Duration::from_secs(5);
 
 const SUPPORTED: &str = "prompt, steer, follow_up, abort, clear_queue, get_state, get_messages, \
     get_session_stats, get_commands, get_available_models, refresh_models, set_model, \
@@ -68,6 +75,26 @@ struct Server {
     session: Rc<Session>,
     work: Option<Work>,
     compacting: Rc<Cell<bool>>,
+    /// Where a `new_session` check by the extensions reports back.
+    verdicts: UnboundedSender<Verdict>,
+    /// The `new_session` commands in arrival order. The first is being checked by the
+    /// extensions; each later one waits for the one before it, so it checks the session that
+    /// one leaves.
+    switches: VecDeque<Switch>,
+}
+
+/// A `new_session` command waiting for its turn or for the extensions' answer.
+struct Switch {
+    id: Value,
+    parent: Option<String>,
+}
+
+/// What the `session_before_switch` handlers said about the command at the front of the queue.
+/// The handlers may ask the person something, so the command loop goes on reading meanwhile.
+struct Verdict {
+    /// The session the check ran against; if another replaced it meanwhile, this one is stale.
+    session: Rc<Session>,
+    cancelled: Result<bool, String>,
 }
 
 fn respond(id: &Value, command: &str, outcome: Result<Option<Value>, String>) {
@@ -434,6 +461,58 @@ impl Server {
         Ok(json!({ "path": path.to_string_lossy() }))
     }
 
+    /// Asks the handlers about the `new_session` command at the front of the queue. A handler
+    /// that panics counts as a failed check, so the queue never stops on one.
+    fn check_switch(&self) {
+        if self.switches.is_empty() {
+            return;
+        }
+        let (session, verdicts) = (self.session.clone(), self.verdicts.clone());
+        tokio::task::spawn_local(async move {
+            let asked = session.clone();
+            let check =
+                tokio::task::spawn_local(async move { asked.switch_cancelled("new").await });
+            let cancelled = check.await.unwrap_or_else(|error| {
+                Err(format!("The session check ended abnormally: {error}"))
+            });
+            // The loop is gone only when the process ends; nobody awaits the answer then.
+            let _ = verdicts.send(Verdict { session, cancelled });
+        });
+    }
+
+    /// Finishes the `new_session` at the front of the queue once its handlers have answered,
+    /// then starts the check of the next.
+    async fn switch(&mut self, verdict: Verdict) {
+        let Some(Switch { id, parent }) = self.switches.pop_front() else {
+            return;
+        };
+        let outcome = self.renew(verdict, parent).await;
+        respond(&id, "new_session", outcome);
+        self.check_switch();
+    }
+
+    async fn renew(
+        &mut self,
+        verdict: Verdict,
+        parent: Option<String>,
+    ) -> Result<Option<Value>, String> {
+        if verdict.cancelled? {
+            return Ok(Some(json!({ "cancelled": true })));
+        }
+        if !Rc::ptr_eq(&verdict.session, &self.session) {
+            return Err(
+                "The session changed while the extensions were asked about the new one".to_owned(),
+            );
+        }
+        self.stop().await;
+        self.session = Rc::new(self.session.renew(parent)?);
+        self.current.set(self.session.clone());
+        self.session
+            .begin_renewed()
+            .await
+            .map(|()| Some(json!({ "cancelled": false })))
+    }
+
     /// Handles one command; every path answers.
     async fn handle(&mut self, line: &[u8]) {
         let command: Value = match serde_json::from_slice(line) {
@@ -468,6 +547,13 @@ impl Server {
             "abort" => {
                 self.stop().await;
                 self.session.abort();
+                // The handlers may take a while; the commands behind this one do not wait for them.
+                let session = self.session.clone();
+                tokio::task::spawn_local(async move {
+                    if let Err(error) = session.announce_abort().await {
+                        eprintln!("{error}");
+                    }
+                });
                 Ok(None)
             }
             "get_state" => {
@@ -517,19 +603,12 @@ impl Server {
                 }
             }
             "new_session" => {
-                self.stop().await;
                 let parent = command["parentSession"].as_str().map(str::to_owned);
-                match self.session.renew(parent) {
-                    Ok(next) => {
-                        self.session = Rc::new(next);
-                        self.current.set(self.session.clone());
-                        self.session
-                            .begin_renewed()
-                            .await
-                            .map(|()| Some(json!({ "cancelled": false })))
-                    }
-                    Err(error) => Err(error),
+                self.switches.push_back(Switch { id, parent });
+                if self.switches.len() == 1 {
+                    self.check_switch();
                 }
+                return;
             }
             "compact" => return self.compact(id, &command).await,
             "bash" => return self.bash(id, &command),
@@ -549,17 +628,24 @@ impl Server {
 pub async fn serve(current: Rc<Current>) -> Result<ExitCode, String> {
     let session = current.get();
     session.report_events(Report::Rpc);
+    let (verdicts, mut switches): (_, UnboundedReceiver<Verdict>) = unbounded_channel();
     let mut server = Server {
         current: current.clone(),
         session,
         work: None,
         compacting: Rc::default(),
+        verdicts,
+        switches: VecDeque::new(),
     };
     // Records end at LF only; other line separators are part of the JSON.
     let mut lines = BufReader::new(tokio::io::stdin()).split(b'\n');
     loop {
         let line = tokio::select! {
             line = lines.next_segment() => line.map_err(|e| e.to_string())?,
+            Some(verdict) = switches.recv() => {
+                server.switch(verdict).await;
+                continue;
+            }
             // An extension asked to end the session: the run in progress finishes first.
             () = current.close_requested() => {
                 server.finish().await;
@@ -570,6 +656,26 @@ pub async fn serve(current: Rc<Current>) -> Result<ExitCode, String> {
         let line = line.strip_suffix(b"\r").unwrap_or(&line);
         if !line.is_empty() {
             server.handle(line).await;
+        }
+    }
+    // The input ended. Nobody can answer a dialog now, so the handlers hear that they were
+    // dismissed and finish; a `new_session` still being checked gets a little time to be answered.
+    current.ui().input_ended();
+    let deadline = Instant::now() + DRAIN;
+    while !server.switches.is_empty() {
+        match timeout_at(deadline, switches.recv()).await {
+            Ok(Some(verdict)) => server.switch(verdict).await,
+            _ => break,
+        }
+    }
+    if !server.switches.is_empty() {
+        eprintln!(
+            "The input ended while {} new_session command(s) waited for the extensions; dropped",
+            server.switches.len()
+        );
+        for Switch { id, .. } in server.switches.drain(..) {
+            let error = "The input ended before the extensions answered";
+            respond(&id, "new_session", Err(error.to_owned()));
         }
     }
     server.stop().await;

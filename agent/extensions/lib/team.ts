@@ -35,7 +35,7 @@ export const BUILTIN_AGENT_ROLES: Readonly<Record<string, TeamRole>> = Object.fr
 	taste: "taste",
 });
 
-/** The agent a child runs when it names none, or names only a role: the plain worker of that role. */
+/** The agent a child runs when it names none, or names only a role: the plain worker of that role. A child that names neither is a general sub-agent: `delegate` on the session's own model (role `main`). */
 export const ROLE_DEFAULT_AGENT: Readonly<Record<TeamRole, string>> = Object.freeze({
 	legwork: "delegate",
 	helper: "worker",
@@ -55,7 +55,11 @@ const isTeamRole = (value: unknown): value is TeamRole => (TEAM_ROLES as readonl
  */
 export function agentForRole(agent: unknown, role: unknown, isAgent: (name: string) => boolean): { agent: string; role?: TeamRole } | undefined {
 	const given = isTeamRole(role) ? role : undefined;
-	if (agent === undefined || agent === null) return { agent: ROLE_DEFAULT_AGENT[given ?? "legwork"] };
+	if (agent === undefined || agent === null) {
+		if (given) return { agent: ROLE_DEFAULT_AGENT[given] };
+		// No role at all: a general sub-agent. A role that is not one is left for the caller's own role check.
+		return role === undefined || role === null ? { agent: ROLE_DEFAULT_AGENT.main, role: "main" } : { agent: ROLE_DEFAULT_AGENT.legwork };
+	}
 	if (typeof agent !== "string") return undefined;
 	const named = agent.trim().toLowerCase();
 	if (!isTeamRole(named) || isAgent(agent)) return undefined;
@@ -343,7 +347,7 @@ export function resolveModelSetting(setting: string, available: readonly ModelRe
  * The route a `team.<field>` model setting runs on, or an error naming the
  * setting: not among the available models, a `latest-` selector with no model
  * list to read, or a route to Claude, GPT or Gemini that is not a subscription.
- * With no list known (none given, or empty) an exact setting passes through.
+ * With no list given (a caller that checks at launch) an exact setting passes through; an empty list means no model has credentials, and refuses it.
  */
 export function resolveTeamModel(field: string, setting: string, models: readonly ModelRef[] | undefined, paidVendors: PaidVendorSetting = "block"): string {
 	if (setting === "auto") {
@@ -357,6 +361,8 @@ export function resolveTeamModel(field: string, setting: string, models: readonl
 		route = resolved;
 	} else if (TIER_SELECTOR.test(setting)) {
 		throw new Error(`team.${field} is set to '${setting}', a latest- selector, and the available models are not known here to pick from. Pick a model with /team.`);
+	} else if (models) {
+		throw new Error(`team.${field} is set to '${setting}', which is not among the available models (no model has credentials). Pick another with /team.`);
 	}
 	const reason = forbiddenPaidRoute(route);
 	if (reason && paidVendors !== "allow") throw new Error(`team.${field} is set to '${setting}', which ${reason}. Pick another with /team.`);

@@ -189,3 +189,91 @@ test("a refusal from the host's auth is the compaction error", async () => {
 	await run.close();
 	assert.ok(!sessionEntries(run).some((entry) => entry.type === "compaction"));
 });
+
+// What the handlers of session_before_compact, session_compact and session_compact_failed see and decide.
+const nativeModel = () => hostModel({ id: "ext-m", provider: "ext", api: "openai-completions", baseUrl: `${origin}/v1` });
+const withKey = { $auth: { answer: { ok: true, apiKey: "sk-fake-from-host" } } };
+const events = (run, type) => run.requests("emit").map((entry) => entry.p.event).filter((event) => event.type === type);
+
+test("handlers hear of a compaction before and after it", async () => {
+	const run = start({ model: nativeModel(), hostScript: withKey });
+	const compacted = await compactAfterTwoTurns(run);
+	assert.equal(compacted.success, true, compacted.error);
+	const [before] = events(run, "session_before_compact");
+	assert.equal(before.reason, "manual");
+	assert.equal(before.willRetry, false);
+	assert.ok(before.preparation.messagesToSummarize.length > 0);
+	assert.equal(typeof before.preparation.firstKeptEntryId, "string");
+	assert.equal(before.branchEntries, undefined, "the host holds the branch; it is not sent again");
+	assert.deepEqual(run.requests("handlers").map((entry) => entry.p), [{ event: "session_before_compact" }]);
+	const [after] = events(run, "session_compact");
+	assert.equal(after.compactionEntry.type, "compaction");
+	assert.match(after.compactionEntry.summary, /SUMMARY FROM THE NATIVE MODEL/);
+	assert.equal(after.fromExtension, false);
+	assert.equal(after.reason, "manual");
+	assert.deepEqual(events(run, "session_compact_failed"), []);
+	await run.close();
+});
+
+test("a handler that cancels the compaction ends it as stopped and the others hear it failed", async () => {
+	const run = start({ model: nativeModel(), hostScript: { ...withKey, session_before_compact: { answer: { cancel: true } } } });
+	const compacted = await compactAfterTwoTurns(run);
+	assert.equal(compacted.success, false);
+	assert.match(compacted.error, /Compaction cancelled/);
+	const end = run.records.find((r) => r.type === "compaction_end");
+	assert.equal(end.aborted, true);
+	assert.equal(end.errorMessage, undefined);
+	const [failed] = events(run, "session_compact_failed");
+	assert.deepEqual({ reason: failed.reason, aborted: failed.aborted, errorMessage: failed.errorMessage }, { reason: "manual", aborted: true, errorMessage: undefined });
+	assert.equal(seen.length, 2, "no summary was asked for");
+	await run.close();
+	assert.ok(!sessionEntries(run).some((entry) => entry.type === "compaction"));
+});
+
+test("a host that says no handler wants session_before_compact is not sent the preparation", async () => {
+	const run = start({ model: nativeModel(), hostScript: { ...withKey, $handlers: { answer: { has: false } } } });
+	const compacted = await compactAfterTwoTurns(run);
+	assert.equal(compacted.success, true, compacted.error);
+	assert.deepEqual(events(run, "session_before_compact"), []);
+	assert.equal(events(run, "session_compact").length, 1);
+	await run.close();
+});
+
+test("what a handler adds to the preparation is summarised, and a compaction it supplies must name a kept entry", async () => {
+	const plan = { role: "user", content: [{ type: "text", text: "PLAN KEPT FOR THE SUMMARY" }], timestamp: 1 };
+	const run = start({ model: nativeModel(), hostScript: { ...withKey, session_before_compact: { answer: { preparation: { messagesToSummarize: [plan] } } } } });
+	const compacted = await compactAfterTwoTurns(run);
+	assert.equal(compacted.success, true, compacted.error);
+	// The history is one summary request, a split turn's start another.
+	const asked = seen.slice(2).map((request) => JSON.stringify(request.body));
+	const history = asked.find((body) => body.includes("PLAN KEPT FOR THE SUMMARY"));
+	assert.ok(history, "the plan reached a summary request");
+	assert.ok(!history.includes("question one"), "the conversation it replaced did not");
+	await run.close();
+
+	const supplied = start({ model: nativeModel(), hostScript: { ...withKey, session_before_compact: { answer: { compaction: { summary: "EXTENSION SUMMARY", firstKeptEntryId: "no-such-entry", tokensBefore: 10 } } } } });
+	const refused = await compactAfterTwoTurns(supplied);
+	assert.equal(refused.success, false);
+	assert.match(refused.error, /Invalid compaction result; keeping existing history/);
+	assert.equal(seen.length, 2);
+	await supplied.close();
+});
+
+test("abort and a new session reach the handlers, and a handler can refuse the new session", async () => {
+	const run = start({ model: nativeModel(), hostScript: withKey });
+	assert.equal((await run.ask({ id: "a", type: "abort" })).success, true);
+	await new Promise((done) => setTimeout(done, 300));
+	assert.deepEqual(events(run, "session_abort").map((event) => event.reason), ["user"]);
+	const renewed = await run.ask({ id: "n", type: "new_session" });
+	assert.equal(renewed.data.cancelled, false);
+	assert.deepEqual(events(run, "session_before_switch").map((event) => event.reason), ["new"]);
+	await run.close();
+
+	const refusing = start({ model: nativeModel(), hostScript: { ...withKey, session_before_switch: { answer: { cancel: true } } } });
+	const refused = await refusing.ask({ id: "n", type: "new_session" });
+	assert.equal(refused.success, true);
+	assert.equal(refused.data.cancelled, true);
+	assert.deepEqual(refusing.records.filter((r) => r.type === "session_start"), []);
+	assert.deepEqual(events(refusing, "session_start").map((event) => event.reason), ["startup"]);
+	await refusing.close();
+});
