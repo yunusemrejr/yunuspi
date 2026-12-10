@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 
 export type PressureLevel = "normal" | "elevated" | "high" | "critical";
@@ -19,6 +19,37 @@ export function parseProcMeminfo(text: string): { memTotalMb: number; memAvailab
   }
   const memTotalMb = values.get("MemTotal"), memAvailableMb = values.get("MemAvailable");
   return memTotalMb && memAvailableMb !== undefined ? { memTotalMb, memAvailableMb } : undefined;
+}
+/** `vm_stat` on macOS: the memory the system hands out again on demand without swapping. `os.freemem()` there counts only
+ * pages free outright, so a Mac that has been up for a while (every runner too) reads as nearly out of memory while
+ * gigabytes of inactive pages wait to be reused. Free, speculative and inactive pages are what psutil calls available. */
+export function parseVmStat(text: string): { memAvailableMb: number } | undefined {
+  const pageSize = /page size of (\d+) bytes/.exec(text)?.[1];
+  const pages = new Map<string, number>();
+  for (const line of text.split(/\r?\n/)) {
+    const match = /^Pages (free|speculative|inactive):\s+(\d+)\.?\s*$/.exec(line);
+    if (match) pages.set(match[1], Number(match[2]));
+  }
+  if (!pageSize || !pages.has("free") || !pages.has("inactive")) return undefined;
+  const reclaimable = pages.get("free")! + pages.get("inactive")! + (pages.get("speculative") ?? 0);
+  return { memAvailableMb: reclaimable * Number(pageSize) / 1048576 };
+}
+let vmStatRead = { at: 0, text: "" };
+/** The system tool, by its fixed path: one read a second is plenty for the guard's two-second samples. */
+function runVmStat(): string {
+  const now = Date.now();
+  if (now - vmStatRead.at < 1000) return vmStatRead.text;
+  const text = execFileSync("/usr/bin/vm_stat", { encoding: "utf8", timeout: 1500, maxBuffer: 65536, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
+  vmStatRead = { at: now, text };
+  return text;
+}
+/** Total memory and the part of it a new process can use, in MiB, by each platform's own account of it. */
+export function readMemoryMb(options: { platform?: NodeJS.Platform; vmStat?: () => string } = {}): { totalMb: number; availableMb: number } {
+  const platform = options.platform ?? process.platform;
+  const linux = platform === "linux" ? parseProcMeminfo(read("/proc/meminfo")) : undefined;
+  let mac: number | undefined;
+  if (platform === "darwin") { try { mac = parseVmStat((options.vmStat ?? runVmStat)())?.memAvailableMb; } catch { /* os.freemem answers below */ } }
+  return { totalMb: linux?.memTotalMb ?? os.totalmem() / 1048576, availableMb: linux?.memAvailableMb ?? mac ?? os.freemem() / 1048576 };
 }
 export function parseProcPressureSome10(text: string): number | undefined {
   const line = text.split(/\r?\n/).find(value => /^some\s/.test(value));
@@ -70,8 +101,7 @@ export function createPressureMonitor(options: { ttlMs?: number } = {}) {
       return { level: "normal", metrics: { memAvailableMb: Number.POSITIVE_INFINITY, memUsedPct: 0, cpuLoadRatio: 0, psiMemorySome10: 0, psiCpuSome10: 0, gpuBusyPct: 0, gpuVramUsedPct: 0 }, sampledAt: now };
     }
     if (!sampleOptions.force && cached && now - cached.sampledAt < (sampleOptions.ttlMs ?? options.ttlMs ?? 2000)) return cached;
-    const mem = process.platform === "linux" ? parseProcMeminfo(read("/proc/meminfo")) : undefined;
-    const total = mem?.memTotalMb ?? os.totalmem() / 1048576, available = mem?.memAvailableMb ?? os.freemem() / 1048576;
+    const { totalMb: total, availableMb: available } = readMemoryMb();
     const load = Number.parseFloat(process.platform === "linux" ? read("/proc/loadavg").split(/\s/)[0] : "") || os.loadavg()[0] || 0;
     let busy = 0, vram = 0;
     if (process.platform === "linux") {

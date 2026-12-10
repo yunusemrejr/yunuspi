@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { parseProcMeminfo, parseProcPressureSome10, evaluatePressureLevel, effectiveConcurrency, waitForSystemCapacity, createPressureMonitor } from '../agent/extensions/lib/system-pressure.ts';
+import { parseProcMeminfo, parseProcPressureSome10, parseVmStat, readMemoryMb, evaluatePressureLevel, effectiveConcurrency, waitForSystemCapacity, createPressureMonitor } from '../agent/extensions/lib/system-pressure.ts';
 import { acquireChildAdmission } from '../agent/extensions/pi-subagents/src/runs/shared/child-admission.ts';
 import { adaptiveDispatchDefaults } from '../agent/extensions/pi-subagents/src/runs/shared/adaptive-dispatch.ts';
 import { waitForManagedBashCapacity, MAX_ACTIVE_JOBS } from '../agent/extensions/managed-bash.ts';
@@ -16,6 +16,34 @@ test('Linux parsers and missing data', () => {
   assert.equal(parseProcMeminfo('MemTotal: 42 kB'), undefined);
   assert.equal(parseProcPressureSome10('full avg10=70.00 avg60=0\nsome avg10=12.34 avg60=4'), 12.34);
   assert.equal(parseProcPressureSome10('full avg10=2'), undefined);
+});
+// A busy Mac: 16 KiB pages, 73 MiB free outright and 2.4 GiB inactive and speculative, ready to be reused.
+const VM_STAT = `Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free:                                4663.
+Pages active:                            151893.
+Pages inactive:                          146380.
+Pages speculative:                         5198.
+Pages throttled:                              0.
+Pages wired down:                         96429.
+Pages purgeable:                           2109.
+"Translation faults":                 330906783.
+Pages stored in compressor:              431592.
+Pages occupied by compressor:            110339.
+`;
+test('macOS memory counts what can be reused, not only the pages free outright', () => {
+  const available = (4663 + 146380 + 5198) * 16384 / 1048576;
+  assert.equal(parseVmStat(VM_STAT).memAvailableMb, available);
+  assert.equal(parseVmStat('Pages free: 12.\nPages inactive: 3.\n'), undefined);
+  assert.equal(parseVmStat('Mach Virtual Memory Statistics: (page size of 4096 bytes)\nPages free: 256.\nPages inactive: 256.\n').memAvailableMb, 2);
+  assert.equal(readMemoryMb({ platform: 'darwin', vmStat: () => VM_STAT }).availableMb, available);
+  // The tool missing or answering nonsense leaves the operating system's own figure.
+  const own = os.freemem() / 1048576;
+  for (const vmStat of [() => { throw new Error('ENOENT'); }, () => 'unrelated output']) assert.ok(Math.abs(readMemoryMb({ platform: 'darwin', vmStat }).availableMb - own) < 512);
+  // The CI runner's reading: on 7 GiB it read 98.9% used with 73 MiB free, critical, and bash waited for relief that never came.
+  const total = 7168, used = free => (total - free) / total * 100;
+  const free = 4663 * 16384 / 1048576;
+  assert.equal(evaluatePressureLevel({ ...metrics, memAvailableMb: free, memUsedPct: used(free) }), 'critical');
+  assert.equal(evaluatePressureLevel({ ...metrics, memAvailableMb: available, memUsedPct: used(available) }), 'elevated');
 });
 test('hysteresis and threshold escalation', () => {
   for (const [key, enter, hold, exit, level] of [

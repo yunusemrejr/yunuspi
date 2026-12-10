@@ -3,9 +3,9 @@
  * whether heavy work (training, renders, local models) runs here or elsewhere. Read once, without a shell. */
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, statfsSync } from "node:fs";
-import { cpus, freemem, platform as osPlatform, release, totalmem } from "node:os";
+import { cpus, platform as osPlatform, release, totalmem } from "node:os";
 import { delimiter, join } from "node:path";
-import { parseProcMeminfo } from "./system-pressure.ts";
+import { readMemoryMb } from "./system-pressure.ts";
 
 /** Commands whose presence changes how a task is approached; looked up on PATH (and where installers put them), never run. */
 export const KEY_TOOLS = ["git", "gh", "python3", "uv", "docker", "ffmpeg", "pdftotext", "libreoffice", "cargo", "kaggle"] as const;
@@ -96,13 +96,7 @@ function osName(platform: NodeJS.Platform): string {
 
 /** Reads the machine. Every part is best effort: what cannot be read is left out, never guessed. */
 export function probeMachine(cwd: string, platform: NodeJS.Platform = osPlatform()): MachineProbe {
-	let memFreeGb = gb(freemem());
-	if (platform === "linux") {
-		try {
-			const info = parseProcMeminfo(readFileSync("/proc/meminfo", "utf8"));
-			if (info) memFreeGb = Math.round(info.memAvailableMb / 1024);
-		} catch { /* freemem stays */ }
-	}
+	const memFreeGb = Math.round(readMemoryMb({ platform }).availableMb / 1024);
 	let gpu: string | undefined, cudaGpu = false;
 	if (onPath("nvidia-smi")) {
 		try {
