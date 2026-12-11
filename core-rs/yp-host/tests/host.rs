@@ -255,11 +255,16 @@ async fn an_unparseable_line_is_the_end_of_the_host() {
 #[tokio::test(flavor = "current_thread")]
 async fn an_exit_does_not_wait_for_a_grandchild_holding_the_pipe() {
     with_host(|host, _| async move {
+        // Separate cold Node startup from the actual drain. The grandchild
+        // acknowledges through the inherited handle, then holds it for 15 s.
+        assert_eq!(
+            host.request("hold_output", json!({})).await.unwrap(),
+            json!("holding")
+        );
         let started = Instant::now();
-        let error = host.request("orphan", json!({})).await.unwrap_err();
+        let error = host.request("crash", json!({})).await.unwrap_err();
         assert!(matches!(error, HostError::Gone(_)), "{error:?}");
-        // The grandchild sleeps for 15 s; the failure comes after the drain period only. The
-        // bound leaves a slow Windows runner room to start both processes.
+        // Failure must arrive before the grandchild closes its handle.
         assert!(
             started.elapsed() < Duration::from_secs(10),
             "{:?}",

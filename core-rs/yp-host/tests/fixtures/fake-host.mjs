@@ -68,14 +68,18 @@ function handle(frame) {
       // An answer immediately followed by exit: the pipe still holds it.
       answer(id, "bye");
       return process.exit(0);
-    case "orphan": {
-      // Exits while a grandchild keeps the stdout pipe open.
-      const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 15000)"], {
+    case "hold_output": {
+      // The grandchild itself answers through the inherited pipe. This proves it
+      // owns a working handle before the core asks the parent to exit.
+      const ready = JSON.stringify({ t: "res", id, ok: true, v: "holding" });
+      const script = "process.stdout.write(process.argv[1] + '\\n'); setTimeout(() => {}, 15000)";
+      const child = spawn(process.execPath, ["-e", script, ready], {
         stdio: ["ignore", "inherit", "inherit"],
         detached: true,
       });
+      child.once("error", () => fail(id, "grandchild failed to start"));
       child.unref();
-      return process.exit(0);
+      return;
     }
     case "close_output":
       // Shut stdout but stay alive: Node does not let a script end process.stdout.
