@@ -98,7 +98,10 @@ fn a_cyclic_session_is_an_error() {
 mod network_retries {
     use super::failed;
     use serde_json::json;
-    use yp_policy::retry::{FailureKind, RetryEvent, RetryHost, RetryPolicy, describe_failure, failure_kind, retry_assistant_call};
+    use yp_policy::retry::{
+        FailureKind, RetryEvent, RetryHost, RetryPolicy, describe_failure, failure_kind,
+        retry_assistant_call,
+    };
     use yp_protocol::Message;
 
     #[derive(Default)]
@@ -209,19 +212,53 @@ mod network_retries {
         let (delays, calls) = waits(Message::new(cut.as_object().unwrap().clone()));
         assert_eq!(delays, [2000.0, 4000.0, 8000.0, 16000.0, 30000.0, 30000.0]);
         assert_eq!(calls, 7);
-        for text in ["terminated", "Connection closed.", "write EPIPE", "stream disconnected before completion"] {
-            assert_eq!(failure_kind(&failed(text)), FailureKind::Connection, "{text}");
+        for text in [
+            "terminated",
+            "Connection closed.",
+            "write EPIPE",
+            "stream disconnected before completion",
+        ] {
+            assert_eq!(
+                failure_kind(&failed(text)),
+                FailureKind::Connection,
+                "{text}"
+            );
         }
     }
 
     #[test]
     fn what_waiting_does_not_fix_is_named_and_not_retried() {
         let cases = [
-            (402.0, "402 status code (no body)", FailureKind::Payment, "Cerebras refused: payment required (402)"),
-            (401.0, "401 invalid api key", FailureKind::Credentials, "Cerebras rejected the key or sign-in (401)"),
-            (403.0, "403 forbidden", FailureKind::Credentials, "Cerebras rejected the key or sign-in (403)"),
-            (404.0, "404 No endpoints found for qwen", FailureKind::ModelUnavailable, "Cerebras has no route for qwen-3.8-27b (404)"),
-            (429.0, "429 insufficient_quota", FailureKind::Payment, "Cerebras refused: payment required (429)"),
+            (
+                402.0,
+                "402 status code (no body)",
+                FailureKind::Payment,
+                "Cerebras refused: payment required (402)",
+            ),
+            (
+                401.0,
+                "401 invalid api key",
+                FailureKind::Credentials,
+                "Cerebras rejected the key or sign-in (401)",
+            ),
+            (
+                403.0,
+                "403 forbidden",
+                FailureKind::Credentials,
+                "Cerebras rejected the key or sign-in (403)",
+            ),
+            (
+                404.0,
+                "404 No endpoints found for qwen",
+                FailureKind::ModelUnavailable,
+                "Cerebras has no route for qwen-3.8-27b (404)",
+            ),
+            (
+                429.0,
+                "429 insufficient_quota",
+                FailureKind::Payment,
+                "Cerebras refused: payment required (429)",
+            ),
         ];
         for (status, error, kind, plain) in cases {
             let reply = answered(status, error);
@@ -235,34 +272,75 @@ mod network_retries {
 
     #[test]
     fn a_wait_that_helps_is_not_an_account_problem() {
-        let limited = answered(429.0, "429: Provider returned error ... temporarily rate-limited upstream. Please retry shortly");
+        let limited = answered(
+            429.0,
+            "429: Provider returned error ... temporarily rate-limited upstream. Please retry shortly",
+        );
         assert_eq!(failure_kind(&limited), FailureKind::RateLimit);
         assert!(!limited_needs_route(&limited));
         assert!(FailureKind::RateLimit.may_switch_when_exhausted());
         assert!(!FailureKind::Connection.may_switch_when_exhausted());
-        assert_eq!(failure_kind(&answered(503.0, "503 unavailable")), FailureKind::RateLimit);
-        assert_eq!(failure_kind(&answered(500.0, "internal error")), FailureKind::Server);
-        assert_eq!(failure_kind(&answered(400.0, "400 status code (no body)")), FailureKind::Other);
+        assert_eq!(
+            failure_kind(&answered(503.0, "503 unavailable")),
+            FailureKind::RateLimit
+        );
+        assert_eq!(
+            failure_kind(&answered(500.0, "internal error")),
+            FailureKind::Server
+        );
+        assert_eq!(
+            failure_kind(&answered(400.0, "400 status code (no body)")),
+            FailureKind::Other
+        );
     }
 
     #[test]
     fn the_status_is_not_overruled_by_words_the_body_quotes() {
         // An invalid request is about the request: no other account or route fixes it.
-        for body in ["permission denied: unknown model", "invalid_request_error: forbidden", "The model foo does not exist"] {
-            assert_eq!(failure_kind(&answered(400.0, body)), FailureKind::Other, "{body}");
+        for body in [
+            "permission denied: unknown model",
+            "invalid_request_error: forbidden",
+            "The model foo does not exist",
+        ] {
+            assert_eq!(
+                failure_kind(&answered(400.0, body)),
+                FailureKind::Other,
+                "{body}"
+            );
         }
-        assert_eq!(failure_kind(&answered(422.0, "model not found")), FailureKind::Other);
+        assert_eq!(
+            failure_kind(&answered(422.0, "model not found")),
+            FailureKind::Other
+        );
         // Billing is reported under 400 by some providers and under 429 by others.
-        assert_eq!(failure_kind(&answered(400.0, "Your credit balance is too low")), FailureKind::Payment);
-        assert_eq!(failure_kind(&answered(429.0, "insufficient_quota")), FailureKind::Payment);
+        assert_eq!(
+            failure_kind(&answered(400.0, "Your credit balance is too low")),
+            FailureKind::Payment
+        );
+        assert_eq!(
+            failure_kind(&answered(429.0, "insufficient_quota")),
+            FailureKind::Payment
+        );
         // A wait or a server fault stays one, whatever else its body says.
-        assert_eq!(failure_kind(&answered(500.0, "unauthorized upstream")), FailureKind::Server);
-        assert_eq!(failure_kind(&answered(429.0, "forbidden")), FailureKind::RateLimit);
+        assert_eq!(
+            failure_kind(&answered(500.0, "unauthorized upstream")),
+            FailureKind::Server
+        );
+        assert_eq!(
+            failure_kind(&answered(429.0, "forbidden")),
+            FailureKind::RateLimit
+        );
         // Too large an input is for compaction, never for another model.
-        assert_eq!(failure_kind(&answered(413.0, "request_too_large")), FailureKind::Other);
+        assert_eq!(
+            failure_kind(&answered(413.0, "request_too_large")),
+            FailureKind::Other
+        );
         // With no status the words decide.
         let silent = json!({ "role": "assistant", "stopReason": "error", "content": [], "errorMessage": "Unauthorized" });
-        assert_eq!(failure_kind(&Message::new(silent.as_object().unwrap().clone())), FailureKind::Credentials);
+        assert_eq!(
+            failure_kind(&Message::new(silent.as_object().unwrap().clone())),
+            FailureKind::Credentials
+        );
     }
 
     fn limited_needs_route(message: &Message<'static>) -> bool {
@@ -271,10 +349,15 @@ mod network_retries {
 
     #[test]
     fn a_rate_limit_waits_the_configured_cooldown_not_a_fixed_twenty_five_seconds() {
-        let policy = RetryPolicy { cooldown_delay_ms: 40.0, ..POLICY };
+        let policy = RetryPolicy {
+            cooldown_delay_ms: 40.0,
+            ..POLICY
+        };
         let mut host = Recorder::default();
         let mut calls = 0;
-        let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
         runtime
             .block_on(retry_assistant_call(
                 async || -> Result<Message<'static>, ()> {

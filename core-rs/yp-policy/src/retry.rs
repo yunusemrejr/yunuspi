@@ -158,7 +158,8 @@ const NETWORK_RETRY_CAP_MS: f64 = 30_000.0;
 /// A failure before the provider answered, or an answer cut off while it arrived; a response with
 /// an HTTP status is not one.
 fn is_network_failure(message: &Message<'_>) -> bool {
-    (status(message).is_none() || body_interrupted(message)) && NETWORK.is_match(error_message(message))
+    (status(message).is_none() || body_interrupted(message))
+        && NETWORK.is_match(error_message(message))
 }
 
 /// What went wrong with a request, in the terms of what to do next.
@@ -193,7 +194,10 @@ impl FailureKind {
 
     /// Waiting does not fix it; another route may answer at once.
     pub fn needs_other_route(self) -> bool {
-        matches!(self, Self::Payment | Self::Credentials | Self::ModelUnavailable)
+        matches!(
+            self,
+            Self::Payment | Self::Credentials | Self::ModelUnavailable
+        )
     }
 
     /// Worth another route once the retries on this one are used up. A lost connection is not: it
@@ -232,7 +236,9 @@ pub fn failure_kind(message: &Message<'_>) -> FailureKind {
         FailureKind::Connection
     } else if is(&[429.0]) || COOLDOWN.is_match(error) {
         FailureKind::RateLimit
-    } else if code.is_some_and(|code| code.fract() == 0.0 && (500.0..=599.0).contains(&code)) || TRANSIENT.is_match(error) {
+    } else if code.is_some_and(|code| code.fract() == 0.0 && (500.0..=599.0).contains(&code))
+        || TRANSIENT.is_match(error)
+    {
         FailureKind::Server
     } else {
         FailureKind::Other
@@ -247,9 +253,9 @@ pub fn describe_failure(message: &Message<'_>) -> String {
         || "The provider".to_owned(),
         |name| {
             let mut letters = name.chars();
-            letters
-                .next()
-                .map_or_else(String::new, |first| first.to_uppercase().chain(letters).collect())
+            letters.next().map_or_else(String::new, |first| {
+                first.to_uppercase().chain(letters).collect()
+            })
         },
     );
     let code = status(message).map(|code| format!(" ({code})"));
@@ -263,7 +269,10 @@ pub fn describe_failure(message: &Message<'_>) -> String {
         },
         FailureKind::RateLimit => format!("{who} is rate-limiting this model{code}"),
         FailureKind::Server => format!("{who} had a server error{code}"),
-        FailureKind::Connection => format!("The connection to {} was lost", provider.unwrap_or("the provider")),
+        FailureKind::Connection => format!(
+            "The connection to {} was lost",
+            provider.unwrap_or("the provider")
+        ),
         FailureKind::Other => format!("{who} failed"),
     }
 }
