@@ -329,3 +329,34 @@ test('a worker is asked again after 30 seconds while the main session still wait
   await needed.observe({ toolName: 'read', input: { path: 'src/other/h.ts' } }, CWD);
   assert.equal(asked.length, 2, 'after 30 seconds the worker may be asked again');
 });
+
+test('six concurrent first checks have one payer, one isolated decision, and no provider replay', async () => {
+  const { bodies } = harness(async () => {
+    await new Promise(resolve => setTimeout(resolve, 15));
+    return jsonOk(answers(.91));
+  });
+  const ask = () => jev.askJev('detour', 'shared-worker-state', Q, { first: FIRST });
+  const results = await Promise.all(Array.from({ length: 6 }, ask));
+  assert.ok(results.every(r => r.ok && r.usage.model === FIRST));
+  assert.equal(results.filter(r => !r.usage.cached).length, 1);
+  assert.equal(results.reduce((n, r) => n + r.usage.inputTokens, 0), 100);
+  results[0].answers.detour.noul = 0;
+  assert.equal((await ask()).answers.detour.noul, .91);
+  assert.equal(bodies.length, 1);
+  const normal = await jev.askJev('detour', 'shared-worker-state', Q);
+  assert.notEqual(normal.usage.model, FIRST, 'the main route never reuses a specialist verdict');
+});
+
+test('aborting one first-judge waiter leaves its sibling running', async () => {
+  const { bodies } = harness(async () => {
+    await new Promise(resolve => setTimeout(resolve, 30));
+    return jsonOk(answers(.92));
+  });
+  const stop = new AbortController();
+  const a = jev.askJev('detour', 'cancel-one', Q, { first: FIRST, signal: stop.signal });
+  const b = jev.askJev('detour', 'cancel-one', Q, { first: FIRST });
+  stop.abort();
+  assert.equal((await a).ok, false);
+  assert.equal((await b).ok, true);
+  assert.equal(bodies.length, 1);
+});

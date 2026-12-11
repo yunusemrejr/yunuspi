@@ -743,30 +743,30 @@ function firstAnswerSure(answers: Record<string, JevAnswer>): boolean {
     || !(typeof answer.noul === "number" && answer.noul > FIRST_UNSURE_LOW && answer.noul < FIRST_UNSURE_HIGH));
 }
 
-/** Ask the cheap decider once, inside a slice of the caller's budget. Any
- * failure, malformed answer or timeout returns undefined and the Jev cascade
- * runs with the time left. It touches neither the route table nor the breaker
- * nor the answer cache, and its failures cannot mark Jev unhealthy. */
+/** The optional first judge uses the same waiter lifecycle and billing
+ * rules as the regular cascade, with a separate identity and no impact on
+ * route health. Only checks that explicitly opt in can see this cache. */
 async function askFirstLocal(
-  site: string,
   state: unknown,
   questions: Record<string, unknown>,
-  key: string,
-  signal: AbortSignal,
-  budgetMs: number,
-  pi: unknown,
-): Promise<FirstOutcome | undefined> {
-  let chars: number;
-  try { chars = JSON.stringify([state, questions]).length; } catch { return undefined; }
-  if (chars > JEV_MAX_INPUT_CHARS || signal.aborted) return undefined;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(new DOMException("First judge deadline exceeded", "TimeoutError")), budgetMs);
-  const firstSignal = AbortSignal.any([signal, controller.signal]);
+  deadline: SharedJevDeadline,
+  accounting?: DecisionAccounting,
+  onFailed?: (call: FailedDecision) => void,
+): Promise<JevAskResult> {
+  const key = openRouterKey();
+  if (!key) return { ok: false, skipped: "no-key" };
+  const chars = JSON.stringify([state, questions]).length;
+  if (chars > JEV_MAX_INPUT_CHARS) return { ok: false, skipped: "input-budget" };
+  deadline.check();
+  if (deadline.signal.aborted) return { ok: false, skipped: "aborted" };
+  const id = cacheKey(FIRST_MODEL, state, questions);
+  const hit = cacheGet(id);
+  if (hit) return { ok: true, answers: hit.answers,
+    usage: { model: FIRST_MODEL, inputTokens: 0, costUsd: 0, ms: 0, cached: true } };
   const started = deps.now();
   try {
-    const response = await postDecisions(FIRST_MODEL, state, questions, key, firstSignal,
-      { check: () => {} }, bindDecisionAccounting(pi, site), estimateJevTokens(chars),
-      { provider: FIRST_PROVIDER, onFailed: call => ledger(pi, { site, cached: false, ...call }) });
+    const response = await postDecisions(FIRST_MODEL, state, questions, key, deadline.signal,
+      deadline, accounting, estimateJevTokens(chars), { provider: FIRST_PROVIDER, onFailed });
     const inputTokens = response.inputTokens ?? estimateJevTokens(chars);
     const costUsd = response.costUsd ?? (inputTokens / 1_000_000) * FIRST_PRICE_PER_M_INPUT;
     const result: JevAskResult = { ok: true, answers: response.answers, usage: {
@@ -778,11 +778,13 @@ async function askFirstLocal(
       ms: deps.now() - started,
       cached: false,
     } };
-    return { result, sure: firstAnswerSure(response.answers) };
+    // Uncertain answers must still pass through the normal cascade.
+    if (!deadline.signal.aborted && firstAnswerSure(response.answers)) {
+      cacheSet(id, { answers: response.answers, inputTokens, model: FIRST_MODEL });
+    }
+    return result;
   } catch {
-    return undefined;
-  } finally {
-    clearTimeout(timer);
+    return { ok: false, skipped: "unavailable" };
   }
 }
 
@@ -808,14 +810,12 @@ async function askJevLocal(
     const fitted = fitJevState(state, questions, { protect: opts.protect });
     let first: FirstOutcome | undefined;
     if (opts.first !== undefined && jevEnabled() && !signal.aborted) {
-      const key = openRouterKey();
-      if (key) {
-        const firstMs = Math.max(1, Math.min(FIRST_MAX_MS, Math.floor(budget / 2)));
-        first = await askFirstLocal(site, fitted, questions, key, signal, firstMs, opts.pi);
-        // A paid first call is recorded with its own price even when Jev's
-        // answer later supersedes it; the ledger follows spend, not verdicts.
-        if (first) ledger(opts.pi, { site, ...first.result.usage });
-      }
+      const firstMs = Math.max(1, Math.min(FIRST_MAX_MS, Math.floor(budget / 2)));
+      const firstResult = await askJevShared(site, fitted, questions, {
+        ...caller, deadlineAt: Math.min(deadlineAt, performance.now() + firstMs),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(firstMs)]),
+      }, true);
+      if (firstResult.ok) first = { result: firstResult, sure: firstAnswerSure(firstResult.answers) };
     }
     if (first?.sure) {
       // A decisive first answer stands alone: no Jev call, no second opinion.
@@ -890,7 +890,7 @@ async function secondOpinion(
   };
 }
 
-async function askJevShared(site: string, state: unknown, questions: Record<string, unknown>, opts: JevCallerOpts): Promise<JevAskResult> {
+async function askJevShared(site: string, state: unknown, questions: Record<string, unknown>, opts: JevCallerOpts, firstOnly = false): Promise<JevAskResult> {
   // A caller can leave its own wait without cancelling an identical shared
   // transport. The last cancelled waiter aborts the underlying request so a
   // stale advisory cannot keep consuming network/provider time.
@@ -911,7 +911,7 @@ async function askJevShared(site: string, state: unknown, questions: Record<stri
         ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]))
         : value);
     [state, questions] = JSON.parse(serialized);
-    identity = createHash('sha256').update(serialized).update(`\0${opts.family ?? ''}`).digest('hex');
+    identity = createHash('sha256').update(serialized).update(`\0${firstOnly ? FIRST_MODEL : opts.family ?? ''}`).digest('hex');
   } catch { return {ok:false,skipped:'invalid-input'}; }
   let entry = inflight.get(identity);
   // A cancelled transport may still be running and billed. Keep its identity
@@ -932,8 +932,10 @@ async function askJevShared(site: string, state: unknown, questions: Record<stri
     void Promise.resolve().then(async () => {
       let result: JevAskResult;
       try {
-        result = await askJevOnce(state, questions, opts.family, shared.deadline, accounting,
-          call => ledger(opts.pi, { site, cached: false, ...call }));
+        const failed = (call: FailedDecision) => ledger(opts.pi, { site, cached: false, ...call });
+        result = firstOnly
+          ? await askFirstLocal(state, questions, shared.deadline, accounting, failed)
+          : await askJevOnce(state, questions, opts.family, shared.deadline, accounting, failed);
         if (result.ok && !result.usage.cached) ledger(opts.pi, { site, ...result.usage });
       }
       catch { result = { ok: false, skipped: "unavailable" }; }

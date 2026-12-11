@@ -175,8 +175,9 @@ function rerunCount(steps: readonly Step[]): number {
 	for (const step of withoutImmediateRepeats(steps)) {
 		if (step.changes) ran.clear();
 		else if (step.kind === "run") {
-			ran.set(step.key, (ran.get(step.key) ?? 0) + 1);
-			best = Math.max(best, mostOf(ran));
+			const count = (ran.get(step.key) ?? 0) + 1;
+			ran.set(step.key, count);
+			best = Math.max(best, count);
 		}
 	}
 	return best;
@@ -277,7 +278,7 @@ export function detourState(request: string, steps: readonly Step[], sign: Sign,
 }
 
 /** Asks the decision model how likely a detour is; undefined when no usable answer came in time. */
-export type DetourAsk = (state: ReturnType<typeof detourState>) => Promise<number | undefined>;
+export type DetourAsk = (state: ReturnType<typeof detourState>, signal: AbortSignal) => Promise<number | undefined>;
 
 export interface NeededOptions {
 	/** True inside a subagent process: the request is its brief and the worker wording applies. */
@@ -307,7 +308,7 @@ export class Needed {
 	private quietUntilMs = 0;
 	private quietUntilStep = 0;
 	private readonly mutedUntil = new Map<SignName, number>();
-	private asking = false;
+	private asking?: AbortController;
 
 	constructor(options: NeededOptions) {
 		this.worker = options.worker;
@@ -323,6 +324,7 @@ export class Needed {
 		const request = plain(whole, MAX_REQUEST);
 		if (!request || isAcknowledgement(request) || /^\/goal\b/i.test(request) || (this.worker && this.requestText)) return;
 		if (this.requestText && (this.goalText !== undefined || whole.length <= this.requestSize)) {
+			this.cancelCheck();
 			this.added = [...this.added, plain(request, ADDED_CHARS)].slice(-MAX_ADDED);
 			this.survey ||= isSurveyRequest(request);
 			return;
@@ -350,7 +352,13 @@ export class Needed {
 		this.reset();
 	}
 
+	private cancelCheck(): void {
+		this.asking?.abort();
+		this.asking = undefined;
+	}
+
 	private reset(): void {
+		this.cancelCheck();
 		this.requestText = "";
 		this.goalText = undefined;
 		this.requestSize = 0;
@@ -377,6 +385,10 @@ export class Needed {
 		this.count++;
 		if (step.changes || step.kind === "launch") this.changedAt = this.count;
 
+		const now = this.now();
+		const askGapMs = this.worker ? WORKER_ASK_GAP_MS : ASK_GAP_MS;
+		if (this.asking || this.count < this.quietUntilStep || now < this.quietUntilMs || now - this.askedAtMs < askGapMs) return "";
+
 		const muted = new Set<SignName>([...this.mutedUntil].filter(([, until]) => until >= this.count).map(([sign]) => sign));
 		const sign = findSign({
 			steps: this.steps,
@@ -387,9 +399,7 @@ export class Needed {
 			survey: this.survey,
 			muted,
 		});
-		const now = this.now();
-		const askGapMs = this.worker ? WORKER_ASK_GAP_MS : ASK_GAP_MS;
-		if (!sign || this.asking || this.count < this.quietUntilStep || now < this.quietUntilMs || now - this.askedAtMs < askGapMs) return "";
+		if (!sign) return "";
 
 		this.askedAtMs = now;
 		this.judgedAt = this.count;
@@ -408,13 +418,13 @@ export class Needed {
 	}
 
 	private async askOnce(state: ReturnType<typeof detourState>): Promise<number | undefined> {
-		this.asking = true;
+		const controller = this.asking = new AbortController();
 		try {
-			return await this.ask(state);
+			return await this.ask(state, controller.signal);
 		} catch {
 			return undefined;
 		} finally {
-			this.asking = false;
+			if (this.asking === controller) this.asking = undefined;
 		}
 	}
 

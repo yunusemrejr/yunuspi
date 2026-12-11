@@ -65,17 +65,30 @@ fn leaf(id: &str) -> String {
     id.rsplit('/').next().unwrap_or(id).to_lowercase()
 }
 
-/// When the shared provider health (`provider-health.json`, written by the provider gate) says a
-/// route is cooling down, the time it is free again; 0 when it is not, or nothing is known.
-fn cooling_until(agent_dir: &Path, provider: &str, id: &str) -> f64 {
+/// A consistent snapshot per selection, even for a catalog with thousands of routes.
+fn provider_health(agent_dir: &Path) -> Value {
     let file = std::env::var_os("PI_PROVIDER_STATE_FILE")
         .map_or_else(|| agent_dir.join("provider-health.json"), Into::into);
-    let Ok(raw) = std::fs::read_to_string(file) else {
-        return 0.0;
-    };
-    let Ok(state) = serde_json::from_str::<Value>(&raw) else {
-        return 0.0;
-    };
+    std::fs::read(file)
+        .ok()
+        .and_then(|raw| serde_json::from_slice(&raw).ok())
+        .unwrap_or(Value::Null)
+}
+
+fn enabled_id(entry: &str) -> &str {
+    crate::config::split_level(entry).map_or(entry, |(id, _)| id)
+}
+
+/// A missing price must not win a tie against an explicitly free route.
+fn price(model: &Value) -> f64 {
+    let cost = &model["cost"];
+    match (cost["input"].as_f64(), cost["output"].as_f64()) {
+        (Some(input), Some(output)) if input >= 0.0 && output >= 0.0 => input + output,
+        _ => f64::INFINITY,
+    }
+}
+
+fn cooling_until(state: &Value, provider: &str, id: &str) -> f64 {
     let entry = &state["providers"][provider];
     let route = entry["cooldownUntil"].as_f64().unwrap_or(0.0);
     let model = entry["models"][id]["cooldownUntil"].as_f64().unwrap_or(0.0);
@@ -106,7 +119,7 @@ impl Session {
         let images = has_images(&held);
         let now = now_ms() as f64;
         let settings = &self.runtime.config.settings;
-        let agent_dir = &self.runtime.config.agent_dir;
+        let health = provider_health(&self.runtime.config.agent_dir);
         let from_provider = text(from, "provider");
         let from_leaf = leaf(&text(from, "id"));
         let reasoning = from["reasoning"] == true;
@@ -119,7 +132,7 @@ impl Session {
             .into_iter()
             .flatten()
             .filter_map(Value::as_str)
-            .map(|entry| entry.split(':').next().unwrap_or(entry))
+            .map(enabled_id)
             .collect();
 
         let mut ranked: Vec<(f64, f64, f64, Value)> = models
@@ -130,13 +143,14 @@ impl Session {
                 model["refused"].is_null()
                     && model["api"] != "pending"
                     && !route.0.is_empty()
+                    && !route.1.is_empty()
                     && journey.allows(&route)
                     && window >= needed
                     && (!images
                         || model["input"]
                             .as_array()
                             .is_some_and(|kinds| kinds.iter().any(|kind| kind == "image")))
-                    && cooling_until(agent_dir, &route.0, &route.1) <= now
+                    && cooling_until(&health, &route.0, &route.1) <= now
             })
             .map(|model| {
                 let (provider, id) = route_of(&model);
@@ -162,9 +176,7 @@ impl Session {
                     rank += 50.0;
                 }
                 let window = -model["contextWindow"].as_f64().unwrap_or(0.0);
-                let cost = model["cost"]["input"].as_f64().unwrap_or(0.0)
-                    + model["cost"]["output"].as_f64().unwrap_or(0.0);
-                (rank, window, cost, model)
+                (rank, window, price(&model), model)
             })
             .collect();
         ranked.sort_by(|a, b| {
@@ -258,6 +270,25 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn route_suffixes_and_unknown_prices_survive_fallback_ranking() {
+        assert_eq!(enabled_id("vendor/model:free:high"), "vendor/model:free");
+        assert_eq!(enabled_id("vendor/model:free"), "vendor/model:free");
+        let zero = json!({"cost": {"input": 0, "output": 0}});
+        let known = json!({"cost": {"input": 1.0, "output": 2.5}});
+        assert!(price(&zero) < price(&known));
+        assert!(price(&known) < price(&json!({"cost": {"input": 0}})));
+    }
+
+    #[test]
+    fn cooldown_combines_account_and_route_limits_without_penalising_siblings() {
+        let snapshot = json!({"providers": {"p": {"cooldownUntil": 20,
+            "models": {"busy": {"cooldownUntil": 50}, "ok": {"cooldownUntil": 10}}}}});
+        assert_eq!(cooling_until(&snapshot, "p", "busy"), 50.);
+        assert_eq!(cooling_until(&snapshot, "p", "ok"), 20.);
+        assert_eq!(cooling_until(&snapshot, "other", "busy"), 0.);
+    }
 
     fn route(provider: &str, id: &str) -> Route {
         (provider.to_owned(), id.to_owned())

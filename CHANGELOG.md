@@ -1,3 +1,9 @@
+## Unreleased
+
+- Concurrent first checks for the same decision share a request. Each caller keeps its deadline. A goal change cancels pending checks and resets the evidence window.
+- Rust fallback reads provider health once per selection, keeps model suffixes such as `:free`, and treats missing pricing as unknown.
+- Yuncontext follows the configured loopback port, drops empty or late project briefs, and avoids telling the model to fetch a brief twice.
+
 ## 0.72.0 — Runs that survive a dropped connection or a refused account, two general sub-agents, and goals that close on the agent's word
 
 - A dropped connection mid-answer no longer ends the run: the core retries for about four and a half minutes (`retry.networkMaxRetries`, 12 by default) with a fresh retry budget for each prompt, carries on with the same message instead of waiting for it to be sent again, and says what happened ("connection lost, retrying in 8 s").

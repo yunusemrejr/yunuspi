@@ -44,10 +44,10 @@ export default function neededCheck(pi: ExtensionAPI): void {
 		&& !SENSITIVE_BRIEF.test(brief)
 		&& redactSecrets(brief) === brief;
 
-	const ask: DetourAsk = async (state) => {
+	const ask: DetourAsk = async (state, signal) => {
 		const judged = await askTypedDecision("detour", { state }, {
 			judge: (site, evidence, questions, options) => askJev(site, evidence, questions, {
-				pi, signal: options?.signal, timeoutMs: worker ? WORKER_DECISION_TIMEOUT_MS : DECISION_TIMEOUT_MS,
+				pi, signal: options?.signal ? AbortSignal.any([signal, options.signal]) : signal, timeoutMs: worker ? WORKER_DECISION_TIMEOUT_MS : DECISION_TIMEOUT_MS,
 				...(firstAllowed() ? { first: FIRST_MODEL } : {}),
 			}),
 		});

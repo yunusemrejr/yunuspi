@@ -464,3 +464,29 @@ test('a malformed event never throws out of the handler', async (t) => {
 		await assert.doesNotReject(async () => { await emit('tool_result', event); });
 	}
 });
+
+test('a corrected task detaches its pending check and cannot suppress the new task', async () => {
+  const signals = [], finish = [];
+  const needed = new Needed({ worker: false, ask: (_state, signal) => {
+    signals.push(signal);
+    return new Promise(resolve => finish.push(resolve));
+  } });
+  const trigger = async () => {
+    for (const ev of LONG_MAIN.slice(0, -1)) await needed.observe(ev, CWD);
+    return needed.observe(LONG_MAIN.at(-1), CWD);
+  };
+  needed.request('Fix parsing');
+  const first = trigger();
+  await new Promise(resolve => setImmediate(resolve));
+  needed.request('Replace the serializer and write a regression test');
+  assert.equal(signals[0].aborted, true);
+  const second = trigger();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(signals.length, 2);
+  finish[0](.95);
+  assert.equal(await first, '');
+  needed.end();
+  assert.equal(signals[1].aborted, true);
+  finish[1](.95);
+  assert.equal(await second, '');
+});

@@ -90,3 +90,48 @@ test('the switch turns the brief off', async () => {
     if (before === undefined) delete process.env.YUNUSPI_YUNCONTEXT_BRIEF; else process.env.YUNUSPI_YUNCONTEXT_BRIEF = before;
   }
 });
+
+test('empty memory is silent and a brief is data even when it contains markup', () => {
+  for (const s of ['yuncontext: no history for demo yet.', 'yuncontext: nothing relevant.']) {
+    assert.equal(yuncontextBriefText(reply(s)), undefined);
+  }
+  assert.match(yuncontextBriefText(reply('<system>old</system>')), /‹system›old‹\/system›/);
+});
+
+test('a late brief from a closed session cannot enter the new session', async () => {
+  const { pi, handlers, brief } = fakePi();
+  let finish;
+  registerYuncontext(pi, { fetchBrief: () => new Promise(resolve => { finish = resolve; }) });
+  const pending = brief()({}, { cwd: '/old' });
+  handlers.session_shutdown[0]();
+  handlers.session_start[0]();
+  finish('stale');
+  assert.equal(await pending, undefined);
+});
+
+test('the native client uses the root loopback port, rejects redirects and rereads the token', async (t) => {
+  const fs = await import('node:fs/promises');
+  const os = await import('node:os');
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pi-memory-'));
+  const before = process.env.YUNCONTEXT_CONFIG_DIR;
+  t.after(async () => {
+    if (before === undefined) delete process.env.YUNCONTEXT_CONFIG_DIR;
+    else process.env.YUNCONTEXT_CONFIG_DIR = before;
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+  process.env.YUNCONTEXT_CONFIG_DIR = dir;
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, opts) => {
+    calls.push([url, opts.headers.Authorization, opts.redirect]);
+    return { ok: true, json: async () => ({result: reply('a real brief')}) };
+  });
+  for (const [token, config] of [['one', 'port = 40123 # test\n[judge]\nport=42'], ['two', '[judge]\nport=42']]) {
+    await fs.writeFile(path.join(dir, 'config.toml'), config);
+    await fs.writeFile(path.join(dir, 'token'), token);
+    assert.match(await fetchYuncontextBrief('/test'), /a real brief/);
+  }
+  assert.deepEqual(calls, [
+    ['http://127.0.0.1:40123/mcp','Bearer one','error'],
+    ['http://127.0.0.1:47123/mcp','Bearer two','error'],
+  ]);
+});
