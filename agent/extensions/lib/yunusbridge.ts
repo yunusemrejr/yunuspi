@@ -1,5 +1,5 @@
 /**
- * Yunus bridge: live YunusPi, yunusclaude and yunusantigravity sessions in one workspace see
+ * Yunus bridge: live YunusPi, yunusclaude, yunusantigravity and yunuscodex sessions in one workspace see
  * each other and exchange short text messages. The protocol is docs/BRIDGE.md. Each harness
  * implements it on its own (Python, Node), so directory names, file layout, atomic writes and
  * the liveness rules here must stay identical to that document.
@@ -12,7 +12,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { renameReplacing } from "@yunuspi/coding-agent/platform-fs";
 
-export const HARNESSES = ["yunuspi", "yunusclaude", "yunusantigravity"] as const;
+export const HARNESSES = ["yunuspi", "yunusclaude", "yunusantigravity", "yunuscodex"] as const;
 export type Harness = (typeof HARNESSES)[number];
 export type BridgeStatus = "busy" | "idle";
 

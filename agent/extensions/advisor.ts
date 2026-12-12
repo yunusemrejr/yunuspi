@@ -170,6 +170,19 @@ export default function advisorExtension(pi: any) {
 		team?: Pick<TeamSettings, "advisor" | "consultant" | "paidVendors">,
 		allowHandoff = true,
 	): Promise<{ isError?: boolean; content: { type: "text"; text: string }[] }> => {
+		// A session can start with yesterday's account catalog while its background
+		// refresh is still running. Resolve latest-astra only after this provider's
+		// refresh completes, so an old cache cannot silently select an older Astra.
+		if (setting === "openai-codex/latest-astra") {
+			if (process.env.PI_OFFLINE !== undefined) return refuse("Astra needs an online Codex account catalog to select the latest model.");
+			try {
+				const refreshSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(8_000)]) : AbortSignal.timeout(8_000);
+				const refreshed = await ctx.modelRegistry.refresh({ providers: [CODEX_PROVIDER], allowNetwork: true, signal: refreshSignal });
+				if (refreshSignal.aborted || refreshed?.aborted || refreshed?.errors?.has(CODEX_PROVIDER) || refreshed?.superseded?.includes(CODEX_PROVIDER)) throw new Error("catalog refresh failed");
+			} catch {
+				return refuse("Could not refresh the ChatGPT model catalog. Check the Codex login and connection, then try again.");
+			}
+		}
 		const available = ctx?.modelRegistry?.getAvailable?.() ?? [];
 		const route = resolveModelSetting(setting, available);
 		const model = route && available.find((candidate: any) => routeOf(candidate) === route);
@@ -177,6 +190,12 @@ export default function advisorExtension(pi: any) {
 			return refuse(`team.${target} is set to '${setting}', which is not among the available models. Pick another with /team.`);
 		}
 		const onSubscription = model.provider === CODEX_PROVIDER;
+		const paidRefusal = team?.paidVendors === "block" && paidRouteRefusal(model, ctx.modelRegistry);
+		if (paidRefusal) return refuse(`The ${target} model ${paidRefusal}. Pick another with /team.`);
+		if (onSubscription && /(?:^|-)astra$/i.test(model.id) &&
+			(ctx.modelRegistry.isUsingOAuth?.(model) !== true || model.api !== "openai-codex-responses" || model.baseUrl !== "https://chatgpt.com/backend-api")) {
+			return refuse("Astra requires a ChatGPT subscription login and the official Codex endpoint.");
+		}
 		const sessionId = sessionIdOf(ctx);
 		if (target === "consultant" && onSubscription) {
 			// A session that never read the quota has no baseline yet; read it before the first call, not after.
@@ -232,7 +251,7 @@ export default function advisorExtension(pi: any) {
 		if (onSubscription) void readCodexUsageFor(ctx, { force: true });
 		const tryPolicyHandoff = async (errorMessage: string, stopReason?: unknown) => {
 			if (bounded.aborted || !isProviderPolicyRefusal({ stopReason, errorMessage })) return undefined;
-			if (allowHandoff && team) {
+			if (allowHandoff && team && !(onSubscription && /(?:^|-)astra$/i.test(model.id))) {
 				const alt: Target = target === "advisor" ? "consultant" : "advisor";
 				const altLimits = LIMITS[alt];
 				if (isSet(team[alt]) && runUsed[alt] < altLimits.run && sessionUsed[alt] < altLimits.session) {

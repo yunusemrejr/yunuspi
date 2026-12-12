@@ -42,6 +42,7 @@ function harness({ entries = [], available = [model], complete, child = false, a
 		sessionManager: { getSessionId: () => 'sess_advisor', getEntries: () => [...entries, ...appended] },
 		modelRegistry: {
 			getAvailable: () => available,
+			refresh: async () => ({ errors: new Map() }),
 			getApiKeyAndHeaders: async () => ({ ok: true, apiKey }),
 			isUsingOAuth: () => oauth,
 			completeSimple: complete ?? (async () => ({
@@ -240,6 +241,40 @@ test('an unavailable advisor model gives the one-line settings error', (t) => wi
 	assert.equal(result.content[0].text, `team.advisor is set to 'example/advisor-1', which is not among the available models. Pick another with /team.`);
 }));
 
+test('an advisor refuses a blocked paid GPT route before sending', (t) => withTeam(t, { advisor: 'openrouter/openai/gpt-6-astra', paidVendors: 'block' }, async () => {
+	const paid = { provider: 'openrouter', id: 'openai/gpt-6-astra' };
+	let called = false;
+	const { run } = harness({ available: [paid], complete: async () => { called = true; } });
+	assert.match((await run({ question: 'Which?' })).content[0].text, /not a subscription login/);
+	assert.equal(called, false);
+}));
+
+test('latest Astra refreshes the account catalog before choosing and requires subscription OAuth', (t) => withTeam(t, { consultant: 'openai-codex/latest-astra', subscriptionPoints: 0 }, async () => {
+	const old = { provider: 'openai-codex', id: 'gpt-6.2-astra', reasoning: false, api: 'openai-codex-responses', baseUrl: 'https://chatgpt.com/backend-api' };
+	const newest = { ...old, id: 'gpt-6.3-astra' };
+	let available = [old], selected;
+	const { ctx, run } = harness({ available, complete: async (model) => {
+		selected = model.id;
+		return { content: [{ type: 'text', text: 'OK' }], stopReason: 'stop' };
+	} });
+	ctx.modelRegistry.refresh = async (options) => {
+		assert.deepEqual(options.providers, ['openai-codex']);
+		available = [old, newest];
+		ctx.modelRegistry.getAvailable = () => available;
+		return { errors: new Map() };
+	};
+	assert.equal((await run({ question: 'Which?' })).content[0].text, 'OK');
+	assert.equal(selected, 'gpt-6.3-astra');
+	ctx.modelRegistry.isUsingOAuth = () => false;
+	assert.match((await run({ question: 'Again?' })).content[0].text, /requires a ChatGPT subscription login/);
+	ctx.modelRegistry.isUsingOAuth = () => true;
+	ctx.modelRegistry.refresh = async () => ({ errors: new Map() });
+	available = [{ ...newest, baseUrl: 'https://other.example' }];
+	assert.match((await run({ question: 'Wrong endpoint?' })).content[0].text, /official Codex endpoint/);
+	ctx.modelRegistry.refresh = async () => ({ errors: new Map([['openai-codex', new Error('offline')]]) });
+	assert.match((await run({ question: 'Retry?' })).content[0].text, /Could not refresh/);
+}));
+
 /** Jev answers every question with these two scores; the calls are returned. */
 function mockJev(simple, deep) {
 	const calls = [];
@@ -361,7 +396,7 @@ test('a consultant alone answers when `to` is left out; a call to the one that i
 	});
 });
 
-test('a latest- selector picks the newest model of the tier', (t) => withTeam(t, { consultant: 'example/latest-astra' }, async () => {
+test('a latest- selector picks the newest model of the tier', (t) => withTeam(t, { consultant: 'example/latest-astra', paidVendors: 'allow' }, async () => {
 	const calls = [];
 	const astras = ['astra-5', 'astra-6', 'astra-5.9'].map((id) => ({ provider: 'example', id: `gpt-${id.slice(6)}-astra`, reasoning: false }));
 	const { run } = harness({ available: astras, complete: answering(calls) });
@@ -408,7 +443,7 @@ test('a reload counts each target back on its own', (t) => withTeam(t, both, asy
 // --- the consultant on the ChatGPT subscription ---------------------------
 
 const token = `e30.${Buffer.from(JSON.stringify({ 'https://api.openai.com/auth': { chatgpt_account_id: 'acct-test' } })).toString('base64url')}.sig`;
-const codexModel = { provider: 'openai-codex', id: 'gpt-6-astra', reasoning: false, maxTokens: 32_000 };
+const codexModel = { provider: 'openai-codex', id: 'gpt-6-astra', reasoning: false, maxTokens: 32_000, api: 'openai-codex-responses', baseUrl: 'https://chatgpt.com/backend-api' };
 const codexTeam = { consultant: 'openai-codex/latest-astra', subscriptionPoints: 2 };
 const stateFile = () => path.join(process.env.PI_CODING_AGENT_DIR, 'codex-usage.json');
 const settle = () => new Promise((resolve) => setTimeout(resolve, 40));
@@ -539,10 +574,10 @@ test('only an OAuth login is sent to the usage endpoint', async (t) => {
 		const requests = usageFetch(t, 10);
 		const calls = [];
 		const { run } = harness({ available: [codexModel], apiKey: token, oauth: false, complete: answering(calls) });
-		assert.equal((await run({ question: 'A JWT-shaped API key', to: 'consultant' })).isError, undefined);
+		assert.equal((await run({ question: 'A JWT-shaped API key', to: 'consultant' })).isError, true);
 		await settle();
 		assert.equal(requests.length, 0, 'an API key that looks like a ChatGPT token is not sent');
-		assert.equal(calls.length, 1);
+		assert.equal(calls.length, 0);
 	});
 });
 

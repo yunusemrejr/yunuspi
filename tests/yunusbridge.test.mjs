@@ -13,12 +13,27 @@ const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "yunusbridge-test-"));
 test.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
 let counter = 0;
 const freshRoot = () => path.join(scratch, `root-${++counter}`);
-const PREFIX = { yunuspi: "yp", yunusclaude: "yc", yunusantigravity: "ag" };
+const PREFIX = { yunuspi: "yp", yunusclaude: "yc", yunusantigravity: "ag", yunuscodex: "ycx" };
 const open = (root, harness, hex, overrides = {}) => bridge.openSession({
 	harness, id: `${PREFIX[harness]}-${hex}`, name: `${harness}-${hex}`, cwd: "/work/app/sub", workspace: "/work/app", wakes: harness !== "yunusantigravity", root, ...overrides,
 });
 const recordOf = (root, id) => JSON.parse(fs.readFileSync(path.join(root, "sessions", `${id}.json`), "utf8"));
 const writeRecord = (root, record) => fs.writeFileSync(path.join(root, "sessions", `${record.id}.json`), JSON.stringify(record));
+
+test("YunusCodex peers can exchange protocol v1 messages in both directions", () => {
+	const root = freshRoot();
+	const pi = open(root, "yunuspi", "aaaa");
+	const codex = open(root, "yunuscodex", "bbbb");
+	assert.equal(pi.peers()[0].harness, "yunuscodex");
+	assert.equal(pi.send("ycx-bbbb", "Pi to Codex").ok, true);
+	assert.equal(codex.send("yp-aaaa", "Codex to Pi").ok, true);
+	const toCodex = codex.receive();
+	const toPi = pi.receive();
+	assert.equal(toCodex[0].message.text, "Pi to Codex");
+	assert.equal(toPi[0].message.text, "Codex to Pi");
+	toCodex[0].done();
+	toPi[0].done();
+});
 /** A process that is gone: its pid is free again. */
 const deadPid = () => new Promise((resolve) => {
 	const child = spawn(process.execPath, ["-e", ""]);

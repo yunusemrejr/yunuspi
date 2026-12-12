@@ -299,6 +299,12 @@ const codexStream = sse(
 );
 const codexOk = [{ body: sse(item("done", 0, answer), completed()) }];
 
+test("codex: reject a substituted Astra model", async () => {
+	const astra = { ...codex, id: "gpt-6.3-astra" };
+	await compare({ model: astra, context: simple, options: codexKey }, [{ body: sse(completed({ model: "gpt-6.2-astra" })) }], "error");
+	await compare({ model: astra, context: simple, options: codexKey }, [{ body: sse(item("done", 0, answer), completed({ model: astra.id })) }], "stop");
+});
+
 // Same-model history: signed reasoning, signed text, a namespaced call and a tool loaded later.
 const codexHistory = () => {
 	const context = history("openai-codex-responses", "openai-codex", codex.id);

@@ -116,7 +116,9 @@ A run starts with a request sent while the session is idle. Passing `softMinutes
 
 When `team.advisor` names a model, the session has a tool `ask_advisor`. It sends one question of at most 1,500 characters, and nothing else, to that model and returns a few lines. Limits: 3 per run, 12 per session, one at a time. Each question is rated by the decision model: an easy one thinks at a lower level, and a question it cannot rate thinks at medium; never above the session's own level. Its cost is recorded under the advisor's model. The tool is added at the next message after an advisor is set and stays for the rest of the session; with the advisor off, a call is refused. Children never have it.
 
-`team.consultant` adds a second tool path for the same question: `ask_advisor` takes `to: "advisor"` or `to: "consultant"`. The consultant answers at most 2 questions per run and 6 per session. On a ChatGPT (`openai-codex`) model it is also refused once the weekly quota has moved `team.subscriptionPoints` points (3 by default) since the session began, and always once the weekly quota is spent. `0` switches the points check off; a spent quota still refuses.
+`team.consultant` adds a second tool path for the same question: `ask_advisor` takes `to: "advisor"` or `to: "consultant"`. The consultant answers at most 2 questions per run and 6 per session. On a ChatGPT (`openai-codex`) model it is also refused once the weekly quota has moved `team.subscriptionPoints` points (8 by default) since the session began, and always once the weekly quota is spent. `0` switches the points check off; a spent quota still refuses.
+
+Set `team.consultant` to `openai-codex/latest-astra` to use the newest Astra in the signed-in ChatGPT account's catalog. YunusPi refreshes that catalog before choosing the model and requires a ChatGPT OAuth login, including the existing Codex CLI login. If the catalog cannot be refreshed, the call reports the failure. A response that identifies a different model is rejected. You can set an exact model or turn the consultant off with `/team`.
 
 ## /team
 

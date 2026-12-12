@@ -542,6 +542,11 @@ async function* mapCodexEvents(events, output) {
         const type = typeof event.type === "string" ? event.type : undefined;
         if (!type)
             continue;
+        // The gateway may report a different model. Never label that answer as
+        // the requested Astra when the response explicitly names a substitute.
+        const servedModel = event.response?.model;
+        if (/^gpt-\d+(?:\.\d+)*-astra$/i.test(output.model) && typeof servedModel === "string" && servedModel && servedModel !== output.model)
+            throw new CodexProtocolError(`Codex returned model ${servedModel} for requested ${output.model}`);
         if (type === "error") {
             const { code, message } = extractCodexEventError(event);
             throw new CodexApiError(`Codex error: ${message || code || JSON.stringify(event)}`, {

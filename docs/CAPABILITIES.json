@@ -3181,7 +3181,7 @@
       {
         "name": "ask_advisor",
         "source": "agent/extensions/advisor.ts",
-        "line": 316,
+        "line": 335,
         "kind": "literal"
       },
       {
@@ -3704,7 +3704,7 @@
       {
         "name": "ask_advisor",
         "source": "agent/extensions/advisor.ts",
-        "line": 316,
+        "line": 335,
         "kind": "literal"
       },
       {

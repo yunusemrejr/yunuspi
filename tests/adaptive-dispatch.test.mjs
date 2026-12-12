@@ -6,7 +6,9 @@ import { pathToFileURL } from 'node:url';
 
 const root = path.resolve(import.meta.dirname,'..');
 const agent = [path.join(root,'agent'),path.join(root,'..','agent'),root].find(dir => fs.existsSync(path.join(dir,'extensions/lib/adaptive-execution.ts')));
-const {adaptiveDispatchDefaults} = await import(pathToFileURL(path.join(agent,'extensions/pi-subagents/src/runs/shared/adaptive-dispatch.ts')));
+const {adaptiveDispatchDefaults: dispatch} = await import(pathToFileURL(path.join(agent,'extensions/pi-subagents/src/runs/shared/adaptive-dispatch.ts')));
+// Test policy defaults independently of the host running the suite.
+const adaptiveDispatchDefaults = (request, config, profile) => dispatch(request, config, profile, {level:'normal'});
 const plain = {agent:'worker',task:'Correct a one-line README typo'};
 const hard = {agent:'worker',task:'Redesign authentication across multiple services'};
 delete process.env.PI_ADAPTIVE_EXECUTION;
@@ -70,4 +72,10 @@ test('rollback disables adaptive defaults without discarding configured capaciti
       assert.equal(adaptiveDispatchDefaults(request,{parallel:{concurrency:7}}).params.concurrency,7);
     }finally{delete process.env.PI_ADAPTIVE_EXECUTION;}
   }
+});
+
+test('host pressure reduces inferred capacity while explicit choices win',()=>{
+  const pressure = {level:'high'};
+  assert.equal(dispatch({tasks:[plain,hard]}, {}, undefined, pressure).params.concurrency,1);
+  assert.equal(dispatch({tasks:[plain,hard],concurrency:2}, {}, undefined, pressure).params.concurrency,2);
 });
