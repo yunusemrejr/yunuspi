@@ -381,15 +381,14 @@ impl Decode for Stream {
             return Ok(Flow::More);
         }
         let event = js::parse(data).ok_or_else(|| Failure::new("Invalid Codex SSE JSON"))?;
-        if self.model.id().ends_with("-astra") {
-            if let Some(served) = js::non_empty(&event["response"], "model") {
-                if served != self.model.id() {
-                    return Err(Failure::new(format!(
-                        "Codex returned model {served} for requested {}",
-                        self.model.id()
-                    )));
-                }
-            }
+        if self.model.id().ends_with("-astra")
+            && let Some(served) = js::non_empty(&event["response"], "model")
+            && served != self.model.id()
+        {
+            return Err(Failure::new(format!(
+                "Codex returned model {served} for requested {}",
+                self.model.id()
+            )));
         }
         let Some(kind) = event["type"].as_str() else {
             return Ok(Flow::More);

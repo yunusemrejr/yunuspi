@@ -99,15 +99,18 @@ test("a recycled pid is not the session: the start time must match", { skip: pro
 	assert.deepEqual(me.peers(), []);
 });
 
-test("a shared process needs a recent heartbeat; the awake clock ignores a suspend", { skip: process.platform !== "linux" }, () => {
+test("a shared process needs a recent heartbeat; the awake clock ignores a suspend", () => {
 	const root = freshRoot();
 	open(root, "yunusantigravity", "dddd", { shared: true });
 	const record = recordOf(root, "ag-dddd");
 	const now = Date.now();
 	assert.equal(bridge.isLive(record, now), true);
-	assert.equal(bridge.isLive({ ...record, awake: record.awake - 3 * 3600_000 }, now), false, "three awake hours without a heartbeat");
-	assert.equal(bridge.isLive({ ...record, heartbeat: now - 9 * 3600_000 }, now), true, "nine wall hours of suspend are not awake time");
-	assert.equal(bridge.isLive({ ...record, boot: "another-boot", heartbeat: now - 3 * 3600_000 }, now), false, "another boot falls back to the wall clock");
+	const here = { awake: 4 * 3600_000, boot: "test-boot" };
+	const sameBoot = { ...record, awake: 3600_000, boot: here.boot };
+	assert.equal(bridge.heartbeatIsRecent(sameBoot, now, here), false, "three awake hours without a heartbeat");
+	assert.equal(bridge.heartbeatIsRecent({ ...sameBoot, awake: here.awake - 1000, heartbeat: now - 9 * 3600_000 }, now, here), true, "nine wall hours of suspend are not awake time");
+	assert.equal(bridge.heartbeatIsRecent({ ...sameBoot, boot: "another-boot", heartbeat: now - 3 * 3600_000 }, now, here), false, "another boot falls back to the wall clock");
+	assert.equal(bridge.heartbeatIsRecent({ ...sameBoot, awake: 0, heartbeat: now - 3 * 3600_000 }, now, { awake: 0, boot: "" }), false, "platforms without a boot clock use wall time");
 	assert.equal(bridge.isLive({ ...record, shared: false, awake: 1 }, now), true);
 });
 

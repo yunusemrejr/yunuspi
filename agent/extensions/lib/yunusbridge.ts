@@ -188,6 +188,12 @@ export function awakeNow(): { awake: number; boot: string } {
 	return boot ? { awake: Number(process.hrtime.bigint() / 1000000n), boot } : { awake: 0, boot: "" };
 }
 
+/** A same-boot monotonic clock excludes suspend; other platforms use wall time. */
+export function heartbeatIsRecent(record: Pick<BridgeRecord, "boot" | "awake" | "heartbeat">, now: number, here: { awake: number; boot: string }): boolean {
+	if (here.boot && record.boot === here.boot && record.awake > 0) return here.awake - record.awake <= SHARED_LIVE_MS;
+	return now - record.heartbeat <= SHARED_LIVE_MS;
+}
+
 function pidExists(pid: number): boolean {
 	try {
 		process.kill(pid, 0);
@@ -204,9 +210,7 @@ export function isLive(record: BridgeRecord, now = Date.now()): boolean {
 	if (hasProc && record.procStart && procStartOf(record.pid) !== record.procStart) return false;
 	if (!record.shared) return true;
 	// A shared process outlives the conversation, so its record also needs a recent heartbeat.
-	const here = awakeNow();
-	if (here.boot && record.boot === here.boot && record.awake > 0) return here.awake - record.awake <= SHARED_LIVE_MS;
-	return now - record.heartbeat <= SHARED_LIVE_MS;
+	return heartbeatIsRecent(record, now, awakeNow());
 }
 
 export interface SessionEntry { record: BridgeRecord; file: string }
