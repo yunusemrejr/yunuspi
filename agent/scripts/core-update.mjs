@@ -74,30 +74,36 @@ export function formatUpdateStatus(result) {
 export async function runGithubUpdate(options = {}) {
   const agentDir = defaultAgentDir(options.agent);
   const log = options.log ?? ((line) => console.log(line));
-  const check = await checkAgentUpdate({ ...options, agentDir });
+  const check = await checkAgentUpdate({ ...options, agentDir, force: true });
   if (check.status === 'offline') throw Error('Offline: PI_OFFLINE disables GitHub updates. Use --source /path/to/reviewed/yunuspi.');
   if (check.status === 'error') throw Error(`Update check failed: ${check.error}`);
   if (!check.available || !check.latestCommit) return { ...check, installed: false };
   const updater = await updaterModule(agentDir);
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yunuspi-update-'));
-  log(`Downloading ${check.repo}@${check.latestCommit.slice(0, 12)} ...`);
-  const staged = await updater.stageUpdateFromGitHub({ repo: check.repo, sha: check.latestCommit, tmpDir, fetchImpl: options.fetchImpl });
-  const installer = path.join(staged.stagedSourceDir, 'scripts/install.mjs');
-  log(`Installing ${staged.stagedSourceDir} -> ${agentDir} ...`);
-  const installed = spawnSync(process.execPath, [
-    installer, ...INSTALL_FLAGS, '--install-deps', '--target', agentDir,
-    '--source-commit', check.latestCommit, '--source-repo', check.repo, '--source-branch', check.branch,
-  ], { stdio: 'inherit' });
-  if (installed.error) throw installed.error;
-  if (installed.status !== 0) throw Error(`Installer exited with ${installed.signal ?? installed.status}; the previous installation is preserved.`);
-  const verifier = path.join(agentDir, 'scripts/verify-harness.mjs');
-  if (fs.existsSync(verifier)) {
-    log(`Verifying ${agentDir} ...`);
-    const verified = spawnSync(process.execPath, [verifier], { stdio: 'inherit', env: { ...process.env, PI_CODING_AGENT_DIR: agentDir } });
-    if (verified.error) console.error(`Verification could not run: ${verified.error.message}`);
-    else if (verified.status !== 0 && process.platform !== 'win32') throw Error(`Verification did not pass (${verified.signal ?? verified.status}); installation completed.`);
+  // Keep stdout parseable for --json even while child processes report progress.
+  const stdio = options.json ? ['inherit', 2, 2] : 'inherit';
+  try {
+    log(`Downloading ${check.repo}@${check.latestCommit.slice(0, 12)} ...`);
+    const staged = await updater.stageUpdateFromGitHub({ repo: check.repo, sha: check.latestCommit, tmpDir, fetchImpl: options.fetchImpl });
+    const installer = path.join(staged.stagedSourceDir, 'scripts/install.mjs');
+    log(`Installing ${staged.stagedSourceDir} -> ${agentDir} ...`);
+    const installed = spawnSync(process.execPath, [
+      installer, ...INSTALL_FLAGS, '--install-deps', '--target', agentDir,
+      '--source-commit', check.latestCommit, '--source-repo', check.repo, '--source-branch', check.branch,
+    ], { stdio });
+    if (installed.error) throw installed.error;
+    if (installed.status !== 0) throw Error(`Installer exited with ${installed.signal ?? installed.status}; the previous installation is preserved.`);
+    const verifier = path.join(agentDir, 'scripts/verify-harness.mjs');
+    if (fs.existsSync(verifier)) {
+      log(`Verifying ${agentDir} ...`);
+      const verified = spawnSync(process.execPath, [verifier], { stdio, env: { ...process.env, PI_CODING_AGENT_DIR: agentDir } });
+      if (verified.error) console.error(`Verification could not run: ${verified.error.message}`);
+      else if (verified.status !== 0 && process.platform !== 'win32') throw Error(`Verification did not pass (${verified.signal ?? verified.status}); installation completed.`);
+    }
+    return { ...check, installed: true, sha: check.latestCommit };
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 3 });
   }
-  return { ...check, installed: true, sha: check.latestCommit };
 }
 
 // After a successful install, print the installed tree's own verification
@@ -134,9 +140,9 @@ function main() {
   }
   if (flags.includes('--check') || flags.includes('--latest')) {
     const latest = flags.includes('--latest');
-    for (const flag of flags) if (!['--check', '--latest'].includes(flag)) throw Error(USAGE);
+    if (flags.length !== 1) throw Error(USAGE);
     const run = latest
-      ? runGithubUpdate({ agentDir: defaultAgentDir(), log: json ? () => {} : (line) => console.log(line) })
+      ? runGithubUpdate({ agentDir: defaultAgentDir(), json, log: json ? () => {} : (line) => console.log(line) })
       : checkAgentUpdate({ agentDir: defaultAgentDir(), force: true });
     run.then((result) => {
       if (json) console.log(JSON.stringify(result, null, 2));
@@ -165,5 +171,9 @@ function main() {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  try { main(); } catch (error) { console.error(error.message); process.exitCode = 1; }
+  try { main(); } catch (error) {
+    if (process.argv.slice(2).includes('--json')) console.log(JSON.stringify({ status: 'error', available: false, error: error.message }));
+    else console.error(error.message);
+    process.exitCode = 1;
+  }
 }

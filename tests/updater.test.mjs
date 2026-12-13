@@ -73,3 +73,56 @@ test('detached updater is valid JavaScript outside target', t => {
   assert.ok(path.relative(target,script).startsWith('..')); assert.equal(path.extname(script),'.mjs');
   const check = spawnSync(process.execPath,['--check',script],{encoding:'utf8'}); assert.equal(check.status,0,check.stderr);
 });
+
+test('explicit updates recheck the branch, isolate JSON output and clean up staging even on failure', t => {
+  const agent = temp(t);
+  const updater = path.join(agent, 'runtime/core/coding-agent/dist/core/updater.js');
+  fs.mkdirSync(path.dirname(updater), { recursive: true });
+  fs.writeFileSync(updater, `
+    import fs from 'node:fs';
+    import path from 'node:path';
+    export async function checkForUpdates({ force }) {
+      if (!force) throw Error('stale cache');
+      return { status: 'ok', available: true, latestCommit: 'a'.repeat(40), repo: 'example/test' };
+    }
+    export async function stageUpdateFromGitHub({ tmpDir }) {
+      fs.writeFileSync(path.join(process.env.PI_CODING_AGENT_DIR, 'stage'), tmpDir);
+      fs.mkdirSync(path.join(tmpDir, 'scripts'));
+      fs.writeFileSync(path.join(tmpDir, 'scripts/install.mjs'), "console.log('installer progress'); process.exitCode = Number(process.env.FIXTURE_EXIT);");
+      return { stagedSourceDir: tmpDir };
+    }
+  `);
+  const run = (flags, code = 0) => spawnSync(process.execPath, ['agent/scripts/core-update.mjs', ...flags], {
+    encoding: 'utf8', timeout: 15000, env: { ...process.env, PI_CODING_AGENT_DIR: agent, FIXTURE_EXIT: String(code) },
+  });
+  for (const flags of [['--check', '--latest'], ['--latest', '--check'], ['--source', 'foo', '--latest']]) {
+    const result = run(flags);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /Usage/);
+  }
+  const mixed = run(['--latest', '--check', '--json']);
+  assert.equal(mixed.status, 1);
+  assert.match(JSON.parse(mixed.stdout).error, /Usage/);
+  const stage = path.join(agent, 'stage');
+  assert.equal(JSON.parse(run(['--check', '--json']).stdout).available, true);
+  assert.equal(fs.existsSync(stage), false);
+  for (const code of [0, 1]) {
+    const result = run(['--latest', '--json'], code);
+    assert.equal(result.status, code, result.stderr);
+    assert.match(result.stderr, /installer progress/);
+    const response = JSON.parse(result.stdout);
+    if (code) assert.match(response.error, /Installer exited/);
+    else assert.equal(response.installed, true);
+    assert.equal(fs.existsSync(fs.readFileSync(stage, 'utf8')), false);
+    fs.unlinkSync(stage);
+  }
+});
+
+test('a direct CLI process does not try to replace itself with --latest', () => {
+  const result = spawnSync(process.execPath, ['core/coding-agent/dist/cli.js', 'update', '--latest', '--json'], {
+    encoding: 'utf8', timeout: 30000, env: { ...process.env, PI_OFFLINE: '1' },
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(JSON.parse(result.stdout).error, /installed launcher/);
+});

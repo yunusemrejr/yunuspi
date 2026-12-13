@@ -35,7 +35,7 @@ function getPackageCommandUsage(command) {
         case "remove":
             return `${APP_NAME} remove <source> [-l] [--approve|--no-approve]`;
         case "update":
-            return `${APP_NAME} update --source <reviewed-checkout> | --extensions | --models | --extension <package-source>`;
+            return `${APP_NAME} update --check | --latest | --source <reviewed-checkout> | --extensions | --models | --extension <package-source>`;
         case "list":
             return `${APP_NAME} list [--approve|--no-approve]`;
     }
@@ -101,6 +101,8 @@ Examples:
 Update YunusPi from reviewed source, explicitly installed extensions, or model catalogs.
 
 Options:
+  --check [--json]        Compare this installation with the configured GitHub branch
+  --latest [--json]       Install the latest commit from that branch
   --source <checkout>     Apply reviewed YunusPi source through the owned installer
   --extensions            Update installed packages only
   --models                Refresh model catalogs only
@@ -487,7 +489,16 @@ export async function handleConfigCommand(args, runtimeOptions = {}) {
     process.exit(0);
 }
 export async function handlePackageCommand(args, runtimeOptions = {}) {
-    if (args[0] === "update" && (args.length === 1 || args.includes("--source"))) {
+    if (args[0] === "update" && (args.length === 1 || args.some(arg => ["--source", "--check", "--latest"].includes(arg)))) {
+        // The maintained launchers handle installs before taking a shared lease.
+        // An installed cli.js waiting here would itself block replacement.
+        if (args.includes("--latest") && !args.includes("--check") && !args.includes("--help")) {
+            const error = "Run yunuspi update --latest through the installed launcher so the installer can replace the core.";
+            if (args.includes("--json")) console.log(JSON.stringify({ status: "error", available: false, error }));
+            else console.error(error);
+            process.exitCode = 1;
+            return true;
+        }
         const result = spawnProcessSync(process.execPath, [join(getAgentDir(), "scripts/core-update.mjs"), ...args.slice(1)], { stdio: "inherit" });
         if (result.error || result.status !== 0) process.exitCode = result.status || 1;
         return true;

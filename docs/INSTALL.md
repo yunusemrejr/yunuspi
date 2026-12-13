@@ -136,10 +136,13 @@ Stop the desktop and all running sessions before upgrading. The update command a
 
 ```sh
 yunuspi update
+yunuspi update --check
+yunuspi update --latest
+# Or install a reviewed local checkout
 yunuspi update --source /path/to/reviewed/yunuspi
 ```
 
-A bare `yunuspi update` shows the workflow without changing anything. `--source` invokes that checkout's installer with `--apply --install-deps --backup-existing --preserve-state`: it builds the owned core, installs the locked dependencies, keeps the previous installation in an adjacent private backup and carries private settings, credentials, sessions and memory into the new tree. A dependency or build failure leaves the current installation intact. The GNU-style options `--extensions`, `--models` and `--extension <source>` update installed packages or model catalogs without replacing the core; `yunuspi update --help` lists them. If an update is refused, the message names the active desktop or terminal sessions that block it. See [core updates and recovery](CORE-UPDATES.md).
+A bare `yunuspi update` shows the workflow without changing anything. Use `--check` to compare commits or `--latest` to install the latest commit from the configured GitHub branch. Choose one action per command. Both accept `--json`. `--source` invokes that checkout's installer with `--apply --install-deps --backup-existing --preserve-state`: it builds the owned core, installs the locked dependencies, keeps the previous installation in an adjacent private backup and carries private settings, credentials, sessions and memory into the new tree. A dependency or build failure leaves the current installation intact. The GNU-style options `--extensions`, `--models` and `--extension <source>` update installed packages or model catalogs without replacing the core; `yunuspi update --help` lists them. If an update is refused, the message names the active desktop or terminal sessions that block it. See [core updates and recovery](CORE-UPDATES.md).
 
 ## Uninstall
 

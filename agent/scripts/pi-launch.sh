@@ -7,18 +7,21 @@ shift 2
 SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 AGENT="${PI_CODING_AGENT_DIR:-$(dirname "$SCRIPTS")}"
 export PI_CODING_AGENT_DIR="$AGENT"
+# Explicit launch flags override the inherited mode; no policy is broadened.
+case "${1:-}" in
+  --unattended) export YUNUSPI_APPROVAL_MODE=unattended; shift ;;
+  --interactive-approvals) export YUNUSPI_APPROVAL_MODE=interactive; shift ;;
+esac
 if [[ "${1:-}" == update ]]; then
-  # Pi owns normal update subcommands such as `pi update --models` and
-  # `pi update --extensions`. YunusPi's source updater is selected only by
-  # its explicit reviewed checkout argument.
-  yunuspi_source=false
+  # Dispatch before taking the session lease. The installer needs it exclusively.
   for arg in "$@"; do
-    [[ "$arg" == --source ]] && yunuspi_source=true
+    case "$arg" in
+      --source|--check|--latest)
+        shift
+        exec "$NODE" "$SCRIPTS/core-update.mjs" "$@"
+        ;;
+    esac
   done
-  if [[ "$yunuspi_source" == true ]]; then
-    shift
-    exec "$NODE" "$SCRIPTS/core-update.mjs" "$@"
-  fi
 fi
 if [[ "${1:-}" == doctor ]]; then
   shift
@@ -28,11 +31,6 @@ if [[ "${1:-}" == doctor ]]; then
   fi
   exec "$NODE" "$SCRIPTS/doctor.mjs" "$@"
 fi
-# Explicit launch flags override the inherited mode; no policy is broadened.
-case "${1:-}" in
-  --unattended) export YUNUSPI_APPROVAL_MODE=unattended; shift ;;
-  --interactive-approvals) export YUNUSPI_APPROVAL_MODE=interactive; shift ;;
-esac
 # YUNUSPI_CORE picks the core: rust (the yunuspi-core binary) or js; unset uses the default the installer wrote.
 # The Rust binary serves print mode and the desktop's RPC worker; anything else (--gui, --version) stays on the
 # JavaScript core. Keep this selection in step with chooseCore in lib/rust-core.mjs.

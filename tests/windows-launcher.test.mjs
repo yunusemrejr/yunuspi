@@ -67,7 +67,7 @@ test('injected Windows defaults use the .cmd shim and the existing Path key', ()
   assert.equal(overrides.YUNUSPI_CORE_ROOT, 'other');
 });
 
-test('explicit source update and doctor dispatch before checking the entry and propagate exit codes', t => {
+test('core updates and doctor dispatch before checking the entry and propagate exit codes', t => {
   const { scripts, run } = setup(t);
   fs.writeFileSync(path.join(scripts, 'core-update.mjs'), `console.log(JSON.stringify(process.argv.slice(2))); process.exitCode = 7;`);
   fs.writeFileSync(path.join(scripts, 'doctor.mjs'), `console.log(JSON.stringify(process.argv.slice(2))); process.exitCode = 9;`);
@@ -76,11 +76,20 @@ test('explicit source update and doctor dispatch before checking the entry and p
     const update = run(['update', '--offline', '--source', 'source with spaces'], options);
     assert.equal(update.status, 7, update.stderr);
     assert.deepEqual(JSON.parse(update.stdout), ['--offline', '--source', 'source with spaces']);
+    for (const flags of [['--check', '--json'], ['--json', '--latest']]) {
+      for (const prefix of [[], ['--unattended']]) {
+        const result = run([...prefix, 'update', ...flags], options);
+        assert.equal(result.status, 7, result.stderr);
+        assert.deepEqual(JSON.parse(result.stdout), flags);
+      }
+    }
+    for (const flag of ['--models', '--extensions']) {
+      assert.deepEqual(coreOutput(run(['update', flag], { shell })).argv.slice(2), ['update', flag]);
+    }
     const doctor = run(['doctor', 'argument with spaces'], options);
     assert.equal(doctor.status, 9, doctor.stderr);
     assert.deepEqual(JSON.parse(doctor.stdout), ['argument with spaces']);
   }
-  assert.deepEqual(coreOutput(run(['update', '--models'])).argv.slice(2), ['update', '--models']);
 });
 
 test('approval modes override inherited policy and consume only the first flag', t => {

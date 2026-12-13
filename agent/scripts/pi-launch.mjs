@@ -38,7 +38,11 @@ async function main([entry, ...args]) {
   const agentDir = env.PI_CODING_AGENT_DIR || path.dirname(scriptsDir);
   configureLauncher(env, agentDir);
 
-  if ((args[0] === 'update' && args.includes('--source', 1)) || args[0] === 'doctor') {
+  if (args[0] === '--unattended' || args[0] === '--interactive-approvals') {
+    env.YUNUSPI_APPROVAL_MODE = args.shift() === '--unattended' ? 'unattended' : 'interactive';
+  }
+  // The installer takes an exclusive lease, so dispatch before acquireShared.
+  if ((args[0] === 'update' && args.some(arg => ['--source', '--check', '--latest'].includes(arg))) || args[0] === 'doctor') {
     const command = args.shift();
     const script = path.join(scriptsDir, command === 'doctor' ? 'doctor.mjs' : 'core-update.mjs');
     if (command === 'doctor' && !fs.statSync(script, { throwIfNoEntry: false })?.isFile()) throw Error('doctor is not installed');
@@ -48,9 +52,6 @@ async function main([entry, ...args]) {
     return result.status ?? 1;
   }
 
-  if (args[0] === '--unattended' || args[0] === '--interactive-approvals') {
-    env.YUNUSPI_APPROVAL_MODE = args.shift() === '--unattended' ? 'unattended' : 'interactive';
-  }
   const choice = chooseCore({ env, agentDir, entry, args });
   env.YUNUSPI_CORE = choice.requested;
   if (choice.binary) env.YUNUSPI_RUST_CORE = choice.binary;

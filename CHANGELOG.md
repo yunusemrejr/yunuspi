@@ -7,6 +7,7 @@
 - Both cores resolve IDs from transcript headers, prefer exact matches and reject ambiguous prefixes. Projects whose paths map to the same folder keep separate histories. Paths through symbolic links resolve to the same project. A moved desktop project keeps its conversation.
 - Rust subagents receive appended instructions in order. Print mode returns the answer even when an extension posts a notice after it.
 - Automatic recall skips obsolete facts before ranking. Named lookups stay separate from future recall, other projects' indexes open read-only and concurrent sessions see fresh results after writes.
+- Both launchers handle `update --check` and `update --latest` before taking a session lock. Combining the two actions is rejected.
 - Installer verification parses modules in one process. Under heavy CPU load, shell commands pause briefly before running. Critical memory pressure still stops them.
 - Browser privacy checks also recognize sign-in files when the home directory has a custom location.
 - Short tasks that end with a passing check after the last edit avoid a duplicate review or test request.
