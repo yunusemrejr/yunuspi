@@ -119,6 +119,13 @@ test('callYunusChrome inlines an image only from the yunuschrome cache directory
   const refused = await callYunusChrome(stray, { action: 'screenshot' });
   assert.equal(refused.isError, undefined);
   assert.equal(refused.content.some(part => part.type === 'image'), false, 'nothing outside the cache directory is read');
+
+  const directory = path.join(shots, 'not-a-file');
+  mkdirSync(directory);
+  const dirLauncher = launcher(dir, 'dir', `console.log(JSON.stringify({ ok: true, text: 'captured', image: { path: ${JSON.stringify(directory)}, mime: 'image/png' } }));`);
+  const notFile = await callYunusChrome(dirLauncher, { action: 'screenshot' });
+  assert.equal(notFile.isError, undefined);
+  assert.equal(notFile.content.some(part => part.type === 'image'), false, 'a directory inside the cache is not a regular file');
 });
 
 test('callYunusChrome refuses a symlinked image even inside the cache directory', { skip }, async t => {
