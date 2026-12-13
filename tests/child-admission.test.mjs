@@ -117,11 +117,16 @@ test("a crashed parent keeps occupying its slot until the recorded child exits",
 });
 
 test("a live slot remains counted while configured capacity is reduced", async (t) => {
-	const options = setup(t);
+	// The test must be able to acquire two slots before lowering the cap,
+	// even when other suites are already loading the host.
+	let level = "normal";
+	const options = { ...setup(t), pressureSampler: () => ({ level }) };
 	const first = await hold(options);
 	const second = await hold({ ...options, capacity: 2 });
 	first.release();
 	assert.equal((await acquireChildAdmission({ ...options, waitMs: 0 })).kind, "capacity");
+	level = "high";
+	assert.equal((await acquireChildAdmission({ ...options, capacity: 2, waitMs: 0 })).kind, "capacity");
 	second.release();
 	const remaining = await hold(options);
 	remaining.release();

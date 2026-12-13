@@ -1,6 +1,7 @@
 // Policy decisions never execute the shell strings below. Filesystem integration
 // uses only per-test disposable fixtures. No providers, host deletion or network.
 import test from "node:test";
+import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -618,4 +619,24 @@ test("a refusal whose reason already says Blocked reads with one prefix and one 
   const line = safety.describeShellRisk({ level: "block", reason: guard, target: "x.ts", resolved: true });
   assert.equal(line, 'Blocked: this session was launched outside the harness maintenance directory. Harness writes require a new human-started session inside the harness root: "x.ts".');
   assert.equal(safety.describeShellRisk({ level: "review", reason: "This changes a file outside the project", resolved: true }), "Review required: This changes a file outside the project.");
+});
+
+test("a home below a temporary directory retains its external write boundary", { skip: process.platform !== "linux" }, () => {
+  const relocated = fs.mkdtempSync(path.join(os.tmpdir(), "pi-home-"));
+  try {
+    const source = `
+      import { isPathProtected, assessShellMutation } from ${JSON.stringify(url("filesystem-safety.ts"))};
+      import assert from "node:assert/strict";
+      const home = process.env.HOME;
+      assert.equal(isPathProtected(home + "/.config/example", "/work"), true);
+      assert.equal(isPathProtected(home + "/Downloads/note", "/work"), true);
+      assert.equal(isPathProtected(home + "/work/file", home + "/work"), false);
+      assert.equal(isPathProtected(home + "-other/item", "/work"), false);
+      assert.equal(assessShellMutation("rm -rf " + home.slice(0, -1) + "*", "/work")?.level, "block");
+      assert.equal(assessShellMutation("rm -f " + home + "-other/*.log", "/work"), undefined);
+    `;
+    execFileSync(process.execPath, ["--input-type=module", "-e", source], {
+      env: { ...process.env, HOME: relocated }, timeout: 30000,
+    });
+  } finally { fs.rmSync(relocated, { recursive: true, force: true }); }
 });

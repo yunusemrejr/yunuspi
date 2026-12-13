@@ -7,6 +7,9 @@
 - Both cores resolve IDs from transcript headers, prefer exact matches and reject ambiguous prefixes. Projects whose paths map to the same folder keep separate histories. A moved desktop project keeps its conversation.
 - Automatic recall skips obsolete facts before ranking. Named lookups stay separate from future recall, other projects' indexes open read-only and concurrent sessions see fresh results after writes.
 - Installer verification parses modules in one process. Under heavy CPU load, shell commands pause briefly before running. Critical memory pressure still stops them.
+- Browser privacy checks also recognize sign-in files when the home directory has a custom location.
+- Short tasks that end with a passing check after the last edit avoid a duplicate review or test request.
+- Startup reuses compiled checks and provider selection indexes model lookups.
 - Regression tests cover tools enabled mid-run and child model names with provider and thinking-level qualifiers.
 
 ## 0.72.1–0.72.2

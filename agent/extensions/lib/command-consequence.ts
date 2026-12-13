@@ -318,24 +318,39 @@ function httpUpload(name: string, args: readonly string[]): Consequence | undefi
 const HOME_PREFIX = String.raw`(?:~|\$\{?HOME\}?|/home/[^/'"\s]+|/root|(?:[A-Za-z]:)?/Users/[^/'"\s]+)/`;
 const PROFILE_ROOT = String.raw`(?:(?:snap/[\w-]+/common/|\.var/app/[\w.]+/)?(?:\.config|config)/(?:google-chrome(?:-beta|-unstable)?|chromium|BraveSoftware/Brave-Browser|microsoft-edge(?:-beta|-dev)?|net\.imput\.helium)|snap/chromium/common/chromium|Library/Application Support/(?:Google/Chrome|Chromium|BraveSoftware/Brave-Browser|Microsoft Edge|Arc/User Data|net\.imput\.helium|Firefox(?:/Profiles)?)|AppData/Local/(?:Google/Chrome|Chromium|BraveSoftware/Brave-Browser|Microsoft/Edge)/User Data|AppData/Roaming/Mozilla/Firefox(?:/Profiles)?|(?:snap/firefox/common/)?\.mozilla(?:/firefox)?)`;
 const SIGN_IN_FILE = String.raw`(?:Cookies|Login Data|Web Data|Local State|key4\.db|logins\.json|cookies\.sqlite)`;
-const BROWSER_SIGN_INS = new RegExp(`${HOME_PREFIX}${PROFILE_ROOT}(?:/(?:Default|Profile[ _]\\d+|[^/'"]*\\.default[^/'"]*))?(?:(?:/\\.?\\*?)?(?=$|['")\\s;])|/(?:[^'"]*/)?(?:${SIGN_IN_FILE}|\\*))`, "i");
+const PROFILE_SIGN_INS = `${PROFILE_ROOT}(?:/(?:Default|Profile[ _]\\d+|[^/'"]*\\.default[^/'"]*))?(?:(?:/\\.?\\*?)?(?=$|['")\\s;])|/(?:[^'"]*/)?(?:${SIGN_IN_FILE}|\\*))`;
+const BROWSER_SIGN_INS = new RegExp(HOME_PREFIX + PROFILE_SIGN_INS, "i");
+const UNDER_HOME = new RegExp("^" + PROFILE_SIGN_INS, "i");
 /** Commands that name a path without reading what is in it. */
 const NAMES_ONLY = new Set(["ls", "stat", "du", "test", "[", "echo", "printf", "cd", "pushd", "popd", "mkdir", "file", "realpath", "readlink", "dirname", "basename", "rm", "tree", "find"]);
 
 /** Reading or copying a browser's saved cookies and passwords takes the user's say. `paths` are the
  * command's operands as written and as resolved from its working directory. */
-export function browserSignInConsequence(name: string, values: Operands, paths: readonly (string | undefined)[], place: (value: string) => string | undefined = (value) => value, writes: readonly string[] = []): Consequence | undefined {
+export function browserSignInConsequence(name: string, values: Operands, paths: readonly (string | undefined)[], place: (value: string) => string | undefined = (value) => value, writes: readonly string[] = [], home?: string): Consequence | undefined {
 	if (NAMES_ONLY.has(name) && !(name === "find" && values.some((value) => value !== undefined && /^-(?:exec|execdir|ok|okdir)$/.test(value)))) return;
+	// The shell may have expanded $HOME already. Match the supplied home
+	// literally, including spaces and regexp characters, without reading it.
+	const root = home && home.replaceAll("\\", "/").replace(/\/+$/, "") + "/";
+	const isSignInPath = (value: string | undefined) => {
+		if (!value) return false;
+		const file = value.replaceAll("\\", "/");
+		if (BROWSER_SIGN_INS.test(file)) return true;
+		if (!root) return false;
+		for (let at = file.indexOf(root); at >= 0; at = file.indexOf(root, at + 1)) {
+			if (at && !/[\s'"`(=;:]/.test(file[at - 1])) continue;
+			if (UNDER_HOME.test(file.slice(at + root.length))) return true;
+		}
+		return false;
+	};
 	if (!paths.some(isSignInPath)) return;
-	return { kind: "credentials", needs: "request", effect: "reads or copies a browser's saved sign-ins (cookies or passwords); a copy lets its holder act as the user", copies: signInCopies(name, values, place, writes) };
+	return { kind: "credentials", needs: "request", effect: "reads or copies a browser's saved sign-ins (cookies or passwords); a copy lets its holder act as the user", copies: signInCopies(name, values, place, writes, isSignInPath) };
 }
 
-const isSignInPath = (value: string | undefined) => value !== undefined && BROWSER_SIGN_INS.test(value.replaceAll("\\", "/"));
 const COPIERS = new Set(["cp", "mv", "rsync", "scp", "install", "ditto"]);
 
 /** Where such a command leaves a copy, so it can be named while it still exists. Each entry lists the
  * places one copy may be, most exact first: `cp a dir` writes dir/a, `cp -r a new` writes new. */
-function signInCopies(name: string, values: Operands, place: (value: string) => string | undefined, writes: readonly string[]): string[][] {
+function signInCopies(name: string, values: Operands, place: (value: string) => string | undefined, writes: readonly string[], isSignInPath: (value: string | undefined) => boolean): string[][] {
 	const words = values.map((value) => value ?? "");
 	const operands = words.filter((word) => word && !word.startsWith("-"));
 	const found = writes.filter((file) => !file.startsWith("/dev/")).map((file) => [file]);

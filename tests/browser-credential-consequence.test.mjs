@@ -73,3 +73,22 @@ test("the end note lists sign-in copies that still exist, after the command has 
   assert.match(sent[0], /Copies of browser sign-in stores .* still on disk: .*kept\.db\./);
   assert.doesNotMatch(sent[0], /removed\.db|never\.db/);
 });
+
+test("a relocated home keeps the same browser privacy and copy reporting", () => {
+  const HOME = "/volumes/team (2)/example.name";
+  const check = command => assessShellMutation(command, "/tmp/work", { HOME })?.consequence;
+  const risk = check('cp "$HOME/.config/google-chrome/Default/Cookies" /tmp/example.db');
+  assert.equal(risk?.kind, "credentials");
+  assert.equal(risk.copies[0].at(-1), "/tmp/example.db");
+  assert.equal(check(`cat "${HOME}/.config/microsoft-edge/Local State"`)?.kind, "credentials");
+  assert.equal(check(`cat "${HOME}-old/.config/microsoft-edge/Local State"`), undefined);
+  assert.equal(check('cat "$HOME/.config/google-chrome/Default/Preferences"'), undefined);
+});
+
+test("home recognition only consumes the prefix of each profile path", () => {
+  for (const HOME of ["/", "/google-chrome", "/volumes/one/"]) {
+    const profile = path.posix.join(HOME, ".config/google-chrome/Default/Cookies");
+    assert.equal(assessShellMutation(`cat "${profile}"`, "/tmp/work", { HOME })?.consequence?.kind, "credentials");
+    assert.equal(assessShellMutation(`cat "/other${profile}"`, "/tmp/work", { HOME }), undefined);
+  }
+});

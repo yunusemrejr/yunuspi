@@ -438,7 +438,7 @@ function isPathProtected(
 	cwd: string,
 	followLeaf = true,
 	recursive = false,
-	selects = false,
+	selects: string | false = false,
 ): boolean {
 	let resolved: string, normalizedCwd: string;
 	try {
@@ -464,8 +464,15 @@ function isPathProtected(
 	if (!scopeTooBroad(normalizedCwd) && containsPath(normalizedCwd, resolved))
 		return false;
 	if (process.platform === "win32" && sensitiveExternalPath(resolved)) return true;
-	if (scratchRoot || resolved.startsWith("/tmp/") || resolved.startsWith("/var/tmp/"))
-		return false;
+	if (scratchRoot || resolved.startsWith("/tmp/") || resolved.startsWith("/var/tmp/")) {
+		// A relocated home still owns its files, even on a temporary volume.
+		// Do not let a recursive operation on a parent remove the home either.
+		if (HOME === "/") return false;
+		if (containsPath(HOME, resolved)) return true;
+		if (!recursive || !containsPath(resolved, HOME)) return false;
+		const branch = path.relative(resolved, HOME).split(path.sep)[0];
+		return !selects || path.matchesGlob(branch, selects);
+	}
 	return PROTECTED_DIRS.some(
 		(root) => root !== "/" && containsPath(root, resolved),
 	);
@@ -863,7 +870,7 @@ function assessShell(
 			state.cwd ?? cwd,
 			followLeaf,
 		);
-		if (harnessDenial || isPathProtected(physical, cwd, followLeaf, recursive || broad, glob && globSelectsByName(expanded, cut))) {
+		if (harnessDenial || isPathProtected(physical, cwd, followLeaf, recursive || broad, glob && globSelectsByName(expanded, cut) && path.basename(expanded))) {
 			const canReview = !harnessDenial && !isWindowsSystemPath(physical, recursive || broad);
 			if (canReview && copySource && mutationCwd && !glob && !expanded.endsWith("/") && physical === path.resolve(mutationCwd, expanded)) {
 				const copy = externalCopyReview(copySource, physical, mutationCwd, cwd);
@@ -1176,7 +1183,7 @@ function assessShell(
 			ranDownload(invoked, name, values, stdin);
 		consequential(named, name, relocated);
 		const input = stdinFile ? shellValue(stdinFile, state) : undefined;
-		consequential(browserSignInConsequence(name, values, [...values, input, ...[...values, input].map(placed)], placed, parsed.writes), name);
+		consequential(browserSignInConsequence(name, values, [...values, input, ...[...values, input].map(placed)], placed, parsed.writes, environment.HOME ?? environment.USERPROFILE), name);
 		// Running as administrator is its own effect: asking for a push is not asking for a push as root.
 		if (elevated) consequential(elevatedConsequence(name, values, invoked), name);
 		if (stdinProgram && hereString !== undefined) {
