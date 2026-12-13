@@ -3472,7 +3472,7 @@
       {
         "name": "project_tests",
         "source": "agent/extensions/lib/project-tests.ts",
-        "line": 930,
+        "line": 966,
         "kind": "literal"
       },
       {
@@ -3866,7 +3866,7 @@
       {
         "name": "project_tests",
         "source": "agent/extensions/lib/project-tests.ts",
-        "line": 930,
+        "line": 966,
         "kind": "literal"
       },
       {

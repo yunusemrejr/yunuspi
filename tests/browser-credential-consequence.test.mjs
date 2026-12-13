@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { browserSignInConsequence } from "../agent/extensions/lib/command-consequence.ts";
 import checkGate from "../agent/extensions/check-gate.ts";
 import { assessShellMutation } from "../agent/extensions/filesystem-safety.ts";
 
@@ -91,4 +92,13 @@ test("home recognition only consumes the prefix of each profile path", () => {
     assert.equal(assessShellMutation(`cat "${profile}"`, "/tmp/work", { HOME })?.consequence?.kind, "credentials");
     assert.equal(assessShellMutation(`cat "/other${profile}"`, "/tmp/work", { HOME }), undefined);
   }
+});
+
+test("custom Windows homes match drive and path case without folding Unix paths", () => {
+  const file = "d:/profiles/alice/AppData/Local/Google/Chrome/User Data/Default/Cookies";
+  const result = browserSignInConsequence("cp", [file, "D:/out"], [file], undefined, [], "D:\\Profiles\\Alice");
+  assert.equal(result?.kind, "credentials");
+  assert.equal(result.copies[0].at(-1), "D:/out");
+  const unix = "/volumes/alice/.config/google-chrome/Default/Cookies";
+  assert.equal(browserSignInConsequence("cat", [unix], [unix], undefined, [], "/volumes/Alice"), undefined);
 });

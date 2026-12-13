@@ -330,10 +330,12 @@ export function browserSignInConsequence(name: string, values: Operands, paths: 
 	if (NAMES_ONLY.has(name) && !(name === "find" && values.some((value) => value !== undefined && /^-(?:exec|execdir|ok|okdir)$/.test(value)))) return;
 	// The shell may have expanded $HOME already. Match the supplied home
 	// literally, including spaces and regexp characters, without reading it.
-	const root = home && home.replaceAll("\\", "/").replace(/\/+$/, "") + "/";
+	const windows = home && /^(?:[A-Za-z]:[\\/]|[\\/]{2})/.test(home);
+	const normalize = (text: string) => (windows ? text.toLowerCase() : text).replaceAll("\\", "/");
+	const root = home && normalize(home).replace(/\/+$/, "") + "/";
 	const isSignInPath = (value: string | undefined) => {
 		if (!value) return false;
-		const file = value.replaceAll("\\", "/");
+		const file = normalize(value);
 		if (BROWSER_SIGN_INS.test(file)) return true;
 		if (!root) return false;
 		for (let at = file.indexOf(root); at >= 0; at = file.indexOf(root, at + 1)) {
