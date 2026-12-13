@@ -216,6 +216,24 @@ test('a named project is recalled read-only, without repeating its chunk or movi
   assert.equal(chunkCount(projectDbPath({ id: beacon.id }, env), beacon.id), before, 'later indexing never lands in the named project');
 });
 
+test('named and family recall keep distinct cached scopes for the same project and query', async t => {
+  const { root, project, remember, start } = live(t);
+  const dir = path.join(root, 'atlas');
+  const atlas = project(dir, 'prj-atlas');
+  const child = project(path.join(dir, 'beacon'), 'prj-beacon');
+  remember(atlas, 'Orchard receipt parent design.');
+  remember(child, 'Orchard receipt child design.');
+  start(dir);
+  const query = 'Explain orchard receipt design';
+  const signal = AbortSignal.timeout(5000);
+  const named = await sessionObservability()[PROJECT_MEMORY_PROJECT_RECALL]({ id: atlas.id, name: 'atlas', dir }, query, 'main', signal);
+  assert.match(named, /parent design/);
+  assert.doesNotMatch(named, /child design/);
+  const family = await sessionObservability()[PROJECT_MEMORY_RECALL](dir, query, 'main', signal, true);
+  assert.match(family, /parent design/);
+  assert.match(family, /child design/);
+});
+
 test('a named project without a memory store adds nothing and keeps the session intact', async (t) => {
   const { root, env, project, start } = live(t);
   const atlas = project(path.join(root, 'atlas'), 'prj-atlas');

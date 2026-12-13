@@ -400,10 +400,21 @@ export class ProjectVectorStore {
     if (opts.create === false && !fs.existsSync(dbPath)) {
       throw new Error(`Project memory store does not exist: ${dbPath}`);
     }
-    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
-    const db = new DatabaseSync(dbPath);
+    const readOnly = opts.create === false;
+    if (!readOnly) fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+    const db = new DatabaseSync(dbPath, { readOnly });
     let transaction = false;
     try {
+      // Readers never contend for a write transaction or migrate another
+      // project's files. The owning session performs upgrades when it opens.
+      if (readOnly) {
+        const store = new ProjectVectorStore(dbPath, opts.projectId, db);
+        if (store.getMeta('project_id') !== opts.projectId) throw new Error('Project memory identity mismatch');
+        if (store.getMeta('schema_version') !== String(PROJECT_STORE_SCHEMA_VERSION)) {
+          throw new Error('Open the owning project to update its memory index.');
+        }
+        return store;
+      }
       // Apply the wait policy before WAL/schema work, including cold opens.
       db.exec("PRAGMA busy_timeout = 2000;");
       // WAL transitions can return BUSY before SQLite honors busy_timeout.
@@ -484,6 +495,11 @@ export class ProjectVectorStore {
 
   close(): void {
     this.db.close();
+  }
+
+  /** Changes committed by other SQLite connections since this connection opened. */
+  dataVersion(): number {
+    return Number((this.db.prepare('PRAGMA data_version').get() as { data_version: number }).data_version);
   }
 
   getMeta(key: string): string | undefined {
@@ -882,7 +898,7 @@ export class ProjectVectorStore {
   }
 
   /** Lexical search over title/text/concepts. Terms are OR-ed with prefix match. */
-  lexicalSearch(query: string, limit = 40, opts: { types?: ChunkType[]; since?: string; minAuthority?: number } = {}): LexicalHit[] {
+  lexicalSearch(query: string, limit = 40, opts: { types?: ChunkType[]; since?: string; minAuthority?: number; currentOnly?: boolean } = {}): LexicalHit[] {
     const terms = query
       .normalize("NFKC")
       .toLowerCase()
@@ -896,6 +912,7 @@ export class ProjectVectorStore {
     const match = kept.map((t) => `"${t.replace(/"/g, "")}"*`).join(" OR ");
     const conditions = ['chunks_fts MATCH ?'];
     const params: unknown[] = [match];
+    if (opts.currentOnly) conditions.push("c.valid_until IS NULL AND c.superseded_by = ''");
     if (opts.types?.length) {
       conditions.push(`c.source_type IN (${opts.types.map(() => '?').join(',')})`);
       params.push(...opts.types);
@@ -927,7 +944,7 @@ export class ProjectVectorStore {
     if (!Number.isFinite(norm) || norm <= 0) return [];
     const conditions = ["embedding IS NOT NULL", "dim = ?", "embedder = ?"];
     const params: unknown[] = [dim, opts.embedder];
-    if (!opts.includeSuperseded) conditions.push("valid_until IS NULL");
+    if (!opts.includeSuperseded) conditions.push("valid_until IS NULL AND superseded_by = ''");
     if (opts.types?.length) {
       conditions.push(`source_type IN (${opts.types.map(() => "?").join(",")})`);
       params.push(...opts.types);
@@ -961,7 +978,7 @@ export class ProjectVectorStore {
     if (!Number.isFinite(norm) || norm <= 0) return [];
     const conditions = ["a.embedding IS NOT NULL", "a.dim = ?", "a.embedder = ?"];
     const params: unknown[] = [dim, opts.embedder];
-    if (!opts.includeSuperseded) conditions.push("c.valid_until IS NULL");
+    if (!opts.includeSuperseded) conditions.push("c.valid_until IS NULL AND c.superseded_by = ''");
     if (opts.types?.length) {
       conditions.push(`c.source_type IN (${opts.types.map(() => "?").join(",")})`);
       params.push(...opts.types);

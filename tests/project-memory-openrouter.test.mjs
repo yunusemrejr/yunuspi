@@ -780,3 +780,42 @@ test('a caller deadline reports timeout and cooldown, while an owner abort remai
  try {assert.equal(await e.embed(['Synthetic receipt durability'],{signal:AbortSignal.timeout(10)}),null);}finally{clearTimeout(keepAlive);}
  assert.equal(e.status().lastError,'timeout');assert.ok(e.status().retryInMs>0);
 });
+
+test('automatic views retain current candidates when historical exact matches rank first', async t => {
+ const {store}=storeFor(t);
+ for(let i=0;i<45;i++){put(store,`old${i}`,'',undefined,`orchard.receipt historical detail ${i}`);store.markSuperseded(`old${i}`,'replacement','2026-01-01');}
+ put(store,'current','',undefined,'orchard receipt current design');
+ const views=await retrieveFamilyViews([{store,relation:'self'}],'orchard.receipt',{rerank:false});
+ assert.ok(views.main.some(hit=>hit.chunk.id==='current'));
+ const explicit=await retrieveProjectMemory(store,'orchard.receipt',{rerank:false,includeSuperseded:true});
+ assert.ok(explicit.hits.some(hit=>hit.chunk.id.startsWith('old')));
+});
+
+test('named recall is isolated from family recall, cancels its waiter, and refreshes external commits', async t => {
+ const {dir}=storeFor(t),hooks=new Map(),tools=new Map();
+ const env={PI_PROJECTS_DIR:path.join(dir,'projects')};
+ piVectorMemory({on:(n,f)=>hooks.set(n,f),registerTool:d=>tools.set(d.name,d),registerCommand(){}},{env,embedder:null});
+ const ctx={cwd:dir,sessionManager:{getSessionId:()=> 'cache-test'}};
+ hooks.get('session_start')({},ctx);t.after(()=>hooks.get('session_shutdown')({},ctx));
+ const status=await tools.get('project_memory').execute('s',{action:'status'},undefined,undefined,ctx);
+ const id=status.details.projectId;
+ const external=openProjectStore(path.join(env.PI_PROJECTS_DIR,id,'memory.sqlite'),{projectId:id});t.after(()=>external.close());
+ put(external,'first','',undefined,'orchard receipt first decision');
+ const project={id};const named=sessionObservability()[Symbol.for('yunus-pi.project-memory-project-recall.v1')];
+ assert.equal(typeof named,'function');
+ const query='orchard receipt decision';
+ assert.match(await named(project,query,'main',new AbortController().signal),/first decision/);
+ put(external,'second','',undefined,'orchard receipt second decision');
+ assert.match(await named(project,query,'main',new AbortController().signal),/second decision/);
+ assert.match(await recallProjectContext(dir,query,'main'),/second decision/);
+ put(external,'third','',undefined,'orchard receipt third decision');
+ external.markSuperseded('first','third','2026-01-01');
+ external.markSuperseded('second','third','2026-01-01');
+ assert.match(await recallProjectContext(dir,query,'main'),/third decision/);
+ const aborted=new AbortController();aborted.abort();
+ assert.equal(await named(project,query,'main',aborted.signal), '');
+ const controller=new AbortController();
+ const waiting=named(project,query,'main',controller.signal,false,new Promise(()=>{}));
+ controller.abort();
+ assert.equal(await Promise.race([waiting,new Promise((_,reject)=>setTimeout(()=>reject(Error('named waiter ignored cancellation')),250))]),'');
+});

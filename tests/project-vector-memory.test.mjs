@@ -1432,3 +1432,27 @@ test('streamed top-k scans equal a naive full sort for atoms and legacy chunk ve
   const newest = new Set(atomIds.slice(60));
   assert.ok(capped.every((hit) => newest.has(hit.atomId)), 'a capped scan reads the newest rows only');
 });
+
+test('other-project recall is read-only, checks identity and reads the committed snapshot during a write', t => {
+  const dir = tmpRoot();
+  cleanup(t, dir);
+  const owner = openTestStore(dir);
+  const file = owner.dbPath;
+  owner.setMeta('example', 'committed');
+  const options = { projectId: owner.projectId, create: false };
+  const reader = trackedStore(file, options);
+  assert.throws(() => reader.setMeta('example', 'accidental change'), /readonly/i);
+  assert.equal(owner.getMeta('example'), 'committed');
+  assert.throws(() => trackedStore(file, { ...options, projectId: 'another' }), /identity/i);
+  const writer = new DatabaseSync(file);
+  try {
+    writer.exec("BEGIN IMMEDIATE; UPDATE meta SET value = 'pending' WHERE key = 'example'");
+    const concurrent = trackedStore(file, options);
+    assert.equal(concurrent.getMeta('example'), 'committed');
+    writer.exec('COMMIT');
+    assert.equal(concurrent.getMeta('example'), 'pending');
+  } finally { writer.close(); }
+  const missing = path.join(dir, 'absent', 'memory.sqlite');
+  assert.throws(() => trackedStore(missing, options));
+  assert.equal(fs.existsSync(path.dirname(missing)), false);
+});

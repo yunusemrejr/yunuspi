@@ -149,6 +149,8 @@ export interface RetrieveOptions {
   since?: string;
   minAuthority?: number;
   includeSuperseded?: boolean;
+  /** Automatic context excludes historical evidence before candidate limits. */
+  currentOnly?: boolean;
   embedder?: MemoryEmbedder;
   /** False disables the re-rank stage (lexical+vector fusion only). */
   rerank?: Ranker | false;
@@ -190,7 +192,7 @@ function normalizedQuery(query: string): string {
 }
 
 function lexicalCandidates(store: ProjectVectorStore, query: string, opts: RetrieveOptions) {
-  const hits = store.lexicalSearch(query, 40, { types: opts.types?.filter(isChunkType), since: opts.since, minAuthority: opts.minAuthority });
+  const hits = store.lexicalSearch(query, 40, { types: opts.types?.filter(isChunkType), since: opts.since, minAuthority: opts.minAuthority, currentOnly: opts.currentOnly });
   const literal = query.split(/\s+/).length <= 3 && /(?:[_.\/:]|[a-z][A-Z]|\b[A-Z][A-Z0-9]{2,}\b|^[a-f0-9]{7,40}$)/.test(query);
   const chunks = literal ? store.getChunks(hits.map(hit => hit.id)) : [];
   return { hits, chunks, exact: chunks.some(chunk => containsLiteralTerms(chunk, query)) };
@@ -293,7 +295,7 @@ function collectCandidates(
   const candidates: MemoryHit[] = [];
   for (const [id, entry] of fused) {
     const chunk = chunks.get(id);
-    if (!chunk || (types?.length && !types.includes(chunk.source_type)) ||
+    if (!chunk || (opts.currentOnly && (chunk.valid_until !== null || chunk.superseded_by !== '')) || (types?.length && !types.includes(chunk.source_type)) ||
         (opts.since && chunk.timestamp < opts.since) ||
         (opts.minAuthority !== undefined && chunk.authority < opts.minAuthority)) continue;
     candidates.push({ chunk, score: entry.fused, fragment: "", signals: { ...entry, vectorScore: vectorRanks.find(hit => hit.id === id)?.score, reranked: false } });
@@ -531,7 +533,7 @@ async function rankFamily(
 export async function retrieveFamilyViews(stores: FamilyStore[], query: string, opts: RetrieveOptions = {}): Promise<Record<RetrievalRole, FamilyHit[]>> {
   const started = Date.now();
   const clean = normalizedQuery(query);
-  const candidates = await collectFamily(stores, clean, opts);
+  const candidates = await collectFamily(stores, clean, { ...opts, currentOnly: true });
   const views = {} as Record<RetrievalRole, FamilyHit[]>;
   for (const role of ['main', 'observer', 'subagent'] as const) {
     views[role] = (await rankFamily(candidates, clean, { ...opts, role, rerank: false, limit: 2 }, started)).hits;
