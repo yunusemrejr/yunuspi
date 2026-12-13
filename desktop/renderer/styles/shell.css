@@ -142,7 +142,14 @@
   height: 15px;
 }
 
+.session-search:focus-within kbd,
+.session-search input:not(:placeholder-shown) + kbd {
+  display: none;
+}
+
 .session-search input {
+  /* The sidebar stays dark in both themes, including the native clear control. */
+  color-scheme: dark;
   width: 100%;
   min-width: 0;
   border: 0;
@@ -168,7 +175,7 @@
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
-  scrollbar-gutter: stable;
+  scrollbar-width: thin;
   scrollbar-color: var(--field-line) transparent;
   padding-bottom: 16px;
 }
@@ -199,16 +206,6 @@
 .project-heading svg {
   width: 14px;
   height: 14px;
-}
-
-.project-heading .project-menu {
-  opacity: 0;
-  transition: opacity var(--dur) var(--ease), background var(--dur) var(--ease), color var(--dur) var(--ease);
-}
-
-.project-heading:hover .project-menu,
-.project-heading:focus-within .project-menu {
-  opacity: 1;
 }
 
 .project-toggle {
@@ -283,7 +280,7 @@
   gap: 10px;
   min-width: 0;
   flex: 1;
-  padding: 6px 8px 6px 10px;
+  padding: 6px 3px 6px 10px;
   border-radius: var(--r-m);
   text-align: left;
 }
@@ -342,7 +339,7 @@
 .session-row .row-menu {
   width: 28px;
   height: 28px;
-  margin-right: 6px;
+  margin-right: 0;
   opacity: 0;
   transition: opacity var(--dur) var(--ease), background var(--dur) var(--ease), color var(--dur) var(--ease);
 }

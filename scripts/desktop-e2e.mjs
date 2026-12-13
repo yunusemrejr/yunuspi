@@ -306,6 +306,9 @@ try {
   assert.ok(narrow.overflow <= 1 && narrow.right <= narrow.width, `welcome actions leave a ${narrow.width}px window (${Math.round(narrow.right)})`);
   await page.screenshot({ path: path.join(output, 'desktop-welcome-560.png') }); report.screenshots.push('desktop-welcome-560.png');
   await page.locator('#sidebar-toggle').click();
+  await page.locator('#session-search').focus();
+  assert.match(await page.locator('#session-search').getAttribute('placeholder'), /is:working/);
+  await screenshotWithState(path.join(output, 'desktop-search-hint.png')); report.screenshots.push('desktop-search-hint.png');
   await page.locator('#session-search').fill('project:beta one');
   assert.deepEqual(await page.locator('#session-list .session-name').allTextContents(), ['Beta one']);
   await screenshotWithState(path.join(output, 'desktop-session-search-560.png')); report.screenshots.push('desktop-session-search-560.png');

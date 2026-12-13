@@ -1841,6 +1841,9 @@ const sessionSearch = $('session-search');
 sessionSearch.title = 'Search titles and projects. Try project:docs, id:abc, is:working, is:attention, is:finished, is:open or is:closed.';
 sessionSearch.setAttribute('aria-description', sessionSearch.title + ' Use the arrow keys to browse and Enter to select.');
 sessionSearch.setAttribute('aria-controls', 'session-list');
+const searchPrompt = sessionSearch.placeholder;
+sessionSearch.onfocus = () => { sessionSearch.placeholder = 'Try project:docs or is:working'; };
+sessionSearch.onblur = () => { sessionSearch.placeholder = searchPrompt; };
 sessionSearch.oninput = renderSidebar;
 function navigateSessions(event) {
   const inSearch = event.target === sessionSearch;
