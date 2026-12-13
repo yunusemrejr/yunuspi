@@ -65,19 +65,26 @@ test('verification does not apply runtime core patches or find a global npm core
  const source=fs.readFileSync(path.join(agent,'scripts/verify-harness.mjs'),'utf8');assert.doesNotMatch(source,/checkPatch\(|launcherSpec\(|npm root -g|core-update-transaction/);assert.match(source,/resolveOwnedCore/);
 });
 
-test('TypeScript syntax checks strip types first, so Node 24 --check cannot report false errors', async () => {
+test('module syntax is checked in one child: types are stripped first and each error names its file', async () => {
  // Recorded 2026-09-26: Node 24's --check parsed .ts as JavaScript and the
  // verifier reported every extension as a syntax error.
+ // Recorded 2026-12-12: one --check process per file started about 340 at once;
+ // on a slow macOS runner all of them outlived their timeout and every file failed.
  const source=fs.readFileSync(path.join(agent,'scripts/verify-harness.mjs'),'utf8');
- const declaration=source.match(/async function checkSourceSyntax\(file\) \{[\s\S]*?\n\}/)?.[0];assert.ok(declaration);
- const {execFile}=await import('node:child_process');const {promisify}=await import('node:util');const nodeModule=await import('node:module');
- const check=vm.runInNewContext(`(${declaration})`,{execFileP:promisify(execFile),fs,path,nodeModule,process,Error,Object,String});
- const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ts-syntax-'));
+ const checker=source.match(/const MODULE_SYNTAX_CHECKER = `[\s\S]*?`;\n/)?.[0];
+ const declaration=source.match(/async function checkModuleSyntax\(files\) \{[\s\S]*?\n\}/)?.[0];assert.ok(checker&&declaration);
+ const {execFile}=await import('node:child_process');const {promisify}=await import('node:util');
+ const check=vm.runInNewContext(`${checker}(${declaration})`,{execFileP:promisify(execFile),process});
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'module-syntax-'));
  try{
   const good=path.join(dir,'good.ts');fs.writeFileSync(good,"import { readFileSync, type PathLike } from 'node:fs';\nexport const read = (p: PathLike): string => readFileSync(p, 'utf8');\n");
-  const bad=path.join(dir,'bad.ts');fs.writeFileSync(bad,"export const broken = (value: string => value;\n");
-  assert.equal(await check(good),undefined,'type-only imports and annotations are valid source');
-  await assert.rejects(check(bad),'a genuine syntax error is still reported');
+  const awaits=path.join(dir,'awaits.mjs');fs.writeFileSync(awaits,"import os from 'node:os';\nexport const cores = await Promise.resolve(os.availableParallelism());\n");
+  const badTypes=path.join(dir,'bad.ts');fs.writeFileSync(badTypes,"export const broken = (value: string => value;\n");
+  const badScript=path.join(dir,'bad.mjs');fs.writeFileSync(badScript,"export const first = 1;\nexport const second = ;\n");
+  const failures=await check([good,awaits,badTypes,badScript,path.join(dir,'absent.ts')]);
+  assert.deepEqual(Object.keys(failures).map((file)=>path.basename(file)).sort(),['absent.ts','bad.mjs','bad.ts']);
+  assert.match(failures[badTypes],/SyntaxError/);assert.match(failures[badScript],/bad\.mjs:2[\s\S]*SyntaxError/);assert.match(failures[path.join(dir,'absent.ts')],/ENOENT/);
+  assert.deepEqual({...await check([])},{},'nothing to check starts no process');
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
 

@@ -14,7 +14,6 @@ import { promisify } from "node:util";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import * as nodeModule from "node:module";
 import { createHash } from 'node:crypto';
 import { activePiProcesses } from "./core-update.mjs";
 import { resolveOwnedCore } from "./lib/owned-core.mjs";
@@ -55,6 +54,50 @@ async function resolvePython() {
     }
   }
   return (pythonInvocation = null);
+}
+
+// Parses every ES module in one child. `--check` takes one file per process, and a process per
+// file meant some 340 Node processes at once: about 10 GB of memory, and on a slow machine each
+// outlived its timeout, so every file was reported as a syntax error. SourceTextModule only
+// parses here; nothing is linked or run.
+const MODULE_SYNTAX_CHECKER = `
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import nodeModule from "node:module";
+import vm from "node:vm";
+const failures = {};
+let located = 0;
+for (const file of JSON.parse(fs.readFileSync(0, "utf8"))) {
+  let source;
+  try {
+    const text = fs.readFileSync(file, "utf8");
+    // Node's --check parses .ts as JavaScript; stripping first keeps every position.
+    source = /\\.m?ts$/.test(file) ? nodeModule.stripTypeScriptTypes(text, { mode: "strip" }) : text;
+    new vm.SourceTextModule(source, { identifier: file });
+  } catch (error) {
+    failures[file] = String(error?.stack ?? error);
+    // A caught parse error has lost its line; --check prints it, for the first few failures.
+    if (source === undefined || ++located > 10) continue;
+    const shown = spawnSync(process.execPath, ["--input-type=module", "--check"], { input: source, encoding: "utf8", timeout: 30_000 });
+    if (shown.stderr) failures[file] = shown.stderr.replaceAll("[stdin]", file);
+  }
+}
+process.stdout.write(JSON.stringify(failures));
+`;
+const isModuleSource = (file) => /\.(?:m?ts|mjs)$/.test(file);
+
+/** The syntax errors of ES module files (.ts, .mts, .mjs), by file; empty when all parse. */
+async function checkModuleSyntax(files) {
+  if (!files.length) return {};
+  const pending = execFileP(
+    process.execPath,
+    ["--experimental-vm-modules", "--no-warnings", "--input-type=module", "-e", MODULE_SYNTAX_CHECKER],
+    { timeout: 120_000, maxBuffer: 8_000_000 },
+  );
+  // A child that ends early breaks the pipe; the await below reports how it ended.
+  pending.child.stdin.on("error", () => {});
+  pending.child.stdin.end(JSON.stringify(files));
+  return JSON.parse((await pending).stdout);
 }
 
 // Syntax-only checks: never import Python or start a service while verifying.
@@ -111,18 +154,6 @@ async function checkSourceSyntax(file) {
         return "systemd user bus unavailable; only static shape checked";
       throw e;
     }
-  }
-  else if (/\.[cm]?ts$/.test(file) && typeof nodeModule.stripTypeScriptTypes === "function") {
-    // Node 24's --check parses .ts as JavaScript even with the strip-types
-    // flags, so every extension reported a false syntax error. Strip types
-    // in-process (positions preserved) and syntax-check the module source.
-    const source = nodeModule.stripTypeScriptTypes(fs.readFileSync(file, "utf8"), { mode: "strip" });
-    const pending = execFileP(process.execPath, ["--input-type=module", "--check"], options);
-    // A child that ends early breaks the pipe; the await below reports how it ended.
-    pending.child.stdin.on("error", () => {});
-    pending.child.stdin.end(source);
-    try { await pending; }
-    catch (e) { throw Object.assign(e, { stderr: String(e.stderr ?? "").replaceAll("[stdin]", file) }); }
   }
   else if (/\.(?:[cm]?[jt]s|tsx|jsx)$/.test(file))
     await execFileP(
@@ -450,21 +481,26 @@ async function main() {
       ...present.map((f) => path.join(EXT_DIR, f)),
       ...libFiles.map((f) => path.join(libDir, f)),
     ];
-    // Parallel on purpose: --check takes one file per process, so the old
-    // serial loop paid a full node startup per file (~2s for 12+ files);
-    // concurrent is ~0.3s. Each failure maps to its file's basename.
-    const parseResults = await Promise.all(
-      parseTargets.sort().map(async (p) => {
-        try {
-          const skipped = await checkSourceSyntax(p);
-          return skipped
-            ? { skipped: `${path.basename(p)}: ${skipped}` }
-            : null;
-        } catch (e) {
-          return `${path.basename(p)}: ${(e.stderr || e.message).toString().slice(0, 400)}`;
-        }
-      }),
-    );
+    const moduleTargets = parseTargets.filter(isModuleSource);
+    const describe = (p, text) => `${path.basename(p)}: ${String(text).slice(0, 400)}`;
+    const [moduleResults, otherResults] = await Promise.all([
+      checkModuleSyntax(moduleTargets).then(
+        (failures) => Object.entries(failures).map(([p, text]) => describe(p, text)),
+        (e) => [`${moduleTargets.length} module files (the checker did not finish): ${String(e.stderr || e.message).slice(0, 400)}`],
+      ),
+      // The rest is a few Python, shell, JSON and unit files: one small process each.
+      Promise.all(
+        parseTargets.filter((p) => !isModuleSource(p)).sort().map(async (p) => {
+          try {
+            const skipped = await checkSourceSyntax(p);
+            return skipped ? { skipped: `${path.basename(p)}: ${skipped}` } : null;
+          } catch (e) {
+            return describe(p, e.stderr || e.message);
+          }
+        }),
+      ),
+    ]);
+    const parseResults = [...moduleResults.sort(), ...otherResults];
     for (const failure of parseResults.filter((r) => typeof r === "string"))
       bad(`syntax error in ${failure}`);
     for (const skip of parseResults.filter(
@@ -886,6 +922,8 @@ async function main() {
           "no scan targets found (HARNESS-MAINTENANCE.md / scripts missing?)",
         );
       }
+      // Built once: a pattern per name per line was 1.5 million compilations.
+      const retiredMentions = retired.map((r) => [r.name, retireNameRe(r.name)]);
       for (const file of docFiles) {
         let text;
         try {
@@ -903,11 +941,11 @@ async function main() {
             sectionRecord = RETIRE_RECORD_RE.test(line);
           }
           if (RETIRE_RECORD_RE.test(line) || (isMd && sectionRecord)) continue;
-          for (const r of retired) {
-            if (retireNameRe(r.name).test(line)) {
+          for (const [name, mention] of retiredMentions) {
+            if (mention.test(line)) {
               refBad++;
               bad(
-                `${path.relative(AGENT_DIR, file)}:${i + 1}: stale mention of retired "${r.name}" — ${line.trim().slice(0, 120)}`,
+                `${path.relative(AGENT_DIR, file)}:${i + 1}: stale mention of retired "${name}" — ${line.trim().slice(0, 120)}`,
               );
             }
           }
