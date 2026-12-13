@@ -1986,6 +1986,7 @@
         "web_probe",
         "github_search",
         "browser_session",
+        "chrome",
         "render_see",
         "media_info",
         "video_frames",
@@ -2001,6 +2002,7 @@
         "web_probe",
         "github_search",
         "browser_session",
+        "chrome",
         "render_see",
         "media_info",
         "video_frames",
@@ -2107,6 +2109,8 @@
         "agent/extensions/pi-web-access/github-search.ts",
         "agent/extensions/pi-web-access/github-rest.ts",
         "agent/extensions/lib/browser-session.ts",
+        "agent/extensions/yunuschrome.ts",
+        "agent/extensions/lib/yunuschrome.ts",
         "agent/extensions/lib/workspace-page.ts",
         "agent/extensions/render-and-wait.ts",
         "agent/extensions/media-tools.ts"
@@ -3288,6 +3292,12 @@
         "kind": "literal"
       },
       {
+        "name": "chrome",
+        "source": "agent/extensions/yunuschrome.ts",
+        "line": 6,
+        "kind": "literal"
+      },
+      {
         "name": "computer_use",
         "source": "agent/extensions/computer-use.ts",
         "line": 11,
@@ -3747,6 +3757,12 @@
         "name": "checkpoint_read",
         "source": "agent/extensions/checkpoints.ts",
         "line": 234,
+        "kind": "literal"
+      },
+      {
+        "name": "chrome",
+        "source": "agent/extensions/yunuschrome.ts",
+        "line": 6,
         "kind": "literal"
       },
       {
@@ -4226,11 +4242,11 @@
       }
     ],
     "coverage": {
-      "sourceFiles": 756,
-      "registrationSites": 70,
+      "sourceFiles": 758,
+      "registrationSites": 71,
       "indirectRegistrationSites": 21,
-      "stableRegistrationRows": 86,
-      "uniqueStableTools": 85,
+      "stableRegistrationRows": 87,
+      "uniqueStableTools": 86,
       "dynamicOwnerCount": 17,
       "excludedGeneratedDirectories": [
         "dist",
@@ -4447,6 +4463,10 @@
       },
       {
         "path": "agent/extensions/yuncontext.ts",
+        "exists": true
+      },
+      {
+        "path": "agent/extensions/yunuschrome.ts",
         "exists": true
       }
     ],
@@ -5365,6 +5385,10 @@
       },
       {
         "path": "agent/extensions/lib/yunusbridge.ts",
+        "exists": true
+      },
+      {
+        "path": "agent/extensions/lib/yunuschrome.ts",
         "exists": true
       }
     ],
@@ -7085,6 +7109,10 @@
       {
         "name": "web-motion",
         "path": "agent/skills/web-motion/SKILL.md"
+      },
+      {
+        "name": "yunuschrome",
+        "path": "agent/skills/yunuschrome/SKILL.md"
       }
     ],
     "documentation": [

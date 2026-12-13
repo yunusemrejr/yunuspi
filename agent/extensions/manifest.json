@@ -52,7 +52,8 @@
     "check-gate.ts",
     "yuncontext.ts",
     "keep-awake.ts",
-    "antisabotage-flags.ts"
+    "antisabotage-flags.ts",
+    "yunuschrome.ts"
   ],
   "lib": [
     "basics.ts",
@@ -283,7 +284,8 @@
     "captions.ts",
     "command-consequence.ts",
     "command-intent.ts",
-    "model-directory.ts"
+    "model-directory.ts",
+    "yunuschrome.ts"
   ],
   "forks": {
     "extensions/pi-background-tasks": "pi-background-tasks",

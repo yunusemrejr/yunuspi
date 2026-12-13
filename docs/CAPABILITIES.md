@@ -888,9 +888,9 @@ Proactive public-site SEO: route purpose and content planning, built HTML inspec
 
 Search and read web sources, operate browser tabs with DOM refs, screenshots, console JavaScript and condition waits, ask for CAPTCHA help, and analyze local media through bounded tools.
 
-**Entrypoints:** `web_search`, `source_check`, `fetch_content`, `get_search_content`, `web_research`, `web_probe`, `github_search`, `browser_session`, `render_see`, `media_info`, `video_frames`, `audio_analyze`, `music_compose`
+**Entrypoints:** `web_search`, `source_check`, `fetch_content`, `get_search_content`, `web_research`, `web_probe`, `github_search`, `browser_session`, `chrome`, `render_see`, `media_info`, `video_frames`, `audio_analyze`, `music_compose`
 
-**Catalog tool pointers:** `web_search`, `source_check`, `fetch_content`, `get_search_content`, `web_research`, `web_probe`, `github_search`, `browser_session`, `render_see`, `media_info`, `video_frames`, `audio_analyze`, `music_compose`
+**Catalog tool pointers:** `web_search`, `source_check`, `fetch_content`, `get_search_content`, `web_research`, `web_probe`, `github_search`, `browser_session`, `chrome`, `render_see`, `media_info`, `video_frames`, `audio_analyze`, `music_compose`
 
 **Commands:** `/websearch`, `/search`, `/curator`, `/google-account`
 
@@ -915,7 +915,7 @@ Search and read web sources, operate browser tabs with DOM refs, screenshots, co
 
 **Related records:** `source-intelligence`, `safety-bounds`, `background-tasks`
 
-**Source:** [`agent/extensions/pi-web-access/index.ts`](../agent/extensions/pi-web-access/index.ts), [`agent/extensions/pi-web-access/research-jobs.ts`](../agent/extensions/pi-web-access/research-jobs.ts), [`agent/extensions/pi-web-access/web-probe.ts`](../agent/extensions/pi-web-access/web-probe.ts), [`agent/extensions/pi-web-access/github-search.ts`](../agent/extensions/pi-web-access/github-search.ts), [`agent/extensions/pi-web-access/github-rest.ts`](../agent/extensions/pi-web-access/github-rest.ts), [`agent/extensions/lib/browser-session.ts`](../agent/extensions/lib/browser-session.ts), [`agent/extensions/lib/workspace-page.ts`](../agent/extensions/lib/workspace-page.ts), [`agent/extensions/render-and-wait.ts`](../agent/extensions/render-and-wait.ts), [`agent/extensions/media-tools.ts`](../agent/extensions/media-tools.ts)
+**Source:** [`agent/extensions/pi-web-access/index.ts`](../agent/extensions/pi-web-access/index.ts), [`agent/extensions/pi-web-access/research-jobs.ts`](../agent/extensions/pi-web-access/research-jobs.ts), [`agent/extensions/pi-web-access/web-probe.ts`](../agent/extensions/pi-web-access/web-probe.ts), [`agent/extensions/pi-web-access/github-search.ts`](../agent/extensions/pi-web-access/github-search.ts), [`agent/extensions/pi-web-access/github-rest.ts`](../agent/extensions/pi-web-access/github-rest.ts), [`agent/extensions/lib/browser-session.ts`](../agent/extensions/lib/browser-session.ts), [`agent/extensions/yunuschrome.ts`](../agent/extensions/yunuschrome.ts), [`agent/extensions/lib/yunuschrome.ts`](../agent/extensions/lib/yunuschrome.ts), [`agent/extensions/lib/workspace-page.ts`](../agent/extensions/lib/workspace-page.ts), [`agent/extensions/render-and-wait.ts`](../agent/extensions/render-and-wait.ts), [`agent/extensions/media-tools.ts`](../agent/extensions/media-tools.ts)
 
 **Documentation:** [`docs/ISOLATION-AND-WEB.md`](ISOLATION-AND-WEB.md)
 
@@ -1123,6 +1123,7 @@ Tool names come from literal registrations and source-owned factory definitions,
 - `blender_setup` — [`agent/extensions/blender-studio.ts`](../agent/extensions/blender-studio.ts) (line 46; factory)
 - `browser_session` — [`agent/extensions/lib/browser-session.ts`](../agent/extensions/lib/browser-session.ts) (line 295; literal)
 - `checkpoint_read` — [`agent/extensions/checkpoints.ts`](../agent/extensions/checkpoints.ts) (line 234; literal)
+- `chrome` — [`agent/extensions/yunuschrome.ts`](../agent/extensions/yunuschrome.ts) (line 6; literal)
 - `computer_use` — [`agent/extensions/computer-use.ts`](../agent/extensions/computer-use.ts) (line 11; literal)
 - `contact_supervisor` — [`agent/extensions/pi-subagents/src/intercom/native-supervisor-channel.ts`](../agent/extensions/pi-subagents/src/intercom/native-supervisor-channel.ts) (line 301; definition)
 - `context_slice` — [`agent/extensions/pi-lens/context-tools.ts`](../agent/extensions/pi-lens/context-tools.ts) (line 8; definition)
@@ -1408,6 +1409,7 @@ The manifest is the source of truth for the shipped extension, library, fork, su
 - [`agent/extensions/utility-tools.ts`](../agent/extensions/utility-tools.ts)
 - [`agent/extensions/video-studio.ts`](../agent/extensions/video-studio.ts)
 - [`agent/extensions/yuncontext.ts`](../agent/extensions/yuncontext.ts)
+- [`agent/extensions/yunuschrome.ts`](../agent/extensions/yunuschrome.ts)
 
 ### Libraries
 
@@ -1640,6 +1642,7 @@ The manifest is the source of truth for the shipped extension, library, fork, su
 - [`agent/extensions/lib/worktree-checkpoint.ts`](../agent/extensions/lib/worktree-checkpoint.ts)
 - [`agent/extensions/lib/xml-lite.ts`](../agent/extensions/lib/xml-lite.ts)
 - [`agent/extensions/lib/yunusbridge.ts`](../agent/extensions/lib/yunusbridge.ts)
+- [`agent/extensions/lib/yunuschrome.ts`](../agent/extensions/lib/yunuschrome.ts)
 
 ### Local forks
 
@@ -1773,7 +1776,7 @@ The manifest is the source of truth for the shipped extension, library, fork, su
 
 ## Skills
 
-The exporter includes 33 public skill directories. This list is a path inventory; skill contents remain in their linked `SKILL.md` files.
+The exporter includes 34 public skill directories. This list is a path inventory; skill contents remain in their linked `SKILL.md` files.
 
 - `3d-cad` — [`agent/skills/3d-cad/SKILL.md`](../agent/skills/3d-cad/SKILL.md)
 - `anatomy` — [`agent/skills/anatomy/SKILL.md`](../agent/skills/anatomy/SKILL.md)
@@ -1808,6 +1811,7 @@ The exporter includes 33 public skill directories. This list is a path inventory
 - `ui-design` — [`agent/skills/ui-design/SKILL.md`](../agent/skills/ui-design/SKILL.md)
 - `uncommon-web` — [`agent/skills/uncommon-web/SKILL.md`](../agent/skills/uncommon-web/SKILL.md)
 - `web-motion` — [`agent/skills/web-motion/SKILL.md`](../agent/skills/web-motion/SKILL.md)
+- `yunuschrome` — [`agent/skills/yunuschrome/SKILL.md`](../agent/skills/yunuschrome/SKILL.md)
 
 ## Migration test fixtures
 

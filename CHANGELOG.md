@@ -1,5 +1,9 @@
 ## Unreleased
 
+## 0.74.0 — 2026-12-14
+
+- Added the optional `chrome` tool for visible Chrome through yunuschrome, including WebMCP and desktop input.
+
 ## 0.73.1 — 2026-12-13
 
 - The effort rater leaves a model route alone after it fails: for 10 minutes, then 40, then 160, up to six hours, until the route answers again. Each prompt used to send the same two failing requests before the first model call. A cancelled request or a policy refusal holds nothing.
