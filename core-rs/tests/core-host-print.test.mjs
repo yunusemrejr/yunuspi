@@ -47,7 +47,7 @@ after(() => {
 });
 
 /** One print-mode run: the system text the model was sent, and what the run printed. */
-async function run(flags, prepare = () => {}) {
+async function run(flags, prepare = () => {}, command) {
 	requests = [];
 	const dir = mkdtempSync(join(root, "run-"));
 	const agent = join(dir, "agent");
@@ -58,7 +58,8 @@ async function run(flags, prepare = () => {}) {
 	writeFileSync(join(agent, "settings.json"), JSON.stringify({ defaultProvider: "fake", defaultModel: "m1" }));
 	const args = flags({ dir, agent, cwd });
 	prepare({ dir, agent, cwd });
-	const child = spawn(rustCli, ["--no-session", ...args, "Say done."], {
+	const invocation = command ? [...args, command] : ["--no-session", ...args, "Say done."];
+	const child = spawn(rustCli, invocation, {
 		cwd,
 		stdio: ["ignore", "pipe", "pipe"],
 		// A run that never settles is ended here, so it fails this test and leaves no process behind.
@@ -72,6 +73,10 @@ async function run(flags, prepare = () => {}) {
 	child.stdout.on("data", (data) => (stdout += data));
 	const status = await new Promise((done) => child.on("close", done));
 	assert.equal(status, 0, `exit ${status} after ${requests.length} request(s)\n${stderr}`);
+	if (command) {
+		assert.equal(requests.length, 0, stderr);
+		return { stdout };
+	}
 	assert.equal(requests.length, 1, stderr);
 	const system = requests[0].messages.filter((message) => message.role === "system" || message.role === "developer")
 		.map((message) => (typeof message.content === "string" ? message.content : JSON.stringify(message.content))).join("\n");
@@ -106,4 +111,26 @@ test("text mode prints the answer although an extension added a notice after it"
 `),
 	);
 	assert.equal(stdout.trim(), "done");
+});
+
+test("a notice-only command in a resumed session does not replay a previous answer", async () => {
+	const { stdout } = await run(
+		({ dir }) => ["-p", "--mode", "text", "--session", join(dir, "saved.jsonl"), "-e", join(dir, "notice.ts")],
+		({ dir, cwd }) => {
+			const timestamp = new Date().toISOString();
+			const entries = [
+				{ type: "session", version: 3, id: "saved", timestamp, cwd },
+				{ type: "message", id: "old", parentId: null, timestamp, message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "previous answer" }] } },
+			];
+			writeFileSync(join(dir, "saved.jsonl"), entries.map(entry => JSON.stringify(entry)).join("\n") + "\n");
+			writeFileSync(join(dir, "notice.ts"), `export default function (pi) {
+	pi.registerCommand("notice", { handler: async () => {
+		pi.sendMessage({ customType: "fixture-notice", content: "Notice", display: true }, { triggerTurn: false });
+	} });
+}
+`);
+		},
+		"/notice",
+	);
+	assert.equal(stdout.trim(), "");
 });

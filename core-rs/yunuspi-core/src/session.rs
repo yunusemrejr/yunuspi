@@ -702,6 +702,12 @@ impl Session {
             .and_then(|header| serde_json::to_value(header.fields()).ok())
     }
 
+    /// Only the current run can supply an answer. Resumed history and extension
+    /// notices never populate the recorder's response slot.
+    pub fn run_response(&self) -> Option<Message> {
+        self.recorder.response().map(|(message, _)| message)
+    }
+
     pub fn messages(&self) -> Vec<Value> {
         self.agent
             .messages()

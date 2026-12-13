@@ -53,15 +53,7 @@ pub async fn run(current: &Current, mode: Mode, prompts: Vec<String>) -> Result<
     // A run an extension started (a command that sent a message) is part of this one.
     session.idle().await;
     let mut failed = false;
-    // The answer is the last assistant message since the last prompt. A notice an extension adds after
-    // it (an effort change, a gate note) is not the reply and must not silence it.
-    let messages = session.messages();
-    if let Some(last) = messages
-        .iter()
-        .rev()
-        .take_while(|m| m["role"] != "user")
-        .find(|m| m["role"] == "assistant")
-    {
+    if let Some(last) = session.run_response() {
         let reason = last["stopReason"].as_str().unwrap_or_default();
         failed = matches!(reason, "error" | "aborted");
         if mode == Mode::Text {
