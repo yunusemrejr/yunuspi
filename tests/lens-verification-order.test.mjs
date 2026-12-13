@@ -7,7 +7,7 @@ import vm from 'node:vm';
 import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {parseExpressionAt} from 'acorn';
-import {configureDeferredMutationDrain,flushLensBeforeVerification} from '../agent/extensions/pi-lens/context-lsp.mjs';
+import {configureCheckClassifiers,configureDeferredMutationDrain,flushLensBeforeVerification} from '../agent/extensions/pi-lens/context-lsp.mjs';
 import {createProjectTestLifecycle,createWorkspaceRevision,projectCheckCommand,checkInvocation,echoedStatusInvocation} from '../agent/extensions/lib/project-tests.ts';
 import {createQualityReviewLifecycle} from '../agent/extensions/lib/quality-review.ts';
 import {isDeployCommand} from '../agent/extensions/lib/session-hooks.ts';
@@ -161,6 +161,13 @@ test('a check the completion gate counts settles deferred source work first, wha
 test('a declared check run with its output in a file and its exit echoed settles deferred source work first',async t=>{
   const f=fixture(t);f.queue();
   await flushLensBeforeVerification(event('bash','make test > out.txt 2>&1; echo "exit=$?"'),f.ctx,true);
+  assert.match(fs.readFileSync(f.file,'utf8'),/value = 1/);assert.equal(f.runtime.pendingDeferredMutationCount,0);
+});
+test('the check owner supplies the command classifiers, so Pi Lens loads no second copy of them',async t=>{
+  const f=fixture(t);f.queue();const seen=[];
+  configureCheckClassifiers({projectCheckCommand:command=>{seen.push(command);return true;},checkInvocation:()=>undefined,echoedStatusInvocation:()=>undefined,isTestLikeCommand:()=>false});
+  try { await flushLensBeforeVerification(event('bash','make verify'),f.ctx); } finally { configureCheckClassifiers(undefined); }
+  assert.deepEqual(seen,['make verify']);
   assert.match(fs.readFileSync(f.file,'utf8'),/value = 1/);assert.equal(f.runtime.pendingDeferredMutationCount,0);
 });
 test('cancelled or replaced sessions leave deferred work unstarted',async t=>{

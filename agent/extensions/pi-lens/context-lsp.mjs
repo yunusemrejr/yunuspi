@@ -1,10 +1,19 @@
 /** Adapters for existing Pi Lens clients and owned deferred source mutations. */
 import path from 'node:path';
 import fs from 'node:fs';
-import { projectCheckCommand, checkInvocation, echoedStatusInvocation } from '../lib/project-tests.ts';
-import { isTestLikeCommand } from '../lib/task-state/ingest.ts';
 let selectClients;
 export function configureContextLsp(selector) {selectClients=selector;}
+
+// Command classifiers from the lib TypeScript. This file is plain JavaScript and so loads natively and shared; a static
+// import of them would have Node compile a second copy of that lib graph at every start (about 0.4 s) next to the one
+// inside the checkpoints bundle. The check owner hands over its own functions; a host without it (Pi Lens alone, tests)
+// imports them on the first command that needs classifying.
+let checkClassifiers;
+export function configureCheckClassifiers(classifiers) {checkClassifiers=classifiers;}
+async function loadCheckClassifiers() {
+  const [tests,ingest]=await Promise.all([import('../lib/project-tests.ts'),import('../lib/task-state/ingest.ts')]);
+  return checkClassifiers={projectCheckCommand:tests.projectCheckCommand,checkInvocation:tests.checkInvocation,echoedStatusInvocation:tests.echoedStatusInvocation,isTestLikeCommand:ingest.isTestLikeCommand};
+}
 
 // The check owner awaits this before capturing source identity. Lens's own
 // tool_call also uses it when hosted without the native checkpoint owner.
@@ -35,8 +44,12 @@ export async function flushLensBeforeVerification(event, ctx, declaredCheck = fa
   // Every run the completion gate counts as a check, a chain included (`npm test | tail -5 && git diff`,
   // which the check owner runs under pipefail): source formatted after such a run would make it stale
   // and the same check would be asked for again.
-  const check = ['bash','bg_run'].includes(name) && (projectCheckCommand((checkInvocation(command) ?? echoedStatusInvocation(command))?.body ?? command,ctx.cwd,declaredCheck)
-    || isTestLikeCommand(command) || isTestLikeCommand(`set -o pipefail; ${command}`));
+  let check = false;
+  if (['bash','bg_run'].includes(name)) {
+    const {projectCheckCommand,checkInvocation,echoedStatusInvocation,isTestLikeCommand}=checkClassifiers ?? await loadCheckClassifiers();
+    check = projectCheckCommand((checkInvocation(command) ?? echoedStatusInvocation(command))?.body ?? command,ctx.cwd,declaredCheck)
+      || isTestLikeCommand(command) || isTestLikeCommand(`set -o pipefail; ${command}`);
+  }
   try {
     let readbackPath;
     if (name==='read' && typeof event.input?.path==='string' && /\.(?:md|rst|txt)$/i.test(event.input.path)) {

@@ -80,3 +80,28 @@ test('clearing the final provider pin prunes only empty containers and preserves
     else process.env.PI_CODING_AGENT_DIR = prior;
   }
 });
+
+test('custom definitions take defaults from the first model with their id, then the first with their api', () => {
+  const entry = (id, provider, api, baseUrl) => ({ id, name: `${provider}/${id}`, provider, api, baseUrl, reasoning: false, input: ['text'], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 1000, maxTokens: 100 });
+  // The same id twice with different apis and endpoints: a scan in list order, and so the index, picks the first.
+  const catalog = [entry('shared', 'first', 'anthropic-messages', 'https://first.example'), entry('plain', 'plain', 'openai-completions', 'https://plain.example'), entry('shared', 'second', 'openai-responses', 'https://second.example'), entry('late', 'late', 'openai-responses', 'https://late.example')];
+  const base = { getModels: () => catalog, auth: {} };
+  const byId = (models) => Object.fromEntries(models.map(model => [model.id, model]));
+
+  // models.json: the upsert replaces the first 'shared' entry and keeps its endpoint; a new id takes the first model with its api.
+  const fromJson = composeModelProvider('mixed', base, { getProvider: () => ({ models: [{ id: 'shared', name: 'Renamed' }, { id: 'added', api: 'openai-responses' }, { id: 'added-default' }, { id: 'shared', name: 'Renamed twice' }] }) }).getModels();
+  assert.deepEqual(fromJson.map(model => model.name), ['Renamed twice', 'plain/plain', 'second/shared', 'late/late', 'added', 'added-default']);
+  assert.equal(fromJson[0].baseUrl, 'https://first.example');
+  assert.equal(fromJson[0].api, 'anthropic-messages');
+  assert.equal(byId(fromJson).added.baseUrl, 'https://second.example');
+  assert.equal(byId(fromJson)['added-default'].baseUrl, 'https://plain.example');
+  assert.equal(byId(fromJson)['added-default'].api, 'openai-completions');
+
+  // Extension models: the same lookup over the list as composed so far.
+  const fromExtension = composeModelProvider('mixed', base, { getProvider: () => undefined }, { models: [{ id: 'shared' }, { id: 'viaApi', api: 'openai-responses' }, { id: 'viaFallback' }] }).getModels();
+  assert.deepEqual(fromExtension.map(model => [model.id, model.api, model.baseUrl]), [
+    ['shared', 'anthropic-messages', 'https://first.example'],
+    ['viaApi', 'openai-responses', 'https://second.example'],
+    ['viaFallback', 'openai-completions', 'https://plain.example'],
+  ]);
+});

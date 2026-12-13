@@ -47,13 +47,13 @@ import {
 } from "./lib/checkpoint-files.ts";
 import { createProjectTestLifecycle, createWorkspaceRevision, projectCheckCommand, checkInvocation, echoedStatusInvocation } from "./lib/project-tests.ts";
 import { createQualityReviewLifecycle } from "./lib/quality-review.ts";
-import { flushLensBeforeVerification } from "./pi-lens/context-lsp.mjs";
+import { configureCheckClassifiers, flushLensBeforeVerification } from "./pi-lens/context-lsp.mjs";
 import { askJev } from "./lib/jev-client.ts";
 import { checkpointHistoryIntent } from "./lib/intervention-intents.ts";
 import { checkpointWorktree } from "./lib/worktree-checkpoint.ts";
 import { completionGateReceipts, TODO_COMPLETION_CHECK, type TodoCompletionCheck } from "./lib/completion-gate.ts";
 import { currentTaskStateService } from "./lib/task-state/service.ts";
-import { completionClaimEvents } from "./lib/task-state/ingest.ts";
+import { completionClaimEvents, isTestLikeCommand } from "./lib/task-state/ingest.ts";
 import { collectVerificationReceipts } from "./lib/continuation-notice.ts";
 import { isDeployCommand } from "./lib/session-hooks.ts";
 import { checkGateCovers, heldByCheckGate, noteHeld, userForbidsChecks } from "./lib/check-evidence.ts";
@@ -779,6 +779,8 @@ function emit(
 export default function checkpointsExtension(pi: ExtensionAPI) {
 	// Keep all tools/hooks disabled under the documented PI_CHECKPOINTS=0 contract.
 	if (DISABLED) return;
+	// The shared Pi Lens module classifies commands with these same functions instead of compiling its own copy.
+	configureCheckClassifiers({ projectCheckCommand, checkInvocation, echoedStatusInvocation, isTestLikeCommand });
 	// One workspace revision for tests and reviews of the same tree.
 	const revision = createWorkspaceRevision();
 	const quality = createQualityReviewLifecycle(pi, {

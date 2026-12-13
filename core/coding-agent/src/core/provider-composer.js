@@ -98,11 +98,44 @@ function modelFromJson(providerId, definition, providerConfig, defaults) {
         compat: mergeCompat(mergeCompat(existing?.compat, providerConfig.compat), definition.compat),
     };
 }
-function findModelDefaults(models, modelId, api) {
-    return (models.find((model) => model.id === modelId) ??
-        (api ? models.find((model) => model.api === api) : undefined) ??
-        models.find((model) => model.api === "openai-completions") ??
-        models[0]);
+/**
+ * First-match lookups over a model list, built once instead of scanning it per definition: the first model with an
+ * id, the first with an api, and the defaults for a definition (same id, else same api, else the first
+ * "openai-completions" model, else the first model). `replace` and `append` keep it in step with the list.
+ */
+function createModelIndex(models) {
+    const byId = new Map();
+    const byApi = new Map();
+    const indexApis = () => {
+        byApi.clear();
+        models.forEach((model, position) => {
+            if (!byApi.has(model.api))
+                byApi.set(model.api, position);
+        });
+    };
+    models.forEach((model, position) => {
+        if (!byId.has(model.id))
+            byId.set(model.id, position);
+    });
+    indexApis();
+    return {
+        indexOf: (modelId) => byId.get(modelId) ?? -1,
+        defaults: (modelId, api) => models[byId.get(modelId) ?? (api ? byApi.get(api) : undefined) ?? byApi.get("openai-completions") ?? 0],
+        /** The replacement keeps the id of the entry it replaces. */
+        replace(position, model) {
+            const apiChanged = models[position].api !== model.api;
+            models[position] = model;
+            if (apiChanged)
+                indexApis();
+        },
+        append(model) {
+            const position = models.push(model) - 1;
+            if (!byId.has(model.id))
+                byId.set(model.id, position);
+            if (!byApi.has(model.api))
+                byApi.set(model.api, position);
+        },
+    };
 }
 function applyModelsJson(providerId, baseModels, config, hasBaseProvider = false) {
     if (!config)
@@ -134,14 +167,16 @@ function applyModelsJson(providerId, baseModels, config, hasBaseProvider = false
         baseUrl: config.oauth === "radius" ? model.baseUrl : (config.baseUrl ?? model.baseUrl),
         compat: mergeCompat(model.compat, config.compat),
     }));
+    let index;
     for (const definition of config.models ?? []) {
-        const existingIndex = models.findIndex((model) => model.id === definition.id);
-        const defaults = findModelDefaults(models, definition.id, definition.api ?? config.api);
+        index ??= createModelIndex(models);
+        const existingIndex = index.indexOf(definition.id);
+        const defaults = index.defaults(definition.id, definition.api ?? config.api);
         const model = modelFromJson(providerId, definition, config, defaults);
         if (existingIndex >= 0)
-            models[existingIndex] = model;
+            index.replace(existingIndex, model);
         else
-            models.push(model);
+            index.append(model);
     }
     return models;
 }
@@ -151,8 +186,9 @@ function applyExtension(providerId, models, config) {
     if (!config.models) {
         return config.baseUrl ? models.map((model) => ({ ...model, baseUrl: config.baseUrl })) : [...models];
     }
+    const index = createModelIndex(models);
     const custom = config.models.map((definition) => {
-        const defaults = findModelDefaults(models, definition.id, definition.api ?? config.api);
+        const defaults = index.defaults(definition.id, definition.api ?? config.api);
         const api = definition.api ?? config.api ?? defaults?.api;
         if (!api) {
             throw new Error(`Provider ${providerId}, model ${definition.id}: no "api" specified. Set at provider or model level.`);
