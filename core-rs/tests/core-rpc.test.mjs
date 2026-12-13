@@ -716,6 +716,14 @@ test("both cores resolve session headers, refuse ambiguous prefixes and retain d
 		assert.notEqual(ambiguous.code, 0);
 		assert.match(ambiguous.stderr, /multiple sessions/i);
 		assert.equal(existsSync(join(box.cwd, "foo_")), false);
+		for (const other of ["north", "south"]) {
+			const remote = join(box.agent, "sessions", other);
+			mkdirSync(remote, { recursive: true });
+			write(join(remote, "history.jsonl"), "away_" + other, box.dir);
+		}
+		const elsewhere = await print(kind, box, ["--mode", "rpc", "--session", "away_"]);
+		assert.notEqual(elsewhere.code, 0);
+		assert.match(elsewhere.stderr, /multiple sessions/i);
 		const dedicated = join(box.dir, "transcripts", "desk");
 		mkdirSync(dedicated, { recursive: true });
 		const original = join(dedicated, "moved_desk.jsonl");

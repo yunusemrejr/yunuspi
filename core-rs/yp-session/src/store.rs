@@ -64,34 +64,66 @@ impl SessionStore {
         if id.is_empty() || (!allow_prefix && !is_valid_session_id(id)) {
             return Err(Error::InvalidId);
         }
-        let files = match fs::read_dir(directory) {
-            Ok(files) => files,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(err) => return Err(Error::io("list", directory)(err)),
-        };
         let owner = (!moved_desktop).then_some(cwd);
-        let mut exact = Vec::new();
-        let mut prefixes = Vec::new();
-        for file in files {
-            let path = file.map_err(Error::io("list", directory))?.path();
-            if path.extension().is_none_or(|ext| ext != "jsonl") {
-                continue;
+        let Some((path, found)) = Self::find_id(&[directory.to_owned()], owner, id, allow_prefix)?
+        else {
+            return Ok(None);
+        };
+        Self::open_checked(&path, cwd, Some((&found, owner))).map(Some)
+    }
+
+    /// Diagnose a missing local ID without opening, migrating or repairing a
+    /// foreign session. An explicit session directory limits the whole search.
+    pub fn has_foreign_id(directory: &Path, root: Option<&Path>, id: &str) -> Result<bool, Error> {
+        let mut directories = vec![directory.to_owned()];
+        if let Some(root) = root
+            && let Ok(entries) = fs::read_dir(root)
+        {
+            for entry in entries.flatten() {
+                if entry.path() != directory && entry.file_type().is_ok_and(|t| t.is_dir()) {
+                    directories.push(entry.path());
+                }
             }
-            let Some(found) = identity(&path, owner) else {
-                continue;
+        }
+        Ok(Self::find_id(&directories, None, id, true)?.is_some())
+    }
+
+    fn find_id(
+        directories: &[PathBuf],
+        owner: Option<&Path>,
+        id: &str,
+        allow_prefix: bool,
+    ) -> Result<Option<(PathBuf, String)>, Error> {
+        let mut exact = None;
+        let mut prefix = None;
+        let mut ambiguous = false;
+        for directory in directories {
+            let files = match fs::read_dir(directory) {
+                Ok(files) => files,
+                Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+                Err(err) => return Err(Error::io("list", directory)(err)),
             };
-            if found == id {
-                exact.push((path, found));
-            } else if allow_prefix && found.starts_with(id) {
-                prefixes.push((path, found));
+            for file in files {
+                let path = file.map_err(Error::io("list", directory))?.path();
+                if path.extension().is_none_or(|ext| ext != "jsonl") {
+                    continue;
+                }
+                let Some(found) = identity(&path, owner) else {
+                    continue;
+                };
+                if found == id {
+                    if exact.replace((path, found)).is_some() {
+                        return Err(Error::AmbiguousId);
+                    }
+                } else if allow_prefix && found.starts_with(id) {
+                    ambiguous |= prefix.replace((path, found)).is_some();
+                }
             }
         }
-        let matches = if exact.is_empty() { prefixes } else { exact };
-        match matches.as_slice() {
-            [] => Ok(None),
-            [(path, found)] => Self::open_checked(path, cwd, Some((found, owner))).map(Some),
-            _ => Err(Error::AmbiguousId),
+        if exact.is_none() && ambiguous {
+            return Err(Error::AmbiguousId);
         }
+        Ok(exact.or(prefix))
     }
 
     /// Opens a session file, repairing an interrupted tail and migrating an old

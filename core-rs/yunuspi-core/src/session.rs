@@ -220,6 +220,21 @@ pub struct Session {
     background: Mutex<Option<yp_agent::Aborter>>,
 }
 
+fn session_path(path: &Path, cwd: &Path) -> PathBuf {
+    match path.to_str() {
+        Some(name) => yp_tools::resolve_literal(name, cwd),
+        None => cwd.join(path),
+    }
+}
+
+fn configured_dir(args: &Args) -> Option<PathBuf> {
+    args.session_dir.clone().or_else(|| {
+        std::env::var_os("PI_CODING_AGENT_SESSION_DIR")
+            .filter(|dir| !dir.is_empty())
+            .map(PathBuf::from)
+    })
+}
+
 /// Where new session files of `cwd` go.
 fn directory(config: &Config, cwd: &Path, args: &Args) -> PathBuf {
     if args.no_session {
@@ -227,13 +242,8 @@ fn directory(config: &Config, cwd: &Path, args: &Args) -> PathBuf {
         let name = format!(".no-session-{}", std::process::id());
         return config.agent_dir.join(name);
     }
-    if let Some(directory) = &args.session_dir {
-        return yp_tools::resolve_literal(&directory.to_string_lossy(), cwd);
-    }
-    if let Some(directory) =
-        std::env::var_os("PI_CODING_AGENT_SESSION_DIR").filter(|dir| !dir.is_empty())
-    {
-        return yp_tools::resolve_literal(&directory.to_string_lossy(), cwd);
+    if let Some(directory) = configured_dir(args) {
+        return session_path(&directory, cwd);
     }
     let name = cwd.display().to_string();
     let name = name
@@ -254,16 +264,28 @@ fn start_store(config: &Config, cwd: &Path, args: &Args) -> Result<SessionStore,
         if args.session_id.is_some() {
             return Err("--session-id cannot be combined with --session".to_owned());
         }
-        let name = path.to_string_lossy();
-        if name.contains(['/', '\\']) || name.ends_with(".jsonl") {
-            return SessionStore::open(&yp_tools::resolve_literal(&name, cwd), cwd)
-                .map_err(|error| error.to_string());
+        if let Some(name) = path.to_str()
+            && !name.contains(['/', '\\'])
+            && !name.ends_with(".jsonl")
+        {
+            if let Some(store) = SessionStore::open_by_id(&directory, cwd, name, true, false)
+                .map_err(|error| error.to_string())?
+            {
+                return Ok(store);
+            }
+            let root = configured_dir(args)
+                .is_none()
+                .then(|| config.agent_dir.join("sessions"));
+            return if SessionStore::has_foreign_id(&directory, root.as_deref(), name)
+                .map_err(|error| error.to_string())?
+            {
+                Err("Session belongs to another project. Use --fork <id> to copy it.".to_owned())
+            } else {
+                Err("No matching project session.".to_owned())
+            };
         }
-        return SessionStore::open_by_id(&directory, cwd, &name, true, false)
-            .map_err(|error| error.to_string())?
-            .ok_or_else(|| {
-                "No matching project session. Use --fork <id> for another project.".to_owned()
-            });
+        return SessionStore::open(&session_path(path, cwd), cwd)
+            .map_err(|error| error.to_string());
     }
     if let Some(id) = &args.session_id
         && !args.no_session
@@ -864,6 +886,15 @@ fn now_ms() -> u64 {
     std::time::UNIX_EPOCH
         .elapsed()
         .map_or(0, |since| since.as_millis() as u64)
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn session_directory_preserves_native_bytes() {
+    use std::os::unix::ffi::OsStrExt;
+    let relative = Path::new(std::ffi::OsStr::from_bytes(b"dir-\xff"));
+    let cwd = Path::new("/work");
+    assert_eq!(session_path(relative, cwd), cwd.join(relative));
 }
 
 #[cfg(test)]
