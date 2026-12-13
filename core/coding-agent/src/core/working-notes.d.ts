@@ -16,12 +16,12 @@ export interface GuideRoute {
 }
 export declare const GUIDE_ROUTES: GuideRoute[];
 /** The guide index for the skills actually installed under `skillsDir`; empty when none are. */
-export declare function guideIndex(skillsDir: string, installed?: (name: string) => boolean): string;
+export declare function guideIndex(skillsDir: string, installed?: (name: string) => boolean, skillsTool?: boolean): string;
 /**
  * The notes for this agent directory: `<agentDir>/NOTES.md` when the user keeps
  * one, else the built-in text, followed by the guide index. Read once per
  * process. `delegated` returns the short form with the same guide index.
  * `PI_WORKING_NOTES=0` returns the standing rules alone.
  */
-export declare function loadWorkingNotes(agentDir: string | undefined, env?: NodeJS.ProcessEnv, delegated?: boolean): string;
+export declare function loadWorkingNotes(agentDir: string | undefined, env?: NodeJS.ProcessEnv, delegated?: boolean, skillsTool?: boolean): string;
 export declare function resetWorkingNotesCache(): void;

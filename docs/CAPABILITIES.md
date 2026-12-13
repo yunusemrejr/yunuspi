@@ -239,9 +239,9 @@ Inspect selected-model full-window context occupancy and 80% automatic compactio
 
 Browse and search installed SKILL.md workflows with bounded group and query pages; inspect or defer a tracked skill when a file route requests it.
 
-**Entrypoints:** `skill_review`
+**Entrypoints:** `skill_review`, `skills`
 
-**Catalog tool pointers:** `skill_review`
+**Catalog tool pointers:** `skill_review`, `skills`
 
 **Options:**
 
@@ -255,7 +255,7 @@ Browse and search installed SKILL.md workflows with bounded group and query page
 
 **Related records:** `tool-catalog`, `workflow-orchestration`
 
-**Source:** [`agent/extensions/lib/skill-relevance.ts`](../agent/extensions/lib/skill-relevance.ts), [`agent/extensions/lib/capability-groups.ts`](../agent/extensions/lib/capability-groups.ts)
+**Source:** [`agent/extensions/lib/skill-relevance.ts`](../agent/extensions/lib/skill-relevance.ts), [`agent/extensions/lib/capability-groups.ts`](../agent/extensions/lib/capability-groups.ts), [`agent/extensions/yunskills.ts`](../agent/extensions/yunskills.ts), [`agent/extensions/lib/yunskills.ts`](../agent/extensions/lib/yunskills.ts), [`agent/extensions/lib/local-cli.ts`](../agent/extensions/lib/local-cli.ts)
 
 **Documentation:** [`docs/SKILLS-AND-CHECKS.md`](SKILLS-AND-CHECKS.md)
 
@@ -1165,9 +1165,10 @@ Tool names come from literal registrations and source-owned factory definitions,
 - `session_self` — [`agent/extensions/session-signals.ts`](../agent/extensions/session-signals.ts) (line 1218; literal)
 - `session_stop` — [`agent/extensions/checkpoints.ts`](../agent/extensions/checkpoints.ts) (line 389; literal)
 - `skill_review` — [`agent/extensions/lib/skill-review.ts`](../agent/extensions/lib/skill-review.ts) (line 94; literal)
+- `skills` — [`agent/extensions/yunskills.ts`](../agent/extensions/yunskills.ts) (line 12; literal)
 - `source_check` — [`agent/extensions/pi-web-access/index.ts`](../agent/extensions/pi-web-access/index.ts) (line 28; configured-default)
 - `sqlite_probe` — [`agent/extensions/lib/utility-mcp/catalog.mjs`](../agent/extensions/lib/utility-mcp/catalog.mjs) (line 13; catalog)
-- `structured_output` — [`agent/extensions/pi-subagents/src/runs/shared/subagent-prompt-runtime.ts`](../agent/extensions/pi-subagents/src/runs/shared/subagent-prompt-runtime.ts) (line 893; literal)
+- `structured_output` — [`agent/extensions/pi-subagents/src/runs/shared/subagent-prompt-runtime.ts`](../agent/extensions/pi-subagents/src/runs/shared/subagent-prompt-runtime.ts) (line 900; literal)
 - `subagent` — [`agent/extensions/pi-subagents/src/extension/fanout-child.ts`](../agent/extensions/pi-subagents/src/extension/fanout-child.ts) (line 179; definition)
 - `subagent` — [`agent/extensions/pi-subagents/src/extension/index.ts`](../agent/extensions/pi-subagents/src/extension/index.ts) (line 816; definition)
 - `subagent_supervisor` — [`agent/extensions/pi-subagents/src/intercom/native-supervisor-channel.ts`](../agent/extensions/pi-subagents/src/intercom/native-supervisor-channel.ts) (line 22; constant)
@@ -1177,7 +1178,7 @@ Tool names come from literal registrations and source-owned factory definitions,
 - `taste_notes` — [`agent/extensions/taste.ts`](../agent/extensions/taste.ts) (line 527; literal)
 - `taste_verdict` — [`agent/extensions/taste.ts`](../agent/extensions/taste.ts) (line 495; literal)
 - `todo` — [`agent/extensions/rpiv-todo/tool/types.ts`](../agent/extensions/rpiv-todo/tool/types.ts) (line 12; constant)
-- `tool_search` — [`agent/extensions/lib/tool-discovery.ts`](../agent/extensions/lib/tool-discovery.ts) (line 589; literal)
+- `tool_search` — [`agent/extensions/lib/tool-discovery.ts`](../agent/extensions/lib/tool-discovery.ts) (line 591; literal)
 - `ui_explore` — [`agent/extensions/art-direction.ts`](../agent/extensions/art-direction.ts) (line 637; factory)
 - `video_browser` — [`agent/extensions/video-studio.ts`](../agent/extensions/video-studio.ts) (line 113; factory)
 - `video_frames` — [`agent/extensions/media-tools.ts`](../agent/extensions/media-tools.ts) (line 160; factory)
@@ -1305,6 +1306,7 @@ This section reports source owners with explicit MCP or wrapper/adapter/client e
 - [`agent/extensions/lib/utility-mcp/files.mjs`](../agent/extensions/lib/utility-mcp/files.mjs) — `MCP`
 - [`agent/extensions/lib/utility-mcp/server.mjs`](../agent/extensions/lib/utility-mcp/server.mjs) — `MCP`
 - [`agent/extensions/lib/utility-mcp/worker.mjs`](../agent/extensions/lib/utility-mcp/worker.mjs) — `MCP`
+- [`agent/extensions/lib/yunskills.ts`](../agent/extensions/lib/yunskills.ts) — `MCP`
 - [`agent/extensions/live-models.ts`](../agent/extensions/live-models.ts) — `wrapper/adapter`
 - [`agent/extensions/micro-intelligence.ts`](../agent/extensions/micro-intelligence.ts) — `wrapper/adapter`
 - [`agent/extensions/model-routing-config.ts`](../agent/extensions/model-routing-config.ts) — `wrapper/adapter`
@@ -1409,6 +1411,7 @@ The manifest is the source of truth for the shipped extension, library, fork, su
 - [`agent/extensions/utility-tools.ts`](../agent/extensions/utility-tools.ts)
 - [`agent/extensions/video-studio.ts`](../agent/extensions/video-studio.ts)
 - [`agent/extensions/yuncontext.ts`](../agent/extensions/yuncontext.ts)
+- [`agent/extensions/yunskills.ts`](../agent/extensions/yunskills.ts)
 - [`agent/extensions/yunuschrome.ts`](../agent/extensions/yunuschrome.ts)
 
 ### Libraries
@@ -1506,6 +1509,7 @@ The manifest is the source of truth for the shipped extension, library, fork, su
 - [`agent/extensions/lib/jev-client.ts`](../agent/extensions/lib/jev-client.ts)
 - [`agent/extensions/lib/jev-fusion.ts`](../agent/extensions/lib/jev-fusion.ts)
 - [`agent/extensions/lib/lean-policy.ts`](../agent/extensions/lib/lean-policy.ts)
+- [`agent/extensions/lib/local-cli.ts`](../agent/extensions/lib/local-cli.ts)
 - [`agent/extensions/lib/local-intelligence.mjs`](../agent/extensions/lib/local-intelligence.mjs)
 - [`agent/extensions/lib/local-models.ts`](../agent/extensions/lib/local-models.ts)
 - [`agent/extensions/lib/machine-facts.ts`](../agent/extensions/lib/machine-facts.ts)
@@ -1641,6 +1645,8 @@ The manifest is the source of truth for the shipped extension, library, fork, su
 - [`agent/extensions/lib/workspace-write-lease.ts`](../agent/extensions/lib/workspace-write-lease.ts)
 - [`agent/extensions/lib/worktree-checkpoint.ts`](../agent/extensions/lib/worktree-checkpoint.ts)
 - [`agent/extensions/lib/xml-lite.ts`](../agent/extensions/lib/xml-lite.ts)
+- [`agent/extensions/lib/yunskills-active.ts`](../agent/extensions/lib/yunskills-active.ts)
+- [`agent/extensions/lib/yunskills.ts`](../agent/extensions/lib/yunskills.ts)
 - [`agent/extensions/lib/yunusbridge.ts`](../agent/extensions/lib/yunusbridge.ts)
 - [`agent/extensions/lib/yunuschrome.ts`](../agent/extensions/lib/yunuschrome.ts)
 

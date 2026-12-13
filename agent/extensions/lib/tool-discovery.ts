@@ -108,6 +108,8 @@ export const CORE_TOOLS = new Set([
   // session; a tool the model must first discover is a tool it does not call.
   'yuncontext','yuncontext_record',
   'session_self','subagent','bg_wait','quality_review','skill_review',
+  // Registered only where yunskills is installed; the prompt's skill reminders name it, so it is never discovered late.
+  'skills',
   // Registered only when the user set team.advisor; then it is meant to be asked, not discovered.
   'ask_advisor',
   // The one way to put a question with options to the person; the working notes name it, so it is never discovered late.
@@ -128,7 +130,7 @@ export const DIRECT_CORE_TOOLS = new Set([
   'yuncontext','yuncontext_record',
   // Planning is an established prompt dependency even for short tasks. Hiding
   // it caused a guaranteed failed first call before discovery could recover.
-  'todo','quality_review','project_tests','checkpoint_read','skill_review',
+  'todo','quality_review','project_tests','checkpoint_read','skill_review','skills',
   'bg_run','bg_status','bg_logs','bg_kill','bg_wait',
 ]);
 /** Prompts that unmistakably need a specialized studio stage its tools for
@@ -802,7 +804,7 @@ export function registerToolDiscovery(pi: any) {
 function projectionSkills(event: any, activeTools: string[]): any[] | null {
   if (process.env.PI_SKILL_CATALOG === 'full') return null;
   const isChild = process.env.PI_SUBAGENT_CHILD === "1";
-  if (!isChild && !activeTools.includes('skill_review')) return null;
+  if (!isChild && !activeTools.includes('skill_review') && !activeTools.includes('skills')) return null;
   const skills = event.systemPromptOptions?.skills?.filter((skill: any)=>!skill.disableModelInvocation);
   if (!Array.isArray(skills) || !skills.length) return null;
   if (skills.some((skill: any)=>![skill.name,skill.description,skill.filePath].every(value=>typeof value==='string'))) return null;
@@ -818,7 +820,9 @@ export function compactSkillCatalog(event: any, activeTools: string[]): string |
   const catalog = formatSkillCatalogBlock(skills);
   if (source.split(catalog).length!==2) return;
   const isChild = process.env.PI_SUBAGENT_CHILD === "1";
-  const replacement = isChild
+  const replacement = activeTools.includes('skills')
+    ? `Installed skills: ${skills.length}; the skills tool lists, searches and compares them.`
+    : isChild
     ? `Installed skills: ${skills.length} workflows (managed by parent session).`
     : `Installed skills: ${skills.length} workflows. Use skill_review action:"browse" for groups or action:"search" with a query for short matches.`;
   return source.replace(catalog, replacement);

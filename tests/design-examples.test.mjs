@@ -247,6 +247,13 @@ test('the wording sets the scale when the judge gives none', async () => {
   assert.match(judged, /Change scale the request implies: improve/);
 });
 
+test('the steer note names the matched guides as skills to look up when the skills tool is available', () => {
+  const text = steerNoteText([{ name: 'sample', description: 'guide', file: '/sample/SKILL.md' }], undefined, true);
+  assert.match(text, /skills tool.*Skills suggests looking at: sample\./);
+  assert.doesNotMatch(text, /read the ones/);
+  assert.equal(steerNoteText([], undefined, true), '');
+});
+
 test('the steer note names guides and a raised scale, and is empty with neither', () => {
   assert.equal(steerNoteText([]), '');
   assert.equal(steerNoteText([], 'redesign'), `Change scale the added words imply: redesign (${EXAMPLE_SCALE_DESCRIPTIONS.redesign}).`);

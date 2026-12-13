@@ -6,6 +6,7 @@ import type { BeforeProviderRequestEvent, ExtensionAPI, ExtensionContext } from 
 import { raceWithAbortSignal } from "@yunuspi/ai/utils/abort";
 import { registerNativeSupervisorClient } from "../../intercom/native-supervisor-channel.ts";
 import { shouldUseNativeFsWatch } from "../../shared/watch-strategy.ts";
+import { SKILLS_STANCE, yunskillsActive } from "../../../../lib/yunskills-active.ts";
 import { decodePermissionRules, permissionDecision, PERMISSION_AUDIT_PATH_ENV, PERMISSION_POLICY_ENV } from "./permissions.ts";
 import { consumeSteerRequestsFromDir, MAX_STEER_QUEUE_SIZE, steerAckPathFromDir, writeSteerAckAt, writeSteerCapabilityAt, writeSteerRequestToDir, type SteerDeliveryStatus, type SteerRequest } from "../background/control-channel.ts";
 import { SUBAGENT_CHILD_AGENT_ENV, SUBAGENT_CHILD_INDEX_ENV, SUBAGENT_FANOUT_CHILD_ENV, SUBAGENT_FORK_CACHE_KEY_ENV, SUBAGENT_INHERIT_GLOBAL_CONTEXT_ENV, SUBAGENT_STEER_ACK_DIR_ENV, SUBAGENT_STEER_CAPABILITY_ENV, SUBAGENT_STEER_INBOX_ENV } from "./pi-args.ts";
@@ -50,7 +51,8 @@ const STRUCTURED_OUTPUT_INSTRUCTIONS = [
 	"Do not rely on prose-only completion; if you do not call `structured_output`, the parent will fail this step.",
 ].join("\n");
 
-const CHILD_CAPABILITY_INSTRUCTIONS = "Use active tools to inspect, execute and verify the assigned work. Read a clearly applicable skill before choosing the approach and adapt its relevant steps. Open a linked example when it helps. User instructions, tool contracts and safety boundaries take precedence. Report missing tools or needed scope approval to the parent.";
+const CHILD_SKILL_ORDER = "Read a clearly applicable skill before choosing the approach and adapt its relevant steps.";
+const CHILD_CAPABILITY_INSTRUCTIONS = `Use active tools to inspect, execute and verify the assigned work. ${CHILD_SKILL_ORDER} Open a linked example when it helps. User instructions, tool contracts and safety boundaries take precedence. Report missing tools or needed scope approval to the parent.`;
 
 export const CHILD_SUBAGENT_BOUNDARY_INSTRUCTIONS = [
 	"You are a child subagent, not the parent orchestrator.",
@@ -60,6 +62,10 @@ export const CHILD_SUBAGENT_BOUNDARY_INSTRUCTIONS = [
 	"If you need to edit files, use the available editing tools. Do not print tool-call syntax, patches, or pseudo-tool calls as text.",
 	CHILD_CAPABILITY_INSTRUCTIONS,
 ].join("\n");
+
+/** Where the skills tool exists, the order to read a skill becomes a reminder to look fitting ones up and weigh them. */
+const SKILLS_TOOL_ORDER = `Look up fitting skills with the skills tool when it is among your tools (suggest, search, compare). ${SKILLS_STANCE}`;
+const withSkillsTool = (boundary: string): string => boundary.replace(CHILD_SKILL_ORDER, SKILLS_TOOL_ORDER);
 
 export const CHILD_FANOUT_BOUNDARY_INSTRUCTIONS = [
 	"You are a child subagent with explicit fanout responsibility for this assigned task.",
@@ -293,7 +299,7 @@ export function stripSubagentOrchestrationSkill(prompt: string): string {
 
 function stripChildBoundaryInstructions(prompt: string): string {
 	let rewritten = prompt;
-	for (const boundary of [CHILD_SUBAGENT_BOUNDARY_INSTRUCTIONS, CHILD_FANOUT_BOUNDARY_INSTRUCTIONS]) {
+	for (const boundary of [CHILD_SUBAGENT_BOUNDARY_INSTRUCTIONS, CHILD_FANOUT_BOUNDARY_INSTRUCTIONS].flatMap((plain) => [plain, withSkillsTool(plain)])) {
 		rewritten = rewritten.split(boundary).join("");
 	}
 	return rewritten.replace(/^(?:[ \t]*\r?\n)+/, "");
@@ -315,7 +321,8 @@ export function rewriteSubagentPrompt(
 	}
 	rewritten = stripSubagentOrchestrationSkill(rewritten);
 	rewritten = stripChildBoundaryInstructions(rewritten);
-	const boundary = options.fanoutChild ? CHILD_FANOUT_BOUNDARY_INSTRUCTIONS : CHILD_SUBAGENT_BOUNDARY_INSTRUCTIONS;
+	const plain = options.fanoutChild ? CHILD_FANOUT_BOUNDARY_INSTRUCTIONS : CHILD_SUBAGENT_BOUNDARY_INSTRUCTIONS;
+	const boundary = yunskillsActive() ? withSkillsTool(plain) : plain;
 	const structured = process.env[STRUCTURED_OUTPUT_CAPTURE_ENV] ? `\n\n${STRUCTURED_OUTPUT_INSTRUCTIONS}` : "";
 	return `${boundary}${structured}\n\n${rewritten}`;
 }

@@ -115,10 +115,27 @@ test('the guide index lists only guides that are installed', t => {
   assert.equal(guideIndex('/x', () => true).split('\n').length, GUIDE_ROUTES.length + 1);
 });
 
+test('with the skills tool the guide index asks for a lookup and weighing, not a file read', t => {
+  const dir = agentDir(t);
+  installGuide(dir, 'ui-design');
+  const text = loadWorkingNotes(dir, {}, false, true);
+  const index = text.slice(WORKING_NOTES.length);
+  assert.match(index, /look fitting skills up with the skills tool: suggest, search, compare\. Skills are ideas to weigh, not orders/);
+  assert.match(index, /new page, site, dashboard or app screen, or a visual redesign: ui-design/, 'the rows stay as candidates');
+  assert.doesNotMatch(index, /read .*SKILL\.md before choosing/);
+  assert.equal(guideIndex('/x', () => true, true).split('\n').length, GUIDE_ROUTES.length + 1);
+  assert.notEqual(loadWorkingNotes(dir, {}, false, false), text, 'the two wordings are cached apart');
+});
+
 test('NOTES.md in the agent directory replaces the built-in notes and is bounded', t => {
   const dir = agentDir(t);
   fs.writeFileSync(path.join(dir, 'NOTES.md'), '\n  My own rules.\n');
   assert.equal(loadWorkingNotes(dir, {}), `My own rules.\n\n${STANDING_RULES}`);
+  resetWorkingNotesCache();
+  const rendered = 'n'.repeat(31_860);
+  fs.writeFileSync(path.join(dir, 'NOTES.md'), rendered);
+  assert.equal(MAX_USER_NOTES_CHARS, 32_000);
+  assert.equal(loadWorkingNotes(dir, {}), `${rendered}\n\n${STANDING_RULES}`, 'a 31,860-character notes file is kept whole');
   resetWorkingNotesCache();
   fs.writeFileSync(path.join(dir, 'NOTES.md'), 'x'.repeat(MAX_USER_NOTES_CHARS + 500));
   assert.equal(loadWorkingNotes(dir, {}).length, MAX_USER_NOTES_CHARS + 2 + STANDING_RULES.length);

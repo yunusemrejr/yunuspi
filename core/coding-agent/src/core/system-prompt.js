@@ -19,7 +19,7 @@ export function buildSystemPrompt(options) {
             prompt += appendSection;
         }
         // A delegated child runs a role prompt; it still builds things.
-        const delegatedNotes = process.env.PI_SUBAGENT_CHILD === "1" ? loadWorkingNotes(getAgentDir(), process.env, true) : STANDING_RULES;
+        const delegatedNotes = process.env.PI_SUBAGENT_CHILD === "1" ? loadWorkingNotes(getAgentDir(), process.env, true, tools.includes("skills")) : STANDING_RULES;
         if (delegatedNotes) {
             prompt += `\n\n${delegatedNotes}`;
         }
@@ -34,7 +34,7 @@ export function buildSystemPrompt(options) {
         }
         // Append skills when a tool capable of reading their files is available.
         if (skillFileReadTool && skills.length > 0) {
-            prompt += formatSkillsForPrompt(skills, skillFileReadTool);
+            prompt += formatSkillsForPrompt(skills, skillFileReadTool, { skillsTool: tools.includes("skills") });
         }
         prompt += `\nCurrent working directory: ${promptCwd}\n`;
         return prompt;
@@ -88,7 +88,7 @@ export function buildSystemPrompt(options) {
     addGuideline("Be concise, and show file paths clearly when working with files.");
     const guidelines = guidelinesList.map((g) => `- ${g}`).join("\n");
     // A delegated child gets the short form whichever way its role prompt arrived.
-    const workingNotes = loadWorkingNotes(getAgentDir(), process.env, process.env.PI_SUBAGENT_CHILD === "1");
+    const workingNotes = loadWorkingNotes(getAgentDir(), process.env, process.env.PI_SUBAGENT_CHILD === "1", tools.includes("skills"));
     let prompt = `You are YunusPi, an expert agent working on the user's own machine through its tools. The work may be software, research, operating a browser, documents and data, design and media, or a task that mixes them; bring a senior practitioner's judgment to whichever it is.
 
 Guidelines:
@@ -112,7 +112,7 @@ YunusPi's own documentation, for questions about this harness and before changin
     }
     // Append skills when a tool capable of reading their files is available.
     if (skillFileReadTool && skills.length > 0) {
-        prompt += formatSkillsForPrompt(skills, skillFileReadTool);
+        prompt += formatSkillsForPrompt(skills, skillFileReadTool, { skillsTool: tools.includes("skills") });
     }
     prompt += `\nCurrent working directory: ${promptCwd}`;
     return prompt;

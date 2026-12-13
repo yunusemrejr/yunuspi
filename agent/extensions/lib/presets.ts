@@ -13,6 +13,7 @@
  */
 import path from "node:path";
 import { createGoal, createPresetGoal, MAX_CRITERIA, MAX_GOAL_TEXT, type GoalCriterion, type GoalState } from "./goal-state.ts";
+import { SKILLS_STANCE, yunskillsActive } from "./yunskills-active.ts";
 
 /** Standards a user can also name in the text as a `/token`. */
 export type PresetId = "noslop" | "nobug" | "3d" | "video" | "anatomy";
@@ -162,6 +163,20 @@ export function presetUserText(presets: readonly PresetId[], task: string): stri
 
 const skill = (name: string) => path.resolve(import.meta.dirname, "../../skills", name, "SKILL.md");
 
+/**
+ * How a standard points at its guide. Without the yunskills inventory it is the guide's
+ * path, as before. With it, the standard reminds the model to look fitting skills up and to
+ * weigh them, naming the guide only as a likely candidate. Asked per call: the launcher
+ * can appear or vanish between sessions of one process.
+ */
+const guideFirst = (names: readonly string[]) => yunskillsActive()
+	? `Look up fitting skills first with the skills tool (suggest, search, compare; likely candidates: ${names.join(", ")}). ${SKILLS_STANCE}`
+	: `Read the guide first (${skill(names[0]!)}).`;
+/** A guide named in passing: its path, or its skill name where the skills tool finds it. */
+const guideRef = (name: string) => yunskillsActive() ? `skill ${name}` : skill(name);
+/** Closes a standard that names guides in passing: how to find and treat the fitting skills. */
+const skillsNote = () => yunskillsActive() ? ` Look up fitting skills with the skills tool (suggest, search, compare). ${SKILLS_STANCE}` : "";
+
 /** A generated photo with 3D decoration on top once shipped as a "3D film"; every picture-making boost says so. */
 const NO_IMAGE_STANDIN = "Images support the 3D at most (a texture, a backdrop, a reference); the subject is never a generated or stock photo with 3D decoration laid over it.";
 /** Every making boost weighs its tools instead of following a fixed recipe; the user's explicit choices are not options. */
@@ -197,7 +212,7 @@ export const NOSLOP_CRITERIA: readonly string[] = [
 
 const BOOSTS: Record<StandardId, Boost> = {
 	design: {
-		standard: `Design: an interface made for this subject and its users, not a template. Read the guide first (${skill("ui-design")}). Before any code, write who uses this and what they come for, then the palette, the type and the layout, each with a reason taken from the subject or the existing brand. Inside an existing product, extend its tokens, components and voice instead of restyling it. Real content only: no invented metrics, testimonials or placeholder copy. Design every state a user can reach (empty, loading, error, long text). Before hand-rolling an effect, a component or motion, search the installed guides for a library or pattern that does it better (skill_review). Render it where it runs and look at the result: a web page in a real browser at 360, 768 and 1440 px (render_see); a terminal app in a real terminal at 80 and 120 columns, also with NO_COLOR set; a document or deck as its exported pages. Fix what a designer would reject before reporting.`,
+		get standard() { return `Design: an interface made for this subject and its users, not a template. ${guideFirst(["ui-design"])} Before any code, write who uses this and what they come for, then the palette, the type and the layout, each with a reason taken from the subject or the existing brand. Inside an existing product, extend its tokens, components and voice instead of restyling it. Real content only: no invented metrics, testimonials or placeholder copy. Design every state a user can reach (empty, loading, error, long text). Before hand-rolling an effect, a component or motion, search the installed guides for a library or pattern that does it better (${yunskillsActive() ? `skills action:"search"` : "skill_review"}). Render it where it runs and look at the result: a web page in a real browser at 360, 768 and 1440 px (render_see); a terminal app in a real terminal at 80 and 120 columns, also with NO_COLOR set; a document or deck as its exported pages. Fix what a designer would reject before reporting.`; },
 		when: "building or redesigning an interface, page, deck or other visual surface",
 		kind: "",
 		fronts: [
@@ -247,7 +262,7 @@ const BOOSTS: Record<StandardId, Boost> = {
 		],
 	},
 	video: {
-		standard: `Video: a finished film on every track, at a standard a viewer would rank. Plan it before building: the script with timings, what each shot shows and why, the look and the sound; facts the film states come from real sources. Choose the engine from the subject, this machine and the user's words: cinetic (${skill("cinetic")}, Remotion with three.js for 3D, through video_project) for designed films of any kind, Blender for photoreal scenes, the media guide (${skill("media")}) for editing supplied footage; ${CHOOSE}. Choose the voice the same way: the provider the user named, else the best one available here (ElevenLabs with a key, a /models speech route, local Piper). Look at a hero still before any long render, a contact sheet of every shot and frames from the final file (read returns images; a text-only model uses image_understand); fix what a director would reject. Sound: narration on the picture it describes, music ducked under speech, effects on visible motion, the master measured (video_qa listen; about -16 LUFS, true peak under -1 dBTP). Previews small, the final once; one file at the asked length, size and frame rate.`,
+		get standard() { return `Video: a finished film on every track, at a standard a viewer would rank. Plan it before building: the script with timings, what each shot shows and why, the look and the sound; facts the film states come from real sources. Choose the engine from the subject, this machine and the user's words: cinetic (${guideRef("cinetic")}, Remotion with three.js for 3D, through video_project) for designed films of any kind, Blender for photoreal scenes, the media guide (${guideRef("media")}) for editing supplied footage; ${CHOOSE}.${skillsNote()} Choose the voice the same way: the provider the user named, else the best one available here (ElevenLabs with a key, a /models speech route, local Piper). Look at a hero still before any long render, a contact sheet of every shot and frames from the final file (read returns images; a text-only model uses image_understand); fix what a director would reject. Sound: narration on the picture it describes, music ducked under speech, effects on visible motion, the master measured (video_qa listen; about -16 LUFS, true peak under -1 dBTP). Previews small, the final once; one file at the asked length, size and frame rate.`; },
 		when: "a finished video or film",
 		kind: "video (timelines, render scripts, narration and music, exports)",
 		tools: ["video_project", "video_render", "video_qa", "narration_tts", "video_frames", "media_info"],
@@ -258,7 +273,7 @@ const BOOSTS: Record<StandardId, Boost> = {
 		],
 	},
 	anatomy: {
-		standard: `Anatomy: show the subject as a real object made of real parts, with motion and numbers from one model. Choose and read the guide first: anatomy (${skill("anatomy")}) to explain how something works; anatomy-reveal (${skill("anatomy-reveal")}) to show one object taken apart, as a page or a reveal film. Start from the closest example, copy the kit into the project and never write into the skill folder. Write a short spec from real references first: dimensions, parts by assembly, the feature that moves. No traced or embedded images. Run the skill's checks (kit audit, scan-apart, motion scan), look at every image they make, and drive pages in a real browser.`,
+		get standard() { return `Anatomy: show the subject as a real object made of real parts, with motion and numbers from one model. ${yunskillsActive() ? `Look up fitting skills first with the skills tool (suggest, search, compare), then choose: anatomy to explain how something works; anatomy-reveal to show one object taken apart, as a page or a reveal film. ${SKILLS_STANCE}` : `Choose and read the guide first: anatomy (${skill("anatomy")}) to explain how something works; anatomy-reveal (${skill("anatomy-reveal")}) to show one object taken apart, as a page or a reveal film.`} Start from the closest example, copy the kit into the project and never write into the skill folder. Write a short spec from real references first: dimensions, parts by assembly, the feature that moves. No traced or embedded images. Run the skill's checks (kit audit, scan-apart, motion scan), look at every image they make, and drive pages in a real browser.`; },
 		when: "a figure or film that shows a real object's parts or how a mechanism works",
 		kind: "anatomy (figures built with the anatomy kit, anatomy-reveal projects, exploded views)",
 		fronts: [
@@ -267,12 +282,12 @@ const BOOSTS: Record<StandardId, Boost> = {
 			"Anatomy for how it works, anatomy-reveal for one object taken apart; the choice and its reason are stated.",
 		],
 		media: {
-			standard: `Anatomy in a film: the subject's real parts, proportions and motion, taken from references, and shots that show how it is built or how it works. The anatomy guides (${skill("anatomy")}, ${skill("anatomy-reveal")}) supply technique where they fit the film's engine; no traced or embedded images.`,
+			get standard() { return `Anatomy in a film: the subject's real parts, proportions and motion, taken from references, and shots that show how it is built or how it works. The anatomy guides (${guideRef("anatomy")}, ${guideRef("anatomy-reveal")}) supply technique where they fit the film's engine; no traced or embedded images.`; },
 			front: "the subject's parts, proportions and motion match real references, and the shots show how it is built or works.",
 		},
 	},
 	research: {
-		standard: `Research: an answer a careful reader can check. Read the guide first (${skill("research")}). Search with web_search, then open the pages that matter (fetch_content) instead of trusting snippets, and prefer the primary source (the paper, the documentation, the filing, the dataset) to a write-up about it. Every claim the conclusion rests on gets a source you opened, with its date; one that carries real weight gets a second, independent source. Give a number with its unit, its date and what it is a share of. Say what the sources disagree on and what you could not find, and keep what a source states apart from what you infer. Lead with the answer, then the support.`,
+		get standard() { return `Research: an answer a careful reader can check. ${guideFirst(["research"])} Search with web_search, then open the pages that matter (fetch_content) instead of trusting snippets, and prefer the primary source (the paper, the documentation, the filing, the dataset) to a write-up about it. Every claim the conclusion rests on gets a source you opened, with its date; one that carries real weight gets a second, independent source. Give a number with its unit, its date and what it is a share of. Say what the sources disagree on and what you could not find, and keep what a source states apart from what you infer. Lead with the answer, then the support.`; },
 		when: "an answer or report built from sources found on the web",
 		kind: "",
 		fronts: [
@@ -282,7 +297,7 @@ const BOOSTS: Record<StandardId, Boost> = {
 		tools: ["web_search", "fetch_content"],
 	},
 	browser: {
-		standard: `Browser: operate the site the way a careful person would. Read the guide first (${skill("browser")}). With browser_session, snapshot and read the page before each action, act on what is actually there, and confirm each step on the page (the new state, a confirmation, the changed value) before the next. A login, CAPTCHA or verification code goes to the user. Go up to but not through paying, sending, posting, deleting or submitting in the user's name unless they asked for exactly that; after an uncertain submit, check whether it went through before trying again. Type no secret the user did not give for this site. Report what was done, what was read off the page, and where it ended.`,
+		get standard() { return `Browser: operate the site the way a careful person would. ${guideFirst(["browser"])} With browser_session, snapshot and read the page before each action, act on what is actually there, and confirm each step on the page (the new state, a confirmation, the changed value) before the next. A login, CAPTCHA or verification code goes to the user. Go up to but not through paying, sending, posting, deleting or submitting in the user's name unless they asked for exactly that; after an uncertain submit, check whether it went through before trying again. Type no secret the user did not give for this site. Report what was done, what was read off the page, and where it ended.`; },
 		when: "operating a live website",
 		kind: "",
 		fronts: [
@@ -359,7 +374,10 @@ const FILM_LEADS: readonly [RegExp, string][] = [
 /** Video with 3D or Anatomy: one film, one lead skill, one clock. */
 export function filmDirective(task: string): string {
 	const lead = FILM_LEADS.find(([pattern]) => pattern.test(task))?.[1] ?? "cinetic";
-	return `Film: one film whose hero in every shot is the subject built in 3D. Lead guide: ${lead} (${skill(lead)}); read others only where it lacks something. Keep picture, cues and sound on one clock: a three.js or anatomy scene mounted in the composition as a function of the frame, or Blender renders cut to the timeline. Transitions follow motion (match cuts, whips, a part becoming the next shot) rather than default crossfades.`;
+	const leadGuide = yunskillsActive()
+		? `Lead skill: ${lead} (look it up with the skills tool); look at others only where it lacks something. ${SKILLS_STANCE}`
+		: `Lead guide: ${lead} (${skill(lead)}); read others only where it lacks something.`;
+	return `Film: one film whose hero in every shot is the subject built in 3D. ${leadGuide} Keep picture, cues and sound on one clock: a three.js or anatomy scene mounted in the composition as a function of the frame, or Blender renders cut to the timeline. Transitions follow motion (match cuts, whips, a part becoming the next shot) rather than default crossfades.`;
 }
 
 function chainText(task: string, ids: readonly PresetId[]): string {

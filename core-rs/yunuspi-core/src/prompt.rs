@@ -11,7 +11,7 @@ const RULE_SOURCE: &str = include_str!("../../../core/coding-agent/src/core/owne
 /// The sources this program was built from, which carry the documentation.
 const PACKAGE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../core/coding-agent");
 
-const MAX_USER_NOTES_CHARS: usize = 16_000;
+const MAX_USER_NOTES_CHARS: usize = 32_000;
 const MAX_CONTEXT_FILE_CHARS: usize = 65_536;
 
 const HABITS: [&str; 6] = [

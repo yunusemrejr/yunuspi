@@ -134,8 +134,8 @@ export const HARNESS_CAPABILITIES: readonly HarnessCapability[] = Object.freeze(
 		id: "skill-catalog",
 		group: "discovery",
 		summary: "Browse and search installed SKILL.md workflows with bounded group and query pages; inspect or defer a tracked skill when a file route requests it.",
-		entrypoints: ["skill_review"],
-		tools: ["skill_review"],
+		entrypoints: ["skill_review", "skills"],
+		tools: ["skill_review", "skills"],
 		options: [
 			option("action", "Operation to perform.", ["browse", "search", "inspect", "defer"]),
 			option("group", "Capability group id from browse."),
@@ -149,6 +149,9 @@ export const HARNESS_CAPABILITIES: readonly HarnessCapability[] = Object.freeze(
 		sourceFiles: [
 			"agent/extensions/lib/skill-relevance.ts",
 			"agent/extensions/lib/capability-groups.ts",
+			"agent/extensions/yunskills.ts",
+			"agent/extensions/lib/yunskills.ts",
+			"agent/extensions/lib/local-cli.ts",
 		],
 		doc: "agent/public-template/docs/SKILLS-AND-CHECKS.md",
 	}),

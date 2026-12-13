@@ -22,7 +22,7 @@ const EXPECTED_STABLE_NAMES = [
 	"git_info", "handoff_capsule", "http_request", "media_info", "memory_forget", "memory_read", "memory_restore",
 	"memory_search", "memory_status", "memory_write", "music_compose", "obs_read", "process",
 	"project_intel", "quality_review", "render_see", "sandbox_run", "scratchpad", "session_coordinate", "session_self",
-	"skill_review", "source_check", "sqlite_probe", "structured_output", "subagent", "subagent_supervisor", "todo", "tool_search", "video_frames", "web_probe", "web_research", "web_search", ];
+	"skill_review", "skills", "source_check", "sqlite_probe", "structured_output", "subagent", "subagent_supervisor", "todo", "tool_search", "video_frames", "web_probe", "web_research", "web_search", ];
 
 test("inventory enumerates source-backed registrations, factories, catalogs, and defaults", () => {
 	const inventory = collectToolSourceInventory(projectRoot);

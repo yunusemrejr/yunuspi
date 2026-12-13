@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+// The child prompt wording this file pins is the one for a machine without the yunskills launcher (tests/yunskills-active.test.mjs covers the other).
+process.env.YUNSKILLS_BIN ??= path.join(os.tmpdir(), 'no-yunskills-launcher');
 import {createAgentSession} from '../core/coding-agent/src/core/sdk.js';
 import {DefaultResourceLoader} from '../core/coding-agent/src/core/resource-loader.js';
 import {SessionManager} from '../core/coding-agent/src/core/session-manager.js';

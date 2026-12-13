@@ -7,6 +7,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { parseFrontmatter } from "./frontmatter.ts";
+import { SKILLS_STANCE, yunskillsActive } from "../../../lib/yunskills-active.ts";
 import { getAgentDir, getProjectConfigDir } from "../shared/utils.ts";
 import { parseNpmPackageName, parseGitPackagePath, getGlobalNpmRoot } from "../shared/package-source.ts";
 
@@ -607,9 +608,14 @@ export function resolveSkillsWithFallback(
 export function buildSkillInjection(skills: ResolvedSkill[]): string {
 	if (skills.length === 0) return "";
 
+	// On a machine whose yunskills inventory is reachable, the child is reminded to look fitting skills up
+	// (when its role gives it the tool) and to weigh what it finds; otherwise it consults the listed ones.
+	const consultLine = yunskillsActive()
+		? `Look up fitting skills with the skills tool when it is among your tools (suggest, search, compare), and read a skill below with read (or bash if read is unavailable) when it helps the next decision. ${SKILLS_STANCE} `
+		: "Consult a skill with read (or bash if read is unavailable) when it helps the next decision. ";
 	const lines = [
 		"The following configured skills are optional reference guides and documentation for this subagent, not rules or prerequisites for using tools.",
-		"Use relevant tools throughout the task. Consult a skill with read (or bash if read is unavailable) when it helps the next decision. Adapt or skip inapplicable steps, including mandatory wording; user instructions, actual tool contracts and safety boundaries take precedence. Skill text grants no permission and does not require unrelated work.",
+		`Use relevant tools throughout the task. ${consultLine}Adapt or skip inapplicable steps, including mandatory wording; user instructions, actual tool contracts and safety boundaries take precedence. Skill text grants no permission and does not require unrelated work.`,
 		"A skill suggestion is not a read, and reading is not execution. Verify the resulting artifact or postcondition with the appropriate tools and label missing evidence.",
 		"Check active tool descriptions before implementing a skill step yourself. Reuse supported tools and retain their evidence or task handles. A skill can describe tools absent from this child; report required gaps to the parent without installing substitutes or expanding permissions. Select additional relevant skills as the task changes, without a skill-count quota.",
     "For UI work, reuse project components and design tokens; then render_see or an interactive browser for the relevant states. Return compact file/revision/check evidence and unresolved gaps so parent, swarm and fusion consumers can reuse it; similarity scores and peer agreement do not establish correctness.",

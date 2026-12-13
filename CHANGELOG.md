@@ -3,6 +3,9 @@
 ## 0.74.0 — 2026-12-14
 
 - Added the optional `chrome` tool for visible Chrome through yunuschrome, including WebMCP and desktop input.
+- Added the optional `skills` tool for the machine's yunskills inventory (list, search, compare, suggest across the owner's harnesses). It shares the launcher code with `chrome` and registers only when the launcher is an executable file.
+- Where yunskills is installed, the prompts that ordered a read of a named skill (the skill catalogue line, the guide index, boost standards, the facts line, subagent skill guidance) remind the model to look fitting skills up with the `skills` tool and to treat them as ideas to weigh, not orders. Without the launcher the wording is unchanged.
+- A personal NOTES.md may be up to 32,000 characters (it was 16,000) before it is cut.
 
 ## 0.73.1 — 2026-12-13
 

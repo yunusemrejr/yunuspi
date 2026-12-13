@@ -24,6 +24,13 @@ test('the catalogue projection recognizes the block the prompt shows, including 
   assert.ok(projected.endsWith('Current working directory: /work') && projected.startsWith('Intro.'), 'text around the block is untouched');
 });
 
+test('the skills tool replaces the legacy catalogue referral when active', () => {
+  const event = { systemPrompt: `Intro.${formatSkillsForPrompt(skills)}`, systemPromptOptions: { skills } };
+  const projected = compactSkillCatalog(event, ['skills']);
+  assert.match(projected, /Installed skills: 2; the skills tool lists, searches and compares them\./);
+  assert.doesNotMatch(projected, /Use skill_review/);
+});
+
 test('a foreign catalogue block is reported, never rewritten', () => {
   const event = { systemPrompt: 'x<available_skills>\n  <skill>other</skill>\n</available_skills>y', systemPromptOptions: { skills } };
   assert.equal(compactSkillCatalog(event, ['skill_review']), undefined);

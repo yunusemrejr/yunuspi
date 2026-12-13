@@ -44,6 +44,7 @@ import { codexQuotaText, readCodexUsageFor, sessionIdOf, usesCodex } from "./lib
 import { resolveTimeZone } from "./lib/session-signals.ts";
 import { goalUserWords } from "./lib/goal-state.ts";
 import { goalAssignment } from "./lib/presets.ts";
+import { skillsReminder } from "./lib/yunskills-active.ts";
 import { catalogSkills, matchingGuides, type CatalogSkill } from "./lib/skill-review.ts";
 import { askJev } from "./lib/jev-client.ts";
 import { askTypedDecision, BOLD_EXAMPLE_SCALES, EXAMPLE_SCALE_DESCRIPTIONS, MAX_BOLD_PICKS, type ExampleScale } from "./lib/micro-intelligence/jev-decisions.ts";
@@ -261,6 +262,8 @@ export interface SessionFactsInput {
 	machine?: string;
 	/** Installed guides that match the request; the line is left out when there are none. */
 	guides?: readonly CatalogSkill[];
+	/** The `skills` tool is active: matched guides are named as skills to look up instead of files to read. */
+	skillsAvailable?: boolean;
 	/** The picked example libraries for visual work, as one complete sentence. */
 	examples?: string;
 	/** What the model must know about the host: set on Windows only. */
@@ -299,7 +302,9 @@ export function sessionFactsText(input: SessionFactsInput): string {
 	if (input.machine) line += `\n${input.machine}`;
 	if (input.slow) line += `\n${input.slow}`;
 	if (input.platformNote) line += `\n${input.platformNote}`;
-	const guides = input.guides?.length
+	const guides = input.guides?.length && input.skillsAvailable
+		? `\n${skillsReminder(input.guides.map((guide) => guide.name))}`
+		: input.guides?.length
 		? `\nGuides that match this request (read the ones that bear on it before choosing the approach): ${input.guides.map(guideText).join("; ")}`
 		: "";
 	const examples = input.examples ? `\n${input.examples}` : "";
@@ -327,9 +332,10 @@ function matchingGuidesFor(event: any): CatalogSkill[] {
  * when the words raise it. A steer gets no facts line, so without this a
  * demand added mid-run would be the only one worked without its guides.
  */
-export function steerNoteText(guides: readonly CatalogSkill[], scale?: ExampleScale): string {
+export function steerNoteText(guides: readonly CatalogSkill[], scale?: ExampleScale, skillsAvailable = false): string {
 	const parts: string[] = [];
-	if (guides.length) parts.push(`Guides that match what the user just added (read the ones that bear on it before working on that part): ${guides.map(guideText).join("; ")}`);
+	if (guides.length && skillsAvailable) parts.push(skillsReminder(guides.map((guide) => guide.name)));
+	else if (guides.length) parts.push(`Guides that match what the user just added (read the ones that bear on it before working on that part): ${guides.map(guideText).join("; ")}`);
 	if (scale) parts.push(`Change scale the added words imply: ${scale} (${EXAMPLE_SCALE_DESCRIPTIONS[scale]}).`);
 	return parts.join("\n");
 }
@@ -623,7 +629,7 @@ export default function sessionFacts(pi: ExtensionAPI): void {
 		const before = designScale.get();
 		const worded = uiPromptCue(text).strength === "strong" ? scaleFromWording(text) : undefined;
 		const held = designScale.remember(text)(worded);
-		return steerNoteText(fresh, held !== before ? held : undefined);
+		return steerNoteText(fresh, held !== before ? held : undefined, pi.getActiveTools?.().includes("skills") === true);
 	};
 	const pace = new Pace();
 	const subagentSpans: SubagentSpan[] = [];
@@ -904,6 +910,7 @@ export default function sessionFacts(pi: ExtensionAPI): void {
 				slow,
 				machine,
 				guides,
+				skillsAvailable: pi.getActiveTools?.().includes("skills") === true,
 				examples,
 				quota: refreshQuota(ctx, team) ? codexQuotaText(sessionIdOf(ctx)) : undefined,
 			});

@@ -44,7 +44,11 @@ export declare function loadSkillsFromDir(options: LoadSkillsFromDirOptions): Lo
  */
 /** The <available_skills> block alone, with the same capped descriptions the prompt carries. */
 export declare function formatSkillCatalogBlock(skills: Skill[]): string;
-export declare function formatSkillsForPrompt(skills: Skill[], fileReadTool?: "read" | "bash"): string;
+/** The stance every skill is read with: an idea to weigh, never an order. */
+export declare const SKILLS_STANCE: string;
+export declare function formatSkillsForPrompt(skills: Skill[], fileReadTool?: "read" | "bash", options?: {
+    skillsTool?: boolean;
+}): string;
 /** Parsed metadata only. Skill contents and collision decisions are not cached. */
 export type SkillMetadataCache = Map<string, {
     revision: BigIntStats;

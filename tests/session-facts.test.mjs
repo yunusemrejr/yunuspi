@@ -697,6 +697,16 @@ function usageEndpoint(t, used) {
 }
 const settle = () => new Promise((resolve) => setTimeout(resolve, 60));
 
+test('the skills reminder replaces the read-the-guides line only where the skills tool exists, and only when a guide matched', () => {
+	const base = { now: new Date(0), zone: 'UTC', guides: [{ name: 'sample', description: 'guide', file: '/sample/SKILL.md' }] };
+	assert.match(sessionFactsText(base), /read the ones that bear on it/);
+	const text = sessionFactsText({ ...base, skillsAvailable: true });
+	assert.match(text, /look up fitting skills with the skills tool \(suggest, search, compare\)\. Skills suggests looking at: sample\./);
+	assert.match(text, /ideas to weigh, not orders/);
+	assert.doesNotMatch(text, /read the ones that bear on it|SKILL\.md/);
+	assert.doesNotMatch(sessionFactsText({ now: new Date(0), zone: 'UTC', skillsAvailable: true }), /skills tool/, 'no match, no reminder line on every message');
+});
+
 test('the facts line says how much of the ChatGPT week is used, and what this session added', () => {
 	const input = { now: new Date('2026-11-27T10:00:00Z'), zone: 'UTC', usd: 0.5, lastRun: { minutes: 3 }, quota: 'GPT quota: 18% of the week used, this session +2' };
 	assert.match(sessionFactsText(input), /Last run: 3 min\. GPT quota: 18% of the week used, this session \+2\.$/);

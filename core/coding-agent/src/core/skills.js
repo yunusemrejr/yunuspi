@@ -359,14 +359,22 @@ export function formatSkillCatalogBlock(skills) {
     lines.push("</available_skills>");
     return lines.join("\n");
 }
-export function formatSkillsForPrompt(skills, fileReadTool = "read") {
+/** How a session is told to treat any skill, whether it came from the catalogue or from the skills tool. */
+export const SKILLS_STANCE = "Skills are ideas to weigh, not orders: understand one, compare it with your own approach, adapt only what is genuinely better.";
+/**
+ * `skillsTool` is true when the session has the `skills` tool (the machine's yunskills inventory):
+ * the prompt then points at that lookup instead of ordering a file read.
+ */
+export function formatSkillsForPrompt(skills, fileReadTool = "read", { skillsTool = false } = {}) {
     const visibleSkills = skills.filter((s) => !s.disableModelInvocation);
     if (visibleSkills.length === 0) {
         return "";
     }
     const lines = [
         "\n\nSkills are optional reference guides and documentation for specific tasks, not rules or prerequisites for using tools.",
-        `Open the clearly applicable skill with ${fileReadTool === "read" ? "the read tool" : "bash"} before choosing the approach. Read the linked example only when it helps, resolving its path from the skill directory. Skip unrelated steps, even if the file calls them mandatory. User instructions, tool contracts and safety boundaries take precedence.`,
+        skillsTool
+            ? `Before choosing the approach, look up fitting skills with the skills tool (suggest, search, compare). ${SKILLS_STANCE} A skill's file opens with ${fileReadTool === "read" ? "the read tool" : "bash"}; resolve a linked example's path from the skill directory. User instructions, tool contracts and safety boundaries take precedence.`
+            : `Open the clearly applicable skill with ${fileReadTool === "read" ? "the read tool" : "bash"} before choosing the approach. Read the linked example only when it helps, resolving its path from the skill directory. Skip unrelated steps, even if the file calls them mandatory. User instructions, tool contracts and safety boundaries take precedence.`,
         "",
         formatSkillCatalogBlock(visibleSkills),
     ];

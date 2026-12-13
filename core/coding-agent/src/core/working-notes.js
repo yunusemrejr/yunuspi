@@ -11,9 +11,10 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { OWNER_RULE } from "./owner-rule.js";
+import { SKILLS_STANCE } from "./skills.js";
 
 /** A user's own notes are bounded so one pasted document cannot crowd the prompt. */
-export const MAX_USER_NOTES_CHARS = 16_000;
+export const MAX_USER_NOTES_CHARS = 32_000;
 
 export const WORKING_NOTES = `Working notes (these hold for every task; where they conflict with the user's own instructions, the user wins)
 
@@ -157,15 +158,20 @@ export const GUIDE_ROUTES = [
     { work: "an answer that has to be found on the web and cited", guides: ["research"] },
 ];
 
-/** The guide index for the skills actually installed under `skillsDir`. */
-export function guideIndex(skillsDir, installed = (name) => existsSync(join(skillsDir, name, "SKILL.md"))) {
+/**
+ * The guide index for the skills actually installed under `skillsDir`. With the skills tool
+ * (`skillsTool`) the index is a map of candidates to look up, not a list of files to read.
+ */
+export function guideIndex(skillsDir, installed = (name) => existsSync(join(skillsDir, name, "SKILL.md")), skillsTool = false) {
     const rows = GUIDE_ROUTES.filter((route) => route.guides.every(installed));
     const others = unlistedGuides(skillsDir, new Set(GUIDE_ROUTES.flatMap((route) => route.guides)));
     if (!rows.length && !others.length)
         return "";
     const root = String(skillsDir).replace(/\\/g, "/");
     return [
-        `Guides (for a clear match, read ${root}/<name>/SKILL.md before choosing the approach. If it links to a relevant example, open that on a second call and adapt it to the project.)`,
+        skillsTool
+            ? `Guides installed in ${root} (before choosing the approach, look fitting skills up with the skills tool: suggest, search, compare. ${SKILLS_STANCE})`
+            : `Guides (for a clear match, read ${root}/<name>/SKILL.md before choosing the approach. If it links to a relevant example, open that on a second call and adapt it to the project.)`,
         ...rows.map((route) => `- ${route.work}: ${route.guides.join(", ")}`),
         ...(others.length ? [`- work these names cover: ${others.join(", ")}`] : []),
     ].join("\n");
@@ -203,12 +209,12 @@ const cache = new Map();
  * takes effect at the next start. `delegated` gives the short form for a
  * child running a role prompt.
  */
-export function loadWorkingNotes(agentDir, env = process.env, delegated = false) {
+export function loadWorkingNotes(agentDir, env = process.env, delegated = false, skillsTool = false) {
     // A child's authority is its brief; the order of user, notes and harness belongs to the session that talks to the user.
     const rules = delegated ? OWNER_RULE : STANDING_RULES;
     if (env.PI_WORKING_NOTES === "0" || env.PI_WORKING_NOTES === "off")
         return rules;
-    const key = `${delegated ? "delegated" : "session"}:${agentDir ?? ""}`;
+    const key = `${delegated ? "delegated" : "session"}:${skillsTool ? "skills" : "files"}:${agentDir ?? ""}`;
     const known = cache.get(key);
     if (known !== undefined)
         return known;
@@ -219,7 +225,7 @@ export function loadWorkingNotes(agentDir, env = process.env, delegated = false)
             notes = own.length > MAX_USER_NOTES_CHARS ? `${own.slice(0, MAX_USER_NOTES_CHARS - 1)}…` : own;
     }
     catch { /* no personal notes: the built-in ones apply */ }
-    const guides = agentDir ? guideIndex(join(agentDir, "skills")) : "";
+    const guides = agentDir ? guideIndex(join(agentDir, "skills"), undefined, skillsTool) : "";
     const text = `${notes}${guides ? `\n\n${guides}` : ""}\n\n${rules}`;
     cache.set(key, text);
     return text;

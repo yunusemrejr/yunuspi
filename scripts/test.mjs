@@ -134,6 +134,8 @@ async function main(args) {
       ['--test', '--test-timeout=120000', `--test-concurrency=${concurrency}`, ...reporters, ...native, ...plan.selected],
       {
         ...process.env, NODE_TEST_CONTEXT: undefined, PI_NEEDLE_DISK_CACHE: 'off', TMPDIR: tempRoot, TMP: tempRoot, TEMP: tempRoot,
+        // Wording that depends on the machine's yunskills launcher is tested with an explicit YUNSKILLS_BIN; every other test sees the machine without it.
+        YUNSKILLS_BIN: process.env.YUNSKILLS_BIN ?? path.join(tempRoot, 'no-yunskills'),
         ...(process.env.PI_TEST_OFFICE === '1' ? {} : { YUNUSPI_SKIP_OFFICE_RENDER: process.env.YUNUSPI_SKIP_OFFICE_RENDER ?? '1' }),
         ...(compileCache ? { NODE_COMPILE_CACHE: compileCache } : {}),
       },
