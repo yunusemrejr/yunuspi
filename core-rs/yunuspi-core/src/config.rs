@@ -365,6 +365,27 @@ mod tests {
         assert_eq!(found(None, Some("nope")), None);
     }
 
+    /// Subagents launch as `--provider <p> --model <p>/<id>:<level>`; before 0.69.1 that failed with
+    /// "Model not found: openai-codex/openai-codex/gpt-6-astra:high".
+    #[test]
+    fn a_child_launch_names_its_model_with_provider_prefix_and_level() {
+        let models = vec![json!({ "provider": "deepseek", "id": "deepseek-flash" })];
+        let id = |provider, id| {
+            matching(&models, provider, id)
+                .first()
+                .map(|model| model["id"].as_str().unwrap_or_default().to_owned())
+        };
+        assert_eq!(
+            id(Some("deepseek"), Some("deepseek/deepseek-flash:high")),
+            Some("deepseek-flash".to_owned())
+        );
+        assert_eq!(id(Some("deepseek"), Some("deepseek/gone:high")), None);
+        assert_eq!(
+            not_found(Some("deepseek"), Some("deepseek/gone:high")),
+            "Model not found: deepseek/gone:high"
+        );
+    }
+
     #[test]
     fn unsupported_apis_are_named() {
         let providers = json!({ "p": { "api": "anthropic-messages", "models": [{ "id": "m" }] } });

@@ -179,3 +179,16 @@ test('real SDK discovery enables and executes a native tool, preserves failure e
   assert.equal(checks.length,2);assert.equal(checks[0].isError,true);assert.equal(checks[1].isError,false);
   assert.ok(checks[0].content[0].text.includes('missing.html'));
 });
+
+test('a tool enabled by tool_search stays callable on later requests of the same run', {timeout:120_000}, async () => {
+  const workflow=await firstTurnTools('Make the dashboard trend chart and the PDF export better.',[
+    {name:'tool_search',arguments:{query:'responsive screenshot matrix',enable:true,detail:true}},
+    {name:'bash',arguments:{command:'true'}},
+    {name:'bash',arguments:{command:'true'}},
+    {name:'ui_explore',arguments:{source:'sample.html'}},
+  ]);
+  const last=workflow.results.at(-1);
+  assert.equal(last.toolName,'ui_explore');
+  assert.ok(!last.content[0].text.includes('not found'),last.content[0].text.slice(0,200));
+  assert.ok(workflow.contexts.at(-1).includes('ui_explore'),'ui_explore stays on the wire');
+});
