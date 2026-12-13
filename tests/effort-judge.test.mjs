@@ -232,7 +232,19 @@ test('the judge deadline and a reply that is not a verdict do hold the route', a
   fs.rmSync(holdsFile);
   const cut = rig([A, B], target => (target === A ? { stopReason: 'length', content: [] } : verdict));
   assert.equal((await ask(cut)).ok, true);
-  assert.equal(stored()[routeA].reason, 'stop length');
+  assert.equal(stored()[routeA].reason, 'incomplete');
+});
+
+test('an answer releases a hold another session set while the request was out', async () => {
+  setting('auto');
+  fs.rmSync(holdsFile, { force: true });
+  const rigged = rig([A, B], target => {
+    if (target === A) holdRoute(dir, routeA, 'http 429', Date.now());
+    return verdict;
+  });
+  assert.equal((await ask(rigged)).ok, true);
+  assert.deepEqual(rigged.seen, ['alpha-flash']);
+  assert.equal(stored()[routeA], undefined);
 });
 
 test('a corrupt holds file means no holds and is replaced by the next valid one', async () => {

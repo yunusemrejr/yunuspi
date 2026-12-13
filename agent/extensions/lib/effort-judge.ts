@@ -108,16 +108,16 @@ export async function askEffortJudge(ctx: any, site: string, state: unknown, que
       record(signal.aborted ? "cancelled" : result.stopReason === "error" ? "failed" : "completed", result.usage, result.stopReason === "error" && !signal.aborted ? failure : undefined);
       const refusal = isProviderPolicyRefusal({ stopReason: result?.stopReason, errorMessage: result?.errorMessage });
       if (signal.aborted || !["stop", "end_turn"].includes(result.stopReason)) {
-        return { ok: false, skipped: "decision-incomplete", refusal, hold: signal.aborted ? (late() ? "deadline" : undefined) : refusal ? undefined : failure ? failureKind(failure) : `stop ${result.stopReason}` };
+        return { ok: false, skipped: "decision-incomplete", refusal, hold: signal.aborted ? (late() ? "deadline" : undefined) : refusal ? undefined : failure ? failureKind(failure) : "incomplete" };
       }
       const raw = result.content.filter((block: any) => block.type === "text").map((block: any) => block.text).join("");
       let verdict;
       try { verdict = raw.length <= 800 ? JSON.parse(raw.trim().replace(/^```(?:json)?\s*\n?/i, "").replace(/\s*```$/, "").trim()) : null; }
-      catch { return { ok: false, skipped: "decision-invalid", refusal: false, hold: "invalid verdict" }; }
+      catch { return { ok: false, skipped: "decision-invalid", refusal, hold: refusal ? undefined : "invalid verdict" }; }
       const keys = Object.keys(questions);
       if (!verdict || typeof verdict !== "object" || Array.isArray(verdict) || Object.keys(verdict).length !== keys.length ||
         !keys.every(k => Object.hasOwn(verdict, k) && typeof verdict[k] === "number" && verdict[k] >= 0 && verdict[k] <= 1)) {
-        return { ok: false, skipped: "decision-invalid", refusal: false, hold: "invalid verdict" };
+        return { ok: false, skipped: "decision-invalid", refusal, hold: refusal ? undefined : "invalid verdict" };
       }
       const answers = Object.fromEntries(keys.map(name => [name, { type: "noul", noul: verdict[name] }]));
       return {
@@ -153,7 +153,8 @@ export async function askEffortJudge(ctx: any, site: string, state: unknown, que
   const attempt = async (candidate: any, remainingMs: number) => {
     const outcome = await tryModel(candidate, remainingMs);
     const route = routeOf(candidate), reason = outcome.ok ? undefined : outcome.hold;
-    if (outcome.ok) { if (holds.has(route)) remember.push(() => releaseRoute(holdsDir, route)); }
+    // Released whatever this ask read at its start: another session may have held the route meanwhile.
+    if (outcome.ok) remember.push(() => releaseRoute(holdsDir, route));
     else if (reason) remember.push(() => holdRoute(holdsDir, route, reason, Date.now()));
     return outcome;
   };
