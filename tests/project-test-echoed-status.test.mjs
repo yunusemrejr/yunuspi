@@ -12,23 +12,35 @@ register('data:text/javascript,'+encodeURIComponent(`export function resolve(n,c
 const {createProjectTestLifecycle}=await import(pathToFileURL(path.join(agent,'extensions/lib/project-tests.ts')));
 const {collectVerificationReceipts}=await import(pathToFileURL(path.join(agent,'extensions/lib/continuation-notice.ts')));
 
-/** A session with one changed source file and `node --test` as the planned check. */
-async function session(t,{planned=true}={}){
- const cwd=fs.mkdtempSync(path.join(os.tmpdir(),'test-echoed-status-')),tools={};
- const ctx={cwd,sessionManager:{getSessionId:()=>'echo-session'}};
- const api=createProjectTestLifecycle({registerTool:d=>tools[d.name]=d,getActiveTools:()=>['project_tests','bash'],appendEntry(){}});
- t.after(()=>{api.shutdown();fs.rmSync(cwd,{recursive:true,force:true});});
- await api.restore(ctx);api.input({source:'interactive',text:'Fix the value'});
- fs.writeFileSync(path.join(cwd,'value.js'),'export const value=1;');
- await api.result({toolName:'write',toolCallId:'w',input:{path:'value.js'},isError:false},ctx);
- if(planned)await tools.project_tests.execute('assess',{action:'assess',disposition:'required',reason:'The focused check covers the change.',commands:['node --test']},undefined,undefined,ctx);
- const run=async(command,text,{exit=0,isError=false}={})=>{
-  const event={toolName:'bash',toolCallId:'run-'+Math.random().toString(36).slice(2),input:{command}};
-  await api.call(event,ctx);
-  await api.result({...event,isError,details:{exitCode:exit},content:[{type:'text',text}]},ctx);
-  return api.snapshot().need;
+/** A session with changed source files (value.js unless `files` says otherwise) and `node --test` as the planned check. `setup` lays out the project before the first scan.
+ * `reopen()` is a fresh lifecycle restored from what the first one saved, as after a reload. */
+async function session(t,{planned=true,files=['value.js'],setup=()=>{}}={}){
+ const cwd=fs.mkdtempSync(path.join(os.tmpdir(),'test-echoed-status-')),branch=[];
+ t.after(()=>fs.rmSync(cwd,{recursive:true,force:true}));
+ const open=async()=>{
+  const tools={},ctx={cwd,sessionManager:{getSessionId:()=>'echo-session',getBranch:()=>branch}};
+  const api=createProjectTestLifecycle({registerTool:d=>tools[d.name]=d,getActiveTools:()=>['project_tests','bash'],
+   appendEntry:(customType,data)=>branch.push({type:'custom',customType,data:structuredClone(data)})});
+  t.after(()=>api.shutdown());
+  await api.restore(ctx);
+  const write=async(file,text='export const value=1;')=>{
+   fs.writeFileSync(path.join(cwd,file),text);
+   await api.result({toolName:'write',toolCallId:'w-'+file+Math.random().toString(36).slice(2),input:{path:file},isError:false},ctx);
+  };
+  const run=async(command,text,{exit=0,isError=false}={})=>{
+   const event={toolName:'bash',toolCallId:'run-'+Math.random().toString(36).slice(2),input:{command}};
+   await api.call(event,ctx);
+   await api.result({...event,isError,details:{exitCode:exit},content:[{type:'text',text}]},ctx);
+   return api.snapshot().need;
+  };
+  return {api,ctx,tools,run,write};
  };
- return {api,ctx,run};
+ setup(cwd);
+ const first=await open();
+ first.api.input({source:'interactive',text:'Fix the value'});
+ for(const file of files)await first.write(file);
+ if(planned)await first.tools.project_tests.execute('assess',{action:'assess',disposition:'required',reason:'The focused check covers the change.',commands:['node --test']},undefined,undefined,first.ctx);
+ return {...first,reopen:open,cwd,branch};
 }
 
 // The shell's own exit is the last command's (tail, cat), so every case reports exit 0 to the tool.
@@ -120,4 +132,159 @@ test('the completion gate line says what shape of run counts, inside its 160 cha
   assert.match(receipt.line,/Current checks unresolved/);
   assert.match(receipt.line,/echo "exit=\$\?"\.$/,'the counted shape closes the line the gate prints');
  }
+});
+
+// A project with no test setup has nothing to run but its own files: a changed script that ran and exited 0 is its check.
+// Live trial 2026-12-13 (/tmp/yp-trial1): write primes.py, run it once, answer; the follow-up cost six more model calls.
+const noSetup={planned:false,files:['primes.py']};
+const PRIMES='2\n3\n5\n7\n11\n13\n17\n19\n23\n29';
+const FOLLOW_UP=/^\[project tests\]/;
+
+test('a changed script that ran directly and exited 0 settles a project with no test setup',async t=>{
+ const {api,run}=await session(t,noSetup);
+ assert.match(api.notice(),FOLLOW_UP,'before the run the follow-up is owed');
+ assert.equal(await run('python3 primes.py; echo "exit=$?"',PRIMES+'\nexit=0'),null);
+ assert.equal(api.notice(),'','no follow-up once it ran');
+ const state=api.snapshot();
+ assert.match(state.assessment.reason,/primes\.py: ran directly, exit 0/);
+ assert.deepEqual(state.plannedChecks.map(c=>[c.command,c.outcome]),[['python3 primes.py','passed']]);
+});
+
+for(const [files,command,text] of [
+ [['primes.py'],'python3 primes.py',PRIMES],
+ [['primes.py'],'cd . && python3 primes.py',PRIMES],
+ [['primes.py'],'LC_ALL=C python3 primes.py; echo "exit=$?"',PRIMES+'\nexit=0'],
+ [['primes.py'],'python3 primes.py > /tmp/primes-out.txt 2>&1; echo "exit=$?"; tail -3 /tmp/primes-out.txt','exit=0\n23\n29'],
+ [['app.js'],'node app.js; echo "exit=$?"','ok\nexit=0'],
+ [['run.sh'],'bash ./run.sh','ok'],
+ [['run.sh'],'./run.sh; echo "exit=$?"','ok\nexit=0'],
+]){
+ test(`a direct run counts: ${command}`,async t=>{
+  const {run}=await session(t,{planned:false,files});
+  assert.equal(await run(command,text),null);
+ });
+}
+
+test('a failed run, a run that proves nothing about the file, or a run it is not, leaves the follow-up',async t=>{
+ const failed=await session(t,noSetup);
+ assert.equal(await failed.run('python3 primes.py; echo "exit=$?"','Traceback\nexit=1'),'assessment','exit 1 echoed although the shell exited 0');
+ assert.match(failed.api.notice(),FOLLOW_UP);
+ const unreadable=await session(t,noSetup);
+ assert.equal(await unreadable.run('python3 primes.py; echo "exit=$?"',PRIMES),'assessment','the echo line is missing from the result');
+ for(const command of ['python3 -m py_compile primes.py','python3 -c "import primes"','python3 other.py','cat primes.py','node --check primes.py','bash -n primes.py']){
+  const {run}=await session(t,noSetup);
+  assert.equal(await run(command,'ok'),'assessment',command);
+ }
+ const cut=await session(t,noSetup);
+ assert.equal(await cut.run('python3 primes.py || true','ok'),'assessment','a run whose status is hidden');
+});
+
+test('a run before the last change of the project does not count',async t=>{
+ const {api,run,write}=await session(t,noSetup);
+ assert.equal(await run('python3 primes.py','ok'),null);
+ await write('primes.py','print(1)');
+ assert.equal(api.snapshot().need,'assessment');
+ assert.match(api.notice(),FOLLOW_UP);
+ assert.equal(await run('python3 primes.py','ok'),null,'run again after the change');
+});
+
+test('every changed file needs its own direct run',async t=>{
+ const {run}=await session(t,{planned:false,files:['main.py','helper.py']});
+ assert.equal(await run('python3 main.py','ok'),'assessment','helper.py never ran');
+ assert.equal(await run('python3 helper.py','ok'),null);
+});
+
+test('a project with a manifest, test or script keeps the follow-up',async t=>{
+ const setups={
+  'package.json':cwd=>fs.writeFileSync(path.join(cwd,'package.json'),'{"scripts":{"test":"node --test"}}'),
+  'a test file':cwd=>fs.writeFileSync(path.join(cwd,'test_other.py'),'def test_x(): pass'),
+  'a Makefile':cwd=>fs.writeFileSync(path.join(cwd,'Makefile'),'all:\n\ttrue\n'),
+ };
+ for(const [name,setup] of Object.entries(setups)){
+  const {api,run}=await session(t,{...noSetup,setup});
+  assert.equal(await run('python3 primes.py; echo "exit=$?"',PRIMES+'\nexit=0'),'assessment',name);
+  assert.match(api.notice(),FOLLOW_UP,name);
+ }
+});
+
+test('the follow-up asks to end with what the owner asked for',async t=>{
+ const {api}=await session(t,noSetup);
+ assert.match(api.notice(),/End with what the owner asked for; this check gets one line at most\./);
+});
+
+// Shapes that hide the script's own exit, run something else, or name a file that did not change: each leaves the follow-up.
+for(const [command,text] of [
+ ['python3 primes.py || true','ok'],
+ ['python3 primes.py; true','ok'],
+ ['(python3 primes.py)','ok'],
+ ['python3 primes.py | cat','Traceback (most recent call last)'],
+ ['python3 other.py','ok'],
+ ['python3 -c "import primes"','ok'],
+]){
+ test(`a run that is not the changed script's own exit leaves the follow-up: ${command}`,async t=>{
+  const {api,run}=await session(t,noSetup);
+  assert.equal(await run(command,text),'assessment');
+  assert.match(api.notice(),FOLLOW_UP);
+ });
+}
+
+test('a failing script behind a pipe to tail counts as failed, through the pipefail the lifecycle adds',async t=>{
+ const {api,ctx}=await session(t,noSetup);
+ const event={toolName:'bash',toolCallId:'piped',input:{command:'python3 primes.py | tail -3'}};
+ await api.call(event,ctx);
+ assert.match(event.input.command,/^set -o pipefail; python3 primes\.py \| tail -3$/,'the exit of the script, not tail, becomes the result');
+ await api.result({...event,isError:true,details:{exitCode:1},content:[{type:'text',text:'Traceback (most recent call last)'}]},ctx);
+ assert.deepEqual(api.snapshot().checks.map(c=>[c.direct,c.outcome]),[['primes.py','failed']]);
+ assert.equal(api.snapshot().need,'assessment');
+ assert.match(api.notice(),FOLLOW_UP);
+});
+
+test('a script path in quotes, with a space, is the file it names',async t=>{
+ const {api,run}=await session(t,{planned:false,files:['my script.py']});
+ assert.equal(await run('python3 "my script.py"','ok'),null);
+ assert.match(api.snapshot().assessment.reason,/my script\.py: ran directly, exit 0/);
+});
+
+test('a direct run survives a reload; a change after it brings the follow-up back',async t=>{
+ const first=await session(t,noSetup);
+ assert.equal(await first.run('python3 primes.py; echo "exit=$?"',PRIMES+'\nexit=0'),null);
+ const {api,write}=await first.reopen();
+ assert.deepEqual(api.snapshot().checks.map(c=>[c.direct,c.outcome]),[['primes.py','passed']],'the receipt keeps the file it ran');
+ assert.match(api.snapshot().assessment.reason,/primes\.py: ran directly, exit 0/);
+ assert.equal(api.snapshot().need,null);assert.equal(api.notice(),'','an unchanged tree owes nothing after the reload');
+ api.input({source:'interactive',text:'Continue'});
+ assert.equal(api.snapshot().need,null);
+ await write('primes.py','print(1)');
+ assert.equal(api.snapshot().need,'assessment');assert.match(api.notice(),FOLLOW_UP,'the file changed after the restore');
+});
+
+test('a run before a reload still covers its file, so the other file closes the need after it',async t=>{
+ const first=await session(t,{planned:false,files:['a.py','b.py']});
+ assert.equal(await first.run('python3 a.py','ok'),'assessment','b.py has not run');
+ const {api,run}=await first.reopen();
+ api.input({source:'interactive',text:'Continue'});
+ assert.equal(await run('python3 b.py','ok'),null);
+ assert.equal(api.notice(),'');
+ assert.match(api.snapshot().assessment.reason,/a\.py: ran directly, exit 0; b\.py: ran directly, exit 0/);
+});
+
+test('a file that changed while the session was down is not covered by the run before it',async t=>{
+ const first=await session(t,{planned:false,files:['a.py','b.py']});
+ assert.equal(await first.run('python3 a.py','ok'),'assessment');
+ fs.writeFileSync(path.join(first.cwd,'a.py'),'print("changed meanwhile")');
+ const {api,run}=await first.reopen();
+ api.input({source:'interactive',text:'Continue'});
+ assert.equal(await run('python3 b.py','ok'),'assessment','a.py ran on other bytes');
+ assert.match(api.notice(),FOLLOW_UP);
+});
+
+test('a saved receipt keeps its whole file name or none of it',async t=>{
+ const first=await session(t,noSetup);
+ assert.equal(await first.run('python3 primes.py','ok'),null);
+ const saved=first.branch.findLast(e=>e.customType==='project-test-checkpoint-v1').data;
+ saved.checks[0].direct='d/'.repeat(2049);
+ const {api}=await first.reopen();
+ assert.equal(api.snapshot().checks[0].direct,undefined,'over 4096 characters is dropped, not cut');
+ saved.checks[0].direct='primes.py';
+ assert.equal((await first.reopen()).api.snapshot().checks[0].direct,'primes.py');
 });

@@ -122,7 +122,12 @@ export default function checkGate(pi: ExtensionAPI, getReach?: (cwd: string) => 
 		reviewed.delete(event.toolCallId);
 		const input = event.input as Record<string, unknown> | undefined;
 		const shellCommand = (name === "bash" || name === "bg_run") && typeof input?.command === "string" ? input.command : "";
-		try { selfReview.tool(event.isError !== true && (isEditTool(name) || shellCommand !== "" && shellWrittenFiles(shellCommand).length > 0)); } catch { /* never breaks a tool result */ }
+		try {
+			// A failed command that writes files still changed them: it ends the validity of an earlier pass, though it is no edit.
+			const shellWrites = shellCommand !== "" && shellWrittenFiles(shellCommand).length > 0;
+			const edited = event.isError !== true && (isEditTool(name) || shellWrites);
+			selfReview.tool(edited, edited || shellWrites);
+		} catch { /* never breaks a tool result */ }
 		try {
 			if (name === "ask_user" && !event.isError && ["auto", "dismissed"].includes(event.details?.outcome) && typeof event.details?.question === "string") unanswered.push(event.details.question);
 			if (WRITE_TOOLS.has(name)) {
@@ -163,7 +168,9 @@ export default function checkGate(pi: ExtensionAPI, getReach?: (cwd: string) => 
 			}
 			// A command managed bash moved to the background has no result yet: it proves nothing until it ends.
 			if (name === "bash" && output.includes("[managed bash] Still running — detached")) return;
-			ledger.check(command, { failed: event.isError === true || typeof exit === "number" && exit !== 0, output, background: name === "bg_run", taskId: name === "bg_run" ? event.details?.task?.id : undefined });
+			const outcome = ledger.check(command, { failed: event.isError === true || typeof exit === "number" && exit !== 0, output, background: name === "bg_run", taskId: name === "bg_run" ? event.details?.task?.id : undefined });
+			// A pass that wrote no file is evidence for the edit before it; an output file is a new edit.
+			if (outcome?.kind === "pass" && typeof event.toolCallId === "string" && !shellWrittenFiles(command).length) selfReview.passed(event.toolCallId);
 		} catch { /* a gate never breaks a tool result */ }
 	});
 
@@ -171,6 +178,7 @@ export default function checkGate(pi: ExtensionAPI, getReach?: (cwd: string) => 
 		if (event.toolName === "subagent") subagents++;
 		// A push started with bg_run is still a push.
 		if (event.toolName !== "bash" && event.toolName !== "bg_run") return;
+		try { if (typeof event.toolCallId === "string") selfReview.started(event.toolCallId); } catch { /* never wedges a command */ }
 		const command = typeof event.input?.command === "string" ? event.input.command : "";
 		if (!command || wasHeld(command) || !isPublishCommand(command) && !isDeployCommand("bash", { command })) return;
 		try {

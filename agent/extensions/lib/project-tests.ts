@@ -22,7 +22,7 @@ const ENTRY = 'project-test-checkpoint-v1';
 /** pi-background-tasks' terminal publication channel (extension-api.ts). */
 const BG_TERMINAL_CHANNEL = 'pi-background-tasks:terminal:v1';
 const MAX_FOLLOWUPS = 2;
-type Check = { key: string; label: string; revision: number; outcome: 'passed' | 'failed' | 'unknown' | 'running'; callId: string; handle?: string; tree?: string; diagnostics?: ReturnType<typeof testDiagnostics> };
+type Check = { key: string; label: string; direct?: string; revision: number; outcome: 'passed' | 'failed' | 'unknown' | 'running'; callId: string; handle?: string; tree?: string; diagnostics?: ReturnType<typeof testDiagnostics> };
 type Assessment = { revision: number; disposition: 'required' | 'not_needed' | 'blocked'; reason: string; checks: { key: string; label: string }[]; adopted?: true };
 type ChangeAttribution = { status: 'current_session' | 'another_session' | 'unattributed'; sessionId?: string; detail?: string };
 type State = { root: string; revision: number; changed: string[]; attribution: Record<string, ChangeAttribution>; assessment?: Assessment; checks: Check[]; evidence: Check[]; tree?: string; treeComplete?: boolean; followups: number; paused: boolean; optedOut: boolean };
@@ -124,7 +124,7 @@ function sanitizeRestoredChecks(checks: unknown, revision: number): Check[] {
     out.push({ key: candidate.key, label: typeof candidate.label === 'string' ? candidate.label : 'check', revision,
       outcome: candidate.outcome === 'running' ? 'unknown' : candidate.outcome,
       callId: typeof candidate.callId === 'string' ? candidate.callId : '',
-      ...(typeof candidate.tree === 'string' ? { tree: candidate.tree } : {}) });
+      ...(typeof candidate.tree === 'string' ? { tree: candidate.tree } : {}), ...(typeof candidate.direct === 'string' && candidate.direct.length <= 4096 ? { direct: candidate.direct } : {}) });
   }
   return out;
 }
@@ -151,7 +151,7 @@ function sanitizeRestoredAttribution(value: unknown, changed: string[]): Record<
  * Explicit plans support arbitrary project runners, still as simple commands.
  * Every rejection carries a specific reason so the caller learns the rule in
  * one round trip instead of guessing across retries. */
-type CheckVerdict = { check: { key: string; label: string } } | { reason: string };
+type CheckVerdict = { check: { key: string; label: string }; script?: string } | { reason: string };
 /** Split only unquoted AND operators (or `;`). A literal test argument may itself
  * contain &&; changing it changes the exact command receipt, not its shape. */
 function checkSegments(command: string, separator: '&&' | ';' = '&&'): string[] {
@@ -164,6 +164,8 @@ function checkSegments(command: string, separator: '&&' | ';' = '&&'): string[] 
   parts.push(command.slice(start));
   return parts;
 }
+/** Programs whose first argument is the script they run. */
+const INTERPRETER = /^(?:python\d*(?:\.\d+)?|node(?:js)?|bash|sh|ruby|deno|bun|php\d*(?:\.\d+)*|perl)$/;
 function checkCommandInner(command: unknown, cwd: string, declared: boolean): CheckVerdict {
   if (typeof command !== 'string' || !command.trim()) return { reason: 'empty command' };
   if (command.length > 2000) return { reason: 'over 2000 characters' };
@@ -239,7 +241,11 @@ function checkCommandInner(command: unknown, cwd: string, declared: boolean): Ch
     // the need stays unresolved forever, and automatic reviews stay off.
     || /^php(?:\d+(?:\.\d+)*)?$/.test(executable) && tokens[1] === '-l' && tokens.length > 2 && tokens.slice(2).every(t => !t.startsWith('-'));
   if (!runner && !declared) return { reason: 'not a recognized test runner; declare it explicitly in an assessment plan to use it' };
-  return { check: { key: digest(JSON.stringify([directory, commandTokens])), label: command.trim() } };
+  // The file the command runs: the interpreter's first argument, or the program path itself. A flag before it
+  // (`node --check f.js`, `bash -n f.sh`, `python3 -c ...`) means the command does something else with the file.
+  const argument = INTERPRETER.test(executable) ? tokens[/^(?:deno|bun)$/.test(executable) && tokens[1] === 'run' ? 2 : 1] : /\//.test(tokens[0]) ? tokens[0] : undefined;
+  const script = argument && !argument.startsWith('-') ? path.resolve(directory, argument) : undefined;
+  return { check: { key: digest(JSON.stringify([directory, commandTokens])), label: command.trim() }, ...(script ? { script } : {}) };
 }
 
 /** Output shaping that leaves the check's exit observable: a trailing
@@ -324,6 +330,12 @@ function reconCommand(command: string): boolean {
 export function projectCheckCommand(command: unknown, cwd: string, declared = false) {
   const verdict = checkCommandInner(command, cwd, declared);
   return 'check' in verdict ? verdict.check : null;
+}
+
+/** The absolute path of the script a simple command runs (`python3 f.py`, `./run.sh`, behind `cd` and literal env), or undefined. */
+export function scriptRunBy(command: unknown, cwd: string): string | undefined {
+  const verdict = checkCommandInner(command, cwd, true);
+  return 'script' in verdict ? verdict.script : undefined;
 }
 
 /** Specific rejection reason for a declare attempt, or null when accepted.
@@ -452,7 +464,7 @@ export function createProjectTestLifecycle(pi: any, options: { shadow?: boolean;
   let hashes: Record<string, string> = {};
   const sourceDigests: SourceDigests = new Map();
   let lastCtx: any;
-  const starts = new Map<string, { revision: number; tree?: string; check: { key: string; label: string }; epoch: number; observeOnly?: boolean; echo?: { status: string; at: 'first' | 'last' }; chain?: { key: string; label: string; observeOnly: boolean }[] }>();
+  const starts = new Map<string, { revision: number; tree?: string; check: { key: string; label: string }; epoch: number; observeOnly?: boolean; direct?: string; echo?: { status: string; at: 'first' | 'last' }; chain?: { key: string; label: string; observeOnly: boolean }[] }>();
   const earlyTerminals = new Map<string, any>();
   // Recent commands that LOOK like a planned check (same executable) but did
   // not match any receipt key: the usual cause is composition (trailing echo,
@@ -468,6 +480,16 @@ export function createProjectTestLifecycle(pi: any, options: { shadow?: boolean;
   };
   const discover = options.discover ?? projectTestFacts;
   const enabled = () => (process.env.PI_PROJECT_TESTS ?? 'on').toLowerCase() !== 'off';
+  /** A project with no manifest, test file or script has no runner to find: the files it has are run directly. Unknown or cut-short facts say nothing. */
+  const noTestSetup = () => !!facts && !facts.unavailable && !facts.truncated && !facts.manifests?.length && !facts.tests?.length && !facts.scripts?.length;
+  /** The changed file this command runs as its script, in a project with no test setup. */
+  const directRunOf = (command: unknown, cwd: string): string | undefined => {
+    if (!noTestSetup()) return undefined;
+    const script = scriptRunBy(command, cwd);
+    if (!script) return undefined;
+    const file = path.relative(canonicalPath(state.root || cwd), canonicalPath(script)).split(path.sep).join('/');
+    return state.changed.includes(file) ? file : undefined;
+  };
   const capable = () => pi.getActiveTools?.().includes('project_tests') && pi.getActiveTools?.().some((t: string) => ['bash', 'bg_run'].includes(t));
   const snapshots = createSnapshotWriter(ENTRY);
   const save = () => { try { snapshots.write(pi, { ...state, changed: state.changed.slice(-128), attribution: Object.fromEntries(state.changed.slice(-128).map(file => [file, state.attribution[file]]).filter(([, value]) => value)), checks: state.checks.slice(-32),
@@ -605,7 +627,7 @@ export function createProjectTestLifecycle(pi: any, options: { shadow?: boolean;
           + (unmatched.revision === state.revision && unmatched.commands.length
             ? ` These ran but matched no planned check (other composition changes the receipt key; run the planned command exactly): ${unmatched.commands.map(c => JSON.stringify(c)).join('; ')}.`
             : '');
-    return `[project tests] ${state.changed.length} observed source/config change(s), revision ${state.revision}. ${message} Inspect scripts and configuration before running them; respect user scope and permissions, use existing dependencies and avoid unrelated installs. No scripts are automatically executed.`;
+    return `[project tests] ${state.changed.length} observed source/config change(s), revision ${state.revision}. ${message} Inspect scripts and configuration before running them; respect user scope and permissions, use existing dependencies and avoid unrelated installs. No scripts are automatically executed. End with what the owner asked for; this check gets one line at most.`;
   };
   /** A recognized test runner that passed after the latest change IS the verification plan: the agent ran the
    * checks first and recording them was bookkeeping that cost a model turn (29 of 123 measured follow-ups). The
@@ -616,14 +638,18 @@ export function createProjectTestLifecycle(pi: any, options: { shadow?: boolean;
     if (!enabled() || !active || options.shadow || state.paused || state.optedOut || !state.changed.length) return;
     const own = state.assessment?.revision === state.revision && state.assessment.adopted === true;
     if (state.assessment?.revision === state.revision && !own) return;
-    const latest = [...new Map(state.checks.filter(c => c.revision === state.revision).map(c => [c.key, c] as const)).values()];
+    // Direct runs verify only when every changed file has had a passing one on this revision: a helper no run reached is unverified.
+    const ran = new Set(state.checks.filter(c => c.direct && c.revision === state.revision && c.outcome === 'passed').map(c => c.direct));
+    const allRan = state.changed.every(file => ran.has(file));
+    const latest = [...new Map(state.checks.filter(c => c.revision === state.revision && (!c.direct || allRan)).map(c => [c.key, c] as const)).values()];
     if (!own && (!latest.some(c => c.outcome === 'passed') || latest.some(c => c.outcome === 'running'))) return;
     if (!latest.length) return;
-    state.assessment = { revision: state.revision, disposition: 'required', adopted: true, reason: `Adopted from observed runs on this revision (${latest.map(c => `${c.outcome}: ${c.label}`).join('; ').slice(0, 600)}).`, checks: latest.map(({ key, label }) => ({ key, label })) };
+    const described = latest.map(c => c.direct ? `${c.direct}: ran directly, ${c.outcome === 'passed' ? 'exit 0' : c.outcome}` : `${c.outcome}: ${c.label}`);
+    state.assessment = { revision: state.revision, disposition: 'required', adopted: true, reason: `Adopted from observed runs on this revision (${described.join('; ').slice(0, 600)}).`, checks: latest.map(({ key, label }) => ({ key, label })) };
     save();
   };
-  const receipt = (start: { revision: number; tree?: string; check: { key: string; label: string }; observeOnly?: boolean }, callId: string, outcome: Check['outcome'], handle?: string, diagnostics?: ReturnType<typeof testDiagnostics>) => {
-    const receipt = { ...start.check, revision: start.revision, outcome, callId, ...(start.tree ? { tree: start.tree } : {}), ...(handle ? { handle } : {}), ...(diagnostics ? { diagnostics } : {}) };
+  const receipt = (start: { revision: number; tree?: string; check: { key: string; label: string }; observeOnly?: boolean; direct?: string }, callId: string, outcome: Check['outcome'], handle?: string, diagnostics?: ReturnType<typeof testDiagnostics>) => {
+    const receipt = { ...start.check, revision: start.revision, outcome, callId, ...(start.tree ? { tree: start.tree } : {}), ...(handle ? { handle } : {}), ...(diagnostics ? { diagnostics } : {}), ...(start.direct ? { direct: start.direct } : {}) };
     // A newer failed/running/unknown receipt must retire an older reusable
     // pass before live checks are discarded at a later scope boundary.
     state.evidence = state.evidence.filter(c => c.key !== receipt.key || Boolean(receipt.tree && c.tree !== receipt.tree));
@@ -767,7 +793,7 @@ export function createProjectTestLifecycle(pi: any, options: { shadow?: boolean;
       const shape = shaped ?? echoed;
       if (shape) {
         const bare = projectCheckCommand(shape.body, ctx.cwd, true);
-        if (bare && (state.assessment?.checks.some(c => c.key === bare.key) || projectCheckCommand(shape.body, ctx.cwd))) {
+        if (bare && (state.assessment?.checks.some(c => c.key === bare.key) || projectCheckCommand(shape.body, ctx.cwd) || directRunOf(shape.body, ctx.cwd))) {
           candidate = bare;
         }
       }
@@ -776,13 +802,15 @@ export function createProjectTestLifecycle(pi: any, options: { shadow?: boolean;
         // observable, planned or not.
         if (shaped.pipefail && !shaped.pipefailSet && (candidate || isTestLikeCommand(shaped.body)) && typeof event.input?.command === 'string') event.input.command = `set -o pipefail; ${event.input.command}`;
       }
-      const check = candidate && (state.assessment?.checks.some(c => c.key === candidate!.key) ? candidate : projectCheckCommand(shape && candidate ? shape.body : event.input?.command, ctx.cwd));
+      const runBody = shape && candidate ? shape.body : event.input?.command;
+      const direct = candidate ? directRunOf(runBody, ctx.cwd) : undefined;
+      const check = candidate && (state.assessment?.checks.some(c => c.key === candidate!.key) ? candidate : projectCheckCommand(runBody, ctx.cwd) ?? (direct ? candidate : null));
       if (candidate && (check || !reconCommand(candidate.label))) {
         // Only checks need a pre-command source identity. Other shell calls are still scanned on their result
         // to observe mutations; scanning both sides of every rg/git/read-only probe added no verification.
         await scan(ctx);
         if (starts.size >= 64) starts.delete(starts.keys().next().value!);
-        starts.set(event.toolCallId, { revision: state.revision, tree: state.tree, check: candidate, epoch, observeOnly: !check, ...(echoed ? { echo: { status: echoed.status, at: echoed.at } } : {}) });
+        starts.set(event.toolCallId, { revision: state.revision, tree: state.tree, check: candidate, epoch, observeOnly: !check, ...(direct ? { direct } : {}), ...(echoed ? { echo: { status: echoed.status, at: echoed.at } } : {}) });
       } else if (!candidate && (chain = andChainChecks(event.input?.command, ctx.cwd, c => !!state.assessment?.checks.some(p => p.key === c.key) || !!projectCheckCommand(c.label, ctx.cwd)))) {
         await scan(ctx);
         if (chain.pipefail && typeof event.input?.command === 'string' && !/^\s*set -o pipefail\b/.test(event.input.command)) event.input.command = `set -o pipefail; ${event.input.command}`;
