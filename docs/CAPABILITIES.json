@@ -3020,7 +3020,7 @@
       {
         "name": "project-memory",
         "source": "agent/extensions/pi-vector-memory.ts",
-        "line": 667
+        "line": 682
       },
       {
         "name": "prompt-workflow",
@@ -4148,7 +4148,7 @@
           "registerTool() receives a computed or indirect definition; the runtime name is not inferred"
         ],
         "lines": [
-          643
+          658
         ]
       },
       {

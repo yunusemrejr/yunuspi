@@ -1438,7 +1438,9 @@ test('other-project recall is read-only, checks identity and reads the committed
   cleanup(t, dir);
   const owner = openTestStore(dir);
   const file = owner.dbPath;
+  const version = owner.dataVersion();
   owner.setMeta('example', 'committed');
+  assert.notEqual(owner.dataVersion(), version, 'the writing connection sees its own changes');
   const options = { projectId: owner.projectId, create: false };
   const reader = trackedStore(file, options);
   assert.throws(() => reader.setMeta('example', 'accidental change'), /readonly/i);

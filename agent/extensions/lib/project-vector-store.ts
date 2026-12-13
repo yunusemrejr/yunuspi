@@ -497,9 +497,11 @@ export class ProjectVectorStore {
     this.db.close();
   }
 
-  /** Changes committed by other SQLite connections since this connection opened. */
-  dataVersion(): number {
-    return Number((this.db.prepare('PRAGMA data_version').get() as { data_version: number }).data_version);
+  /** Both counters are connection-local. data_version alone misses our own writes. */
+  dataVersion(): string {
+    const row = this.db.prepare('SELECT data_version, total_changes() AS writes FROM pragma_data_version')
+      .get() as { data_version: number; writes: number };
+    return `${row.data_version}:${row.writes}`;
   }
 
   getMeta(key: string): string | undefined {

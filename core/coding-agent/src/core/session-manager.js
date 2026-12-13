@@ -2,7 +2,7 @@ import { uuidv7 } from "@yunuspi/ai/utils/uuid";
 import { randomUUID } from "crypto";
 import { closeSync, constants, createReadStream, existsSync, fstatSync, fsyncSync, ftruncateSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, rmSync, statSync, unlinkSync, watch, writeFileSync, writeSync, } from "fs";
 import { lstat, open, readdir } from "fs/promises";
-import { basename, dirname, join, resolve } from "path";
+import { basename, dirname, isAbsolute, join, resolve } from "path";
 import { StringDecoder } from "string_decoder";
 import { APP_NAME, getAgentDir as getDefaultAgentDir, getSessionsDir } from "../config.js";
 import { normalizePath, resolvePath } from "../utils/paths.js";
@@ -420,7 +420,14 @@ const discoveryFlags = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (const
 async function* readSessionLines(filePath, headerOnly) {
     const lines = [];
     const reader = createSessionLineReader(line => lines.push(line));
-    for await (const chunk of createReadStream(filePath, { flags: discoveryFlags, highWaterMark: headerOnly ? SESSION_HEADER_READ_BUFFER_SIZE : undefined })) {
+    // Allow legacy metadata larger than the synchronous 1 MiB scan while
+    // bounding an unterminated line. Probe one extra byte to distinguish EOF.
+    const limit = 4 * MAX_SESSION_HEADER_SCAN_BYTES;
+    const options = headerOnly ? { highWaterMark: SESSION_HEADER_READ_BUFFER_SIZE, end: limit } : {};
+    let bytes = 0;
+    for await (const chunk of createReadStream(filePath, { flags: discoveryFlags, ...options })) {
+        bytes += chunk.length;
+        if (headerOnly && bytes > limit) return;
         reader.append(chunk);
         yield* lines.splice(0);
     }
@@ -670,7 +677,7 @@ function getSessionHeaderCwd(header) {
     return typeof cwd === "string" ? cwd : undefined;
 }
 function sessionCwdMatches(cwd, resolvedCwd) {
-    if (!cwd) return false;
+    if (!cwd || !isAbsolute(cwd)) return false;
     try { return resolvePath(cwd) === resolvedCwd; } catch { return false; }
 }
 /** Exported for testing */

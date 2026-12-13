@@ -101,3 +101,25 @@ test('a unique ID lookup stops at the header of unrelated large transcripts', as
   assert.equal((await createSessionManager({ sessionId: 'selected' }, cwd, dir)).getSessionId(), 'selected');
   assert.ok(streamed > 0 && streamed <= 8192, `read ${streamed} unrelated bytes`);
 });
+
+test('relative header paths cannot claim the invoking project, and oversized ID scans stop early', async t => {
+  const { dir, write, cwd } = fixture(t);
+  const relative = write('relative', cwd, 'rel', { cwd: '.' });
+  assert.equal(findMostRecentSession(dir, process.cwd()), null);
+  assert.deepEqual(await SessionManager.list(process.cwd(), dir), []);
+  fs.unlinkSync(relative);
+  const huge = write('huge', cwd, 'huge', { annotation: 'x'.repeat(5 * 1024 * 1024) });
+  const found = write('small');
+  const original = fs.createReadStream;
+  let bytes = 0;
+  t.mock.method(fs, 'createReadStream', (file, options) => {
+    const stream = original(file, options);
+    if (file === huge) stream.on('data', chunk => { bytes += chunk.length; });
+    return stream;
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  assert.equal((await createSessionManager({ session: 'small' }, cwd, dir)).getSessionFile(), found);
+  assert.ok(bytes > 0 && bytes <= 4 * 1024 * 1024 + 1);
+  assert.equal(SessionManager.open(huge).getSessionId(), 'huge', 'explicit paths still load legacy files');
+});
