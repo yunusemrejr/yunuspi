@@ -616,10 +616,19 @@ export function createProjectTestLifecycle(pi: any, options: { shadow?: boolean;
     const item = projectTestsVerification();
     return item ? [{ source: 'project-tests', id: item.id, revision: String(state.revision), state: item.state, count: state.changed.length, line: `project tests: ${item.text}`, brief: item.brief }] : [];
   };
+  /** Changed files with no passing direct run on this revision. */
+  const notYetRun = () => {
+    const ran = new Set(state.checks.filter(c => c.direct && c.revision === state.revision && c.outcome === 'passed').map(c => c.direct));
+    return state.changed.filter(file => !ran.has(file));
+  };
   const advice = () => {
     const need = projectTestNeed(state);
     if (!need || need === 'running') return '';
-    const message = need === 'assessment'
+    // With no runner to name, the cheapest true check is the file itself: say so, and say which files are still owed.
+    const unrun = need === 'assessment' && noTestSetup() ? notYetRun() : [];
+    const message = unrun.length
+      ? `This project has no test setup, so each changed file is checked by running it (python3 file.py, node file.js, ./file.sh): exit 0 on the current revision is adopted automatically. Not yet run: ${unrun.slice(0, 5).join(', ')}${unrun.length > 5 ? ` and ${unrun.length - 5} more` : ''}. For a file that cannot run on its own, use project_tests({action:"assess"}) to record not_needed or blocked with a concrete reason. ` + COUNTED_RUN
+      : need === 'assessment'
       ? 'Run the known focused check directly: current test-runner receipts are adopted automatically, so inspect/assess is not a prerequisite. Use project_tests({action:"inspect"}) only when the test setup or remaining evidence is unclear. Add regression coverage for changed contracts or demonstrated defects; avoid redundant runs and tests that mirror implementation. Use assess only to declare a different verification scope or record not_needed/blocked with a concrete reason. ' + COUNTED_RUN
       : need === 'failed'
         ? 'A planned check failed. Inspect its actual failure, repair the cause or outdated test, then rerun the focused check. Preserve unrelated/baseline failures in a blocked assessment with a reason; do not suppress tests just to obtain green output.'
@@ -639,8 +648,7 @@ export function createProjectTestLifecycle(pi: any, options: { shadow?: boolean;
     const own = state.assessment?.revision === state.revision && state.assessment.adopted === true;
     if (state.assessment?.revision === state.revision && !own) return;
     // Direct runs verify only when every changed file has had a passing one on this revision: a helper no run reached is unverified.
-    const ran = new Set(state.checks.filter(c => c.direct && c.revision === state.revision && c.outcome === 'passed').map(c => c.direct));
-    const allRan = state.changed.every(file => ran.has(file));
+    const allRan = !notYetRun().length;
     const latest = [...new Map(state.checks.filter(c => c.revision === state.revision && (!c.direct || allRan)).map(c => [c.key, c] as const)).values()];
     if (!own && (!latest.some(c => c.outcome === 'passed') || latest.some(c => c.outcome === 'running'))) return;
     if (!latest.length) return;

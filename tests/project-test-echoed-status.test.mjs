@@ -150,6 +150,19 @@ test('a changed script that ran directly and exited 0 settles a project with no 
  assert.deepEqual(state.plannedChecks.map(c=>[c.command,c.outcome]),[['python3 primes.py','passed']]);
 });
 
+test('with no test setup the follow-up names the files still to run, and a project with a runner keeps its own wording',async t=>{
+ const two={planned:false,files:['a.py','b.py']};
+ const text=(await session(t,two)).api.notice();
+ assert.match(text,/no test setup[^]*Not yet run: a\.py, b\.py\./);
+ assert.doesNotMatch(text,/test-runner receipts/);
+ const {api,run}=await session(t,two);
+ assert.equal(await run('python3 a.py','ok'),'assessment');
+ assert.match(api.notice(),/Not yet run: b\.py\./,'the file that ran is no longer listed');
+ const withRunner=await session(t,{planned:false,files:['value.js'],setup:cwd=>fs.writeFileSync(path.join(cwd,'package.json'),'{"scripts":{"test":"node --test"}}')});
+ assert.match(withRunner.api.notice(),/test-runner receipts are adopted automatically/);
+ assert.doesNotMatch(withRunner.api.notice(),/no test setup/);
+});
+
 for(const [files,command,text] of [
  [['primes.py'],'python3 primes.py',PRIMES],
  [['primes.py'],'cd . && python3 primes.py',PRIMES],
