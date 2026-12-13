@@ -1,7 +1,7 @@
 //! Reading a session file, and repairing the tail an interrupted write left.
 
 use std::fs::File;
-use std::io::{self, BufRead, BufReader, Seek, SeekFrom, Write};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use uuid::Uuid;
@@ -40,6 +40,31 @@ fn accept(loaded: &mut Loaded, line: &[u8], number: usize) -> bool {
             loaded.invalid_lines.push(number);
             false
         }
+    }
+}
+
+/// Only the first valid record matters for discovery. Keep the same 4 MiB
+/// ceiling as the JavaScript ID lookup, even without a terminating newline.
+pub(crate) fn identity(path: &Path, cwd: Option<&Path>) -> Option<String> {
+    const LIMIT: u64 = 4 * 1024 * 1024;
+    let mut input = BufReader::new(platform::open_regular(path, false).ok()?).take(LIMIT + 1);
+    let mut loaded = Loaded::default();
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        if input.read_until(b'\n', &mut line).ok()? == 0 || input.limit() == 0 {
+            return None;
+        }
+        if accept(&mut loaded, &line, 1) {
+            let header = loaded.entries.first()?.as_header()?;
+            if let Some(expected) = cwd
+                && Path::new(header.cwd()?) != expected
+            {
+                return None;
+            }
+            return header.id().filter(|id| !id.is_empty()).map(str::to_owned);
+        }
+        loaded.invalid_lines.clear();
     }
 }
 

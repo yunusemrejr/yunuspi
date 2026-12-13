@@ -36,6 +36,8 @@ pub enum Error {
         "Session id must be non-empty, contain only alphanumeric characters, '-', '_', and '.', and start and end with an alphanumeric character"
     )]
     InvalidId,
+    #[error("Multiple sessions match this ID. Use a unique ID or the transcript path.")]
+    AmbiguousId,
     #[error("Recovered child cost belongs to a different session")]
     ForeignCost,
     /// A failed write could not be undone, so the store accepts no more writes.

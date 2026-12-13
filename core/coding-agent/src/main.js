@@ -335,7 +335,7 @@ export async function createSessionManager(parsed, cwd, sessionDir, settingsMana
     if (parsed.sessionId) {
         const existingSession = await findSessionById(parsed.sessionId, cwd, sessionDir, true);
         if (existingSession) {
-            return SessionManager.open(existingSession.path, sessionDir);
+            return SessionManager.open(existingSession.path, sessionDir, cwd);
         }
         console.error(chalk.yellow(`Warning: No project session found with id '${parsed.sessionId}'; creating a new session with that id.`));
     }

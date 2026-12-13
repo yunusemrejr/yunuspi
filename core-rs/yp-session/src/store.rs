@@ -14,7 +14,7 @@ use uuid::Uuid;
 use yp_protocol::{EntryBody, NewEntry, Role, SessionEntry, SessionHeader, Usage, migrate};
 
 use crate::index::{Index, Tree, visible};
-use crate::load::{Loaded, load};
+use crate::load::{Loaded, identity, load};
 use crate::lock::WriteLock;
 use crate::{Error, clock, platform};
 
@@ -52,14 +52,69 @@ impl SessionStore {
         Self::unwritten(path, cwd, id, &timestamp, options.parent_session.as_deref())
     }
 
+    /// Select by header, including renamed files. A directory can hold several
+    /// projects. Only a desktop transcript folder keeps its owner across a move.
+    pub fn open_by_id(
+        directory: &Path,
+        cwd: &Path,
+        id: &str,
+        allow_prefix: bool,
+        moved_desktop: bool,
+    ) -> Result<Option<Self>, Error> {
+        if id.is_empty() || (!allow_prefix && !is_valid_session_id(id)) {
+            return Err(Error::InvalidId);
+        }
+        let files = match fs::read_dir(directory) {
+            Ok(files) => files,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(err) => return Err(Error::io("list", directory)(err)),
+        };
+        let owner = (!moved_desktop).then_some(cwd);
+        let mut exact = Vec::new();
+        let mut prefixes = Vec::new();
+        for file in files {
+            let path = file.map_err(Error::io("list", directory))?.path();
+            if path.extension().is_none_or(|ext| ext != "jsonl") {
+                continue;
+            }
+            let Some(found) = identity(&path, owner) else {
+                continue;
+            };
+            if found == id {
+                exact.push((path, found));
+            } else if allow_prefix && found.starts_with(id) {
+                prefixes.push((path, found));
+            }
+        }
+        let matches = if exact.is_empty() { prefixes } else { exact };
+        match matches.as_slice() {
+            [] => Ok(None),
+            [(path, found)] => Self::open_checked(path, cwd, Some((found, owner))).map(Some),
+            _ => Err(Error::AmbiguousId),
+        }
+    }
+
     /// Opens a session file, repairing an interrupted tail and migrating an old
     /// format. A missing or empty file starts a new session at that path with `cwd`.
     pub fn open(path: &Path, cwd: &Path) -> Result<Self, Error> {
+        Self::open_checked(path, cwd, None)
+    }
+
+    fn open_checked(
+        path: &Path,
+        cwd: &Path,
+        expected: Option<(&str, Option<&Path>)>,
+    ) -> Result<Self, Error> {
         let path = absolute(path)?;
         if let Some(parent) = path.parent() {
             platform::create_private_dir_all(parent).map_err(Error::io("create", parent))?;
         }
         let _lock = WriteLock::acquire(&path)?;
+        if let Some((id, owner)) = expected
+            && identity(&path, owner).as_deref() != Some(id)
+        {
+            return Err(Error::Changed);
+        }
         if !path.try_exists().map_err(Error::io("inspect", &path))? {
             return Self::unwritten(path, cwd, Uuid::now_v7().to_string(), &clock::now(), None);
         }

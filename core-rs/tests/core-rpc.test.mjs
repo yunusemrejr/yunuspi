@@ -685,3 +685,41 @@ test("SYSTEM.md, APPEND_SYSTEM.md and piped input reach the model as in the Java
 	}
 });
 
+
+test("both cores resolve session headers, refuse ambiguous prefixes and retain dedicated desktop history", async () => {
+	for (const kind of ["rust", "js"]) {
+		const box = sandbox();
+		const folder = join(box.dir, "shared");
+		mkdirSync(folder);
+		const write = (file, id, cwd = box.cwd) => writeFileSync(file, JSON.stringify({
+			type: "session", id, version: 3, timestamp: new Date().toISOString(), cwd,
+		}) + "\n");
+		write(join(folder, "a_foo_bar.jsonl"), "foo_bar");
+		write(join(folder, "b_foo_baz.jsonl"), "foo_baz");
+		write(join(folder, "renamed.jsonl"), "bar");
+		write(join(folder, "wrong_foreign.jsonl"), "foreign", box.dir);
+		const open = async (args, extra = {}) => {
+			const run = start(kind, box, ["--mode", "rpc", ...args], { PI_CODING_AGENT_SESSION_DIR: folder, ...extra });
+			const { data } = await run.ask({ id: "state", type: "get_state" });
+			assert.equal(await run.close(), 0, run.stderr);
+			return data;
+		};
+		const exact = await open(["--session-id", "bar"]);
+		assert.equal(exact.sessionId, "bar");
+		assert.equal(exact.sessionFile, join(folder, "renamed.jsonl"));
+		assert.equal((await open(["--session", "foo_bar"])).sessionId, "foo_bar");
+		assert.equal((await open(["--session", "ba"])).sessionId, "bar");
+		const fresh = await open(["--session-id", "foreign"]);
+		assert.equal(fresh.sessionId, "foreign");
+		assert.notEqual(fresh.sessionFile, join(folder, "wrong_foreign.jsonl"));
+		const ambiguous = await print(kind, box, ["--mode", "rpc", "--session", "foo_", "--session-dir", folder]);
+		assert.notEqual(ambiguous.code, 0);
+		assert.match(ambiguous.stderr, /multiple sessions/i);
+		assert.equal(existsSync(join(box.cwd, "foo_")), false);
+		const dedicated = join(box.dir, "transcripts", "desk");
+		mkdirSync(dedicated, { recursive: true });
+		const original = join(dedicated, "moved_desk.jsonl");
+		write(original, "desk", box.dir);
+		assert.equal((await open(["--session-id", "desk", "--session-dir", dedicated], { PI_DESKTOP_SESSION: "1" })).sessionFile, original);
+	}
+});

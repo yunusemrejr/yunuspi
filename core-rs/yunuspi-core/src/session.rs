@@ -228,7 +228,12 @@ fn directory(config: &Config, cwd: &Path, args: &Args) -> PathBuf {
         return config.agent_dir.join(name);
     }
     if let Some(directory) = &args.session_dir {
-        return directory.clone();
+        return yp_tools::resolve_literal(&directory.to_string_lossy(), cwd);
+    }
+    if let Some(directory) =
+        std::env::var_os("PI_CODING_AGENT_SESSION_DIR").filter(|dir| !dir.is_empty())
+    {
+        return yp_tools::resolve_literal(&directory.to_string_lossy(), cwd);
     }
     let name = cwd.display().to_string();
     let name = name
@@ -243,15 +248,33 @@ fn directory(config: &Config, cwd: &Path, args: &Args) -> PathBuf {
 /// The session `--session-id` names when its file exists, else a new one.
 fn start_store(config: &Config, cwd: &Path, args: &Args) -> Result<SessionStore, String> {
     let directory = directory(config, cwd, args);
-    if let Some(id) = &args.session_id {
-        let suffix = format!("_{id}.jsonl");
-        let found = std::fs::read_dir(&directory)
-            .into_iter()
-            .flatten()
-            .filter_map(Result::ok)
-            .find(|file| file.file_name().to_string_lossy().ends_with(&suffix));
-        if let Some(file) = found {
-            return SessionStore::open(&file.path(), cwd).map_err(|error| error.to_string());
+    if let Some(path) = &args.session
+        && !args.no_session
+    {
+        if args.session_id.is_some() {
+            return Err("--session-id cannot be combined with --session".to_owned());
+        }
+        let name = path.to_string_lossy();
+        if name.contains(['/', '\\']) || name.ends_with(".jsonl") {
+            return SessionStore::open(&yp_tools::resolve_literal(&name, cwd), cwd)
+                .map_err(|error| error.to_string());
+        }
+        return SessionStore::open_by_id(&directory, cwd, &name, true, false)
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| {
+                "No matching project session. Use --fork <id> for another project.".to_owned()
+            });
+    }
+    if let Some(id) = &args.session_id
+        && !args.no_session
+    {
+        let desktop = std::env::var("PI_DESKTOP_SESSION").is_ok_and(|value| value == "1")
+            && args.session_dir.is_some()
+            && directory.ends_with(Path::new("transcripts").join(id));
+        if let Some(store) = SessionStore::open_by_id(&directory, cwd, id, false, desktop)
+            .map_err(|error| error.to_string())?
+        {
+            return Ok(store);
         }
     }
     let options = CreateOptions {
@@ -310,10 +333,7 @@ impl Session {
     pub fn start(args: &Args) -> Result<Self, String> {
         let config = Config::load()?;
         let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
-        let store = match &args.session {
-            Some(path) => SessionStore::open(path, &cwd).map_err(|error| error.to_string())?,
-            None => start_store(&config, &cwd, args)?,
-        };
+        let store = start_store(&config, &cwd, args)?;
         let runtime = Arc::new(Runtime {
             client: Client::new().map_err(|error| error.to_string())?,
             config,

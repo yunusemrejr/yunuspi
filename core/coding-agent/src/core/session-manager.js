@@ -860,7 +860,10 @@ export async function findSessionById(id, cwd, sessionDir, exactLocal = false) {
         }
         return matches.length ? { type, ...matches[0] } : undefined;
     };
-    const local = select(nearby.filter(s => sessionCwdMatches(s.cwd, resolvedCwd)), "local");
+    // The desktop owns a dedicated folder per session, even if its project moved.
+    const desktop = exactLocal && process.env.PI_DESKTOP_SESSION === "1" && sessionDir &&
+        basename(dir) === id && basename(dirname(dir)) === "transcripts";
+    const local = select(desktop ? nearby : nearby.filter(s => sessionCwdMatches(s.cwd, resolvedCwd)), "local");
     if (local || exactLocal) return local;
     const others = sessionDir ? [] : await discoverSessions(undefined, { headerOnly: true, excludeDir: dir });
     return select(nearby.concat(others), "global");
