@@ -70,12 +70,19 @@ test("a child on a Team route lists its start routes; the session's own route, a
   const team = { ...DEFAULT_TEAM_CONFIG.team, helper: "openrouter/org/model-a" };
   const parentModel = { provider: "deepseek", id: "session-model" };
   const resolve = (extra = {}) => sessionModel.resolveChildRoute({ agent: { name: "worker" }, callRole: "helper", forked: false, parentModel, availableModels: available, cwd: root, team, ...extra });
-  const routed = resolve();
+  const plain = resolve();
+  assert.deepEqual(piArgs.startCandidates(plain.routes, "high", true)?.map(candidate => candidate.route),
+    ["openrouter/org/model-a", "zai/model-a", "deepseek/session-model"], "non-reasoning routes omit the suffix");
+  const reasoning = available.map(model => ({ ...model, reasoning: true }));
+  const routed = resolve({ availableModels: reasoning });
   assert.equal(routed.model, "openrouter/org/model-a");
   assert.deepEqual(routed.routes, ["openrouter/org/model-a", "zai/model-a", "deepseek/session-model"]);
   assert.deepEqual(piArgs.startCandidates(routed.routes, "high", true)?.map(candidate => candidate.route),
     ["openrouter/org/model-a:high", "zai/model-a:high", "deepseek/session-model:high"]);
   assert.equal(piArgs.startCandidates(routed.routes, "high", true, true), undefined);
+  const mixed = resolve({ availableModels: [reasoning[0], { ...reasoning[1], thinkingLevelMap: { high: null } }, available[2]] });
+  assert.deepEqual(piArgs.startCandidates(mixed.routes, "high", true)?.map(candidate => candidate.route),
+    ["openrouter/org/model-a:high", "zai/model-a:medium", "deepseek/session-model"], "each fallback keeps its own supported level");
   assert.equal(resolve({ team: { ...team, helper: "inherit" } }).routes, undefined);
   assert.equal(resolve({ forked: true }).routes, undefined);
 });

@@ -123,3 +123,16 @@ test('relative header paths cannot claim the invoking project, and oversized ID 
   assert.ok(bytes > 0 && bytes <= 4 * 1024 * 1024 + 1);
   assert.equal(SessionManager.open(huge).getSessionId(), 'huge', 'explicit paths still load legacy files');
 });
+
+test('project ownership recognizes directory aliases but never unrelated folders', { skip: process.platform === 'win32' }, async t => {
+  const { base, cwd, dir, write } = fixture(t);
+  fs.mkdirSync(cwd);
+  const alias = path.join(base, 'alias');
+  fs.symlinkSync(cwd, alias);
+  const local = write('linked', cwd, 'renamed', { cwd: alias });
+  assert.equal(findMostRecentSession(dir, cwd), local);
+  assert.equal((await createSessionManager({ sessionId: 'linked' }, cwd, dir)).getSessionFile(), local);
+  fs.unlinkSync(alias);
+  fs.mkdirSync(alias);
+  assert.equal(findMostRecentSession(dir, cwd), null);
+});

@@ -1,6 +1,6 @@
 import { uuidv7 } from "@yunuspi/ai/utils/uuid";
 import { randomUUID } from "crypto";
-import { closeSync, constants, createReadStream, existsSync, fstatSync, fsyncSync, ftruncateSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, rmSync, statSync, unlinkSync, watch, writeFileSync, writeSync, } from "fs";
+import { closeSync, constants, createReadStream, existsSync, fstatSync, fsyncSync, ftruncateSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, rmSync, statSync, unlinkSync, watch, writeFileSync, writeSync, } from "fs";
 import { lstat, open, readdir } from "fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "path";
 import { StringDecoder } from "string_decoder";
@@ -678,7 +678,10 @@ function getSessionHeaderCwd(header) {
 }
 function sessionCwdMatches(cwd, resolvedCwd) {
     if (!cwd || !isAbsolute(cwd)) return false;
-    try { return resolvePath(cwd) === resolvedCwd; } catch { return false; }
+    try {
+        // A child can report the physical cwd for an alias such as macOS /var.
+        return resolvePath(cwd) === resolvedCwd || realpathSync.native(cwd) === realpathSync.native(resolvedCwd);
+    } catch { return false; }
 }
 /** Exported for testing */
 export function findMostRecentSession(sessionDir, cwd) {

@@ -2,7 +2,7 @@
 // server, the same commands, then events and session files compared.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -696,7 +696,11 @@ test("both cores resolve session headers, refuse ambiguous prefixes and retain d
 		}) + "\n");
 		write(join(folder, "a_foo_bar.jsonl"), "foo_bar");
 		write(join(folder, "b_foo_baz.jsonl"), "foo_baz");
-		write(join(folder, "renamed.jsonl"), "bar");
+		// On macOS a cwd below /var is reported by the child below /private/var.
+		// Reproduce the alias on Linux too, keeping the stored header spelling.
+		const alias = join(box.dir, "work-alias");
+		if (process.platform !== "win32") symlinkSync(box.cwd, alias, "dir");
+		write(join(folder, "renamed.jsonl"), "bar", process.platform === "win32" ? box.cwd : alias);
 		write(join(folder, "wrong_foreign.jsonl"), "foreign", box.dir);
 		const open = async (args, extra = {}) => {
 			const run = start(kind, box, ["--mode", "rpc", ...args], { PI_CODING_AGENT_SESSION_DIR: folder, ...extra });

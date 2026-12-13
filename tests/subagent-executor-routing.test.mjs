@@ -7,6 +7,11 @@ import { pathToFileURL } from "node:url";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "executor-routing-"));
 process.env.PI_CODING_AGENT_DIR = root;
+// The fixture children wait for a full wave at a barrier. Give these fake
+// launchers their own slots and a normal host. system-pressure.test.mjs
+// exercises admission and throttling under elevated and critical load.
+process.env.PI_SUBAGENT_ADMISSION_DIR = path.join(root, "slots");
+process.env.PI_SYSTEM_PRESSURE = "off";
 process.env.PI_SUBAGENTS_TEMP_ROOT = path.join(root, "runs");
 process.env.PI_PROVIDER_STATE_FILE = path.join(root, "health.json");
 process.env.PI_MODEL_EXCLUSIONS_PATH = path.join(root, "exclusions.json");

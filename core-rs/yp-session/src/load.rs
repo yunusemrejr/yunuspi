@@ -57,10 +57,15 @@ pub(crate) fn identity(path: &Path, cwd: Option<&Path>) -> Option<String> {
         }
         if accept(&mut loaded, &line, 1) {
             let header = loaded.entries.first()?.as_header()?;
-            if let Some(expected) = cwd
-                && Path::new(header.cwd()?) != expected
-            {
-                return None;
+            if let Some(expected) = cwd {
+                let stored = Path::new(header.cwd()?);
+                // A child can report the physical cwd for an alias such as macOS /var.
+                if !stored.is_absolute()
+                    || stored != expected
+                        && stored.canonicalize().ok()? != expected.canonicalize().ok()?
+                {
+                    return None;
+                }
             }
             return header.id().filter(|id| !id.is_empty()).map(str::to_owned);
         }
