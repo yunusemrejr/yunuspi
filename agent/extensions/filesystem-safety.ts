@@ -457,9 +457,18 @@ function isPathProtected(
 	// Memory ownership precedes workspace and temporary-directory allowances.
 	// A configured root can live in either; those locations never grant tree
 	// deletion. Preserve safe unlinking of a leaf symlink via followLeaf above.
+	// For a final name glob, rule out unrelated branches by their literal
+	// edges only. Keep ambiguous shell syntax protected.
+	const reaches = (root: string) => {
+		if (!containsPath(resolved, root)) return false;
+		if (!selects || /[^a-zA-Z0-9_.?*-]/.test(selects)) return true;
+		const branch = path.relative(resolved, root).split(path.sep)[0].toLowerCase();
+		const parts = selects.toLowerCase().split(/[*?]/);
+		return branch.startsWith(parts[0]) && branch.endsWith(parts.at(-1)!);
+	};
 	const memoryRoots = agentMemoryRoots();
 	if (memoryRoots.some(root => root === resolved || recursive &&
-		(containsPath(root, resolved) || containsPath(resolved, root)))) return true;
+		(containsPath(root, resolved) || reaches(root)))) return true;
 	if (!recursive && memoryRoots.some(root => containsPath(root, resolved))) return false;
 	if (!scopeTooBroad(normalizedCwd) && containsPath(normalizedCwd, resolved))
 		return false;
@@ -469,9 +478,7 @@ function isPathProtected(
 		// Do not let a recursive operation on a parent remove the home either.
 		if (HOME === "/") return false;
 		if (containsPath(HOME, resolved)) return true;
-		if (!recursive || !containsPath(resolved, HOME)) return false;
-		const branch = path.relative(resolved, HOME).split(path.sep)[0];
-		return !selects || path.matchesGlob(branch, selects);
+		return recursive && reaches(HOME);
 	}
 	return PROTECTED_DIRS.some(
 		(root) => root !== "/" && containsPath(root, resolved),

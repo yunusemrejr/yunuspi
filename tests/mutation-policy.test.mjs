@@ -634,6 +634,9 @@ test("a home below a temporary directory retains its external write boundary", {
       assert.equal(isPathProtected(home + "-other/item", "/work"), false);
       assert.equal(assessShellMutation("rm -rf " + home.slice(0, -1) + "*", "/work")?.level, "block");
       assert.equal(assessShellMutation("rm -f " + home + "-other/*.log", "/work"), undefined);
+      process.env.PI_MEMORY_DIR = home + "-notes/memory";
+      assert.equal(assessShellMutation("rm -rf " + home + "-not*", "/work")?.level, "block");
+      assert.equal(assessShellMutation("rm -rf " + home + "-unrelated*", "/work"), undefined);
     `;
     execFileSync(process.execPath, ["--input-type=module", "-e", source], {
       env: { ...process.env, HOME: relocated }, timeout: 30000,
