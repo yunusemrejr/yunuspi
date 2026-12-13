@@ -1,5 +1,11 @@
 ## Unreleased
 
+## 0.73.1 — 2026-12-13
+
+- The effort rater leaves a model route alone after it fails: for 10 minutes, then 40, then 160, up to six hours, until the route answers again. Each prompt used to send the same two failing requests before the first model call. A cancelled request or a policy refusal holds nothing.
+- A failed rating records the provider's error in the session, with credentials masked, so the cause can be read later.
+- Removed 21 files that nothing loaded, about 1,000 lines: unused re-export files in the core and the sub-agent extension, the effort audit script and an old benchmark script. The core builds from 12 fewer files.
+
 ## 0.73.0 — 2026-12-13
 
 - Press Ctrl K or ⌘ K to find sessions by title, project, ID or live status. Combine filters, use quotes for phrases and select a result with the arrow keys and Enter. Escape leaves a running turn alone.
