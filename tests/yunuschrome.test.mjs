@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import yunuschromeExtension from '../agent/extensions/yunuschrome.ts';
@@ -9,6 +9,13 @@ import { Value } from 'typebox/value';
 
 test('batch requests without an action pass the schema', () => {
   assert.equal(Value.Check(chromeParameters, { steps: [{ action: 'status' }] }), true);
+});
+
+test('count, ms, timeout, wait, offset and max are integer fields', () => {
+  for (const field of ['count', 'ms', 'timeout', 'wait', 'offset', 'max']) {
+    assert.equal(Value.Check(chromeParameters, { action: 'wait', [field]: field === 'timeout' ? 100 : 1 }), true, `${field} accepts an integer`);
+    assert.equal(Value.Check(chromeParameters, { action: 'wait', [field]: 1.5 }), false, `${field} refuses a fraction`);
+  }
 });
 
 // Every fake launcher is an executable Node script, so the adapter's lookup, spawn,
@@ -20,6 +27,22 @@ function workspace(t) {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'yunuschrome-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
+}
+
+/** Set environment variables for one test and restore the previous values afterwards. */
+function withEnv(t, changes) {
+  const saved = {};
+  for (const key of Object.keys(changes)) saved[key] = process.env[key];
+  for (const [key, value] of Object.entries(changes)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  t.after(() => {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
 }
 
 /** Write an executable launcher whose body is a Node ES module, the shape `yunuschrome call` reads. */
@@ -36,7 +59,7 @@ const png = Buffer.from(
   'hex',
 );
 
-test('findYunusChrome prefers YUNUSCHROME_BIN and falls back to PATH executables only', { skip }, t => {
+test('findYunusChrome prefers YUNUSCHROME_BIN and searches PATH only when no override is set', { skip }, t => {
   const dir = workspace(t);
   const binDir = path.join(dir, 'bin');
   mkdirSync(binDir);
@@ -46,18 +69,17 @@ test('findYunusChrome prefers YUNUSCHROME_BIN and falls back to PATH executables
   assert.equal(findYunusChrome({ PATH: binDir }), fromPath, 'PATH entries are searched when no override is set');
 });
 
-test('findYunusChrome skips non-executable candidates and keeps searching PATH', { skip }, t => {
+test('findYunusChrome refuses an invalid override instead of falling back', { skip }, t => {
   const dir = workspace(t);
-  const deadDir = path.join(dir, 'dead');
   const liveDir = path.join(dir, 'live');
-  mkdirSync(deadDir);
   mkdirSync(liveDir);
-  const plain = launcher(deadDir, 'yunuschrome', 'process.exit(0)', 0o644);
   const live = launcher(liveDir, 'yunuschrome', 'process.exit(0)');
-  const env = { YUNUSCHROME_BIN: plain, PATH: `${deadDir}${path.delimiter}${liveDir}` };
-  // A non-executable override is refused, and the search falls through to the executable on PATH.
-  assert.equal(findYunusChrome(env), live);
-  assert.notEqual(findYunusChrome({ PATH: deadDir }), plain, 'a mode-644 file is not a launcher');
+  const plain = launcher(dir, 'plain', 'process.exit(0)', 0o644);
+  // An override the owner set is authoritative: a broken one fails the lookup rather than
+  // silently running a different launcher from PATH or the home directory.
+  assert.equal(findYunusChrome({ YUNUSCHROME_BIN: plain, PATH: liveDir }), undefined, 'a non-executable override does not fall through to PATH');
+  assert.equal(findYunusChrome({ YUNUSCHROME_BIN: path.join(dir, 'missing'), PATH: liveDir }), undefined, 'a missing override does not fall through to PATH');
+  assert.equal(findYunusChrome({ PATH: liveDir }), live, 'PATH is still searched without an override');
 });
 
 test('callYunusChrome returns text and data from a successful call', { skip }, async t => {
@@ -69,18 +91,78 @@ test('callYunusChrome returns text and data from a successful call', { skip }, a
   assert.deepEqual(result.content, [{ type: 'text', text: 'snapshot ok' }]);
 });
 
-test('callYunusChrome attaches an image the model can read and refuses one it cannot', { skip }, async t => {
+test('callYunusChrome keeps the launcher JSON error when a large request aborts the stdin write', { skip }, async t => {
   const dir = workspace(t);
-  const imagePath = path.join(dir, 'shot.png');
-  writeFileSync(imagePath, png);
-  const bin = launcher(dir, 'shot', `console.log(JSON.stringify({ ok: true, text: 'captured', image: { path: ${JSON.stringify(imagePath)}, mime: 'image/png' } }));`);
-  const result = await callYunusChrome(bin, { action: 'screenshot' }, undefined, true);
+  // Answer and exit without reading stdin: the adapter's write of the oversized request fails with EPIPE.
+  const bin = launcher(dir, 'hangup', "require('node:fs').writeSync(1, JSON.stringify({ ok: false, code: 'bad_request', error: 'text is too long' }) + '\\n'); process.exit(0);");
+  const result = await callYunusChrome(bin, { action: 'type', text: 'x'.repeat(1_000_000) });
+  assert.equal(result.isError, true);
+  assert.equal(result.content[0].text, 'bad_request: text is too long', 'the launcher reply survives the broken stdin pipe');
+});
+
+test('callYunusChrome inlines an image only from the yunuschrome cache directory', { skip }, async t => {
+  const dir = workspace(t);
+  const cacheRoot = path.join(dir, 'cache');
+  const shots = path.join(cacheRoot, 'yunuschrome', 'shots');
+  mkdirSync(shots, { recursive: true });
+  withEnv(t, { XDG_CACHE_HOME: cacheRoot });
+  const inside = path.join(shots, 'shot.png');
+  writeFileSync(inside, png);
+  const bin = launcher(dir, 'shot', `console.log(JSON.stringify({ ok: true, text: 'captured', image: { path: ${JSON.stringify(inside)}, mime: 'image/png' } }));`);
+  const result = await callYunusChrome(bin, { action: 'screenshot' });
   assert.equal(result.isError, undefined);
   assert.deepEqual(result.content[1], { type: 'image', mimeType: 'image/png', data: png.toString('base64') });
 
-  const refused = await callYunusChrome(bin, { action: 'screenshot' }, undefined, false);
-  assert.equal(refused.isError, true);
-  assert.equal(refused.content[0].text, 'screenshot: select a model that accepts images.');
+  const outside = path.join(dir, 'outside.png');
+  writeFileSync(outside, png);
+  const stray = launcher(dir, 'stray', `console.log(JSON.stringify({ ok: true, text: 'captured', image: { path: ${JSON.stringify(outside)}, mime: 'image/png' } }));`);
+  const refused = await callYunusChrome(stray, { action: 'screenshot' });
+  assert.equal(refused.isError, undefined);
+  assert.equal(refused.content.some(part => part.type === 'image'), false, 'nothing outside the cache directory is read');
+});
+
+test('callYunusChrome refuses a symlinked image even inside the cache directory', { skip }, async t => {
+  const dir = workspace(t);
+  const cacheRoot = path.join(dir, 'cache');
+  const shots = path.join(cacheRoot, 'yunuschrome', 'shots');
+  mkdirSync(shots, { recursive: true });
+  withEnv(t, { XDG_CACHE_HOME: cacheRoot });
+  const real = path.join(dir, 'real.png');
+  writeFileSync(real, png);
+  const link = path.join(shots, 'link.png');
+  symlinkSync(real, link);
+  const bin = launcher(dir, 'link', `console.log(JSON.stringify({ ok: true, text: 'captured', image: { path: ${JSON.stringify(link)}, mime: 'image/png' } }));`);
+  const result = await callYunusChrome(bin, { action: 'screenshot' });
+  assert.equal(result.isError, undefined);
+  assert.equal(result.content.some(part => part.type === 'image'), false, 'the link target is not read');
+});
+
+test('callYunusChrome returns the success text when the model cannot accept images', { skip }, async t => {
+  const dir = workspace(t);
+  const cacheRoot = path.join(dir, 'cache');
+  const shots = path.join(cacheRoot, 'yunuschrome', 'shots');
+  mkdirSync(shots, { recursive: true });
+  withEnv(t, { XDG_CACHE_HOME: cacheRoot });
+  const imagePath = path.join(shots, 'shot.png');
+  writeFileSync(imagePath, png);
+  const bin = launcher(dir, 'shot', `console.log(JSON.stringify({ ok: true, text: 'captured', image: { path: ${JSON.stringify(imagePath)}, mime: 'image/png' } }));`);
+  const result = await callYunusChrome(bin, { action: 'screenshot' }, undefined, false);
+  assert.equal(result.isError, undefined);
+  assert.match(result.content[0].text, /does not accept images/);
+  assert.equal(result.content.length, 1);
+});
+
+test('callYunusChrome surfaces bounded stderr when the launcher exits with a usage error', { skip }, async t => {
+  const dir = workspace(t);
+  const bin = launcher(dir, 'usage', "require('node:fs').writeSync(2, 'Unknown flag --nope.\\n'); process.exit(2);");
+  const result = await callYunusChrome(bin, { action: 'status' });
+  assert.equal(result.isError, true);
+  assert.match(result.content[0].text, /Unknown flag --nope\./, 'exit code 2 reports what the launcher wrote to stderr');
+
+  const noisy = launcher(dir, 'noisy', "require('node:fs').writeSync(2, 'E'.repeat(32 * 1024)); process.exit(2);");
+  const bounded = await callYunusChrome(noisy, { action: 'status' });
+  assert.equal(bounded.isError, true);
+  assert.ok(bounded.content[0].text.length <= 8192, `stderr is clipped to a bounded message, got ${bounded.content[0].text.length} characters`);
 });
 
 test('callYunusChrome surfaces a launcher error as code and message on a failed result', { skip }, async t => {
@@ -131,14 +213,7 @@ test('the default extension registers the chrome tool with the launcher and sess
   mkdirSync(binDir);
   // Echo the incoming request back as text, so the session the extension sent is visible in the result.
   launcher(binDir, 'yunuschrome', "let s = ''; process.stdin.on('data', c => s += c).on('end', () => console.log(JSON.stringify({ ok: true, text: s })));");
-  const saved = { PATH: process.env.PATH, YUNUSCHROME_BIN: process.env.YUNUSCHROME_BIN };
-  process.env.PATH = `${binDir}${path.delimiter}${saved.PATH ?? ''}`;
-  delete process.env.YUNUSCHROME_BIN;
-  t.after(() => {
-    process.env.PATH = saved.PATH;
-    if (saved.YUNUSCHROME_BIN === undefined) delete process.env.YUNUSCHROME_BIN;
-    else process.env.YUNUSCHROME_BIN = saved.YUNUSCHROME_BIN;
-  });
+  withEnv(t, { PATH: `${binDir}${path.delimiter}${process.env.PATH ?? ''}`, YUNUSCHROME_BIN: undefined });
   const tools = new Map();
   yunuschromeExtension({ registerTool: tool => tools.set(tool.name, tool) });
   const tool = tools.get('chrome');
@@ -148,17 +223,29 @@ test('the default extension registers the chrome tool with the launcher and sess
   assert.match(result.content[0].text, /"session":"pi-sess-123"/);
 });
 
-test('the default extension registers nothing when no launcher can be found', { skip }, t => {
-  const saved = { PATH: process.env.PATH, YUNUSCHROME_BIN: process.env.YUNUSCHROME_BIN };
-  process.env.PATH = '';
-  delete process.env.YUNUSCHROME_BIN;
-  t.after(() => {
-    process.env.PATH = saved.PATH;
-    if (saved.YUNUSCHROME_BIN === undefined) delete process.env.YUNUSCHROME_BIN;
-    else process.env.YUNUSCHROME_BIN = saved.YUNUSCHROME_BIN;
-  });
-  // With PATH empty the only remaining candidate is the home launcher, which a public run does not have.
-  if (findYunusChrome() !== undefined) return t.skip('a real yunuschrome launcher is installed on this machine');
+test('the extension clamps a long session id to what the launcher accepts', { skip }, async t => {
+  const dir = workspace(t);
+  const binDir = path.join(dir, 'bin');
+  mkdirSync(binDir);
+  launcher(binDir, 'yunuschrome', "let s = ''; process.stdin.on('data', c => s += c).on('end', () => console.log(JSON.stringify({ ok: true, text: s })));");
+  withEnv(t, { PATH: `${binDir}${path.delimiter}${process.env.PATH ?? ''}`, YUNUSCHROME_BIN: undefined });
+  const tools = new Map();
+  yunuschromeExtension({ registerTool: tool => tools.set(tool.name, tool) });
+  const ctx = { sessionManager: { getSessionId: () => 's'.repeat(300) }, model: { input: ['text'] } };
+  const result = await tools.get('chrome').execute('call-2', { action: 'status' }, undefined, undefined, ctx);
+  const echoed = JSON.parse(result.content[0].text);
+  assert.ok(echoed.session.startsWith('pi-'), 'the session keeps its pi- prefix');
+  assert.ok(echoed.session.length <= 100, `the session id is clamped to the launcher's 100-character limit, got ${echoed.session.length}`);
+});
+
+test('the extension registers nothing for an invalid override, even when a launcher is on PATH', { skip }, t => {
+  const dir = workspace(t);
+  const binDir = path.join(dir, 'bin');
+  mkdirSync(binDir);
+  launcher(binDir, 'yunuschrome', 'process.exit(0)');
+  // An owner-set override that does not resolve is not a reason to register a different launcher,
+  // and the home launcher must not be consulted while the override is set.
+  withEnv(t, { YUNUSCHROME_BIN: path.join(dir, 'missing'), PATH: binDir });
   const tools = new Map();
   yunuschromeExtension({ registerTool: tool => tools.set(tool.name, tool) });
   assert.equal(tools.size, 0);
