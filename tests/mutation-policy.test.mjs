@@ -412,7 +412,10 @@ test("a loop variable bound to literal words is read as each of them, and unknow
     'for a in x y; do for b in 1 2; do rm -f "$a$b"; done; done',
     'for f in *.log; do rm -f "$f"; done',
   ];
-  for (const command of clear) assert.equal(risk(command), undefined, command);
+  // Keep the two-level copy inside this fixture even when TMPDIR is /var/tmp.
+  const nested = path.join(cwd, "work", "styles");
+  fs.mkdirSync(nested);
+  for (const command of clear) assert.equal(risk(command, nested), undefined, command);
   // Every word is read, so one that reaches a protected place still blocks.
   for (const command of ['for d in build /etc; do rm -rf "$d"; done', 'for d in tmp-a /; do rm -rf $d; done', `for f in ok.txt ${climb}etc/hosts; do rm -f "$f"; done`])
     assert.equal(risk(command)?.level, "block", command);

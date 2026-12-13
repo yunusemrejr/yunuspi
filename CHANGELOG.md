@@ -4,7 +4,8 @@
 
 - Press Ctrl K or ⌘ K to find sessions by title, project, ID or live status. Combine filters, use quotes for phrases and select a result with the arrow keys and Enter. Escape leaves a running turn alone.
 - The desktop groups sessions once per workspace snapshot and reuses up to four adjacent preview pages when scrolling a large history.
-- Both cores resolve IDs from transcript headers, prefer exact matches and reject ambiguous prefixes. Projects whose paths map to the same folder keep separate histories. A moved desktop project keeps its conversation.
+- Both cores resolve IDs from transcript headers, prefer exact matches and reject ambiguous prefixes. Projects whose paths map to the same folder keep separate histories. Paths through symbolic links resolve to the same project. A moved desktop project keeps its conversation.
+- Rust subagents receive appended instructions in order. Print mode returns the answer even when an extension posts a notice after it.
 - Automatic recall skips obsolete facts before ranking. Named lookups stay separate from future recall, other projects' indexes open read-only and concurrent sessions see fresh results after writes.
 - Installer verification parses modules in one process. Under heavy CPU load, shell commands pause briefly before running. Critical memory pressure still stops them.
 - Browser privacy checks also recognize sign-in files when the home directory has a custom location.

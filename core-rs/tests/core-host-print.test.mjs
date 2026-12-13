@@ -61,6 +61,9 @@ async function run(flags, prepare = () => {}) {
 	const child = spawn(rustCli, ["--no-session", ...args, "Say done."], {
 		cwd,
 		stdio: ["ignore", "pipe", "pipe"],
+		// A run that never settles is ended here, so it fails this test and leaves no process behind.
+		timeout: 60_000,
+		killSignal: "SIGKILL",
 		env: { PATH: process.env.PATH, HOME: dir, PI_CODING_AGENT_DIR: agent, PI_OFFLINE: "1", PI_WORKING_NOTES: "off", YUNUSPI_EXTENSION_HOST: realHost },
 	});
 	let stderr = "";
@@ -68,7 +71,7 @@ async function run(flags, prepare = () => {}) {
 	child.stderr.on("data", (data) => (stderr += data));
 	child.stdout.on("data", (data) => (stdout += data));
 	const status = await new Promise((done) => child.on("close", done));
-	assert.equal(status, 0, stderr);
+	assert.equal(status, 0, `exit ${status} after ${requests.length} request(s)\n${stderr}`);
 	assert.equal(requests.length, 1, stderr);
 	const system = requests[0].messages.filter((message) => message.role === "system" || message.role === "developer")
 		.map((message) => (typeof message.content === "string" ? message.content : JSON.stringify(message.content))).join("\n");

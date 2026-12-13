@@ -9,6 +9,8 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-route-fallback-"));
 process.env.PI_CODING_AGENT_DIR = root;
 process.env.PI_PROVIDER_STATE_FILE = path.join(root, "health.json");
 process.env.HOME = root;
+// Both fixture launchers need a slot to exercise fallback. Pressure has its own admission tests.
+process.env.PI_SYSTEM_PRESSURE = "off";
 after(() => fs.rmSync(root, { recursive: true, force: true }));
 
 const sources = pathToFileURL(path.resolve(import.meta.dirname, "../agent/extensions/pi-subagents/src/")).href;
