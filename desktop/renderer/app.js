@@ -5,6 +5,7 @@ import { refreshSummary } from './catalog-refresh.mjs';
 import { LOCAL_KIND_CHOICES, contextLabel, kindLabel, serverHint, serverState, whereOf } from './local-models.mjs';
 import { PICKER_LIMIT, TEAM_ROLES, TEAM_VENDOR_PICKER, formatContext, formatPrice, formatPrices, modelRow, rankModels, readTeam, routeIsSaved, teamOptions } from './team-settings.mjs';
 import { KIND_LABELS, providerHue, providerMonogram, rowFacts, sortUpstreams, speedText, upstreamSpeed } from './provider-marks.mjs';
+import { indexWorkspace, sidebarGroups } from './session-search.mjs';
 import { initSlices } from './slices.mjs';
 import { motion } from './motion.mjs';
 import { describeTurn, counterText, countdownLeft, isLive, lineName } from './status-line.mjs';
@@ -26,8 +27,9 @@ const unseen = new Set(), folded = new Set(readFolded());
 function readFolded() { try { const saved = JSON.parse(localStorage.getItem('yunuspi.folded') || '[]'); return Array.isArray(saved) ? saved.filter(id => typeof id === 'string') : []; } catch { return []; } }
 function saveFolded() { try { localStorage.setItem('yunuspi.folded', JSON.stringify([...folded])); } catch { /* the fold then lasts until the window closes */ } }
 const safeError = error => String(error?.message ?? error).replace(/^Error invoking remote method '[^']*': Error: /, '').slice(-1800);
-const current = () => workspace.sessions.find(s => s.id === activeId);
-const projectOf = session => workspace.projects.find(p => p.id === session?.projectId);
+let sessionIndex = indexWorkspace(workspace);
+const current = () => sessionIndex.byId.get(activeId);
+const projectOf = session => sessionIndex.groups.get(session?.projectId)?.project;
 const conversationOf = id => { if (!conversations.has(id)) conversations.set(id, createConversation()); return conversations.get(id); };
 const viewOf = id => { if (!views.has(id)) views.set(id, { pinned: true, top: 0, limit: 80, nodes: new Map(), widgets: new Map(), work: new Map() }); return views.get(id); };
 const strip = value => String(value ?? '').replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '');
@@ -69,13 +71,14 @@ function setEditorDraft(id, value, focus = false) {
 }
 function syncWorkspace(value) {
   workspace = value;
+  sessionIndex = indexWorkspace(value);
   const retained = new Set(workspace.sessions.filter(s => s.state === 'open').map(s => s.id));
   for (const id of commandLists.keys()) if (!retained.has(id)) commandLists.delete(id);
   for (const id of conversations.keys()) if (!retained.has(id)) {
     const view = views.get(id);
     clearHistoryReplay(view);
     conversations.delete(id); attachments.delete(id); view?.nodes.clear();
-    if (!workspace.sessions.some(s => s.id === id)) views.delete(id);
+    if (!sessionIndex.byId.has(id)) views.delete(id);
   }
   for (let index = extensionQueue.length - 1; index >= 0; index--) if (!retained.has(extensionQueue[index].sessionId)) extensionQueue.splice(index, 1);
   if (modalOwner && !retained.has(modalOwner.sessionId)) closeModal(false);
@@ -89,7 +92,7 @@ function syncWorkspace(value) {
 // finished while another session was open (a square), ready (a dot) and closed or not started (an empty ring).
 const MARK_LABEL = { running: 'Working', attention: 'Needs attention', unseen: 'Finished', ready: 'Ready', closed: 'Closed' };
 function sessionMark(session) {
-  const runtime = workspace.runtime.find(r => r.id === session.id);
+  const runtime = sessionIndex.workers.get(session.id);
   if (conversations.get(session.id)?.error) return 'attention';
   if (runtime?.busy) return 'running';
   if (unseen.has(session.id) && session.id !== activeId) return 'unseen';
@@ -109,13 +112,9 @@ scheduleMeta();
 watchWindowPause();
 function renderSidebar() {
   if (activeId) unseen.delete(activeId);
-  const query = $('session-search').value.trim().toLocaleLowerCase();
+  const query = $('session-search').value.trim();
   const fragment = document.createDocumentFragment();
-  for (const project of workspace.projects) {
-    // An archived project shows only in Archive, with all its sessions; elsewhere Archive lists archived sessions.
-    if (!archived && project.archived) continue;
-    const sessions = workspace.sessions.filter(s => s.projectId === project.id && (project.archived || (archived ? s.state === 'archived' : s.state !== 'archived')) && (!query || `${s.title} ${project.name}`.toLocaleLowerCase().includes(query))).sort((a, b) => b.updatedAt - a.updatedAt);
-    if (!sessions.length && (query || archived) && !(archived && project.archived && !query)) continue;
+  for (const { project, sessions } of sidebarGroups(sessionIndex, query, archived, sessionMark)) {
     const group = element('section', 'project-group'), heading = element('div', 'project-heading');
     // A folded project keeps its open session in view, so the list never hides where the user is.
     const isFolded = folded.has(project.id) && !query;
@@ -162,8 +161,7 @@ function renderSidebar() {
   $('session-list').replaceChildren(fragment);
   if (focusedProject) $('session-list').querySelector(`[data-project-id="${focusedProject}"] .project-toggle`)?.focus({ preventScroll: true });
   if (focusedId) $('session-list').querySelector(`[data-session-id="${focusedId}"] ${wasMenu ? '.row-menu' : '.session-select'}`)?.focus({ preventScroll: true });
-  const shelved = new Set(workspace.projects.filter(p => p.archived).map(p => p.id));
-  $('archive-count').textContent = String(shelved.size + workspace.sessions.filter(s => s.state === 'archived' && !shelved.has(s.projectId)).length || '');
+  $('archive-count').textContent = String(sessionIndex.archiveCount || '');
   $('archive-view').setAttribute('aria-pressed', String(archived));
   $('archive-view').querySelector('span').textContent = archived ? 'All sessions' : 'Archive';
 }
@@ -224,7 +222,7 @@ function renderChrome() {
   const update = session?.versionTransition;
   $('session-update').hidden = !update;
   $('session-update').textContent = update ? `YunusPi updated from ${update.from} to ${update.to}.` : '';
-  const peers = project ? workspace.runtime.filter(r => r.id !== activeId && workspace.sessions.find(s => s.id === r.id)?.projectId === project.id) : [];
+  const peers = project ? workspace.runtime.filter(r => r.id !== activeId && sessionIndex.byId.get(r.id)?.projectId === project.id) : [];
   $('peer-indicator').hidden = !peers.length; $('peer-indicator').querySelector('span').textContent = `${peers.length + 1} sessions`;
   $('peer-indicator').title = 'Same-project sessions share coordination notices and project memory.';
   $('session-caption').textContent = state?.sending ? 'Sending…' : busy ? 'Enter steers the running turn · Alt Enter queues for after it · Esc to stop' : session ? 'Enter to send · Shift Enter for a new line' : 'Local files · persistent project memory';
@@ -250,7 +248,7 @@ function renderChrome() {
 }
 // The welcome screen offers the last three sessions touched, so a returning user is one click from their work.
 function renderRecent() {
-  const recent = workspace.sessions.filter(s => s.state !== 'archived' && s.id !== activeId && !projectOf(s)?.archived).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 3);
+  const recent = sessionIndex.recent.filter(s => s.id !== activeId).slice(0, 3);
   const box = $('welcome-recent'), signature = JSON.stringify(recent.map(s => [s.id, s.title, s.updatedAt, s.projectId, sessionMark(s)]));
   box.hidden = !recent.length;
   if (box.dataset.signature === signature) return;
@@ -673,7 +671,7 @@ function renderContext() {
     const state = conversationOf(activeId);
     fragment.append(contextCard('Project', 'folder', project?.path));
     fragment.append(contextCard('Memory', 'memory', 'Session history is private to this conversation. Project notes and the source-linked vector index are shared by sessions in this project.'));
-    const peers = workspace.runtime.filter(r => r.id !== activeId && workspace.sessions.find(s => s.id === r.id)?.projectId === session.projectId);
+    const peers = workspace.runtime.filter(r => r.id !== activeId && sessionIndex.byId.get(r.id)?.projectId === session.projectId);
     const collaboration = contextCard('Collaboration', 'people', peers.length ? `${peers.length} peer session${peers.length > 1 ? 's' : ''}. Same-project peer notices and overlapping-file safeguards run automatically at agent boundaries.` : 'New sessions in this project automatically join the existing coordination layer.');
     for (const peer of peers) { const p = workspace.sessions.find(s => s.id === peer.id); const button = element('button', 'quiet-button', p.title); button.onclick = () => tryAction(() => openSession(peer.id)); collaboration.append(button); } fragment.append(collaboration);
     const resources = contextCard('Skills & tools', 'compass', 'Available through the harness’s on-demand discovery. Tool schemas enter context when needed.');
@@ -1750,7 +1748,7 @@ async function handleShortcut(action) {
     case 'closeSession': if (activeId) return api.sessionAction(activeId, 'close'); break;
     case 'importSession': return importSession();
     case 'settings': return showSettings();
-    case 'search': setSidebar(true); $('session-search').focus(); break;
+    case 'search': setSidebar(true); $('session-search').select(); break;
     case 'sidebar': setSidebar(innerWidth <= 850 ? !$('app').classList.contains('sidebar-open') : $('app').classList.contains('sidebar-hidden')); break;
     case 'help': modal('Keyboard shortcuts', content => { for (const [key, value] of [['Ctrl / ⌘ N', 'New session'], ['Ctrl / ⌘ O', 'Open project'], ['Ctrl / ⌘ K', 'Find sessions'], ['Ctrl / ⌘ B', 'Toggle sidebar'], ['Ctrl / ⌘ W', 'Close session'], ['Ctrl / ⌘ ,', 'Settings'], ['Ctrl Shift A', 'How YunusPi works'], ['Enter', 'Send; while a turn runs, steer it'], ['Alt Enter', 'Queue for after the running turn'], ['Shift Enter', 'New line'], ['Escape', 'Close dialog or stop turn']]) { const row = element('p'); row.append(element('kbd', '', key), document.createTextNode(`  ${value}`)); content.append(row); } }); break;
   }
@@ -1836,7 +1834,39 @@ $('new-session').onclick = () => tryAction(() => newSession());
 $('add-project').onclick = $('welcome-project').onclick = () => tryAction(async () => { const project = await api.chooseProject(); if (project) await newSession(project.id); });
 $('project-button').onclick = showProjects;
 $('session-menu').onclick = () => { if (activeId) showSessionMenu(activeId); };
-$('session-search').oninput = renderSidebar;
+const sessionSearch = $('session-search');
+sessionSearch.title = 'Search titles and projects. Try project:docs, id:abc, is:working, is:attention, is:finished, is:open or is:closed.';
+sessionSearch.setAttribute('aria-description', sessionSearch.title + ' Use the arrow keys to browse and Enter to select.');
+sessionSearch.setAttribute('aria-controls', 'session-list');
+sessionSearch.oninput = renderSidebar;
+function navigateSessions(event) {
+  const inSearch = event.target === sessionSearch;
+  if (!inSearch && !event.target.matches('.session-select')) return;
+  if (event.key === 'Escape') {
+    // A search dismissal must never reach the document's stop-turn shortcut.
+    event.stopPropagation();
+    if (event.isComposing) return;
+    event.preventDefault();
+    if (sessionSearch.value) {
+      sessionSearch.value = ''; renderSidebar(); sessionSearch.focus();
+    } else {
+      hideSidebarOnNarrow();
+      ($('prompt').disabled ? $('sidebar-toggle') : $('prompt')).focus();
+    }
+    return;
+  }
+  if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  if (inSearch && event.key === 'Enter') {
+    event.preventDefault();
+    $('session-list').querySelector('.session-select')?.click();
+  } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    event.preventDefault();
+    const rows = [...$('session-list').querySelectorAll('.session-select')];
+    const next = rows.indexOf(event.target) + (event.key === 'ArrowDown' ? 1 : -1);
+    (next < 0 ? sessionSearch : rows[next])?.focus();
+  }
+}
+sessionSearch.onkeydown = $('session-list').onkeydown = navigateSessions;
 $('archive-view').onclick = () => { archived = !archived; renderSidebar(); };
 $('settings').onclick = showSettings;
 $('update-available').onclick = showSettings;

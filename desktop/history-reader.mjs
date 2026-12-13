@@ -8,6 +8,7 @@ const readers = new Map();
 const MAX_FILE_BYTES = 128 * 1024 * 1024, MAX_RECORDS = 200_000;
 const MAX_CACHED_FILE_BYTES = 24 * 1024 * 1024, MAX_CACHED_RECORDS = 50_000;
 const MAX_CACHED_STATS = 8;
+const MAX_PREVIEW_BYTES = 1024 * 1024, MAX_PREVIEW_PAGES = 4;
 
 // One reader per owned core keeps parsing off Electron's main thread without
 // creating a process (or loading extensions) for every history being browsed.
@@ -161,6 +162,7 @@ if (!isMainThread && workerData?.kind === 'yunuspi-history') {
   modules.catch(() => {});
   let tail = Promise.resolve();
   let cached;
+  let previews;
   const metadata = new Map();
 
   function readPage(request, components) {
@@ -170,7 +172,12 @@ if (!isMainThread && workerData?.kind === 'yunuspi-history') {
     const key = files.length === 1 && files[0].stat.size <= MAX_CACHED_FILE_BYTES ? revision : undefined;
     const initial = request.before === undefined;
     const unchanged = initial && request.revision === revision;
+    if (previews && previews.revision !== revision) previews = undefined;
     if (!initial && request.revision !== undefined && request.revision !== revision) return { reset: true, revision };
+
+    if (!initial && previews?.limit === request.limit && previews.pages.has(request.before)) {
+      return { isStreaming: false, streamingMessage: null, revision, ...previews.pages.get(request.before) };
+    }
 
     // The renderer already owns the pages for a matching revision. Keep only
     // their compact totals across session switches.
@@ -193,6 +200,23 @@ if (!isMainThread && workerData?.kind === 'yunuspi-history') {
     if (initial) { data.goal = snapshot.goal; data.stats = snapshot.stats; }
     // Malformed imported metadata must stay within the page transfer budget.
     if (Buffer.byteLength(JSON.stringify(data)) > 8 * 1024 * 1024 + 4096) throw Error('This history preview exceeds the 8 MiB transfer limit. Its original file is retained.');
+    // For a snapshot too large to keep, precompute a few contiguous pages
+    // within one shared budget. Clone clipped strings away from the original
+    // transcript so a short preview cannot retain megabytes of backing text.
+    if (includeMessages && !cached && data.hasMore) {
+      const pages = new Map();
+      previews = { revision, limit: request.limit, pages };
+      let remaining = MAX_PREVIEW_BYTES;
+      try {
+        for (let before = data.before; before > 0 && pages.size < MAX_PREVIEW_PAGES;) {
+          const page = desktopHistory(snapshot.messages, { before, limit: request.limit });
+          remaining -= Buffer.byteLength(JSON.stringify(page));
+          if (remaining < 0 || page.before >= before) break;
+          pages.set(before, structuredClone(page));
+          before = page.before;
+        }
+      } catch { /* A later page must report its own projection errors. */ }
+    }
     if (initial) {
       metadata.delete(revision);
       metadata.set(revision, { reconcile: Boolean(snapshot.accounting), data: { goal: data.goal, stats: data.stats, isStreaming: false, streamingMessage: null } });

@@ -2,6 +2,7 @@ import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
+import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
 import { readHistory, closeHistoryReaders, cancelPendingHistoryReads } from '../desktop/history-reader.mjs';
@@ -290,4 +291,43 @@ test('a reader deadline clears outstanding work and the next read starts healthy
   const f = fixture(t, { entries: [entry('ok', null, 'After timeout.')] });
   await assert.rejects(readHistory({ ...f, timeoutMs: 1 }), /timed out/);
   assert.equal((await readHistory(f)).messages[0].content, 'After timeout.');
+});
+
+test('large history reuses bounded previews and invalidates it on file changes', async t => {
+  const entries = Array.from({ length: 50_001 }, (_, i) => entry(String(i), i ? String(i - 1) : null, `message ${i}`));
+  const f = fixture(t, { entries });
+  const wrapper = path.join(path.dirname(f.cwd), 'instrumented-core');
+  const core = path.join(wrapper, 'dist/core'), rpc = path.join(wrapper, 'dist/modes/rpc');
+  fs.mkdirSync(core, { recursive: true }); fs.mkdirSync(rpc, { recursive: true });
+  const count = path.join(wrapper, 'reads');
+  const source = path.resolve(coreRoot, 'dist');
+  const asUrl = file => pathToFileURL(file).href;
+  fs.writeFileSync(path.join(core, 'session-manager.js'), `import fs from 'node:fs';\nimport * as real from ${JSON.stringify(asUrl(path.join(source, 'core/session-manager.js')))};\nexport * from ${JSON.stringify(asUrl(path.join(source, 'core/session-manager.js')))};\nexport function loadEntriesFromFile(...args) { fs.appendFileSync(${JSON.stringify(count)}, 'x'); return real.loadEntriesFromFile(...args); }\n`);
+  fs.writeFileSync(path.join(core, 'session-accounting.js'), `export * from ${JSON.stringify(asUrl(path.join(source, 'core/session-accounting.js')))};`);
+  fs.writeFileSync(path.join(rpc, 'desktop-projection.js'), `export * from ${JSON.stringify(asUrl(path.join(source, 'modes/rpc/desktop-projection.js')))};`);
+  const request = { ...f, coreRoot: wrapper, limit: 2 };
+  const reads = () => fs.readFileSync(count, 'utf8').length;
+  const initial = await readHistory(request);
+  assert.equal(reads(), 1);
+  assert.equal((await readHistory({ ...request, statsOnly: true })).messages, undefined);
+  assert.equal(reads(), 1, 'stats-only reads retain their separate metadata path');
+  const second = await readHistory({ ...request, before: initial.before, revision: initial.revision });
+  assert.equal(reads(), 1, 'next page should reuse the precomputed preview');
+  assert.deepEqual(second.messages.map(message => message.content), ['message 49997', 'message 49998']);
+  let page = second;
+  for (let i = 0; i < 3; i++) {
+    const next = await readHistory({ ...request, before: page.before, revision: page.revision });
+    assert.equal(next.before, page.before - 2);
+    assert.equal(next.messages[0].content, `message ${next.before}`);
+    page = next;
+  }
+  assert.equal(reads(), 1, 'all four older pages should reuse one decode');
+  await readHistory({ ...request, before: initial.before, revision: initial.revision, limit: 1 });
+  assert.equal(reads(), 2, 'a different limit must be read independently');
+  fs.appendFileSync(f.file, JSON.stringify(entry('added', '50000', 'new')) + '\n');
+  assert.equal((await readHistory({ ...request, before: second.before, revision: initial.revision })).reset, true);
+  assert.equal(reads(), 2);
+  const refreshed = await readHistory(request);
+  assert.equal(reads(), 3);
+  assert.equal(refreshed.messages.at(-1).content, 'new');
 });
