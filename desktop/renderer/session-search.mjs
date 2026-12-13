@@ -1,6 +1,6 @@
 // Rebuild on a workspace snapshot, never on a keystroke. Keep references to
 // sessions so edits to drafts don't require copying or indexing their contents.
-const fold = value => value.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
+const fold = value => value.normalize('NFKC').toLocaleLowerCase().replace(/\s+/g, ' ').trim();
 export function indexWorkspace({ projects, sessions, runtime }) {
   const groups = new Map(projects.map(project => [project.id, { project, name: fold(project.name), rows: [] }]));
   const byId = new Map(), workers = new Map(runtime.map(worker => [worker.id, worker]));
@@ -24,7 +24,8 @@ export function indexWorkspace({ projects, sessions, runtime }) {
 }
 
 export function sidebarGroups(index, query, archived, mark) {
-  const tokens = fold(query).match(/(?:[^\s"]*"[^"]*"|[^\s]+)/g) ?? [];
+  // Filter keywords are ASCII even where I lowercases to a dotless ı.
+  const tokens = fold(query.replace(/(^|\s)(is|id|project):/gi, text => text.toLowerCase())).match(/(?:[^\s"]*"[^"]*"|[^\s]+)/g) ?? [];
   const checks = tokens.map(token => {
     const word = token.replaceAll('"', '');
     if (word.startsWith('project:') && word.length > 8) return name => name.includes(word.slice(8));

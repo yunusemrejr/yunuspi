@@ -55,3 +55,10 @@ test('index each title once per snapshot and keep draft and transcript text out 
   for (const query of ['w', 'wo', 'work', 'id:123']) sidebarGroups(snapshot, query, false, status);
   assert.equal(reads, sessions.length);
 });
+
+test('Turkish search respects dotless I while ASCII filters remain portable', t => {
+  const lower = String.prototype.toLocaleLowerCase;
+  t.mock.method(String.prototype, 'toLocaleLowerCase', function () { return lower.call(this, 'tr'); });
+  const snapshot = indexWorkspace({ projects, sessions: [session('abc', 'IŞIK', 1)], runtime: [] });
+  assert.equal(sidebarGroups(snapshot, 'ışık ID:AB IS:open', false, status).length, 1);
+});

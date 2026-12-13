@@ -160,7 +160,10 @@ function renderSidebar() {
   const focusedProject = document.activeElement?.classList.contains('project-toggle') ? document.activeElement.closest('.project-heading')?.dataset.projectId : null;
   $('session-list').replaceChildren(fragment);
   if (focusedProject) $('session-list').querySelector(`[data-project-id="${focusedProject}"] .project-toggle`)?.focus({ preventScroll: true });
-  if (focusedId) $('session-list').querySelector(`[data-session-id="${focusedId}"] ${wasMenu ? '.row-menu' : '.session-select'}`)?.focus({ preventScroll: true });
+  if (focusedId) {
+    const replacement = $('session-list').querySelector(`[data-session-id="${focusedId}"] ${wasMenu ? '.row-menu' : '.session-select'}`);
+    (replacement ?? $('session-search')).focus({ preventScroll: true });
+  }
   $('archive-count').textContent = String(sessionIndex.archiveCount || '');
   $('archive-view').setAttribute('aria-pressed', String(archived));
   $('archive-view').querySelector('span').textContent = archived ? 'All sessions' : 'Archive';
@@ -1748,7 +1751,7 @@ async function handleShortcut(action) {
     case 'closeSession': if (activeId) return api.sessionAction(activeId, 'close'); break;
     case 'importSession': return importSession();
     case 'settings': return showSettings();
-    case 'search': setSidebar(true); $('session-search').select(); break;
+    case 'search': setSidebar(true); sessionSearch.focus(); sessionSearch.select(); break;
     case 'sidebar': setSidebar(innerWidth <= 850 ? !$('app').classList.contains('sidebar-open') : $('app').classList.contains('sidebar-hidden')); break;
     case 'help': modal('Keyboard shortcuts', content => { for (const [key, value] of [['Ctrl / ⌘ N', 'New session'], ['Ctrl / ⌘ O', 'Open project'], ['Ctrl / ⌘ K', 'Find sessions'], ['Ctrl / ⌘ B', 'Toggle sidebar'], ['Ctrl / ⌘ W', 'Close session'], ['Ctrl / ⌘ ,', 'Settings'], ['Ctrl Shift A', 'How YunusPi works'], ['Enter', 'Send; while a turn runs, steer it'], ['Alt Enter', 'Queue for after the running turn'], ['Shift Enter', 'New line'], ['Escape', 'Close dialog or stop turn']]) { const row = element('p'); row.append(element('kbd', '', key), document.createTextNode(`  ${value}`)); content.append(row); } }); break;
   }

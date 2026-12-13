@@ -305,6 +305,13 @@ try {
   const narrow = await page.evaluate(() => ({ width: innerWidth, overflow: document.documentElement.scrollWidth - innerWidth, right: Math.max(...[...document.querySelectorAll('#welcome .suggestions button')].map(node => node.getBoundingClientRect().right)) }));
   assert.ok(narrow.overflow <= 1 && narrow.right <= narrow.width, `welcome actions leave a ${narrow.width}px window (${Math.round(narrow.right)})`);
   await page.screenshot({ path: path.join(output, 'desktop-welcome-560.png') }); report.screenshots.push('desktop-welcome-560.png');
+  await page.locator('#sidebar-toggle').click();
+  await page.locator('#session-search').fill('project:beta one');
+  assert.deepEqual(await page.locator('#session-list .session-name').allTextContents(), ['Beta one']);
+  await screenshotWithState(path.join(output, 'desktop-session-search-560.png')); report.screenshots.push('desktop-session-search-560.png');
+  await page.locator('#session-search').press('Escape');
+  await page.locator('#session-search').press('Escape');
+  assert.equal(await page.locator('#sidebar-toggle').getAttribute('aria-expanded'), 'false');
   await resizeViewport(...opened);
   check('the empty session opens on the rat and offers a goal first');
   assert.match(fs.readFileSync(path.join(dataDir, 'diagnostics.log'), 'utf8'), /\tstart\tYunusPi .*Electron /);
@@ -327,6 +334,11 @@ try {
   await finder.fill('id:' + first.id);
   await finder.press('Enter');
   await page.waitForSelector(`[data-session-id="${first.id}"] [aria-current="page"]`);
+  await finder.fill('two project:alpha');
+  await finder.press('ArrowDown');
+  await page.evaluate(id => window.yunuspi.updateSession(id, { title: 'Renamed elsewhere' }), second.id);
+  await page.waitForFunction(() => document.activeElement.id === 'session-search');
+  await page.evaluate(id => window.yunuspi.updateSession(id, { title: 'Alpha two' }), second.id);
   await finder.fill('no-such-preview');
   assert.equal(await page.locator('#session-list').innerText(), 'No matching sessions.');
   await finder.press('Escape');

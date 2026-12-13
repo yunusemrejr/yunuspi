@@ -311,6 +311,7 @@ test('large history reuses bounded previews and invalidates it on file changes',
   assert.equal(reads(), 1);
   assert.equal((await readHistory({ ...request, statsOnly: true })).messages, undefined);
   assert.equal(reads(), 1, 'stats-only reads retain their separate metadata path');
+  await assert.rejects(readHistory({ ...request, statsOnly: true, before: initial.before }), /Invalid history request/);
   const second = await readHistory({ ...request, before: initial.before, revision: initial.revision });
   assert.equal(reads(), 1, 'next page should reuse the precomputed preview');
   assert.deepEqual(second.messages.map(message => message.content), ['message 49997', 'message 49998']);
