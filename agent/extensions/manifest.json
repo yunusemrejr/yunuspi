@@ -1179,8 +1179,6 @@
     "scripts/auto-update.sh",
     "scripts/lib/core-compatibility.mjs",
     "scripts/lib/owned-core.mjs",
-    "scripts/lib/effort-audit.mjs",
-    "scripts/effort-audit.mjs",
     "scripts/transaction.mjs",
     "scripts/compatibility/hook-lifecycle-integrity-test.mjs",
     "extensions/lib/utility-mcp/catalog.mjs",

@@ -4226,7 +4226,7 @@
       }
     ],
     "coverage": {
-      "sourceFiles": 761,
+      "sourceFiles": 756,
       "registrationSites": 70,
       "indirectRegistrationSites": 21,
       "stableRegistrationRows": 86,
@@ -4661,6 +4661,10 @@
       },
       {
         "path": "agent/extensions/lib/decision-models.ts",
+        "exists": true
+      },
+      {
+        "path": "agent/extensions/lib/decision-route-holds.ts",
         "exists": true
       },
       {
@@ -5638,19 +5642,11 @@
         "exists": true
       },
       {
-        "path": "agent/scripts/effort-audit.mjs",
-        "exists": true
-      },
-      {
         "path": "agent/scripts/harness-readonly-exec.py",
         "exists": true
       },
       {
         "path": "agent/scripts/lib/core-compatibility.mjs",
-        "exists": true
-      },
-      {
-        "path": "agent/scripts/lib/effort-audit.mjs",
         "exists": true
       },
       {

@@ -630,10 +630,6 @@ export function normalizeVerdict(raw: unknown): { sections: QASection[]; blockin
   };
 }
 
-export function receiptKey(source: string, revision: string): string {
-  return `${source}\0${revision}`;
-}
-
 /** Verification lines for the completion gate. A receipt blocks only while
  * it is the newest receipt for its source AND carries FAIL sections; a
  * newer clean receipt on the same source resolves it. Pure. */
