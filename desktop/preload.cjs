@@ -1,5 +1,8 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
+// Key hints name this platform's modifier (kbd .mod in styles/base.css).
+window.addEventListener('DOMContentLoaded', () => { document.documentElement.dataset.os = process.platform; });
+
 const invoke = (action, input) => ipcRenderer.invoke('yunuspi:action', action, input);
 contextBridge.exposeInMainWorld('yunuspi', Object.freeze({
   snapshot: () => invoke('snapshot'),

@@ -418,6 +418,15 @@ kbd {
   border: 1px solid color-mix(in oklch, var(--line) 85%, transparent);
 }
 
+/* The modifier key of this platform; preload.cjs sets data-os. */
+kbd .mod::before {
+  content: "Ctrl";
+}
+
+[data-os="darwin"] kbd .mod::before {
+  content: "⌘";
+}
+
 
 /* 16. Overlays, Utility States & Scrollbars
    -------------------------------------------------------------------------- */
