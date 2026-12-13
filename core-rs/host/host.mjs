@@ -139,7 +139,8 @@ export class ExtensionHost {
         noThemes: options.noThemes,
         noContextFiles: options.noContextFiles,
         systemPrompt: options.systemPrompt,
-        appendSystemPrompt: options.appendSystemPrompt,
+        // The loader takes a list. A core older than this host sent one text (and every child with an appended prompt died at start).
+        appendSystemPrompt: typeof options.appendSystemPrompt === "string" ? [options.appendSystemPrompt] : options.appendSystemPrompt ?? undefined,
         extensionFactories: core.builtInExtensions,
       },
     });

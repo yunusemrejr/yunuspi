@@ -47,7 +47,8 @@ pub struct HostArgs {
     pub extensions: Vec<String>,
     pub mcp_config: Option<String>,
     pub system_prompt: Option<String>,
-    pub append_system_prompt: Option<String>,
+    /// Repeatable: every `--append-system-prompt` adds one text or file.
+    pub append_system_prompt: Vec<String>,
     /// Every other `--name[=value]`: `true` without a value, else the text.
     pub flags: Map<String, Value>,
 }
@@ -123,7 +124,7 @@ pub fn parse(arguments: impl Iterator<Item = String>) -> Result<Args, String> {
             "--extension" | "-e" => args.host.extensions.push(value()?),
             "--mcp-config" => args.host.mcp_config = Some(value()?),
             "--system-prompt" => args.host.system_prompt = Some(value()?),
-            "--append-system-prompt" => args.host.append_system_prompt = Some(value()?),
+            "--append-system-prompt" => args.host.append_system_prompt.push(value()?),
             flag if flag.starts_with("--") && flag.len() > 2 => {
                 // An extension's flag: the host knows which exist and what type they have.
                 let (name, text) = match flag[2..].split_once('=') {
@@ -218,6 +219,8 @@ mod tests {
             "s",
             "--append-system-prompt",
             "t",
+            "--append-system-prompt",
+            "u",
             "hi",
         ])
         .unwrap();
@@ -232,7 +235,7 @@ mod tests {
         assert_eq!(host.extensions, ["a.js", "b.js"]);
         assert_eq!(host.mcp_config.as_deref(), Some("m.json"));
         assert_eq!(host.system_prompt.as_deref(), Some("s"));
-        assert_eq!(host.append_system_prompt.as_deref(), Some("t"));
+        assert_eq!(host.append_system_prompt, ["t", "u"]);
         assert!(host.flags.is_empty());
         assert_eq!(args.messages, ["hi"]);
     }

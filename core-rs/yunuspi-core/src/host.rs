@@ -170,9 +170,14 @@ fn hello(args: &Args, session: &Session) -> Value {
     options.insert("extensions".to_owned(), json!(host.extensions));
     options.insert("mcpConfig".to_owned(), json!(host.mcp_config));
     options.insert("systemPrompt".to_owned(), json!(host.system_prompt));
+    // A list, as the resource loader takes it; none given is null, which lets it look for APPEND_SYSTEM.md.
     options.insert(
         "appendSystemPrompt".to_owned(),
-        json!(host.append_system_prompt),
+        if host.append_system_prompt.is_empty() {
+            Value::Null
+        } else {
+            json!(host.append_system_prompt)
+        },
     );
     json!({
         "protocol": PROTOCOL,
