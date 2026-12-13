@@ -29,7 +29,7 @@ import { ModelRuntime } from "./core/model-runtime.js";
 import { restoreStdout, takeOverStdout } from "./core/output-guard.js";
 import { resolveProjectTrusted } from "./core/project-trust.js";
 import { formatMissingSessionCwdPrompt, getMissingSessionCwdIssue, MissingSessionCwdError, } from "./core/session-cwd.js";
-import { assertValidSessionId, SessionManager } from "./core/session-manager.js";
+import { assertValidSessionId, findSessionById, SessionManager } from "./core/session-manager.js";
 import { collectSettingsDiagnostics, deduplicateDiagnostics } from "./core/settings-diagnostics.js";
 import { SettingsManager } from "./core/settings-manager.js";
 import { printTimings, resetTimings, time, watchStartupStall } from "./core/timings.js";
@@ -198,30 +198,12 @@ async function prepareInitialMessage(parsed, autoResizeImages, stdinContent) {
  * Resolve a session argument to a file path.
  * If it looks like a path, use as-is. Otherwise try to match as session ID prefix.
  */
-async function findLocalSessionByExactId(sessionId, cwd, sessionDir) {
-    const localSessions = await SessionManager.list(cwd, sessionDir);
-    const localMatch = localSessions.find((s) => s.id === sessionId);
-    return localMatch ? { type: "local", path: localMatch.path } : undefined;
-}
 async function resolveSessionPath(sessionArg, cwd, sessionDir) {
     // If it looks like a file path, resolve it before handing it to the session manager.
     if (sessionArg.includes("/") || sessionArg.includes("\\") || sessionArg.endsWith(".jsonl")) {
         return { type: "path", path: resolvePath(sessionArg, cwd) };
     }
-    // Try to match as session ID in current project first
-    const localSessions = await SessionManager.list(cwd, sessionDir);
-    const localMatch = localSessions.find((s) => s.id === sessionArg) ?? localSessions.find((s) => s.id.startsWith(sessionArg));
-    if (localMatch) {
-        return { type: "local", path: localMatch.path };
-    }
-    // Try global search across all projects
-    const allSessions = await SessionManager.listAll(sessionDir);
-    const globalMatch = allSessions.find((s) => s.id === sessionArg) ?? allSessions.find((s) => s.id.startsWith(sessionArg));
-    if (globalMatch) {
-        return { type: "global", path: globalMatch.path, cwd: globalMatch.cwd };
-    }
-    // Not found anywhere
-    return { type: "not_found", arg: sessionArg };
+    return await findSessionById(sessionArg, cwd, sessionDir) ?? { type: "not_found", arg: sessionArg };
 }
 /** Prompt user for yes/no confirmation */
 async function promptConfirm(message) {
@@ -297,7 +279,7 @@ export async function createSessionManager(parsed, cwd, sessionDir, settingsMana
     }
     if (parsed.fork) {
         if (parsed.sessionId) {
-            const existingTarget = await findLocalSessionByExactId(parsed.sessionId, cwd, sessionDir);
+            const existingTarget = await findSessionById(parsed.sessionId, cwd, sessionDir, true);
             if (existingTarget) {
                 console.error(chalk.red(`Session already exists with id '${parsed.sessionId}'`));
                 process.exit(1);
@@ -351,7 +333,7 @@ export async function createSessionManager(parsed, cwd, sessionDir, settingsMana
         return SessionManager.continueRecent(cwd, sessionDir);
     }
     if (parsed.sessionId) {
-        const existingSession = await findLocalSessionByExactId(parsed.sessionId, cwd, sessionDir);
+        const existingSession = await findSessionById(parsed.sessionId, cwd, sessionDir, true);
         if (existingSession) {
             return SessionManager.open(existingSession.path, sessionDir);
         }
@@ -557,7 +539,14 @@ export async function main(args, options) {
     const sessionDir = (parsed.sessionDir ? normalizePath(parsed.sessionDir) : undefined) ??
         (envSessionDir ? expandTildePath(envSessionDir) : undefined) ??
         startupSettingsManager.getSessionDir();
-    let sessionManager = await createSessionManager(parsed, cwd, sessionDir, startupSettingsManager);
+    let sessionManager;
+    try {
+        sessionManager = await createSessionManager(parsed, cwd, sessionDir, startupSettingsManager);
+    } catch (error) {
+        if (error?.code !== "AMBIGUOUS_SESSION") throw error;
+        console.error(chalk.red(error.message));
+        process.exit(1);
+    }
     const missingSessionCwdIssue = getMissingSessionCwdIssue(sessionManager, cwd);
     if (missingSessionCwdIssue) {
         if (appMode === "interactive") {

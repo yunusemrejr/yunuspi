@@ -1,7 +1,7 @@
 import { uuidv7 } from "@yunuspi/ai/utils/uuid";
 import { randomUUID } from "crypto";
 import { closeSync, constants, createReadStream, existsSync, fstatSync, fsyncSync, ftruncateSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, rmSync, statSync, unlinkSync, watch, writeFileSync, writeSync, } from "fs";
-import { lstat, open, readdir, stat } from "fs/promises";
+import { lstat, open, readdir } from "fs/promises";
 import { basename, dirname, join, resolve } from "path";
 import { StringDecoder } from "string_decoder";
 import { APP_NAME, getAgentDir as getDefaultAgentDir, getSessionsDir } from "../config.js";
@@ -415,10 +415,12 @@ function createSessionLineReader(acceptLine) {
 }
 
 /** The file's lines, split on LF only like every other reader: U+2028 is valid inside a record. */
-async function* readSessionLines(filePath) {
+// Discovery must not wait for a pipe writer if a file changes between lstat and open.
+const discoveryFlags = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0);
+async function* readSessionLines(filePath, headerOnly) {
     const lines = [];
     const reader = createSessionLineReader(line => lines.push(line));
-    for await (const chunk of createReadStream(filePath)) {
+    for await (const chunk of createReadStream(filePath, { flags: discoveryFlags, highWaterMark: headerOnly ? SESSION_HEADER_READ_BUFFER_SIZE : undefined })) {
         reader.append(chunk);
         yield* lines.splice(0);
     }
@@ -616,7 +618,7 @@ function parseSessionHeaderCandidate(line) {
     const entry = parseSessionEntryLine(line);
     if (!entry)
         return undefined;
-    if (entry.type !== "session" || typeof entry.id !== "string")
+    if (entry.type !== "session" || typeof entry.id !== "string" || !entry.id)
         return null;
     return entry;
 }
@@ -663,42 +665,42 @@ function readSessionHeader(filePath) {
         closeSync(fd);
     }
 }
-function readSessionHeaderForDiscovery(filePath) {
-    try {
-        return readSessionHeader(filePath);
-    }
-    catch {
-        // Discovery is best-effort: unreadable or oversized files are not sessions,
-        // and one corrupt file must not prevent other sessions from being found.
-        return null;
-    }
-}
 function getSessionHeaderCwd(header) {
     const cwd = header.cwd;
     return typeof cwd === "string" ? cwd : undefined;
 }
 function sessionCwdMatches(cwd, resolvedCwd) {
-    return cwd !== undefined && cwd !== "" && resolvePath(cwd) === resolvedCwd;
+    if (!cwd) return false;
+    try { return resolvePath(cwd) === resolvedCwd; } catch { return false; }
 }
 /** Exported for testing */
 export function findMostRecentSession(sessionDir, cwd) {
-    const resolvedSessionDir = normalizePath(sessionDir);
+    const dir = normalizePath(sessionDir);
     const resolvedCwd = cwd ? resolvePath(cwd) : undefined;
-    try {
-        const files = readdirSync(resolvedSessionDir)
-            .filter((f) => f.endsWith(".jsonl"))
-            .map((f) => join(resolvedSessionDir, f))
-            .map((path) => ({ path, header: readSessionHeaderForDiscovery(path) }))
-            .filter((file) => file.header !== null &&
-            (!resolvedCwd || sessionCwdMatches(getSessionHeaderCwd(file.header), resolvedCwd)))
-            .map(({ path }) => ({ path, mtime: statSync(path).mtime }))
-            .sort((a, b) => b.mtime.getTime() - a.mtime.getTime());
-        return files[0]?.path || null;
+    let names;
+    try { names = readdirSync(dir); } catch { return null; }
+    const files = [];
+    for (const name of names) {
+        if (!name.endsWith(".jsonl")) continue;
+        const path = join(dir, name);
+        try {
+            const stats = lstatSync(path, { bigint: true });
+            if (stats.isFile()) files.push({ path, mtime: stats.mtimeNs });
+        } catch { /* A disappearing entry must not hide other sessions. */ }
     }
-    catch {
-        // Directory access and stat races make recent-session discovery unavailable.
-        return null;
+    // Stop at the first usable header, even in a directory with years of history.
+    files.sort((a, b) => Number(b.mtime - a.mtime));
+    for (const { path } of files) {
+        try {
+            const fd = openSync(path, discoveryFlags);
+            try {
+                if (!fstatSync(fd).isFile()) continue;
+                const header = readSessionHeaderFromFile(fd, path);
+                if (header && (!resolvedCwd || sessionCwdMatches(getSessionHeaderCwd(header), resolvedCwd))) return path;
+            } finally { closeSync(fd); }
+        } catch { /* Unreadable or oversized header. */ }
     }
+    return null;
 }
 function isMessageWithContent(message) {
     return typeof message?.role === "string" && "content" in message;
@@ -728,28 +730,31 @@ function getMessageActivityTime(entry) {
     const t = new Date(entry.timestamp).getTime();
     return Number.isNaN(t) ? undefined : t;
 }
-async function buildSessionInfo(filePath) {
+async function buildSessionInfo(filePath, resolvedCwd, headerOnly) {
     try {
-        const stats = await stat(filePath);
+        const stats = await lstat(filePath);
+        if (!stats.isFile()) return null;
         let header = null;
         let messageCount = 0;
         let firstMessage = "";
         const allMessages = [];
         let name;
         let lastActivityTime;
-        for await (const line of readSessionLines(filePath)) {
+        for await (const line of readSessionLines(filePath, headerOnly)) {
             const entry = parseSessionEntryLine(line);
             if (!entry)
                 continue;
             if (!header) {
-                if (entry.type !== "session")
-                    return null;
+                if (entry.type !== "session" || typeof entry.id !== "string" || !entry.id) return null;
+                const cwd = getSessionHeaderCwd(entry);
+                if (resolvedCwd && !sessionCwdMatches(cwd, resolvedCwd)) return null;
+                if (headerOnly) return { path: filePath, id: entry.id, cwd: cwd ?? "" };
                 header = entry;
                 continue;
             }
             // Extract session name (use latest, including explicit clears)
             if (entry.type === "session_info") {
-                name = entry.name?.trim() || undefined;
+                name = typeof entry.name === "string" ? entry.name.trim() || undefined : undefined;
             }
             if (entry.type !== "message")
                 continue;
@@ -799,63 +804,59 @@ async function buildSessionInfo(filePath) {
     }
 }
 const MAX_CONCURRENT_SESSION_INFO_LOADS = 10;
-async function buildSessionInfosWithConcurrency(files, onLoaded) {
-    const results = new Array(files.length).fill(null);
-    const inFlight = new Set();
-    let nextIndex = 0;
-    const startNext = () => {
-        const index = nextIndex++;
-        const file = files[index];
-        if (!file)
-            return;
-        let task;
-        task = buildSessionInfo(file)
-            .then((info) => {
-            results[index] = info;
-        })
-            .catch(() => {
-            results[index] = null;
-        })
-            .finally(() => {
-            inFlight.delete(task);
-            onLoaded();
-        });
-        inFlight.add(task);
-    };
-    while (nextIndex < files.length || inFlight.size > 0) {
-        while (nextIndex < files.length && inFlight.size < MAX_CONCURRENT_SESSION_INFO_LOADS) {
-            startNext();
-        }
-        if (inFlight.size > 0) {
-            await Promise.race(inFlight);
-        }
-    }
-    return results;
-}
-async function listSessionsFromDir(dir, onProgress, progressOffset = 0, progressTotal) {
-    const sessions = [];
-    if (!existsSync(dir)) {
-        return sessions;
-    }
+async function sessionFiles(dir) {
     try {
-        const dirEntries = await readdir(dir);
-        const files = dirEntries.filter((f) => f.endsWith(".jsonl")).map((f) => join(dir, f));
-        const total = progressTotal ?? files.length;
-        let loaded = 0;
-        const results = await buildSessionInfosWithConcurrency(files, () => {
-            loaded++;
-            onProgress?.(progressOffset + loaded, total);
-        });
-        for (const info of results) {
-            if (info) {
-                sessions.push(info);
-            }
+        return (await readdir(dir)).filter(name => name.endsWith(".jsonl")).map(name => join(dir, name));
+    } catch { return []; }
+}
+async function discoverSessions(dir, { cwd, headerOnly = false, onProgress, excludeDir } = {}) {
+    const files = [];
+    if (dir) {
+        for (const file of await sessionFiles(dir)) files.push(file);
+    } else {
+        const root = getSessionsDir();
+        let entries;
+        try { entries = await readdir(root, { withFileTypes: true }); } catch { return []; }
+        for (const entry of entries) {
+            const child = join(root, entry.name);
+            if (child === excludeDir || !(entry.isDirectory() || entry.isSymbolicLink())) continue;
+            for (const file of await sessionFiles(child)) files.push(file);
         }
     }
-    catch {
-        // Return empty list on error
+    const results = new Array(files.length);
+    let next = 0, loaded = 0;
+    // A fixed pool avoids adding a new Promise.race listener to every long read
+    // each time a short read finishes. Preserve file order for equal timestamps.
+    async function worker() {
+        while (next < files.length) {
+            const index = next++;
+            results[index] = await buildSessionInfo(files[index], cwd, headerOnly);
+            onProgress?.(++loaded, files.length);
+        }
     }
-    return sessions;
+    await Promise.all(Array.from({ length: Math.min(files.length, MAX_CONCURRENT_SESSION_INFO_LOADS) }, worker));
+    const sessions = results.filter(Boolean);
+    return headerOnly ? sessions : sessions.sort((a, b) => b.modified.getTime() - a.modified.getTime());
+}
+
+/** Resolve IDs without loading message bodies. A project can share its encoded directory with another. */
+export async function findSessionById(id, cwd, sessionDir, exactLocal = false) {
+    const dir = sessionDir ? normalizePath(sessionDir) : getDefaultSessionDirPath(cwd);
+    const resolvedCwd = resolvePath(cwd);
+    const nearby = await discoverSessions(dir, { headerOnly: true });
+    const select = (sessions, type) => {
+        const exact = sessions.filter(s => s.id === id);
+        const matches = exact.length || exactLocal ? exact : sessions.filter(s => s.id.startsWith(id));
+        if (matches.length > 1) {
+            const advice = exact.length ? "Use the transcript path." : "Use a longer ID or the transcript path.";
+            throw Object.assign(new Error("Multiple sessions match this ID. " + advice), { code: "AMBIGUOUS_SESSION" });
+        }
+        return matches.length ? { type, ...matches[0] } : undefined;
+    };
+    const local = select(nearby.filter(s => sessionCwdMatches(s.cwd, resolvedCwd)), "local");
+    if (local || exactLocal) return local;
+    const others = sessionDir ? [] : await discoverSessions(undefined, { headerOnly: true, excludeDir: dir });
+    return select(nearby.concat(others), "global");
 }
 /**
  * Manages conversation sessions as append-only trees stored in JSONL files.
@@ -1868,8 +1869,7 @@ export class SessionManager {
      */
     static continueRecent(cwd, sessionDir) {
         const dir = sessionDir ? normalizePath(sessionDir) : getDefaultSessionDir(cwd);
-        const filterCwd = sessionDir !== undefined && dir !== getDefaultSessionDirPath(cwd);
-        const mostRecent = findMostRecentSession(dir, filterCwd ? cwd : undefined);
+        const mostRecent = findMostRecentSession(dir, cwd);
         if (mostRecent) {
             return new SessionManager(cwd, dir, mostRecent, true);
         }
@@ -1931,60 +1931,11 @@ export class SessionManager {
      */
     static async list(cwd, sessionDir, onProgress) {
         const dir = sessionDir ? normalizePath(sessionDir) : getDefaultSessionDir(cwd);
-        const filterCwd = sessionDir !== undefined && dir !== getDefaultSessionDirPath(cwd);
-        const resolvedCwd = resolvePath(cwd);
-        const sessions = (await listSessionsFromDir(dir, onProgress)).filter((session) => !filterCwd || sessionCwdMatches(session.cwd, resolvedCwd));
-        sessions.sort((a, b) => b.modified.getTime() - a.modified.getTime());
-        return sessions;
+        return discoverSessions(dir, { cwd: resolvePath(cwd), onProgress });
     }
     static async listAll(sessionDirOrOnProgress, onProgress) {
-        const customSessionDir = typeof sessionDirOrOnProgress === "string" ? normalizePath(sessionDirOrOnProgress) : undefined;
+        const dir = typeof sessionDirOrOnProgress === "string" ? normalizePath(sessionDirOrOnProgress) : undefined;
         const progress = typeof sessionDirOrOnProgress === "function" ? sessionDirOrOnProgress : onProgress;
-        if (customSessionDir) {
-            const sessions = await listSessionsFromDir(customSessionDir, progress);
-            sessions.sort((a, b) => b.modified.getTime() - a.modified.getTime());
-            return sessions;
-        }
-        const sessionsDir = getSessionsDir();
-        try {
-            if (!existsSync(sessionsDir)) {
-                return [];
-            }
-            const entries = await readdir(sessionsDir, { withFileTypes: true });
-            const dirs = entries
-                .filter((entry) => entry.isDirectory() || entry.isSymbolicLink())
-                .map((entry) => join(sessionsDir, entry.name));
-            // Count total files first for accurate progress
-            let totalFiles = 0;
-            const dirFiles = [];
-            for (const dir of dirs) {
-                try {
-                    const files = (await readdir(dir)).filter((f) => f.endsWith(".jsonl"));
-                    dirFiles.push(files.map((f) => join(dir, f)));
-                    totalFiles += files.length;
-                }
-                catch {
-                    dirFiles.push([]);
-                }
-            }
-            // Process all files with progress tracking
-            let loaded = 0;
-            const sessions = [];
-            const allFiles = dirFiles.flat();
-            const results = await buildSessionInfosWithConcurrency(allFiles, () => {
-                loaded++;
-                progress?.(loaded, totalFiles);
-            });
-            for (const info of results) {
-                if (info) {
-                    sessions.push(info);
-                }
-            }
-            sessions.sort((a, b) => b.modified.getTime() - a.modified.getTime());
-            return sessions;
-        }
-        catch {
-            return [];
-        }
+        return discoverSessions(dir, { onProgress: progress });
     }
 }

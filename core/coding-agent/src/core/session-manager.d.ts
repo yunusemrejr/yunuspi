@@ -188,6 +188,8 @@ export declare function loadEntriesFromFile(filePath: string, options?: { readOn
 }): FileEntry[];
 /** Exported for testing */
 export declare function findMostRecentSession(sessionDir: string, cwd?: string): string | null;
+/** Find a local ID first. Exact local lookup never searches other projects. */
+export declare function findSessionById(id: string, cwd: string, sessionDir?: string, exactLocal?: boolean): Promise<{ type: "local" | "global"; id: string; path: string; cwd: string } | undefined>;
 export type SessionListProgress = (loaded: number, total: number) => void;
 /**
  * Manages conversation sessions as append-only trees stored in JSONL files.
