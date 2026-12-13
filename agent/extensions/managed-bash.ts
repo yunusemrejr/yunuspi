@@ -27,7 +27,7 @@ import { forceWindowsProcessTree } from "./pi-background-tasks/src/core/windows-
  */
 
 import { spawn } from "node:child_process";
-import { sampleSystemPressure, waitForSystemCapacity, formatPressureSummary } from "./lib/system-pressure.ts";
+import { sampleSystemPressure, waitForSystemCapacity, formatPressureSummary, memoryStarved } from "./lib/system-pressure.ts";
 import { guardedCommand } from "./lib/self-mutation-guard.ts";
 import { createMountedReadyParser } from "./lib/guard-readiness.ts";
 import { ownProcessGroup } from "./lib/process-owner.ts";
@@ -292,11 +292,16 @@ export async function waitForManagedBashCapacity(options: {
 	const { signal } = options;
 	if (signal?.aborted) throw new Error("aborted");
 	const sampler = options.pressureSampler ?? sampleSystemPressure;
-	if (process.env.PI_SYSTEM_PRESSURE !== "off" && sampler().level === "critical") {
-		const result = await waitForSystemCapacity({ signal, sampler, maxWaitMs: options.pressureWaitMs ?? pressureWaitMs("PI_BASH_PRESSURE_WAIT_MS", 10_000) });
+	const first = process.env.PI_SYSTEM_PRESSURE === "off" ? undefined : sampler();
+	if (first?.level === "critical") {
+		// Memory running out waits and then refuses. A busy CPU only slows the command, and the load
+		// average stays high for a minute after a burst: a short pause lets the burst pass, then it
+		// runs (2026-12-13: `npm test` was refused after 10 s with 27 GB of memory free).
+		const fallback = memoryStarved(first.metrics) ? 10_000 : 2_000;
+		const result = await waitForSystemCapacity({ signal, sampler, maxWaitMs: options.pressureWaitMs ?? pressureWaitMs("PI_BASH_PRESSURE_WAIT_MS", fallback) });
 		if (!result.admitted) {
 			if (result.reason === "aborted") throw new Error("aborted");
-			throw new Error(`Managed bash timed out waiting for ${formatPressureSummary(result.snapshot)}.`);
+			if (memoryStarved(result.snapshot.metrics)) throw new Error(`Managed bash timed out waiting for ${formatPressureSummary(result.snapshot)}.`);
 		}
 	}
 	const until = Date.now() + (options.queueWaitMs ?? pressureWaitMs("PI_BASH_QUEUE_WAIT_MS", 5_000));

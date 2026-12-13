@@ -57,10 +57,15 @@ export function parseProcPressureSome10(text: string): number | undefined {
   return match ? Number(match[1]) : undefined;
 }
 const LEVEL_RANK: Record<PressureLevel, number> = { normal: 0, elevated: 1, high: 2, critical: 3 };
+/** Memory (RAM, memory stalls, GPU memory) is in or just under the critical band. CPU load is left
+ * out on purpose: a busy CPU slows work down, memory running out takes the machine with it. */
+export function memoryStarved(m: PressureMetrics): boolean {
+  return m.memAvailableMb <= 1400 || m.memUsedPct >= 88 || m.psiMemorySome10 >= 35 || m.gpuVramUsedPct >= 90;
+}
 export function evaluatePressureLevel(m: PressureMetrics, previousLevel: PressureLevel = "normal"): PressureLevel {
   const rank = LEVEL_RANK[previousLevel] ?? 0;
   const critical = m.memAvailableMb < 1024 || m.memUsedPct >= 93 || m.cpuLoadRatio >= 3.5 || m.psiMemorySome10 >= 50 || m.psiCpuSome10 >= 65 || m.gpuVramUsedPct >= 96;
-  const criticalExit = m.memAvailableMb > 1400 && m.memUsedPct < 88 && m.cpuLoadRatio < 2.8 && m.psiMemorySome10 < 35 && m.psiCpuSome10 < 45 && m.gpuVramUsedPct < 90;
+  const criticalExit = !memoryStarved(m) && m.cpuLoadRatio < 2.8 && m.psiCpuSome10 < 45;
   if (critical || (rank >= 3 && !criticalExit)) return "critical";
   const high = m.memAvailableMb < 2048 || m.memUsedPct >= 85 || m.cpuLoadRatio >= 2 || m.psiMemorySome10 >= 25 || m.psiCpuSome10 >= 40 || m.gpuBusyPct >= 95 || m.gpuVramUsedPct >= 90;
   const highExit = m.memAvailableMb > 2560 && m.memUsedPct < 78 && m.cpuLoadRatio < 1.6 && m.psiMemorySome10 < 15 && m.psiCpuSome10 < 25 && m.gpuBusyPct < 82 && m.gpuVramUsedPct < 82;

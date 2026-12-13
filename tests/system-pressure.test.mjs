@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { parseProcMeminfo, parseProcPressureSome10, parseVmStat, readMemoryMb, evaluatePressureLevel, effectiveConcurrency, waitForSystemCapacity, createPressureMonitor } from '../agent/extensions/lib/system-pressure.ts';
+import { parseProcMeminfo, parseProcPressureSome10, parseVmStat, readMemoryMb, evaluatePressureLevel, effectiveConcurrency, waitForSystemCapacity, createPressureMonitor, memoryStarved } from '../agent/extensions/lib/system-pressure.ts';
 import { acquireChildAdmission } from '../agent/extensions/pi-subagents/src/runs/shared/child-admission.ts';
 import { adaptiveDispatchDefaults } from '../agent/extensions/pi-subagents/src/runs/shared/adaptive-dispatch.ts';
 import { waitForManagedBashCapacity, MAX_ACTIVE_JOBS } from '../agent/extensions/managed-bash.ts';
@@ -95,6 +95,22 @@ test('managed bash waits for pressure and queue and handles abort and timeout', 
   await assert.rejects(waitForManagedBashCapacity({pressureSampler:()=>snapshot('normal'),activeCount:()=>MAX_ACTIVE_JOBS,queueWaitMs:10}),/active-job limit/);
   const controller=new AbortController(); setTimeout(()=>controller.abort(),10);
   await assert.rejects(waitForManagedBashCapacity({signal:controller.signal,pressureSampler:()=>snapshot('critical')}),/aborted/);
+});
+test('a busy CPU delays a shell command briefly and runs it; memory running out still refuses', async () => {
+  // 2026-12-13: after a burst of short processes the one-minute load stayed above 3.5x for a minute
+  // and `npm test` was refused after 10 s with 27 GB of memory free.
+  const at = (extra) => ({ level: 'critical', metrics: { ...metrics, ...extra }, sampledAt: Date.now() });
+  const busyCpu = at({ cpuLoadRatio: 6.6, psiCpuSome10: 70 });
+  assert.equal(evaluatePressureLevel(busyCpu.metrics), 'critical');
+  const started = Date.now();
+  const release = await waitForManagedBashCapacity({ pressureSampler: () => busyCpu, pressureWaitMs: 40 });
+  assert.equal(typeof release, 'function'); release();
+  assert.ok(Date.now() - started >= 30, 'the pause still happens');
+  for (const starved of [{ memAvailableMb: 900 }, { memUsedPct: 95 }, { psiMemorySome10: 60 }, { gpuVramUsedPct: 97 }]) {
+    assert.equal(memoryStarved({ ...metrics, ...starved }), true);
+    await assert.rejects(waitForManagedBashCapacity({ pressureSampler: () => at({ cpuLoadRatio: 6.6, ...starved }), pressureWaitMs: 20 }), /timed out waiting for critical host pressure/);
+  }
+  assert.equal(memoryStarved(busyCpu.metrics), false);
 });
 test('pressure off bypasses sampling decisions and admission overrides preserve capacity', async t => {
   const directory=fs.mkdtempSync(path.join(os.tmpdir(),'pressure-off-')); t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));
