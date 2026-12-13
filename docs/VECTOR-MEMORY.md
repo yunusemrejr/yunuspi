@@ -181,8 +181,9 @@ removing terms from literal queries.
 For Qwen3, a conservative cosine floor (0.42), a band within 0.08 of the best
 candidate and at most eight candidates keep weak semantic tails out of fusion.
 Those admitted candidates receive a 1.5 RRF weight; existing role/importance/type
-weights still apply. Needle's compressed cosine scale does not use Qwen's gates. Tombstoned/superseded chunks stay retrievable for provenance at
-×0.25 score unless `include_superseded`.
+weights still apply. Needle's compressed cosine scale does not use Qwen's gates. Automatic recall excludes superseded and tombstoned chunks before candidate limits and ranking. Explicit search keeps this history available for provenance at ×0.25 score. Set `include_superseded` to remove the penalty.
+
+Looking up a named project does not add it to future automatic recall. Readers open other projects' SQLite indexes read-only and skip incompatible schemas until the owning project opens and upgrades its index. A write here or in another session invalidates cached results. Callers sharing a lookup can cancel independently.
 
 Search returns compact candidates — id, type, score, provenance and the
 matched fragment centered on the query terms — not full bodies. Each hit

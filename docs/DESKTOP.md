@@ -25,6 +25,14 @@ Open a project folder, then use **New session** or the plus beside its name. Mul
 
 The sidebar lists each project with its number of sessions. A session row has two lines: the title, and under it when the session last changed; a mark in front shows its state. The top bar names the open project and session, and an empty window offers the most recent sessions to return to. **Settings** has its sections on the left and the chosen one on the right; **Models** holds the provider saved for each model and, for an OpenRouter model, its upstream (see [One provider for one model](MODEL-ROUTING.md#one-provider-for-one-model)). The composer shows the thinking level as a small meter beside the model.
 
+Press **Ctrl K** (**⌘ K** on macOS) to find a session. Type words in any order to match project names and session titles. Use quotes for a phrase. For example, `project:"client app" is:working login` finds running sessions whose project matches “client app” and whose title or project also contains “login”. Search uses local metadata and leaves messages and drafts out of the index.
+
+- `id:abc` matches the start of a session ID.
+- `is:working`, `is:attention` and `is:finished` find active turns, sessions needing input and completed replies you haven't seen yet.
+- `is:open` and `is:closed` filter by session state. Open **Archive** to search archived items.
+
+Use **↓** and **↑** to browse matches. **Enter** selects the first match from the field or the focused row. **Escape** clears the search. Press it again to leave search without stopping a turn.
+
 The session menu supports rename, close, archive, export and delete. Close stops the worker and retains the conversation. Archive also removes it from the usual list; the Archive view restores it. Delete requires confirmation and removes that desktop transcript and draft. Shared project memory and project files remain. Imported terminal sessions are copied under a new desktop identity; their original files are retained. A whole project can be archived from its row menu: it leaves the sidebar with all its sessions, its running sessions stop (after confirmation if one is working), and each session keeps its own state, so restoring the project from Archive brings back exactly what was there. Opening the project's folder again also restores it.
 
 Same-project sessions use the existing canonical-checkout coordination layer. Root sessions publish a bounded, redacted initial objective, plans and recent writes. Peers receive advisory context at normal agent boundaries. Overlapping direct edits require a fresh read. These are not locks: shell tools, external editors and other writers can still race; use separate worktrees for conflicting changes. Sessions keep independent goals and never automatically merge instructions or wake idle model inference.

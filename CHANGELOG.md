@@ -1,5 +1,16 @@
 ## Unreleased
 
+## 0.73.0 — 2026-12-13
+
+- Press Ctrl K or ⌘ K to find sessions by title, project, ID or live status. Combine filters, use quotes for phrases and select a result with the arrow keys and Enter. Escape leaves a running turn alone.
+- The desktop groups sessions once per workspace snapshot and reuses up to four adjacent preview pages when scrolling a large history.
+- Both cores resolve IDs from transcript headers, prefer exact matches and reject ambiguous prefixes. Projects whose paths map to the same folder keep separate histories. A moved desktop project keeps its conversation.
+- Automatic recall skips obsolete facts before ranking. Named lookups stay separate from future recall, other projects' indexes open read-only and concurrent sessions see fresh results after writes.
+- Installer verification parses modules in one process. Under heavy CPU load, shell commands pause briefly before running. Critical memory pressure still stops them.
+- Regression tests cover tools enabled mid-run and child model names with provider and thinking-level qualifiers.
+
+## 0.72.1–0.72.2
+
 - Concurrent first checks for the same decision share a request. Each caller keeps its deadline. A goal change cancels pending checks and resets the evidence window.
 - Rust fallback reads provider health once per selection, keeps model suffixes such as `:free`, and treats missing pricing as unknown.
 - Yuncontext follows the configured loopback port, drops empty or late project briefs, and avoids telling the model to fetch a brief twice.

@@ -19,6 +19,14 @@ yunuspi --fork <path|id>
 
 `--continue` (`-c`) picks up the previous session, `--resume` (`-r`) lets you select one, `--session` uses a specific transcript path or part of its UUID, and `--fork` copies one into a new session. `--session-id` uses an exact project session ID, creating it if missing. `yunuspi --help` lists them all.
 
+### Choosing the right transcript
+
+`--session` first looks for an exact ID in this project, then a unique prefix. If several IDs match, type more characters. If two copies have the same ID, choose the file explicitly with `--session ./history.jsonl`. Use `--fork <path|id>` to bring a conversation from another project into this one. A custom session directory limits the search to that directory.
+
+The working directory and ID come from the transcript header. This keeps projects such as `a-b` and `a/b` separate even when their encoded folder names coincide. ID lookup reads at most the first 4 MiB of each candidate. For an unusually long or damaged header, inspect the file before opening it by path. Desktop sessions keep their dedicated transcript folder when a project moves.
+
+For large desktop histories the reader can keep up to four more pages ready, within a 1 MiB serialized budget. A change to the transcript or page size invalidates those previews.
+
 ## What reaches disk during a turn
 
 The first prompt is saved when it is sent, before any tool runs. Before each tool starts, a `tool-start-v1` marker is written. In a parallel batch each result is saved as soon as that tool finishes, in completion order, rather than waiting for the whole batch. These records let a later load reconstruct a turn that stopped part way through.

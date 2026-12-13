@@ -12,7 +12,15 @@ The YunusPi core has its own version lineage, starting at `0.1.0`, recorded in t
 
 Public export must preserve the reviewed `core/` source, root workspace metadata and build script from the YunusPi repository. These cannot be reconstructed from a private installation's upstream packages. Never publish an agent-only export as a complete source distribution.
 
-Publication is a push to `main`. There are no release tags and no GitHub Releases, and nothing waits on CI. Raise the root package version, with the lockfile, in the same commit as a change that is worth a new number.
+Push reviewed source to `main`. For a versioned source release, synchronize versions as described below, update the changelog and verify the exact commit in a clean checkout. Push the branch first and the annotated tag separately. Set `version` to the package version, `commit` to the verified SHA and `notes` to the release notes.
+
+```sh
+git -c push.followTags=false push origin HEAD:refs/heads/main
+git tag -a "v$version" "$commit" -m "Release v$version" -m "$notes"
+git push origin "refs/tags/v$version"
+```
+
+The [release workflow](../.github/workflows/release.yml) requires the exact first paragraph shown above. Verify that the remote tag resolves to the tested commit, that the GitHub Release is public and that the platform checks have passed. A branch push alone does not create a release.
 
 Use Semantic Versioning according to intended public behavior, not commit count or calendar age: patch for compatible fixes, documentation/test corrections and internal reliability work with no intentional public-contract change; minor for new user-visible capabilities or meaningful behavior/compatibility changes while the project remains pre-1.0; major only when an explicitly stabilized public contract later receives an incompatible change. Feature branches, PR numbers, CI run numbers, private installation state and generated capability counts are not versions. Mutable counts should remain code-owned rather than copied into prose.
 
