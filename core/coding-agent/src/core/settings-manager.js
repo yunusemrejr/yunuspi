@@ -1021,6 +1021,15 @@ export class SettingsManager {
         this.markModified("localModels");
         this.save();
     }
+    /** The `ml` block controlling YunusPi's 5 toggleable online ML algorithms. */
+    getMl() {
+        return structuredClone(this.settings.ml);
+    }
+    setMl(ml) {
+        this.globalSettings.ml = ml;
+        this.markModified("ml");
+        this.save();
+    }
     /** Replace the global `team` and `run` blocks (the /team command's single write). */
     setTeamSettings(team, run) {
         this.globalSettings.team = team;

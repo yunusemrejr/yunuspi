@@ -72,8 +72,20 @@ export interface LocalModelsSettings {
     autoDetect?: boolean;
     servers?: unknown[];
 }
+export interface MlAlgorithmSetting {
+    enabled?: boolean;
+    mode?: "active" | "shadow";
+}
+export interface MlSettings {
+    thoughtBudget?: boolean | MlAlgorithmSetting;
+    sessionControl?: boolean | MlAlgorithmSetting;
+    contextSalience?: boolean | MlAlgorithmSetting;
+    loopPredictor?: boolean | MlAlgorithmSetting;
+    tokenEconomy?: boolean | MlAlgorithmSetting;
+}
 export interface Settings {
     localModels?: LocalModelsSettings;
+    ml?: MlSettings;
     team?: Record<string, unknown>;
     run?: Record<string, unknown>;
     mediaModels?: MediaModelSelections;
@@ -337,6 +349,8 @@ export declare class SettingsManager {
     setDoubleEscapeAction(action: "fork" | "tree" | "none"): void;
     getLocalModels(): LocalModelsSettings | undefined;
     setLocalModels(localModels: LocalModelsSettings): void;
+    getMl(): MlSettings | undefined;
+    setMl(ml: MlSettings): void;
     /** Replace the global `team` and `run` blocks. */
     setTeamSettings(team: Record<string, unknown>, run: Record<string, unknown>): void;
     getTreeFilterMode(): "default" | "no-tools" | "user-only" | "labeled-only" | "all";
