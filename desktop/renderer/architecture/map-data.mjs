@@ -224,6 +224,11 @@ export const extensions = [
     'Adds a short footer when pending work will carry on.', ['agent/extensions/lib/continuation-notice.ts']),
   standalone('cost-governor', 'Cost governor', 'cost-governor.ts', 'runtime', 'model',
     'Routes effort and keeps cache and context budgets.', ['agent/extensions/lib/context-governor.ts']),
+  standalone('ml-engine', 'Learning controls', 'ml-engine.ts', 'runtime', 'model',
+    'Five small on-device learners tune thinking effort, compaction timing, context folding, loop hints and tool-output size. Each can be active, shadow or off; /ml shows them.', [
+      'agent/extensions/lib/ml/engine.ts',
+      'agent/extensions/lib/ml/config.ts',
+    ]),
   standalone('git-tools', 'Git tools', 'git-tools.ts', 'safety', 'tool-run',
     'Inspects the repository for commit and change evidence.', ['agent/extensions/lib/git-authority.ts']),
   standalone('deliverables', 'Deliverables', 'deliverables.ts', 'quality', 'result',

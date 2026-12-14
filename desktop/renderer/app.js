@@ -2,6 +2,7 @@ import { createConversation, prependConversation, recentTools, stagePendingInput
 import { element, icon, markdown } from './markdown.mjs'; import { laneFor, laneInitials } from './lanes.mjs'; import { toolLanes } from './conversation.mjs';
 import { readCommand, goalFromStatus } from './command-lens.mjs';
 import { refreshSummary } from './catalog-refresh.mjs';
+import { createMlSettingsPane } from './ml-settings.mjs';
 import { LOCAL_KIND_CHOICES, contextLabel, installedButStopped, kindLabel, serverState, takesModelIds, whereOf } from './local-models.mjs';
 import { PICKER_LIMIT, TEAM_ROLES, TEAM_VENDOR_PICKER, formatContext, formatPrice, formatPrices, modelRow, rankModels, readTeam, routeIsSaved, teamOptions } from './team-settings.mjs';
 import { KIND_LABELS, providerHue, providerMonogram, rowFacts, sortUpstreams, speedText, upstreamSpeed } from './provider-marks.mjs';
@@ -1725,7 +1726,7 @@ function localModelsPane() {
 function showSettings() {
   modal('Settings', content => {
     $('dialog').classList.add('settings');
-    const sections = [['general', 'General', generalPane], ['team', 'Team', teamSection], ['models', 'Models', modelsPane], ['local', 'Local models', localModelsPane]];
+    const sections = [['general', 'General', generalPane], ['team', 'Team', teamSection], ['models', 'Models', modelsPane], ['local', 'Local models', localModelsPane], ['ml', 'Smart controls', () => createMlSettingsPane({ api, element, settingRow, safeError, toast })]];
     const layout = element('div', 'settings-layout'), nav = element('div', 'settings-nav'), panes = element('div', 'settings-panes');
     nav.setAttribute('role', 'tablist'); nav.setAttribute('aria-label', 'Settings sections');
     const tabs = sections.map(([key, label, build], index) => {

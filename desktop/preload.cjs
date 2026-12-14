@@ -37,6 +37,7 @@ contextBridge.exposeInMainWorld('yunuspi', Object.freeze({
   exportSession: id => invoke('exportSession', { id }),
   saveCredential: (provider, key) => invoke('saveCredential', { provider, key }),
   localModels: (op, input) => invoke('localModels', { ...input, op }),
+  ml: (op, input) => invoke('ml', { ...input, op }),
   refreshCatalogs: id => invoke('refreshCatalogs', { id }),
   modelChoices: id => invoke('modelChoices', { id }),
   setModelProvider: (modelId, provider) => invoke('setModelProvider', { modelId, provider }),

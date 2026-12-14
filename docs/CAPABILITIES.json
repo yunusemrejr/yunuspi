@@ -3012,6 +3012,11 @@
         "line": 67
       },
       {
+        "name": "ml",
+        "source": "agent/extensions/ml-engine.ts",
+        "line": 86
+      },
+      {
         "name": "models",
         "source": "agent/extensions/model-routing-config.ts",
         "line": 211
@@ -4259,7 +4264,7 @@
       }
     ],
     "coverage": {
-      "sourceFiles": 765,
+      "sourceFiles": 774,
       "registrationSites": 72,
       "indirectRegistrationSites": 21,
       "stableRegistrationRows": 88,
@@ -4380,6 +4385,10 @@
       },
       {
         "path": "agent/extensions/micro-intelligence.ts",
+        "exists": true
+      },
+      {
+        "path": "agent/extensions/ml-engine.ts",
         "exists": true
       },
       {
@@ -4914,6 +4923,38 @@
       },
       {
         "path": "agent/extensions/lib/mini-preprocessor.ts",
+        "exists": true
+      },
+      {
+        "path": "agent/extensions/lib/ml/config.ts",
+        "exists": true
+      },
+      {
+        "path": "agent/extensions/lib/ml/context-salience.ts",
+        "exists": true
+      },
+      {
+        "path": "agent/extensions/lib/ml/engine.ts",
+        "exists": true
+      },
+      {
+        "path": "agent/extensions/lib/ml/loop-predictor.ts",
+        "exists": true
+      },
+      {
+        "path": "agent/extensions/lib/ml/math.ts",
+        "exists": true
+      },
+      {
+        "path": "agent/extensions/lib/ml/session-control.ts",
+        "exists": true
+      },
+      {
+        "path": "agent/extensions/lib/ml/thought-budget.ts",
+        "exists": true
+      },
+      {
+        "path": "agent/extensions/lib/ml/token-economy.ts",
         "exists": true
       },
       {

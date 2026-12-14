@@ -15,6 +15,7 @@ import { getRecoveredInput, listRecoveredInput, validateDesktopImages } from './
 import { applyTeamValue, readTeam } from './renderer/team-settings.mjs';
 import { teamCatalog } from './team-catalog.mjs';
 import { createLocalModelsApi, localModelsSignature } from './local-models-api.mjs';
+import { createMlApi } from './ml-api.mjs';
 import { createModelChoices } from './model-choices.mjs';
 import { accountCatalogGuard, refreshWorkerCatalogs } from './catalog-refresh.mjs';
 import { createUpstreamCatalog } from './openrouter-upstreams.mjs';
@@ -210,6 +211,10 @@ async function teamSettingsManager() {
 // Settings > Local models. Provider ids a server may not take: the harness's built-in ones and every
 // provider with a stored login; the harness re-checks when it loads the servers.
 let localModels = null;
+let ml = null;
+function mlApi() {
+  return ml ??= createMlApi({ libDirs: [path.join(agentDir, 'extensions/lib'), path.join(root, 'agent/extensions/lib')], agentDir, settingsManager: teamSettingsManager });
+}
 function localModelsApi() {
   return localModels ??= createLocalModelsApi({
     libDirs: [path.join(agentDir, 'extensions/lib'), path.join(root, 'agent/extensions/lib')],
@@ -762,6 +767,7 @@ async function dispatch(action, input = {}) {
       return { team, models, selectors, decisionModels };
     }
     case 'localModels': return (localModelsApi())(input);
+    case 'ml': return (mlApi())(input);
     case 'refreshCatalogs': return refreshCatalogs(input);
     case 'modelChoices': return (await modelChoicesApi()).choices(input);
     case 'setModelProvider': return (await modelChoicesApi()).setProvider(input);

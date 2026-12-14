@@ -1,4 +1,4 @@
-// Settings > ML Intelligence. All measurements come from the persisted snapshot.
+// Settings > Smart controls. All measurements come from the persisted snapshot.
 export function formatTokens(value) {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return '0';
   if (value < 1000) return Math.round(value).toLocaleString('en');

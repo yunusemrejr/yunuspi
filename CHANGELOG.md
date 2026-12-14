@@ -1,5 +1,21 @@
 ## Unreleased
 
+## 0.75.0 — 2026-12-14
+
+Local models
+- LM Studio and Ollama are found automatically on Linux, macOS and Windows, and every downloaded model is listed even while the server is stopped.
+- A server starts only from Start in Settings or `/local-models start`. LM Studio loads the picked model with its registered context on the first prompt. Ollama runs through its native chat with `num_ctx`.
+- Every model picker and the Team picker has "Add a local server or endpoint". Servers are saved in settings, accept the anthropic kind, and take manual model ids for custom endpoints.
+- The last model lists are cached, so a saved local model resolves at startup.
+
+Five learning controls (Settings > Smart controls or `/ml`)
+- Adaptive Thinking Time (`thoughtBudget`) learns which reasoning effort pays off with a discounted linear Thompson sampler and respects an explicit thinking pin.
+- Session and Compaction Control (`sessionControl`) uses an online logistic hazard and a Page-Hinkley test to time compaction around cache boundaries and spot low-yield plateaus.
+- Prefix-Safe Context Salience (`contextSalience`) ranks context with a perceptron and BM25 and shrinks superseded reads only at cache-safe boundaries.
+- Loop and Thrash Predictor (`loopPredictor`) combines a variable-order Markov model, Beta-Binomial counts and entropy to hint an early change of approach.
+- Route Bandit and Tool Distiller (`tokenEconomy`) ranks routes, local models included, by decayed Beta-Bernoulli cost and utility, and trims verbose tool output by density.
+- Each control is active, shadow or off in the `ml` setting. State is kept in `state/ml-state.json` under the agent folder. The controls make no extra network or model calls.
+
 ## 0.74.1 — 2026-12-14
 
 - The CLI, desktop and team pickers share the signed-in Codex account’s catalog. Subscription choices stay on the first page, and changing accounts invalidates cached lists and open workers’ catalogs.
