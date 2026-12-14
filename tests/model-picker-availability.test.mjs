@@ -42,3 +42,16 @@ test('G: typing a provider id lists that provider first, in its published order,
     assert.equal(shown.length, 4, 'nothing is hidden');
   }
 });
+
+test('a scoped terminal picker removes signed-out Codex models and restores them on login', () => {
+  const picker = selector();
+  const accountModel = { ...model, provider: 'openai-codex', id: 'account-model' };
+  const available = [model];
+  Object.assign(picker, { scopedModels: [{ model: accountModel }], scope: 'scoped',
+    modelRuntime: { getAvailableSnapshot: () => available, getModel: () => accountModel } });
+  picker.loadModelsFromSnapshot();
+  assert.deepEqual(picker.activeModels, []);
+  available.push(accountModel);
+  picker.loadModelsFromSnapshot();
+  assert.deepEqual(picker.activeModels.map(row => row.model), [accountModel]);
+});

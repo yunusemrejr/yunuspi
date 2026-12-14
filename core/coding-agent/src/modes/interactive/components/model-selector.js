@@ -107,15 +107,14 @@ export class ModelSelectorComponent extends Container {
             model,
         }));
         this.allModels = this.sortModels(models);
-        this.scopedModels = this.scopedModels.map((scoped) => {
-            const refreshed = this.modelRuntime.getModel(scoped.model.provider, scoped.model.id);
-            return refreshed ? { ...scoped, model: refreshed } : scoped;
+        // Keep the requested scope intact across login changes. Only offer
+        // Codex entries that this account actually has in its live snapshot.
+        const codex = new Map(models.filter(item => item.provider === "openai-codex").map(item => [item.id, item]));
+        this.scopedModelItems = this.scopedModels.flatMap(({ model }) => {
+            const { provider, id } = model;
+            if (provider === "openai-codex") return codex.get(id) ?? [];
+            return { provider, id, model: this.modelRuntime.getModel(provider, id) ?? model };
         });
-        this.scopedModelItems = this.scopedModels.map((scoped) => ({
-            provider: scoped.model.provider,
-            id: scoped.model.id,
-            model: scoped.model,
-        }));
         this.activeModels = this.scope === "scoped" ? this.scopedModelItems : this.allModels;
         this.filteredModels = this.activeModels;
         const currentIndex = this.filteredModels.findIndex((item) => modelsAreEqual(this.currentModel, item.model));
