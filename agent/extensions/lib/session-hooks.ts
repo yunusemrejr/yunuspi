@@ -66,14 +66,16 @@ function hasDeployCommand(args: HookArgs): boolean {
 	const nested = NESTED_SHELL.exec(bashCommand(args))?.[2];
 	return nested !== undefined && hasDeploySegment({ ...args, command: nested });
 }
+const uncertainActions = new Set(["click", "fill", "press", "select", "check", "hover", "scroll", "drag", "evaluate", "upload", "type", "key", "eval", "webmcp_call", "os_click", "os_type", "os_key", "dialog"]);
+const isMutationStep = (args: HookArgs) =>
+	uncertainActions.has(String(args?.action)) || (args?.action === "wait" && args.kind === "function");
 const isBrowserMutation = (args: HookArgs) =>
-	["click", "fill", "press", "select", "check", "hover", "scroll", "drag", "evaluate"].includes(String(args.action)) ||
-	(args.action === "wait" && args.kind === "function");
+	isMutationStep(args) || (Array.isArray(args.steps) && args.steps.some(isMutationStep));
 
 /** First match wins. */
 export const HOOK_RULES: readonly HookRule[] = [
 	{
-		key: "browser-session-recovery", tools: ["browser_session"], onError: true,
+		key: "browser-session-recovery", tools: ["browser_session", "chrome", "computer_use"], onError: true,
 		when: isBrowserMutation,
 		line: "Reconcile current page, account history or submission receipt before retrying an uncertain action. A timeout may follow a successful post. Save the outcome in the existing plan and continue independent work.",
 	},

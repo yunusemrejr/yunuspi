@@ -735,9 +735,21 @@ test('a session on the subscription reads the week at its start and states it wi
 	assert.equal(sessionEntryToContextMessages(f.stored()[0])[0].content, second.message.content, 'stored once, replayed as written');
 });
 
-test('a session that never uses the subscription says nothing about it and asks no one', async (t) => {
+test('the default completion judge uses the subscription even with a metered helper', async t => {
 	const requests = usageEndpoint(t, 12);
 	const f = fixture(t, { settings: { team: { helper: 'deepseek/flash' } } });
+	f.ctx.modelRegistry = { getAvailable: () => [codexModel], getApiKeyAndHeaders: async () => ({ ok: true, apiKey: codexToken }), isUsingOAuth: () => true };
+	registerSessionFacts(f.pi);
+	await f.emit('session_start', { type: 'session_start', reason: 'startup' });
+	await settle();
+	assert.equal(requests.length, 1);
+	const [first] = await f.humanMessage('Plan the migration.');
+	assert.match(first.message.content, /GPT quota: 12%/);
+});
+
+test('a session that never uses the subscription says nothing about it and asks no one', async (t) => {
+	const requests = usageEndpoint(t, 12);
+	const f = fixture(t, { settings: { team: { helper: 'deepseek/flash', judge: 'inherit' } } });
 	f.ctx.modelRegistry = { getAvailable: () => [codexModel], getApiKeyAndHeaders: async () => ({ ok: true, apiKey: codexToken }), isUsingOAuth: () => true };
 	fs.writeFileSync(quotaFile(), JSON.stringify({ last: { weeklyPercent: 40, limitReached: false, at: Date.now() }, sessions: {} }));
 	registerSessionFacts(f.pi);

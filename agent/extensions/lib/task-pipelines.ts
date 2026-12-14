@@ -250,7 +250,7 @@ export function selectTaskPipelines(input: TaskPipelineInput): PipelineSelection
     && !buildsWebsite;
   const node = /\bnode(?:\.js|js)?\b/i.test(prompt) || has(/\.(?:mjs|cjs)$/i) || (has(/(?:^|\/)package\.json$/i) && !cdn) || dependencies.has('express') || dependencies.has('fastify');
   const otherLang = /\b(?:python|rust|golang|java|php|bash|shell script|c\+\+|cpp|c language|c programming)\b/i.test(prompt) || has(/\.(?:py|rs|go|java|php|sh|c|cpp|cc|cxx|hpp)$/i);
-  const explicitFrontend = /\b(?:front[- ]?end|browser|webpage|web page|website|webapp|landing page|home ?page|dashboard|html|css|DOM|vanilla javascript|vanilla js)\b/i.test(prompt) || uiPromptCue(prompt).strength === 'strong' || has(/\.(?:html|css|jsx|tsx|vue|svelte)$/i) || signals.has('ui');
+  const explicitFrontend = /\b(?:front[- ]?end|browser(?! (?:extension|automation|driver|process|profile|cache|session|history|tool)\b)|webpage|web page|website|webapp|landing page|home ?page|dashboard|html|css|DOM|vanilla javascript|vanilla js)\b/i.test(prompt) || uiPromptCue(prompt).strength === 'strong' || has(/\.(?:html|css|jsx|tsx|vue|svelte)$/i) || signals.has('ui');
   const reactDepRelevant = dependencies.has('react') && !node && !otherLang && (explicitFrontend || has(/\.(?:[cm]?[jt]sx?|html|css|vue|svelte)$/i) || /\b(?:javascript|typescript|component|app|page|button|form|modal|nav|style|ui)\b/i.test(prompt));
   const react = !noUi && !backendOnly && (/\breact(?:\.js)?\b/i.test(prompt) || has(/\.(?:jsx|tsx)$/i) || reactDepRelevant);
   const frontend = !noUi && !backendOnly && (explicitFrontend || react);

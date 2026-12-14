@@ -74,3 +74,33 @@ test('nothing is adopted from API-key mode, a broken file, or when switched off'
   const off = setup(t);
   assert.equal(withCodexCliLogin(off.own, { enabled: false, authPath: off.codexFile }), off.own);
 });
+
+test('an explicit default auth path adopts the CLI but a separate profile never does', async t => {
+  const { dir, codexFile } = setup(t);
+  const original = { ...process.env };
+  t.after(() => { process.env = original; });
+  process.env.HOME = process.env.USERPROFILE = dir;
+  process.env.CODEX_HOME = path.dirname(codexFile);
+  delete process.env.PI_CODING_AGENT_DIR;
+  delete process.env.YUNUSPI_CODEX_CLI_LOGIN;
+  const { ModelRuntime } = await import('../core/coding-agent/src/core/model-runtime.js');
+  const { getAuthPath } = await import('../core/coding-agent/src/config.js');
+  const create = authPath => ModelRuntime.create({ authPath, modelsPath: null, refreshOnCreate: false });
+  const runtime = await create(getAuthPath());
+  assert.equal((await runtime.checkAuth('openai-codex'))?.type, 'oauth');
+  assert.ok(!await (await create(path.join(dir, 'other.json'))).checkAuth('openai-codex'));
+  process.env.YUNUSPI_CODEX_CLI_LOGIN = '0';
+  assert.ok(!await (await create(getAuthPath())).checkAuth('openai-codex'));
+});
+
+test('API-key mode ignores residual tokens and an intervening CLI login wins a refresh race', async t => {
+  assert.equal(readCodexCliCredential(setup(t, { codex: { auth_mode: 'apikey' } }).codexFile), undefined);
+  const { store, codexFile } = setup(t);
+  await assert.rejects(store.modify('openai-codex', current => {
+    const raw = JSON.parse(fs.readFileSync(codexFile));
+    raw.tokens.refresh_token = 'synthetic-newer-login';
+    fs.writeFileSync(codexFile, JSON.stringify(raw));
+    return { ...current, refresh: 'late-refresh' };
+  }), /changed/);
+  assert.equal(readCodexCliCredential(codexFile).refresh, 'synthetic-newer-login');
+});

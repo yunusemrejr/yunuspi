@@ -49,7 +49,7 @@ export const KIND_LABELS = { subscription: 'Subscription login', api: 'Pay-per-t
 /** `$0.20 in / $1.20 out` per 1M from a catalog cost, `free` when both are 0; '' when the catalog has no price. */
 export function costFact(cost) {
   if (!cost || typeof cost !== 'object' || (Array.isArray(cost.missing) && cost.missing.includes('input'))) return '';
-  const input = formatPrice(cost.input), output = formatPrice(cost.output);
+  const input = formatPrice(cost.input), output = Array.isArray(cost.missing) && cost.missing.includes('output') ? '' : formatPrice(cost.output);
   if (!input && !output) return '';
   if (input === 'free' && output === 'free') return 'free';
   return `${input || 'n/a'} in / ${output || 'n/a'} out per 1M`;
@@ -73,9 +73,9 @@ export function speedText(tokensPerSecond) {
  */
 export function rowFacts({ route = {}, measured, upstream } = {}) {
   const facts = [];
-  const price = costFact(route.cost);
-  if (price) facts.push({ key: 'price', icon: 'price', text: price, title: 'Catalog price per million tokens' });
-  const cache = cacheFact(route.cost);
+  const price = route.kind === 'subscription' ? 'Subscription' : costFact(route.cost);
+  if (price) facts.push({ key: 'price', icon: 'price', text: price, title: route.kind === 'subscription' ? 'Covered by your subscription' : 'Catalog price per million tokens' });
+  const cache = route.kind === 'subscription' ? '' : cacheFact(route.cost);
   if (cache) facts.push({ key: 'cache', icon: 'cache', text: cache, title: 'Price per million cached input tokens read' });
   const context = formatContext(route.contextWindow);
   if (context) facts.push({ key: 'context', icon: 'context', text: `${context} context`, title: 'Context window in tokens' });

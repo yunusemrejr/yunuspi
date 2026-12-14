@@ -427,6 +427,7 @@ export async function runRpcMode(runtimeHost) {
             // Model
             // =================================================================
             case "set_model": {
+                if (command.provider === "openai-codex") await session.modelRuntime.ensureCodexCatalog?.(AbortSignal.timeout(8_000));
                 const models = session.modelRuntime.getAvailableSnapshot();
                 const model = models.find((m) => m.provider === command.provider && m.id === command.modelId);
                 if (!model) {
@@ -446,6 +447,7 @@ export async function runRpcMode(runtimeHost) {
                 // A just-started process must answer from the cached catalogs its providers restore at
                 // registration, not from the static lists; a provider that never restores cannot hold this.
                 await raceWithAbortSignal(session.modelRuntime.whenRegistrationsRestored(), AbortSignal.timeout(3_000)).catch(() => { });
+                await session.modelRuntime.ensureCodexCatalog?.(AbortSignal.timeout(8_000));
                 const models = session.modelRuntime.getAvailableSnapshot();
                 return success(id, "get_available_models", { models });
             }

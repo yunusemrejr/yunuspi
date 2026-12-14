@@ -50,3 +50,13 @@ test('late-bound blocks keep stable prefixes byte-identical', () => {
   const again = splitLateBound('STABLE PREFIX', { turn: '43', model: 'q/m' });
   assert.equal(again.stable, stable, 'dynamic scalars never invalidate the stable prefix');
 });
+
+test('uncertain Chrome, browser batch and desktop mutations require reconciliation before retrying',async()=>{
+ const {matchHook}=await import(lib+'session-hooks.ts');
+ const timeout={content:[{type:'text',text:'timed out'}]};
+ for(const [tool,input] of [['chrome',{steps:[{action:'os_click'}]}],['computer_use',{action:'type'}],['browser_session',{action:'batch',steps:[{action:'upload'}]}]]) {
+  assert.equal(matchHook(tool,input,true,timeout)?.key,'browser-session-recovery');
+  assert.equal(matchHook(tool,input,true,{details:{failure:{outcome:'unchanged'}}})?.key==='browser-session-recovery',false);
+ }
+ assert.equal(matchHook('chrome',{action:'snapshot'},true,timeout),null);
+});

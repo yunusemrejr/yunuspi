@@ -218,7 +218,7 @@ function fixture({ holdPrompt = false } = {}) {
     return worker;
   }
   const context = {
-    workers, starting, closing, quitting: false, creationTail: Promise.resolve(), loginPath: Promise.resolve(),
+    workers, starting, closing, accountSignature: () => 'fixture', quitting: false, creationTail: Promise.resolve(), loginPath: Promise.resolve(),
     store: {
       session: () => session, project: () => project, transcriptDirectory: () => '/fixture/transcript',
       snapshot: () => ({ sessions: [{ id: 'fixture', ...session }] }),

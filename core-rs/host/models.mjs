@@ -37,6 +37,7 @@ export class ModelService {
    */
   async models({ refresh, force, reread } = {}) {
     if (reread && !refresh) await this.registry.refresh({ allowNetwork: false });
+    if (!reread && !refresh) await this.modelRuntime.ensureCodexCatalog?.(AbortSignal.timeout(8_000));
     const pass = refresh ? await this.#refreshFromNetwork(force === true) : { failures: [], aborted: false };
     const error = this.registry.getError();
     const { failures, aborted } = pass;

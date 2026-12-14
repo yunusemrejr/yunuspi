@@ -238,3 +238,19 @@ test('the shared transport keeps its diagnostic when the launcher exits before r
   assert.equal(envelope.code, 'bad_request');
   assert.equal(envelope.error, 'query is too long');
 });
+
+test('missing action-specific arguments give a repair before launching a process', async () => {
+ for (const [action,field] of [['show','name'],['search','query'],['suggest','query'],['compare','names']]) {
+   const result=await lib.callYunusSkills('no-launcher-needed',{action});
+   assert.equal(result.isError,true);
+   assert.match(result.content[0].text,new RegExp(action+'.*'+field));
+ }
+});
+
+test('compare needs two names and harness can list all harnesses', async t => {
+  const result = await lib.callYunusSkills('no-launcher-needed', { action: 'compare', names: ['one'] });
+  assert.match(result.content[0].text, /at least two/);
+  if (skipCli || skipExec) return;
+  const bin = launcher(workspace(t), 'harnesses', "process.stdin.resume(); process.stdin.on('end', () => console.log(JSON.stringify({ ok: true, text: 'all' })));");
+  assert.equal((await lib.callYunusSkills(bin, { action: 'harness' })).content[0].text, 'all');
+});

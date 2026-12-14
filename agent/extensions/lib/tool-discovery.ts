@@ -106,7 +106,7 @@ export const CORE_TOOLS = new Set([
   'read','read_many','bash','edit','write','grep','find','ls','tool_search',
   // Project memory is read at the start of work and written after a verified fix, in every
   // session; a tool the model must first discover is a tool it does not call.
-  'yuncontext','yuncontext_record',
+  'yuncontext','yuncontext_record','session_coordinate',
   'session_self','subagent','bg_wait','quality_review','skill_review',
   // Registered only where yunskills is installed; the prompt's skill reminders name it, so it is never discovered late.
   'skills',
@@ -127,7 +127,7 @@ export const CORE_TOOLS = new Set([
  * All other capabilities remain discoverable under the same host ceiling. */
 export const DIRECT_CORE_TOOLS = new Set([
   'read','read_many','bash','edit','write','grep','find','ls','tool_search',
-  'yuncontext','yuncontext_record',
+  'yuncontext','yuncontext_record','session_coordinate',
   // Planning is an established prompt dependency even for short tasks. Hiding
   // it caused a guaranteed failed first call before discovery could recover.
   'todo','quality_review','project_tests','checkpoint_read','skill_review','skills',
@@ -153,6 +153,9 @@ const UI_CHECK_TOOLS = ['browser_session', 'render_see', 'ui_explore', 'visual_r
 // against every clause instead of only clauses led by a verb from the shared skill-routing task list.
 const DIRECT_BUNDLES: ReadonlyArray<{ pattern: RegExp; tools: readonly string[]; acting?: boolean }> = [
   // Producing a finished file (document, PDF, video, audio) stages the check that opens it: a script printing "Saved x" proves nothing about x.
+  { pattern: /\b(?:my (?:signed[- ]in |existing |open )?(?:google )?chrome|(?:current|existing|signed[- ]in|open) chrome (?:tab|window|profile)|use (?:google )?chrome (?:to|for)|yunuschrome)\b/i, tools: ['chrome'], acting: true },
+  { pattern: /\b(?:use (?:the )?computer[ -]use|(?:click|type|drag|scroll|press)\b[^.\n]{0,48}\b(?:on my screen|in the active window|with the mouse)|(?:control|operate) my computer)\b/i, tools: ['computer_use'], acting: true },
+  { pattern: /\b(?:open|launch|use) (?:the |a )?(?:web )?browser\b(?! (?:source|code|module|file|extension|test suite))/i, tools: ['browser_session'], acting: true },
   { pattern: /\b(?:create|make|generate|produce|export|render|build|prepare|save|convert)\b[^.\n]{0,70}\b(?:pdf|docx|xlsx|pptx|mp4|webm|mov|wav|mp3|video|audio (?:file|track)|podcast|spreadsheet|slide deck|invoice|resume|r[eé]sum[eé])\b/i, tools: ['deliverable_check'] },
   // Documents have one owner that builds, converts and renders them (docx to PDF included).
   { pattern: /\b(?:create|make|generate|produce|export|build|prepare|save|convert)\b[^.\n]{0,70}\b(?:as|to|into|an?|the)\s+(?:pdf|docx|xlsx|pptx|word document|slide deck)s?\b(?!\s*(?:parser|component|exporter|counter|library|reader|viewer|generator|renderer))/i, tools: ['office_doc'] },
@@ -354,6 +357,7 @@ export function registerToolDiscovery(pi: any) {
   let known = new Set<string>();
   // Names the host did not take when the wire was applied, with the reason; a later tool_search reports it instead of "staged".
   const refused = new Map<string, string>();
+  let inferred: { task: string; images: number; tools: string[] } | undefined;
   let inputSequence = 0, acceptedInput = '', started = false;
   // The system prompt lists the active tools and the tools array precedes the conversation, so every wire
   // change re-bills the cached transcript. While that is expensive the wire only grows, and discretionary
@@ -479,7 +483,7 @@ export function registerToolDiscovery(pi: any) {
     owner = identity(ctx);
     manager = ctx.sessionManager;
     sessionSelections.clear(); refused.clear(); lastCtx = ctx;
-    pendingInput = undefined; acceptedInput = ''; started = false; routingTask = ''; authoredTask = ''; goalRun = false;
+    inferred = undefined; pendingInput = undefined; acceptedInput = ''; started = false; routingTask = ''; authoredTask = ''; goalRun = false;
     const {recorded, resumed} = restoreToolSelection(ctx.sessionManager?.getBranch?.() ?? [], allowed);
     recordedSelections = recorded;
     explicitSelections = resumed; automatic.clear(); usedCore.clear(); namedCore.clear();
@@ -534,7 +538,11 @@ export function registerToolDiscovery(pi: any) {
           usedCore.clear(); namedCore.clear(); stageCore(classifyExecution({task:routingTask}).tier, routingTask); wireDirty = !same(expected, flushed);
           acceptedInput = pendingInput?.id ?? ''; started = true;
         }
-        const names = [...new Set([...requestedToolNames(routingTask, allowed), ...intentBundleTools(routingTask, images)])]
+        // Input and before_agent_start normally carry the same task. Keep
+        // only the last inference, rechecking the host ceiling on every pass.
+        if (!inferred || inferred.task !== routingTask || inferred.images !== images || nextTask)
+          inferred = { task: routingTask, images, tools: intentBundleTools(routingTask, images) };
+        const names = [...new Set([...requestedToolNames(routingTask, allowed), ...inferred.tools])]
           .filter(name => allowed.has(name) && !expected.has(name));
         if (names.length) {
           for (const name of names) automatic.add(name);
@@ -767,8 +775,8 @@ export function registerToolDiscovery(pi: any) {
           return answer({
             groups:groupOverview(catalog.map((tool: any)=>({name:tool.name,description:tool.description}))),
             commands:commands ? {count:commands.length,sources:commandSourceGroups(commands)} : {available:false},
-            shortcuts:{skills:{tool:'skill_review',arguments:{action:'browse'}},abilities:{tool:'tool_search',arguments:{kind:'capabilities'}},localAI:{tool:'tool_search',arguments:{kind:'capabilities',id:'local-intelligence'}}},
-            next:'Use kind:"capabilities" for the ability index, kind:"commands" for registered command metadata, group or query for tool previews, names to enable tools, or skill_review action:"browse"/"search" for workflows.',
+            shortcuts:{...(visibleAuthority.has('skills') ? {skills:{tool:'skills',arguments:{action:'list'}}} : visibleAuthority.has('skill_review') ? {skills:{tool:'skill_review',arguments:{action:'browse'}}} : {}),abilities:{tool:'tool_search',arguments:{kind:'capabilities'}},localAI:{tool:'tool_search',arguments:{kind:'capabilities',id:'local-intelligence'}}},
+            next:'Use kind:"capabilities" for the ability index, kind:"commands" for registered command metadata, group or query for tool previews, or names to enable tools. The skills shortcut, when listed, opens the workflow catalog.',
           });
         }
         matches = searchCapabilityMetadata(catalog, query);

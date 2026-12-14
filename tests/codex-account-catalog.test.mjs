@@ -129,3 +129,52 @@ test('native runtime discovers Luna during startup, composes explicit user metad
     assert.equal(other.getModel('openai-codex','gpt-6-luna'),undefined,'another account cannot inherit discovery');
   } finally {globalThis.fetch=originalFetch;await fs.rm(directory,{recursive:true,force:true});}
 });
+
+test('cold picker discovers once, isolates a switched account and drops signed-out models', async t => {
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async () => { calls++; return response(); });
+  const credentials = AuthStorage.inMemory({'openai-codex':credential('account-A')});
+  const runtime = await ModelRuntime.create({credentials, modelsPath:null});
+  runtime.modelNetworkEnabled = true;
+  await runtime.ensureCodexCatalog();
+  await runtime.ensureCodexCatalog();
+  assert.equal(calls, 1);
+  assert.ok(runtime.getAvailableSnapshot().some(m => m.id === 'gpt-6-luna'));
+  await credentials.modify('openai-codex', () => credential('account-B'));
+  runtime.modelNetworkEnabled = false;
+  await runtime.ensureCodexCatalog();
+  assert.equal(calls, 1);
+  assert.equal(runtime.getModel('openai-codex', 'gpt-6-luna'), undefined);
+  await credentials.delete('openai-codex');
+  await runtime.ensureCodexCatalog();
+  assert.ok(!runtime.getAvailableSnapshot().some(m => m.provider === 'openai-codex'));
+});
+
+test('a picker refreshes an obsolete client catalog even for the same account', async t => {
+ const state={};
+ const owner=credential('account-A');
+ t.mock.method(globalThis,'fetch',async()=>response());
+ await refresh(wrap(),state);
+ const store=new InMemoryCodingAgentModelsStore();
+ await store.write('openai-codex',{...state.stored,models:[base],catalogClientVersion:'0.155.0'});
+ const runtime=await ModelRuntime.create({credentials:AuthStorage.inMemory({'openai-codex':owner}),modelsPath:null,modelsStore:store});
+ assert.equal(runtime.getModel('openai-codex','gpt-6-luna'),undefined);
+ runtime.modelNetworkEnabled=true;
+ await runtime.ensureCodexCatalog();
+ assert.ok(runtime.getModel('openai-codex','gpt-6-luna'));
+});
+
+test('failed discovery backs off for the same login, but a new token retries immediately', async t => {
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async () => ++calls === 1 ? new Response(null, { status: 503 }) : response());
+  const credentials = AuthStorage.inMemory({ 'openai-codex': credential('account-A') });
+  const runtime = await ModelRuntime.create({ credentials, modelsPath: null, allowModelNetwork: false });
+  runtime.modelNetworkEnabled = true;
+  await runtime.ensureCodexCatalog();
+  await runtime.ensureCodexCatalog();
+  assert.equal(calls, 1);
+  await credentials.modify('openai-codex', () => ({ ...credential('account-A'), access: 'synthetic-replacement-token' }));
+  await runtime.ensureCodexCatalog();
+  assert.equal(calls, 2);
+  assert.ok(runtime.getModel('openai-codex', 'gpt-6-luna'));
+});

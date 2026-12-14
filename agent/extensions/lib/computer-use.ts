@@ -307,7 +307,7 @@ export function createComputerUseSession(options: { env?: Environment; lookup?: 
         const probable = selectComputerUseBackend(env, lookup, false);
         if (probable.wayland && (!portalProbe || params.action === 'status')) portalProbe = await probePortal(signal);
         const python = portalProbe?.python;
-        const cfg = selectComputerUseBackend(env, lookup, !!python, !!python && !portalProbe!.inputReason);
+        const cfg = python ? selectComputerUseBackend(env, lookup, true, !portalProbe!.inputReason) : probable;
         const xd = (args: string[], abort: AbortSignal = signal) => run(cfg.xdotool!, args, abort);
         const geometry = async (window: string) => parseWindowGeometry((await xd(['getwindowgeometry', window])).toString());
         const unavailable = (action: string) => cfg.backend === 'none'
@@ -329,16 +329,22 @@ export function createComputerUseSession(options: { env?: Environment; lookup?: 
             return [];
           }
           const ids = [...new Set(output.toString().trim().split(/\s+/).filter(value => /^[1-9]\d{0,9}$/.test(value)))];
-          const rows = [];
-          for (const window of ids) {
+          // Limit subprocess pressure and preserve search order even when a
+          // window closes or its title lookup finishes out of order.
+          const inspect = async (window: string) => {
             signal.throwIfAborted();
             let title: string;
             let box: Box;
             try { title = (await xd(['getwindowname', window])).toString().trim(); box = await geometry(window); }
-            catch { signal.throwIfAborted(); continue; }
+            catch { signal.throwIfAborted(); return undefined; }
             const wmClass = cfg.xprop ? (await run(cfg.xprop, ['-id', window, 'WM_CLASS'], signal).catch(() => Buffer.alloc(0))).toString() : '';
             signal.throwIfAborted();
-            rows.push({ id: window, title, class: /,\s*("(?:[^"\\]|\\.)*")/.exec(wmClass)?.[1]?.slice(1, -1) ?? null, geometry: box, active: window === active });
+            return { id: window, title, class: /,\s*("(?:[^"\\]|\\.)*")/.exec(wmClass)?.[1]?.slice(1, -1) ?? null, geometry: box, active: window === active };
+          };
+          const rows = [];
+          for (let i = 0; i < ids.length; i += 4) {
+            const group = await Promise.all(ids.slice(i, i + 4).map(inspect));
+            for (const row of group) if (row) rows.push(row);
           }
           return rows;
         };

@@ -135,3 +135,16 @@ test('the native client uses the root loopback port, rejects redirects and rerea
     ['http://127.0.0.1:47123/mcp','Bearer two','error'],
   ]);
 });
+
+test('project changes and compaction cannot suppress the relevant project brief', async () => {
+  const { pi, handlers, brief } = fakePi();
+  registerYuncontext(pi, { fetchBrief: async cwd => 'History for ' + cwd });
+  const old = (await brief()({}, { cwd: '/old' })).message;
+  const branch = [old];
+  const ctx = { cwd: '/new', sessionManager: { getBranch: () => branch } };
+  const fresh = (await brief()({}, ctx)).message;
+  assert.equal(fresh.content, 'History for /new');
+  branch.push(fresh, { type: 'compaction' });
+  handlers.session_compact[0]();
+  assert.equal((await brief()({}, ctx)).message.content, fresh.content);
+});

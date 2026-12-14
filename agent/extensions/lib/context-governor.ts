@@ -42,6 +42,7 @@ export interface FoldState {
 	digest: string;
 	/** Stable key of the first kept message. */
 	cutoffKey: string;
+	prefixKey: string;
 	/** Position hints for the append-only case. Always check the key. */
 	cutoffIndex?: number;
 	/** Original exclusive tail end; later appended messages remain untouched. */
@@ -191,28 +192,33 @@ function firstText(message: GovernedMessage): string {
 	return clipText(visibleText(message), 240);
 }
 
-function keyMaterial(message: GovernedMessage): string {
-	const content = message.content;
-	const parts: string[] = [String(message.role ?? "?"), String(message.timestamp ?? "")];
-	if (typeof content === "string") parts.push(content.slice(0, 2_000));
-	else if (Array.isArray(content)) {
-		for (const block of content.slice(0, 24)) {
-			if (!block || typeof block !== "object") continue;
-			const row = block as Record<string, unknown>;
-			if (row.type === "text" && typeof row.text === "string") parts.push(`text:${row.text.slice(0, 600)}`);
-			else if (row.type === "thinking" && typeof row.thinking === "string") parts.push(`think:${row.thinking.slice(0, 300)}`);
-			else if (row.type === "toolCall") parts.push(`call:${String(row.name ?? "")}:${safeJson(row.arguments).slice(0, 600)}`);
-		}
-	}
-	if (typeof message.summary === "string") parts.push(`summary:${message.summary.slice(0, 600)}`);
-	if (typeof message.toolCallId === "string") parts.push(`callid:${message.toolCallId}`);
-	return parts.join("\n");
-}
-
-/** Stable identity for a message across calls, resumes and forks. */
+// History objects are immutable after append. Hash the full semantic content
+// once, including late edits and tool receipts, without retaining message bodies.
+const messageKeys = new WeakMap<GovernedMessage, string>();
 export function messageKey(message: GovernedMessage | undefined): string {
 	if (!message) return "";
-	return createHash("sha256").update(keyMaterial(message)).digest("hex").slice(0, 24);
+	const known = messageKeys.get(message);
+	if (known) return known;
+	// Hash binary blocks directly. Serializing the base64 as JSON first makes
+	// a second multi-megabyte string on every cloned context.
+	const hash = createHash("sha256");
+	const body = Array.isArray(message.content) ? message.content.map(block => {
+		if (!block || typeof block !== "object" || block.type !== "image" || typeof block.data !== "string") return block;
+		hash.update(String(block.data.length)).update(":").update(block.data);
+		return { type: block.type, mimeType: block.mimeType };
+	}) : message.content;
+	const key = hash.update(safeJson([
+		message.role, message.timestamp, message.excludeFromContext, message.customType,
+		message.toolCallId, message.toolName, message.isError, message.summary, body,
+	])).digest("hex").slice(0, 24);
+	messageKeys.set(message, key);
+	return key;
+}
+
+function prefixKey(messages: readonly GovernedMessage[], end: number): string {
+	const hash = createHash("sha256");
+	for (let i = 0; i < end; i++) hash.update(messageKey(messages[i]));
+	return hash.digest("hex").slice(0, 24);
 }
 
 function isSafeCutPoint(message: GovernedMessage | undefined): boolean {
@@ -290,7 +296,7 @@ export function buildDigest(
 
 	for (let index = 0; index < messages.length; index++) {
 		const message = messages[index]!;
-		if (index === options.excludeIndex) continue;
+		if (index === options.excludeIndex || message.excludeFromContext) continue;
 		if (!hasVisibleRole(message)) continue;
 		if (message.role === "user") {
 			const text = firstText(message);
@@ -298,14 +304,23 @@ export function buildDigest(
 			continue;
 		}
 		if (message.role === "compactionSummary" || message.role === "branchSummary") {
-			if (!compactionSummary) compactionSummary = clipText(message.summary, 500);
+			compactionSummary = clipText(message.summary, 500);
 			continue;
 		}
 		if (message.role === "assistant") {
 			const text = clipText(visibleText(message), 220);
 			if (text) decisions.push(text);
 			for (const call of toolCalls(message)) {
-				calls.set(call.callId, call);
+				if (call.callId) calls.set(call.callId, call);
+			}
+			continue;
+		}
+		if (message.role === "toolResult") {
+			const text = visibleText(message);
+			const call = typeof message.toolCallId === "string" ? calls.get(message.toolCallId) : undefined;
+			if (call) calls.delete(call.callId);
+			const matches = call && (!message.toolName || message.toolName === call.name);
+			if (matches && !message.isError) {
 				if (call.name === "edit" || call.name === "write") {
 					const path = call.path ?? (call.command ? clipText(call.command, 160) : "");
 					if (path) edited.set(path, (edited.get(path) ?? 0) + 1);
@@ -318,18 +333,16 @@ export function buildDigest(
 					commands.push(clipText(call.command, 180));
 				}
 			}
-			continue;
-		}
-		if (message.role === "toolResult") {
-			const text = visibleText(message);
-			const call = typeof message.toolCallId === "string" ? calls.get(message.toolCallId) : undefined;
-			const summary = testSummary(text);
-			const isTest = call?.command ? isVerificationCommand(call.command) : Boolean(summary);
-			if (message.isError || isErrorText(text)) {
-				const errorLine = text.split(/\r?\n/).find((line) => isErrorText(line)) ?? text.slice(0, 240);
-				if (errorLine) errors.push(clipText(errorLine, 240));
-			} else if (isTest && summary) {
-				verification.push(summary);
+			const test = matches && call.name === "bash" && call.command && isVerificationCommand(call.command);
+			if (message.isError) {
+				const errorLine = text.split(/\r?\n/).find(isErrorText) ?? text.slice(0, 240);
+				errors.push(clipText(errorLine || "Tool failed", 240));
+			} else if (test) {
+				const failure = text.split(/\r?\n/).find(line =>
+					/\b[1-9]\d*\s+(?:failed|errors?|failures?)\b|\b(?:fail|errors?|failures?)\s*[:=]?\s*[1-9]\d*\b|^\s*(?:FAILED\b|not ok\b|✖)/i.test(line));
+				const summary = failure ? undefined : testSummary(text);
+				if (failure) errors.push(clipText(failure, 240));
+				else if (summary) verification.push(summary);
 			}
 		}
 	}
@@ -341,7 +354,7 @@ export function buildDigest(
 	if (recentUsers.length) lines.push(`Requests in folded history: ${recentUsers.map((text) => `"${text}"`).join(" | ")}`);
 	if (options.lastUserIndex !== undefined && options.lastUserIndex >= 0) {
 		const current = messages[options.lastUserIndex];
-		if (current) lines.push(`Current request (kept verbatim): ${firstText(current)}`);
+		if (current && !current.excludeFromContext) lines.push(`Current request (kept verbatim): ${firstText(current)}`);
 	}
 	const edits = [...edited.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
 	if (edits.length) lines.push(`Files changed: ${edits.slice(0, 18).map(([file, count]) => `${file}${count > 1 ? ` (${count}×)` : ""}`).join(", ")}`);
@@ -372,7 +385,7 @@ export function buildDigest(
 /** Pick a tail boundary and summarize nothing; pure token accounting only. */
 export function chooseCutoff(messages: readonly GovernedMessage[], keepRecentTokens: number): CutoffChoice | undefined {
 	const total = estimateMessagesTokens(messages);
-	if (total <= 0) return undefined;
+	if (total <= keepRecentTokens) return undefined;
 	let lastUserIndex = -1;
 	for (let index = messages.length - 1; index >= 0; index--) {
 		const message = messages[index]!;
@@ -441,19 +454,13 @@ export function pruneFoldedTailReminders(tail: readonly GovernedMessage[], cutof
  * fold from the new history instead of guessing.
  */
 export function applyFold(messages: readonly GovernedMessage[], fold: FoldState): GovernedMessage[] | undefined {
-	const locate = (key: string, hint: number | undefined, end: number) => {
-		if (hint !== undefined && hint >= 0 && hint < end && messageKey(messages[hint]) === key) return hint;
-		for (let i = 0; i < end; i++) {
-			if (messageKey(messages[i]) === key) return i;
-		}
-		return -1;
-	};
-	const cutoff = locate(fold.cutoffKey, fold.cutoffIndex, messages.length);
-	if (cutoff < 0) return undefined;
+	const cutoff = fold.cutoffIndex;
+	if (cutoff === undefined || cutoff < 1 || cutoff >= messages.length ||
+		messageKey(messages[cutoff]) !== fold.cutoffKey || prefixKey(messages, cutoff) !== fold.prefixKey) return undefined;
 	const view: GovernedMessage[] = [digestMessage(fold.digest)];
 	if (fold.lastUserKey) {
-		const lastUser = locate(fold.lastUserKey, fold.lastUserIndex, cutoff);
-		if (lastUser < 0) return undefined;
+		const lastUser = fold.lastUserIndex;
+		if (lastUser === undefined || lastUser >= cutoff || messageKey(messages[lastUser]) !== fold.lastUserKey) return undefined;
 		view.push(messages[lastUser]!);
 	}
 	view.push(...pruneFoldedTailReminders(messages.slice(cutoff), cutoff, fold.foldedTailEnd));
@@ -478,11 +485,22 @@ export function createFold(messages: readonly GovernedMessage[], options: FoldOp
 	// not part of the folded region even though they sit before the boundary.
 	const lastUserTokens = lastUserMessage ? estimateMessageTokens(lastUserMessage) : 0;
 	const foldedTokens = Math.max(0, choice.foldedTokens - lastUserTokens);
+	if (foldedTokens <= digestTokens) {
+		// A single oversized turn can swallow the entire tail allowance. Try
+		// the next complete turn before giving up, never an orphan result.
+		const next = messages.findIndex((message, index) => index > choice.cutoff && isSafeCutPoint(message));
+		if (next < 0) return undefined;
+		const smaller = estimateMessagesTokens(messages.slice(next));
+		if (!smaller || smaller >= options.keepRecentTokens) return undefined;
+		return createFold(messages, { ...options, keepRecentTokens: smaller });
+	}
+	if (foldedTokens < (options.minFoldTokens ?? 0)) return undefined;
 	const keptTokens = Math.max(0, total - foldedTokens) + digestTokens;
 	const fold: FoldState = {
 		version: 1,
 		digest,
 		cutoffKey: messageKey(cutoffMessage),
+		prefixKey: prefixKey(messages, choice.cutoff),
 		cutoffIndex: choice.cutoff,
 		foldedTailEnd: messages.length,
 		...(lastUserMessage ? { lastUserKey: messageKey(lastUserMessage), lastUserIndex: choice.lastUserIndex } : {}),

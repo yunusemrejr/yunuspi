@@ -31,6 +31,11 @@ process.stdin.on("end", () => {
   flushRawStdout().finally(() => process.exit(0));
 });
 
+// The desktop may close its diagnostic pipe before the host receives EOF.
+// Never report a stderr failure back to that same pipe: EPIPE would then
+// starve stdin and shutdown in an endless uncaughtException loop.
+process.stderr.on("error", () => {});
+
 // A stray rejection in one extension must not take the safety checks of the others down with it.
 process.on("unhandledRejection", (reason) => {
   process.stderr.write(`extension host: unhandled rejection: ${reason instanceof Error ? reason.stack ?? reason.message : reason}\n`);

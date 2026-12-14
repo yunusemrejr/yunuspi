@@ -1,7 +1,7 @@
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { createModels, isFlatPlanProvider, lazyStream, ModelsError, piWithStreamIdle, } from "@yunuspi/ai";
 import * as builtinProviderCatalog from "@yunuspi/ai/providers/all";
-import { getAgentDir } from "../config.js";
+import { getAgentDir, getAuthPath } from "../config.js";
 import { operationSignal, raceWithAbortSignal } from "../utils/abort.js";
 import { AuthStorage as DefaultAuthStorage } from "./auth-storage.js";
 import { ModelConfig } from "./model-config.js";
@@ -94,7 +94,9 @@ export class ModelRuntime {
         this.rebuildProviders();
     }
     static async create(options = {}) {
-        const credentials = new RuntimeCredentials(options.credentials ?? withCodexCliLogin(DefaultAuthStorage.create(options.authPath), { enabled: options.authPath === undefined && adoptsCodexCliLogin() }));
+        const credentials = new RuntimeCredentials(options.credentials ?? withCodexCliLogin(DefaultAuthStorage.create(options.authPath), {
+            enabled: adoptsCodexCliLogin() && resolve(options.authPath ?? getAuthPath()) === resolve(getAuthPath()),
+        }));
         const modelsPath = options.modelsPath === null ? undefined : (options.modelsPath ?? join(getAgentDir(), "models.json"));
         const config = await ModelConfig.load(modelsPath);
         const modelsStore = options.modelsStore ??
@@ -334,6 +336,15 @@ export class ModelRuntime {
         }
         await this.queueAvailabilityRefresh(options?.signal);
         return this.snapshot.available;
+    }
+    // A worker can outlive a CLI login, and its first picker request can precede
+    // the background refresh. Restore or discover only the affected account.
+    async ensureCodexCatalog(signal) {
+        const id = "openai-codex";
+        const credential = await this.credentials.read(id, { signal });
+        const catalog = this.defaultBuiltins.get(id);
+        if (await catalog?.matchesAccount(credential, this.modelNetworkEnabled) && this.isUsingOAuth(id) === (credential?.type === "oauth")) return;
+        await this.refresh({ providers: [id], allowNetwork: this.modelNetworkEnabled && credential?.type === "oauth", signal });
     }
     getAvailableSnapshot() {
         // A dynamic catalog can publish outside any refresh this runtime awaited

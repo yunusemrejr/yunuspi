@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { refreshSummary } from '../desktop/renderer/catalog-refresh.mjs';
-import { refreshWorkerCatalogs } from '../desktop/catalog-refresh.mjs';
+import { accountCatalogGuard, refreshWorkerCatalogs } from '../desktop/catalog-refresh.mjs';
 import { createModelChoices } from '../desktop/model-choices.mjs';
 import * as prefs from '../core/coding-agent/src/core/model-preferences.js';
 
@@ -173,3 +173,62 @@ test('the desktop scripts and the preload carry the refreshCatalogs action end t
   assert.match(main, /case 'refreshCatalogs': return refreshCatalogs\(input\)/);
   assert.equal((app.match(/catalogRefreshControl\(/g) ?? []).length, 3, 'defined once, used by the model picker and by Team');
 });
+
+test('account changes invalidate the picker in memory and on disk before the next list', async () => {
+ await withScratch(async dir => {
+  let account='first';
+  const make = () => createModelChoices({prefs,catalogSignature:()=>account,
+   settings:async()=>({getModelProviders:()=>({}),getOpenrouterUpstreams:()=>({})}),
+   listModels:async()=>[{provider:'openai-codex',id:account}],oauthProviders:async()=>new Set(['openai-codex']),
+   cacheFile:path.join(dir,'cache.json'),modelsJsonPath:path.join(dir,'models.json'),emit:()=>{}});
+  const api=make();
+  for(const [name,picker] of [['first',api],['second',api],['third',make()]]) {
+   account=name;
+   const list=await picker.choices({});
+   assert.equal(list.stale,false);
+   assert.deepEqual(list.models.filter(m=>m.provider!=='auto').map(m=>m.id),[name]);
+   assert.equal(list.models.at(-1).routes['openai-codex'].kind,'subscription');
+  }
+ });
+});
+
+test('a delayed list cannot cross an account switch or seed the disk cache', async () => withScratch(async dir => {
+ let signature='a';
+ const wait=Promise.withResolvers();
+ const api=createModelChoices({prefs,catalogSignature:()=>signature,listModels:()=>wait.promise,cacheFile:path.join(dir,'cache.json')});
+ const first=api.choices({});
+ const refreshed=api.reload({},[]);
+ signature='b';
+ wait.resolve([{provider:'openai-codex',id:'a-only'}]);
+ await Promise.all([assert.rejects(first,/Login changed/),assert.rejects(refreshed,/Login changed/)]);
+ assert.ok(!fs.existsSync(path.join(dir,'cache.json')));
+}));
+
+test('every resident session rereads a changed login, with one shared discovery', async () => {
+  let key = 'B', discoveries = 0;
+  const guard = accountCatalogGuard(() => key, async () => { discoveries++; });
+  const calls = [];
+  const workers = [1, 2].map(id => ({ accountSignature: 'A', request: async (action, params) => calls.push([id, action, params]) }));
+  await Promise.all(workers.map(guard));
+  await guard(workers[1]);
+  assert.equal(discoveries, 1);
+  assert.deepEqual(calls, [1, 2].map(id => [id, 'refresh_models', { cachedOnly: true }]));
+  key = 'C';
+  const pending = guard(workers[1]);
+  key = 'D';
+  await assert.rejects(pending, /Login changed/);
+  assert.equal(workers[1].accountSignature, 'B');
+});
+
+test('a login switch during OAuth route decoration discards both the picker and refresh event', async () => withScratch(async dir => {
+  for (const method of ['choices', 'reload']) {
+    let account = 'a';
+    const emitted = [], models = [{ provider: 'openai-codex', id: 'a-only' }];
+    const api = createModelChoices({ prefs, catalogSignature: () => account,
+      settings: async () => ({ getModelProviders: () => ({}), getOpenrouterUpstreams: () => ({}) }),
+      listModels: async () => models, oauthProviders: async () => { account = 'b'; return new Set(); },
+      cacheFile: path.join(dir, method), modelsJsonPath: path.join(dir, 'models.json'), emit: e => emitted.push(e) });
+    await assert.rejects(api[method]({}, models), /Login changed/);
+    assert.deepEqual(emitted, []);
+  }
+}));

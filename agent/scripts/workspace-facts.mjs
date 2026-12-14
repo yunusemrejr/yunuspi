@@ -947,7 +947,11 @@ export async function projectTestFacts(cwd, signal, options = {}) {
     try {
       const files = [];
       signal?.throwIfAborted();
-      for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+      // The directory listing already contains its Git marker. Checking it
+      // here avoids a serial missing-file syscall for every source folder.
+      const children = await fs.readdir(dir, { withFileTypes: true });
+      if (depth > 0 && children.some(entry => entry.name === '.git')) continue;
+      for (const entry of children) {
         signal?.throwIfAborted();
         if (++result.entries > maxEntries || performance.now() >= deadline) {
           result.truncated = true;
@@ -958,10 +962,6 @@ export async function projectTestFacts(cwd, signal, options = {}) {
         const absolute = path.join(dir, entry.name),
           relative = path.relative(root, absolute).split(path.sep).join("/");
         if (entry.isDirectory()) {
-          let nestedGit = false;
-          try { await fs.lstat(path.join(absolute, '.git')); nestedGit = true; }
-          catch (error) { if (error.code !== 'ENOENT') { result.truncated = true; nestedGit = true; } }
-          if (nestedGit) continue;
           if (depth < maxDepth) queue.push({ dir: absolute, depth: depth + 1 });
           else result.truncated = true;
         } else if (entry.isFile()) {

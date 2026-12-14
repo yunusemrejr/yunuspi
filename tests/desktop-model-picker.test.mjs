@@ -122,3 +122,9 @@ test('the scanner reads newest session files, caches the result and serves it ag
     assert.equal((await speeds.get()).routes['p/m'].tokensPerSecond, 100, 'served from the cache file');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('subscription rows never quote metered prices and unknown output is not free', () => {
+ const facts = rowFacts({route:{kind:'subscription',cost:{input:5,output:20,cacheRead:1}}});
+ assert.deepEqual(facts.map(f=>f.text), ['Subscription']);
+ assert.equal(costFact({input:0,output:0,missing:['output']}),'free in / n/a out per 1M');
+});

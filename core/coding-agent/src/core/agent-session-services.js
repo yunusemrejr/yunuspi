@@ -57,6 +57,8 @@ export async function createAgentSessionServices(options) {
         (await ModelRuntime.create({
             authPath: join(agentDir, "auth.json"),
             modelsPath: join(agentDir, "models.json"),
+            // The single restoration below also includes extension providers.
+            refreshOnCreate: false,
             signal: options.modelRuntimeSignal,
         }));
     const settingsManager = options.settingsManager ?? SettingsManager.create(cwd, agentDir);
@@ -95,7 +97,7 @@ export async function createAgentSessionServices(options) {
         }
     }
     extensionsResult.runtime.pendingNativeProviderRegistrations = [];
-    await modelRuntime.refresh({ allowNetwork: false });
+    await modelRuntime.refresh({ allowNetwork: false, signal: options.modelRuntimeSignal ?? AbortSignal.timeout(15_000) });
     diagnostics.push(...applyExtensionFlagValues(resourceLoader, options.extensionFlagValues));
     return {
         cwd,

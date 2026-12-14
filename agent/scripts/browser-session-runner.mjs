@@ -861,7 +861,7 @@ export async function runBrowserSession(input, output) {
           const root = action === "snapshot" && hasLocatorTarget() ? await locate() : surface.locator(":root");
           const set = finding
             ? await root.evaluateHandle(collectFindTargets, { query: p.query, role: p.role, limit: p.limit ?? 5 }, { timeout })
-            : await root.evaluateHandle(collectBrowserTargets, { limit: MARKER_LIMIT, viewportOnly: markers });
+            : await root.evaluateHandle(collectBrowserTargets, { limit: MARKER_LIMIT, viewportOnly: markers }, { timeout });
           try {
             const { rows: collected, ...meta } = await set.evaluate(({ rows, truncated, visited, names }) => ({ rows, truncated, visited, names }));
             if (finding && !collected.length) return { rows: [], ...meta };
@@ -1334,10 +1334,13 @@ export async function runBrowserSession(input, output) {
         const afterChange = beforeChange && await beforeChange.frame.evaluate(collectChangeState, beforeChange.controls).catch(() => undefined);
         if (result.pageState) {
           stage = "observation";
-          const captured = await targets();
+          const [captured, help] = await Promise.all([
+            targets(),
+            surface.locator(":root").evaluate(browserHumanHelp, undefined, { timeout }).catch(() => null),
+          ]);
           result.targets = captured.rows;
           result.targetsTruncated = captured.truncated;
-          result.humanHelp = await surface.locator(":root").evaluate(browserHumanHelp).catch(() => null);
+          result.humanHelp = help;
           result.tabs = tabList();
         }
         if (beforeChange) {

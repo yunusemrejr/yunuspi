@@ -21,6 +21,7 @@ import { APP_NAME, ENV_SESSION_DIR, expandTildePath, getAgentDir, getPackageDir,
 import { createAgentSessionRuntime } from "./core/agent-session-runtime.js";
 import { createAgentSessionFromServices, createAgentSessionServices, } from "./core/agent-session-services.js";
 import { formatNoModelsAvailableMessage } from "./core/auth-guidance.js";
+import { withCodexCliLogin } from "./core/codex-cli-login.js";
 import { AuthStorage, ReadOnlyAuthStorage } from "./core/auth-storage.js";
 import { exportFromFile } from "./core/export-html/index.js";
 import { applyHttpProxySettings, configureHttpDispatcher } from "./core/http-dispatcher.js";
@@ -150,7 +151,7 @@ async function runAuthCommand(args) {
         let result;
         let credential;
         try {
-            const credentials = command.noRefresh ? new ReadOnlyAuthStorage() : AuthStorage.create();
+            const credentials = withCodexCliLogin(command.noRefresh ? new ReadOnlyAuthStorage() : AuthStorage.create());
             const modelRuntime = await createAuthCheckModelRuntime(credentials);
             result = await checkProviderAuth(parsed, modelRuntime, { refresh: !command.noRefresh });
             if (command.credentials && result.status === "ready") {
@@ -597,7 +598,6 @@ export async function main(args, options) {
             cwd,
             agentDir,
             settingsManager: runtimeSettingsManager,
-            modelRuntimeSignal: AbortSignal.timeout(15_000),
             extensionFlagValues: parsed.unknownFlags,
             resourceLoaderReloadOptions: shouldResolveProjectTrust
                 ? {
@@ -647,6 +647,7 @@ export async function main(args, options) {
                 message: `Failed to load extension "${path}": ${error}`,
             })),
         ];
+        if (!parsed.help) await modelRuntime.ensureCodexCatalog(AbortSignal.timeout(8_000));
         const modelPatterns = parsed.models ?? settingsManager.getEnabledModels();
         const scopedModels = modelPatterns && modelPatterns.length > 0
             ? await resolveModelScope(modelPatterns, modelRuntime, {

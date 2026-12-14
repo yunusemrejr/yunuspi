@@ -111,8 +111,8 @@ export function modelRow(value, { name = '', label = '', provider, id } = {}) {
 /**
  * What a model picker shows for a query, best first: the provider the query
  * names, then ids and names that begin with a typed word, then every other
- * match. An empty query puts the current choice on top and groups the rest by
- * provider in the order the list arrived. Nothing is dropped here.
+ * match. An empty query puts the current choice on top, followed by role shortcuts, subscriptions and then
+ * provider groups in arrival order. Nothing is dropped here.
  */
 export function rankModels(rows, query, current = '') {
   const words = String(query).toLocaleLowerCase().split(/\s+/).filter(Boolean);
@@ -121,10 +121,15 @@ export function rankModels(rows, query, current = '') {
     const groups = new Map();
     for (const row of matched) {
       if (row.value === current) continue;
-      if (!groups.has(row.provider)) groups.set(row.provider, []);
-      groups.get(row.provider).push(row);
+      const group = row.provider === 'openai-codex' || row.routes?.['openai-codex']?.kind === 'subscription'
+        ? 'openai-codex' : row.provider;
+      if (!groups.has(group)) groups.set(group, []);
+      groups.get(group).push(row);
     }
-    return [...matched.filter(row => row.value === current), ...[...groups.values()].flat()];
+    const first = [...(groups.get('') ?? []), ...(groups.get('openai-codex') ?? [])];
+    groups.delete('');
+    groups.delete('openai-codex');
+    return [...matched.filter(row => row.value === current), ...first, ...[...groups.values()].flat()];
   }
   const term = words.join(' ');
   const rank = row => {

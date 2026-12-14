@@ -1027,3 +1027,11 @@ test("a control looked for on a live page surfaces browser_session, a page sourc
     "find every link to the docs in the repository",
   ]) assert.ok(!intentBundleTools(prompt).includes("browser_session"), prompt);
 });
+
+test('plain-language browser and desktop actions stage the right tool without activating on exclusions', async () => {
+ const { intentBundleTools } = await import('../agent/extensions/lib/tool-discovery.ts');
+ for (const [task,name] of [['Use my signed-in Chrome tab','chrome'],['Open the browser and test the form','browser_session'],['Use computer use to click the button','computer_use']])
+   assert.ok(intentBundleTools(task).includes(name),task);
+ for (const task of ['Do not use Chrome to log in','Review the browser extension source code','Explain how computer use works'])
+   assert.ok(!intentBundleTools(task).some(name=>['chrome','browser_session','computer_use'].includes(name)),task);
+});

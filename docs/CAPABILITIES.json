@@ -3529,7 +3529,7 @@
       {
         "name": "session_coordinate",
         "source": "agent/extensions/siblings.ts",
-        "line": 1061,
+        "line": 1073,
         "kind": "literal"
       },
       {
@@ -3632,7 +3632,7 @@
       {
         "name": "tool_search",
         "source": "agent/extensions/lib/tool-discovery.ts",
-        "line": 591,
+        "line": 599,
         "kind": "literal"
       },
       {
@@ -3711,13 +3711,13 @@
       {
         "name": "yuncontext",
         "source": "agent/extensions/yuncontext.ts",
-        "line": 139,
+        "line": 147,
         "kind": "literal"
       },
       {
         "name": "yuncontext_record",
         "source": "agent/extensions/yuncontext.ts",
-        "line": 157,
+        "line": 165,
         "kind": "literal"
       }
     ],
@@ -3935,7 +3935,7 @@
       {
         "name": "session_coordinate",
         "source": "agent/extensions/siblings.ts",
-        "line": 1061,
+        "line": 1073,
         "kind": "literal"
       },
       {
@@ -3995,7 +3995,7 @@
       {
         "name": "tool_search",
         "source": "agent/extensions/lib/tool-discovery.ts",
-        "line": 591,
+        "line": 599,
         "kind": "literal"
       },
       {
@@ -4019,13 +4019,13 @@
       {
         "name": "yuncontext",
         "source": "agent/extensions/yuncontext.ts",
-        "line": 139,
+        "line": 147,
         "kind": "literal"
       },
       {
         "name": "yuncontext_record",
         "source": "agent/extensions/yuncontext.ts",
-        "line": 157,
+        "line": 165,
         "kind": "literal"
       }
     ],

@@ -67,6 +67,7 @@ export declare class ModelRuntime implements Models {
     getModel(providerId: string, modelId: string): Model<Api> | undefined;
     checkAuth(providerId: string, options?: AuthOperationOptions): Promise<AuthCheck | undefined>;
     getAvailable(providerId?: string, options?: AuthOperationOptions): Promise<readonly Model<Api>[]>;
+    ensureCodexCatalog(signal?: AbortSignal): Promise<void>;
     getAvailableSnapshot(): readonly Model<Api>[];
     getError(): string | undefined;
     getRegisteredProviderConfig(providerId: string): ProviderConfigInput | undefined;

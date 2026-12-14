@@ -23,21 +23,7 @@ export function buildSystemPrompt(options) {
         if (delegatedNotes) {
             prompt += `\n\n${delegatedNotes}`;
         }
-        // Append project context files
-        if (contextFiles.length > 0) {
-            prompt += "\n\n<project_context>\n\n";
-            prompt += "Project-specific instructions and guidelines:\n\n";
-            for (const { path: filePath, content } of contextFiles) {
-                prompt += `<project_instructions path="${filePath}">\n${content}\n</project_instructions>\n\n`;
-            }
-            prompt += "</project_context>\n";
-        }
-        // Append skills when a tool capable of reading their files is available.
-        if (skillFileReadTool && skills.length > 0) {
-            prompt += formatSkillsForPrompt(skills, skillFileReadTool, { skillsTool: tools.includes("skills") });
-        }
-        prompt += `\nCurrent working directory: ${promptCwd}\n`;
-        return prompt;
+        return finish(prompt) + "\n";
     }
     // Get absolute paths to documentation and examples
     const readmePath = getReadmePath();
@@ -46,15 +32,8 @@ export function buildSystemPrompt(options) {
     // tool's name and description as its schema, and a second copy here cost about
     // 900 characters per request and changed the prompt whenever a tool was enabled.
     // Build guidelines based on which tools are actually available
-    const guidelinesList = [];
     const guidelinesSet = new Set();
-    const addGuideline = (guideline) => {
-        if (guidelinesSet.has(guideline)) {
-            return;
-        }
-        guidelinesSet.add(guideline);
-        guidelinesList.push(guideline);
-    };
+    const addGuideline = guideline => guidelinesSet.add(guideline);
     const hasBash = tools.includes("bash");
     const hasPowerShell = tools.includes("powershell");
     const hasGrep = tools.includes("grep");
@@ -84,9 +63,13 @@ export function buildSystemPrompt(options) {
     addGuideline("Send every independent read, search or check you already know you need in one assistant turn, and chain dependent inspection steps into one shell command; each extra turn re-reads the whole conversation.");
     addGuideline("Do not repeat a file read or command whose result is already in context unless the file changed or a different range is needed.");
     addGuideline("Keep reasoning on routine tool continuations brief; reserve deep reasoning for design, diagnosis and failures.");
-    addGuideline("Change files with edit or write, never by authoring or rewriting file content through bash heredocs, python -c, perl -pi or sed -i.");
+    const fileTools = ["edit", "write"].filter(name => tools.includes(name));
+    if (fileTools.length) {
+        addGuideline(`Change files with ${fileTools.join(" or ")}. Avoid shell rewrites.`);
+        if (tools.includes("write")) addGuideline("For a new file with known content, use write directly. It creates parent directories.");
+    }
     addGuideline("Be concise, and show file paths clearly when working with files.");
-    const guidelines = guidelinesList.map((g) => `- ${g}`).join("\n");
+    const guidelines = [...guidelinesSet].map((g) => `- ${g}`).join("\n");
     // A delegated child gets the short form whichever way its role prompt arrived.
     const workingNotes = loadWorkingNotes(getAgentDir(), process.env, process.env.PI_SUBAGENT_CHILD === "1", tools.includes("skills"));
     let prompt = `You are YunusPi, an expert agent working on the user's own machine through its tools. The work may be software, research, operating a browser, documents and data, design and media, or a task that mixes them; bring a senior practitioner's judgment to whichever it is.
@@ -101,19 +84,23 @@ YunusPi's own documentation, for questions about this harness and before changin
     if (appendSection) {
         prompt += appendSection;
     }
-    // Append project context files
-    if (contextFiles.length > 0) {
-        prompt += "\n\n<project_context>\n\n";
-        prompt += "Project-specific instructions and guidelines:\n\n";
-        for (const { path: filePath, content } of contextFiles) {
-            prompt += `<project_instructions path="${filePath}">\n${content}\n</project_instructions>\n\n`;
+    return finish(prompt);
+
+    function finish(prompt) {
+        // Append project context files
+        if (contextFiles.length > 0) {
+            prompt += "\n\n<project_context>\n\n";
+            prompt += "Project-specific instructions and guidelines:\n\n";
+            for (const { path: filePath, content } of contextFiles) {
+                prompt += `<project_instructions path="${filePath}">\n${content}\n</project_instructions>\n\n`;
+            }
+            prompt += "</project_context>\n";
         }
-        prompt += "</project_context>\n";
+        // Append skills when a tool capable of reading their files is available.
+        if (skillFileReadTool && skills.length > 0) {
+            prompt += formatSkillsForPrompt(skills, skillFileReadTool, { skillsTool: tools.includes("skills") });
+        }
+        prompt += `\nCurrent working directory: ${promptCwd}`;
+        return prompt;
     }
-    // Append skills when a tool capable of reading their files is available.
-    if (skillFileReadTool && skills.length > 0) {
-        prompt += formatSkillsForPrompt(skills, skillFileReadTool, { skillsTool: tools.includes("skills") });
-    }
-    prompt += `\nCurrent working directory: ${promptCwd}`;
-    return prompt;
 }

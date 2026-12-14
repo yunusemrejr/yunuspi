@@ -10,7 +10,7 @@
  */
 import { closeSync, lstatSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { CONFIG_DIR_NAME, getAgentDir } from "../config.js";
 
 const PROVIDER = "openai-codex";
@@ -30,6 +30,7 @@ function jwtClaims(token) {
 export function readCodexCliCredential(authPath = codexCliAuthPath()) {
     try {
         const raw = JSON.parse(readFileSync(authPath, "utf8"));
+        if (raw?.auth_mode != null && raw.auth_mode !== "chatgpt") return undefined;
         const tokens = raw?.tokens;
         const access = typeof tokens?.access_token === "string" ? tokens.access_token.trim() : "";
         const refresh = typeof tokens?.refresh_token === "string" ? tokens.refresh_token.trim() : "";
@@ -76,7 +77,7 @@ async function withFileLock(lockPath, signal, run) {
 
 /** True when this process runs against the real agent directory (tests and isolated installs never adopt the machine's login). */
 export function adoptsCodexCliLogin(env = process.env) {
-    return env.YUNUSPI_CODEX_CLI_LOGIN !== "0" && getAgentDir() === join(homedir(), CONFIG_DIR_NAME, "agent");
+    return env.YUNUSPI_CODEX_CLI_LOGIN !== "0" && resolve(getAgentDir()) === join(homedir(), CONFIG_DIR_NAME, "agent");
 }
 
 /**
@@ -98,7 +99,8 @@ export function withCodexCliLogin(store, { enabled = adoptsCodexCliLogin(), auth
         },
         modify: async (providerId, change, options) => {
             if (providerId !== PROVIDER || await owns(options)) return store.modify(providerId, change, options);
-            return withFileLock(`${authPath}.lock`, options?.signal, async () => {
+            if (!readCodexCliCredential(authPath)) return store.modify(providerId, change, options);
+            return withFileLock(`${realpathSync(authPath)}.lock`, options?.signal, async () => {
                 const current = readCodexCliCredential(authPath);
                 if (!current) return store.modify(providerId, change, options);
                 const next = await change(current);
@@ -106,7 +108,11 @@ export function withCodexCliLogin(store, { enabled = adoptsCodexCliLogin(), auth
                 // A renewed token of the same account goes back to the Codex file; anything else (a new
                 // /login) is YunusPi's own login and is stored here.
                 if (next.type !== "oauth" || next.accountId !== current.accountId) return store.modify(providerId, () => next, options);
+                if (await owns(options)) throw new Error("The YunusPi login changed during refresh.");
                 const raw = JSON.parse(readFileSync(authPath, "utf8"));
+                if (raw.tokens?.refresh_token !== current.refresh || raw.tokens?.access_token !== current.access ||
+                    (raw.auth_mode != null && raw.auth_mode !== "chatgpt"))
+                    throw new Error("The Codex login changed during refresh. Retry with the current login.");
                 writeThroughSymlink(authPath, { ...raw, tokens: { ...raw.tokens, access_token: next.access, refresh_token: next.refresh, account_id: next.accountId }, last_refresh: new Date().toISOString() });
                 return next;
             });

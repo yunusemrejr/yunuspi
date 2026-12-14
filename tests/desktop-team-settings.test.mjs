@@ -286,3 +286,12 @@ test('the ochre route colour is used only for a saved route in the composer chip
   assert.doesNotMatch(rule('.model-list .route-chip[aria-pressed="true"]'), /var\(--route\)/, 'an open but unsaved chip is not ochre');
   assert.match(rule('.model-list .route-chip[data-saved="true"][aria-pressed="true"]'), /var\(--route\)/);
 });
+
+test('subscription choices stay on the first page even behind a large API catalog', () => {
+  const api = Array.from({ length: 300 }, (_, i) => row('vendor', 'id' + i));
+  const codex = row('openai-codex', 'example');
+  const shared = { ...row('vendor', 'shared'), routes: { 'openai-codex': { kind: 'subscription' } } };
+  const ranked = rankModels([...api, codex, shared], '', api[50].value);
+  assert.deepEqual(ranked.slice(0, 3), [api[50], codex, shared]);
+  assert.equal(ranked.length, 302);
+});

@@ -40,21 +40,30 @@ function writeJson(file, contents) {
   }
 }
 
-export function createModelChoices({ prefs, settings, listModels, cacheFile, modelsJsonPath, currentModelOf, emit, upstreamCatalog, oauthProviders = async () => new Set(), modelSpeeds }) {
+export function createModelChoices({ prefs, settings, listModels, catalogSignature = () => undefined, accountSignature = catalogSignature, cacheFile, modelsJsonPath, currentModelOf, emit, upstreamCatalog, oauthProviders = async () => new Set(), modelSpeeds }) {
   // prefs = the core's model-preferences.js namespace; settings() -> SettingsManager.
   // upstreamCatalog.list(modelId, savedSlugs) -> { upstreams, upstreamDetails, error? }; never rejects for network problems.
-  let cache = null, refreshing = null;
+  let cache = null, refreshing = null, signature = catalogSignature();
+  function invalidateChangedCatalog() {
+    const current = catalogSignature();
+    if (current !== signature) {
+      signature = current;
+      cache = null;
+      refreshing = null;
+    }
+  }
 
   function readDiskCache() {
     try {
       const parsed = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
+      if (parsed.signature !== signature) return null;
       return Array.isArray(parsed.models) ? parsed.models.filter(m => m && typeof m.id === 'string' && typeof m.provider === 'string') : null;
     } catch { return null; }
   }
   function writeDiskCache(models) {
     try {
       fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
-      writeJson(cacheFile, JSON.stringify({ models }));
+      writeJson(cacheFile, JSON.stringify({ models, signature }));
     } catch { /* the cache only speeds the next start */ }
   }
   function readModelsJson() {
@@ -86,7 +95,13 @@ export function createModelChoices({ prefs, settings, listModels, cacheFile, mod
   function remember(models) { const slim = models.map(entryOf); cache = slim; writeDiskCache(slim); return slim; }
   async function refresh() {
     if (!refreshing) {
-      refreshing = listModels().then(remember).finally(() => { refreshing = null; });
+      const started = signature, account = accountSignature();
+      const request = listModels().then(models => {
+        if (account !== accountSignature()) throw Error("Login changed while listing models. Reopen the picker.");
+        if (started !== catalogSignature()) return models.map(entryOf);
+        return remember(models);
+      }).finally(() => { if (refreshing === request) refreshing = null; });
+      refreshing = request;
     }
     return refreshing;
   }
@@ -95,12 +110,19 @@ export function createModelChoices({ prefs, settings, listModels, cacheFile, mod
     // Serves the cache at once and refreshes behind it; only a cold start waits for the list.
     async choices(input) {
       const sessionId = typeof input?.id === 'string' ? input.id : null;
+      invalidateChangedCatalog();
+      const account = accountSignature();
       cache ??= readDiskCache();
       if (cache) {
-        refresh().then(async models => { const { stale, ...fresh } = await build(models, false, sessionId); emit({ type: 'modelChoices', ...fresh }); }).catch(() => {});
-        return build(cache, true, sessionId);
+        const started = signature;
+        refresh().then(async models => {
+          const { stale, ...fresh } = await build(models, false, sessionId);
+          if (started === catalogSignature() && cache === models) emit({ type: 'modelChoices', ...fresh });
+        }).catch(() => {});
       }
-      return build(await refresh(), false, sessionId);
+      const result = cache ? await build(cache, true, sessionId) : await build(await refresh(), false, sessionId);
+      if (account !== accountSignature()) throw Error("Login changed while listing models. Reopen the picker.");
+      return result;
     },
     // After the catalogs were fetched again: `listed` is the list of the runtime that fetched them,
     // taken as it is (never read again from another runtime that may know less), and the picker
@@ -109,14 +131,20 @@ export function createModelChoices({ prefs, settings, listModels, cacheFile, mod
     async reload(input, listed) {
       const sessionId = typeof input?.id === 'string' ? input.id : null;
       // A list already being read began before the new catalogs were saved: it is what the picker held.
+      const account = accountSignature();
       await refreshing?.catch(() => {});
+      if (account !== accountSignature()) throw Error("Login changed while refreshing models. Reopen the picker.");
       const before = cache ?? readDiskCache();
+      invalidateChangedCatalog();
       const models = remember(listed);
-      emit({ type: 'modelChoices', ...(await build(models, false, sessionId)) });
+      const result = await build(models, false, sessionId);
+      if (account !== accountSignature()) throw Error("Login changed while refreshing models. Reopen the picker.");
+      emit({ type: 'modelChoices', ...result });
       const known = before && new Set(before.map(m => `${m.provider}/${m.id}`));
       return { total: models.length, added: known ? models.filter(m => !known.has(`${m.provider}/${m.id}`)).map(({ provider, id, name }) => ({ provider, id, ...(name ? { name } : {}) })) : null };
     },
     async setProvider(input) {
+      invalidateChangedCatalog();
       const modelId = text(input?.modelId, 240), manager = await settings();
       if (input.provider === null) {
         manager.setModelProviderChoice(modelId, null);
@@ -129,6 +157,7 @@ export function createModelChoices({ prefs, settings, listModels, cacheFile, mod
       return { modelId: input.modelId, preferred: modelProviders[input.modelId] ?? null, modelProviders };
     },
     async setUpstream(input) {
+      invalidateChangedCatalog();
       const modelId = text(input?.modelId, 240), manager = await settings();
       let id = modelId, slug = null;
       if (input.upstream !== null) {
@@ -141,6 +170,7 @@ export function createModelChoices({ prefs, settings, listModels, cacheFile, mod
     },
     // The OpenRouter endpoints for a model, with the saved and pinned slugs marked by the caller.
     async upstreams(input) {
+      invalidateChangedCatalog();
       if (!upstreamCatalog) throw Error('Upstream listing is unavailable.');
       const modelId = text(input?.modelId, 240);
       const models = cache ?? await refresh();
@@ -156,6 +186,7 @@ export function createModelChoices({ prefs, settings, listModels, cacheFile, mod
     // What the picker adds once it is drawn: speed and cache use measured on this machine per route, and the
     // OpenRouter upstream speeds already cached per model. No request leaves the machine for it.
     async facts() {
+      invalidateChangedCatalog();
       const measured = modelSpeeds ? await modelSpeeds.get().catch(() => null) : null;
       const ids = (cache ?? readDiskCache() ?? []).filter(m => m.provider === 'openrouter').map(m => m.id);
       const upstreams = {};

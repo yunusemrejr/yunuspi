@@ -1,5 +1,12 @@
 ## Unreleased
 
+## 0.74.1 — 2026-12-14
+
+- The CLI, desktop and team pickers share the signed-in Codex account’s catalog. Subscription choices stay on the first page, and changing accounts invalidates cached lists and open workers’ catalogs.
+- Fixed a desktop shutdown loop that could leave an extension host consuming a CPU core after its diagnostic pipe closed.
+- Context folding checks the history it summarizes and keeps failed checks separate from successful verification. Sessions notice other harnesses in the same checkout and refresh project history after compaction.
+- Reduced repeated model loading, prompt assembly, directory probes and tool selection work. Browser and desktop discovery overlap independent reads. Skill calls report missing arguments before launching a helper.
+
 ## 0.74.0 — 2026-12-14
 
 - Added the optional `chrome` tool for visible Chrome through yunuschrome, including WebMCP and desktop input.

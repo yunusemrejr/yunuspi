@@ -106,21 +106,38 @@ async function readCatalog(response) {
 
 /** Discover visible models from the configured Codex account, without inference. */
 export function withOpenAICodexCatalog(provider, { installedCodexVersion = detectInstalledCodexVersion } = {}) {
-    let dynamic;
+    let dynamic, activeScope, protocol, lastChecked, attempt;
+    const loginKey = credential => createHash("sha256").update(credential.access).digest("hex");
+    const version = async () => newerVersion(await installedCodexVersion() ?? FALLBACK_CLIENT_VERSION, FALLBACK_CLIENT_VERSION);
+    const fresh = (checked, now = Date.now()) => positive(checked) && now >= checked && now - checked < TTL_MS;
     return {
         ...provider,
+        matchesAccount: async (credential, online) => {
+            const scope = identity(credential)?.scope;
+            if (scope !== activeScope) return false;
+            if (!scope || !online) return true;
+            // A failed discovery must not block every picker or selection for
+            // another network timeout. A fresh token or explicit refresh bypasses this.
+            if (attempt?.scope === scope && performance.now() < attempt.until && attempt.login === loginKey(credential)) return true;
+            return !!dynamic && fresh(lastChecked) && protocol === await version();
+        },
         getModels: () => dynamic ?? provider.getModels(),
         refreshModels: async context => {
             const owner = identity(context.credential);
             const restored = cachedModels(context.stored, owner?.scope);
-            if (!await context.publish({ update: () => { dynamic = restored; } })) return;
+            if (!await context.publish({ update: () => {
+                dynamic = restored;
+                activeScope = owner?.scope;
+                protocol = context.stored?.catalogClientVersion;
+                lastChecked = context.stored?.checkedAt;
+            } })) return;
             if (!context.allowNetwork || context.signal.aborted || !owner) return;
             const stored = restored ? context.stored : undefined;
-            const clientVersion = newerVersion(await installedCodexVersion() ?? FALLBACK_CLIENT_VERSION, FALLBACK_CLIENT_VERSION);
-            const now = Date.now();
+            const clientVersion = await version();
             const currentProtocol = stored?.catalogClientVersion === clientVersion;
-            if (!context.force && currentProtocol && positive(stored?.checkedAt) && now >= stored.checkedAt && now - stored.checkedAt < TTL_MS) return;
+            if (!context.force && currentProtocol && fresh(stored?.checkedAt)) return;
             const signal = AbortSignal.any([context.signal, AbortSignal.timeout(4_000)]);
+            attempt = { scope: owner.scope, login: loginKey(context.credential), until: performance.now() + 30_000 };
             const response = await fetch(catalogUrl(clientVersion), {
                 signal, redirect: "error",
                 headers: {
@@ -132,7 +149,7 @@ export function withOpenAICodexCatalog(provider, { installedCodexVersion = detec
             context.signal.throwIfAborted();
             const checkedAt = Date.now();
             if (response.status === 304 && stored && currentProtocol) {
-                await context.publish({ persist: { ...stored, checkedAt } });
+                await context.publish({ persist: { ...stored, checkedAt }, update: () => { attempt = undefined; lastChecked = checkedAt; } });
                 return;
             }
             if (!response.ok) {
@@ -143,7 +160,7 @@ export function withOpenAICodexCatalog(provider, { installedCodexVersion = detec
             context.signal.throwIfAborted();
             await context.publish({
                 persist: { models, catalogSource: CATALOG_SOURCE, catalogClientVersion: clientVersion, credentialScope: owner.scope, checkedAt, validatedAt: checkedAt, etag: response.headers.get("etag") ?? undefined },
-                update: () => { dynamic = models; },
+                update: () => { attempt = undefined; dynamic = models; protocol = clientVersion; lastChecked = checkedAt; },
             });
         },
     };

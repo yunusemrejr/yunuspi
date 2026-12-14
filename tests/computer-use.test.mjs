@@ -319,3 +319,20 @@ test('a closed session refuses further actions', async () => {
   assert.equal(result.details.ok, false);
   assert.match(result.details.error, /cancelled/);
 });
+
+test('window inspection overlaps at most four windows, skips closed ones and preserves order', async () => {
+ let live=0, peak=0;
+ const {session}=harness({executor:async (_,args)=>{
+   if(args[0]==='search') return Buffer.from('1 2 3 4 5 6');
+   if(args[0]==='getwindowname'){
+     live++;peak=Math.max(peak,live);
+     await new Promise(r=>setTimeout(r,args[1]==='1'?10:1));live--;
+     if(args[1]==='2') throw Error('closed');
+   }
+   if(args[0]==='getwindowgeometry') return Buffer.from('Position: 0,0 (screen: 0)\n Geometry: 80x40\n');
+   return Buffer.from('1');
+ }});
+ const result=await session.execute({action:'windows'});
+ assert.equal(peak,4);
+ assert.deepEqual(result.details.windows.map(w=>w.id),['1','3','4','5','6']);
+});

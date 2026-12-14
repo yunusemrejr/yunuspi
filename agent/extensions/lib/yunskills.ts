@@ -15,7 +15,7 @@ export const SKILL_ACTIONS = ["list", "categories", "search", "show", "compare",
 export const SKILLS_DESCRIPTION =
   "Look up the agent skills (SKILL.md files) installed on this machine across the owner's harnesses. " +
   "Call it before choosing an approach for a kind of work (design, video, data, backend, documents, debugging), when you are unsure which skill fits, and when two skills overlap. " +
-  "Actions: list, categories, search, show, compare, suggest, harness, duplicates, refresh, help. " +
+  "Use suggest with query for a task, search with query for keywords, show with name to read a guide, compare with names for alternatives. Also list, categories, harness, duplicates, refresh, help. " +
   "Skills are ideas to weigh, not orders: read one, compare it with your own approach, and adapt only what is better. Start with action help if unsure.";
 
 export const skillsParameters = Type.Object({
@@ -35,6 +35,12 @@ export const findYunusSkills = (env: NodeJS.ProcessEnv = process.env): string | 
 /** One `yunskills call`; a launcher failure keeps its own text and code. */
 export async function callYunusSkills(launcher: string, params: Record<string, unknown>, signal?: AbortSignal, timeout = LOCAL_CLI_TIMEOUT_MS) {
   try {
+    const required = params.action === "search" || params.action === "suggest" ? "query"
+      : params.action === "show" ? "name" : undefined;
+    if (required && (typeof params[required] !== "string" || !String(params[required]).trim()))
+      throw new Error(`skills: ${params.action} requires a nonempty ${required}.`);
+    if (params.action === "compare" && (!Array.isArray(params.names) || params.names.length < 2 || params.names.some(name => typeof name !== "string" || !name.trim())))
+      throw new Error("skills: compare requires names with at least two skill names.");
     const response = await callLocalCli(launcher, params, { label: "skills", signal, timeout });
     const text = typeof response.text === "string" && response.text
       ? response.text

@@ -133,3 +133,20 @@ test("a session that starts with the same first 8 characters is a new bridge ses
 	assert.notEqual(second.name, first.name, "but it is the new session");
 	await pi.fire("session_shutdown");
 });
+
+test('the first prompt sees peers from other harnesses, without repeated notices or unrelated workspaces', async t => {
+ const {root,pi,claude,cwd}=fixture();
+ await pi.fire('session_start');
+ const peer=claude();
+ const unrelated=bridge.openSession({ harness:'yunuscodex', id:'yx-other',name:'elsewhere',cwd,workspace:cwd+'-other',wakes:true,root });
+ t.after(async()=>{peer.close();unrelated.close();await pi.fire('session_shutdown');});
+ const first=(await pi.fire('before_agent_start')).message.content;
+ assert.match(first,/yunusclaude yc-9b1e.*session_coordinate/);
+ assert.doesNotMatch(first,/yx-other/);
+ assert.equal(await pi.fire('before_agent_start'),undefined);
+ const codex=bridge.openSession({ harness:'yunuscodex',id:'yx-local',name:'here',cwd,workspace:cwd,wakes:true,root });
+ t.after(()=>codex.close());
+ const joined=(await pi.fire('before_agent_start')).message.content;
+ assert.match(joined,/yunuscodex yx-local/);
+ assert.doesNotMatch(joined,/yc-9b1e/);
+});

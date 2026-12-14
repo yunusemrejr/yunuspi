@@ -118,9 +118,10 @@ test('H: the runtime reports when registered providers have restored their cache
 const rpcAnswer = (restored) => new Promise((resolve, reject) => {
   const script = `
     import { runRpcMode } from ${JSON.stringify(pathToFileURL(path.join(repo, 'core/coding-agent/src/modes/rpc/rpc-mode.js')).href)};
-    let restored = false;
+    let restored = false, accountChecked = false;
     const modelRuntime = {
-      getAvailableSnapshot: () => [{ id: restored ? 'cached-live' : 'static-old' }],
+      ensureCodexCatalog: async () => { accountChecked = true; },
+      getAvailableSnapshot: () => [{ id: !accountChecked ? 'previous-account' : restored ? 'cached-live' : 'static-old' }],
       whenRegistrationsRestored: ${restored ? 'async () => { await new Promise(r => setTimeout(r, 300)); restored = true; }' : '() => new Promise(() => {})'},
     };
     const session = { modelRuntime, bindExtensions: async () => {}, subscribe: () => () => {}, agent: { subscribe: () => () => {} } };

@@ -7,6 +7,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { checkForUpdates, stageUpdateFromGitHub, writeDetachedUpdaterScript, readInstalledVersion, DEFAULT_UPDATE_REPO, DEFAULT_UPDATE_BRANCH } from '../core/coding-agent/src/core/updater.js';
 import { createHash, randomUUID } from 'node:crypto';
+import { codexCliAuthPath } from '../core/coding-agent/src/core/codex-cli-login.js';
 import { SessionStore, rememberedThinkingLevel } from './session-store.mjs';
 import { AgentWorker } from './agent-worker.mjs';
 import { readHistory, closeHistoryReaders, cancelPendingHistoryReads } from './history-reader.mjs';
@@ -15,7 +16,7 @@ import { applyTeamValue, readTeam } from './renderer/team-settings.mjs';
 import { teamCatalog } from './team-catalog.mjs';
 import { createLocalModelsApi } from './local-models-api.mjs';
 import { createModelChoices } from './model-choices.mjs';
-import { refreshWorkerCatalogs } from './catalog-refresh.mjs';
+import { accountCatalogGuard, refreshWorkerCatalogs } from './catalog-refresh.mjs';
 import { createUpstreamCatalog } from './openrouter-upstreams.mjs';
 import { createModelSpeeds } from './model-speed.mjs';
 import { createDiagnosticsLog } from './diagnostics-log.mjs';
@@ -113,14 +114,15 @@ const coreModule = name => import(pathToFileURL(path.join(root, 'core/coding-age
 // resident; then a temporary one is started for the answer and stopped again.
 const TEAM_MODELS_TTL = 60_000;
 let teamModelsCache = null, teamModelsRequest = null;
-function teamModelsSignature() {
-  const parts = [];
-  for (const file of ['models.json', 'live-model-catalog.json']) {
-    try { const stat = fs.statSync(path.join(agentDir, file)); parts.push(`${file}:${stat.mtimeMs}:${stat.size}`); }
-    catch { parts.push(`${file}:absent`); }
-  }
-  return parts.join('|');
+function fileSignature(files) {
+  const parts = files.map(file => {
+    try { const stat = fs.statSync(path.resolve(agentDir, file)); return `${file}:${stat.ino}:${stat.mtimeMs}:${stat.size}`; }
+    catch { return `${file}:absent`; }
+  });
+  return createHash('sha256').update(parts.join('|')).digest('hex');
 }
+const accountSignature = () => fileSignature(['auth.json', ...(process.env.YUNUSPI_CODEX_CLI_LOGIN === '0' ? [] : [codexCliAuthPath()]), 'models.json']);
+const teamModelsSignature = () => accountSignature() + fileSignature(['live-model-catalog.json', 'models-store.json']);
 async function withTemporaryWorker(run) {
   const entry = path.join(root, 'core/coding-agent/dist/rpc-entry.js');
   if (!fs.existsSync(entry)) throw Error('Build the owned core with npm run build:core first.');
@@ -132,11 +134,25 @@ async function withTemporaryWorker(run) {
   const worker = new AgentWorker({ ...workerCommand({ agentDir, node, args }), cwd: agentDir, env });
   try { return await run(worker); } finally { await worker.stop(); }
 }
-const tempWorkerModels = () => withTemporaryWorker(async worker => (await worker.request('get_available_models', {}, 90_000)).models);
+// Simultaneous picker and settings reads need only one cold host.
+let coldCatalog;
+function tempWorkerModels() {
+  const key = accountSignature();
+  if (coldCatalog?.key !== key) {
+    const ready = withTemporaryWorker(async worker => (await worker.request('get_available_models', {}, 90_000)).models)
+      .finally(() => { if (coldCatalog?.ready === ready) coldCatalog = undefined; });
+    coldCatalog = { key, ready };
+  }
+  return coldCatalog.ready;
+}
+const ensureAccount = accountCatalogGuard(accountSignature, async () => { await tempWorkerModels(); });
 async function liveModels() {
   const kept = [...workers.values()].filter(worker => !worker.dead);
   const resident = kept.find(worker => !worker.busy) ?? kept[0];
-  if (resident) return (await resident.request('get_available_models')).models;
+  if (resident) {
+    await ensureAccount(resident);
+    return (await resident.request('get_available_models')).models;
+  }
   return tempWorkerModels();
 }
 async function availableForTeam() {
@@ -145,10 +161,11 @@ async function availableForTeam() {
   if (!teamModelsRequest) {
     // A save or a catalog change while a request is in flight must not leave its
     // older answer cached for the next minute.
-    const started = signature;
+    const started = signature, account = accountSignature();
     teamModelsRequest = liveModels()
       .then(models => {
         const answer = models.map(model => ({ provider: model.provider, id: model.id, ...(typeof model.name === 'string' && model.name ? { name: model.name } : {}), ...(typeof model.baseUrl === 'string' && model.baseUrl ? { baseUrl: model.baseUrl } : {}) }));
+        if (account !== accountSignature()) throw Error("Login changed while listing models. Reopen Settings.");
         if (teamModelsSignature() === started) teamModelsCache = { signature: started, at: Date.now(), models: answer };
         return answer;
       })
@@ -161,8 +178,10 @@ async function availableForTeam() {
 let catalogRefresh = null;
 function refreshCatalogs(input) {
   catalogRefresh ??= (async () => {
+    const started = accountSignature();
     const pass = await refreshWorkerCatalogs({ workers: workers.values(), withTemporaryWorker });
     teamModelsCache = null; teamModelsRequest = null;
+    if (started !== accountSignature()) throw Error("Login changed while refreshing models. Reopen the picker.");
     const listed = await (await modelChoicesApi()).reload(input, pass.models);
     return { ...listed, errors: pass.errors, aborted: pass.aborted };
   })().finally(() => { catalogRefresh = null; });
@@ -205,10 +224,14 @@ function localModelsApi() {
 // worker starts only on a cold start.
 let modelChoices = null;
 async function modelChoicesApi() {
+  if (modelChoices) return modelChoices;
+  const prefs = await coreModule('model-preferences.js');
   return modelChoices ??= createModelChoices({
-    prefs: await coreModule('model-preferences.js'),
+    prefs,
     settings: teamSettingsManager,
     listModels: liveModels,
+    catalogSignature: teamModelsSignature,
+    accountSignature,
     cacheFile: path.join(store.directory, 'model-choices-cache.json'),
     upstreamCatalog: createUpstreamCatalog({ cacheDir: store.directory, apiKey: async () => {
       await loginPath;
@@ -307,6 +330,7 @@ async function workerFor(id) {
       const env = { ...process.env, PI_CODING_AGENT_DIR: agentDir, PI_DESKTOP_SESSION: '1', YUNUSPI_CORE_ROOT: path.dirname(path.dirname(entry)), PI_SUBAGENT_PI_BINARY: installedLauncher(agentDir) };
       delete env.ELECTRON_RUN_AS_NODE;
       const worker = new AgentWorker({ ...workerCommand({ agentDir, node, args }), cwd: project.path, env });
+      worker.accountSignature = accountSignature();
       worker.uiRequests = new Set();
       workers.set(id, worker);
       worker.on('event', (event, sequence) => {
@@ -634,20 +658,22 @@ async function dispatch(action, input = {}) {
     }
     case 'models': {
       const worker = await workerFor(input.id);
+      await ensureAccount(worker);
       const [models, thinking] = await Promise.all([worker.request('get_available_models'), worker.request('get_available_thinking_levels')]);
       return { ...models, ...thinking };
     }
     case 'setModel': {
       const worker = await workerFor(input.id); idle(worker);
+      await ensureAccount(worker);
       let provider = text(input.provider, 120), modelId = text(input.modelId, 240);
       const auto = provider === 'auto' && isAutoModelSelector(modelId);
       if (auto) {
         const selection = selectAutoModel((await worker.request('get_available_models')).models);
         if (!selection) throw Error('No configured model is available for Auto.');
         ({ provider, id: modelId } = selection);
-        (await teamSettingsManager()).setDefaultModel('auto');
       }
       const model = await worker.request('set_model', { provider, modelId });
+      if (auto) (await teamSettingsManager()).setDefaultModel('auto');
       store.update(input.id, { model: auto ? { provider: 'auto', id: 'auto' } : { provider: model.provider, id: model.id } });
       const state = await worker.request('get_state'); send({ type: 'state', sessionId: input.id, data: state }); publish(); return state;
     }

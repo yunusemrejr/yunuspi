@@ -100,10 +100,16 @@ export async function fetchYuncontextBrief(
   return yuncontextBriefText(reply);
 }
 
-function hasBrief(ctx: any): boolean {
+function hasBrief(ctx: any, cwd: string): boolean {
   try {
     const branch = ctx?.sessionManager?.getBranch?.();
-    return Array.isArray(branch) && branch.some((entry: any) => entry?.customType === "yuncontext-brief");
+    if (!Array.isArray(branch)) return false;
+    for (let i = branch.length - 1; i >= 0; i--) {
+      const entry = branch[i];
+      if (entry?.type === "compaction") break;
+      if (entry?.customType === "yuncontext-brief" && (entry.details?.cwd ?? cwd) === cwd) return true;
+    }
+    return false;
   } catch {
     return false;
   }
@@ -111,21 +117,23 @@ function hasBrief(ctx: any): boolean {
 
 export default function registerYuncontext(pi: any, deps: { fetchBrief?: typeof fetchYuncontextBrief } = {}) {
   const fetchBrief = deps.fetchBrief ?? fetchYuncontextBrief;
-  let briefSent = false;
+  let briefFor: string | undefined;
   let generation = 0;
-  const resetBrief = () => { generation++; briefSent = false; };
+  const resetBrief = () => { generation++; briefFor = undefined; };
   pi.on?.("session_start", resetBrief);
   pi.on?.("session_shutdown", resetBrief);
+  pi.on?.("session_compact", resetBrief);
   pi.on?.("before_agent_start", async (_event: any, ctx: any) => {
     // A child works from its caller's brief and can ask the tool itself; a fetch per child only adds wait and tokens.
-    if (briefSent || !yuncontextBriefOn() || process.env.PI_SUBAGENT_CHILD === "1") return undefined;
-    briefSent = true;
+    const cwd = ctx?.cwd ?? process.cwd();
+    if (briefFor === cwd || !yuncontextBriefOn() || process.env.PI_SUBAGENT_CHILD === "1") return undefined;
+    briefFor = cwd;
+    const started = ++generation;
     // A resumed session already carries its brief; a second copy only costs tokens.
-    if (hasBrief(ctx)) return undefined;
+    if (hasBrief(ctx, cwd)) return undefined;
     try {
-      const started = generation;
-      const text = await fetchBrief(ctx?.cwd ?? process.cwd());
-      if (text && generation === started) return { message: { customType: "yuncontext-brief", content: text, display: false } };
+      const text = await fetchBrief(cwd);
+      if (text && generation === started) return { message: { customType: "yuncontext-brief", content: text, details: { cwd }, display: false } };
     } catch {
       /* a brief that failed to arrive adds nothing */
     }

@@ -854,3 +854,40 @@ test('provider policy refusal notifies once per run, independent of adaptive eff
   end(refusal); assert.equal(ctx.notifications.length,2);
  } finally { if(saved === undefined) delete process.env.PI_ADAPTIVE_EFFORT; else process.env.PI_ADAPTIVE_EFFORT=saved; }
 });
+
+test('fold excludes hidden history and only reports completed work from matching receipts', () => {
+ const calls = [{role:'assistant', content:[
+  {type:'toolCall',id:'fail',name:'write',arguments:{path:'failed.txt'}},
+  {type:'toolCall',id:'pending',name:'edit',arguments:{path:'pending.txt'}},
+  {type:'toolCall',id:'test',name:'bash',arguments:{command:'npm test'}},
+  {type:'toolCall',id:'read',name:'read',arguments:{path:'sample.js'}},
+ ]}];
+ const digest = buildDigest([user('HIDDEN', {excludeFromContext:true}), ...calls,
+  toolResult('fail','permission denied',{isError:true}), toolResult('read','ok\nthrow new Error: demo'),
+  toolResult('test','12 passed, 0 failed')]);
+ assert.doesNotMatch(digest,/HIDDEN|failed.txt|pending.txt|Verification seen: ok|throw new Error/);
+ assert.match(digest,/Verification seen: 12 passed, 0 failed/);
+ assert.match(digest,/permission denied/);
+});
+
+test('rewritten history invalidates summaries even when cutoff and long message prefixes match', () => {
+ const messages = syntheticConversation();
+ messages[0] = user('a'.repeat(3000)+'old');
+ const {fold} = createFold(messages,{budgetTokens:3000,keepRecentTokens:800});
+ assert.ok(applyFold(structuredClone(messages),fold));
+ const other = structuredClone(messages);
+ other[0].content[0].text = 'a'.repeat(3000)+'new';
+ assert.equal(applyFold(other,fold),undefined);
+ assert.ok(applyFold([...messages,user('next')],fold));
+ assert.equal(createFold(messages,{budgetTokens:1,keepRecentTokens:1e9}),undefined);
+ assert.equal(createFold(messages,{budgetTokens:1,keepRecentTokens:200,minFoldTokens:1e9}),undefined);
+});
+
+test('a later passing line cannot erase a failed test from a folded receipt', () => {
+ for(const output of ['2 failed\n3 passed','7 passed, 1 error','not ok 1 case\nok 2 case']) {
+  const call=assistant('',[{name:'bash',arguments:{command:'pytest | tee log'}}]);
+  const digest=buildDigest([call,toolResult(call.content[0].id,output)]);
+  assert.match(digest,/Errors seen/);
+  assert.doesNotMatch(digest,/Verification seen/);
+ }
+});

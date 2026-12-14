@@ -121,7 +121,7 @@ export default function (pi: any) {
 		const failure = matchHook(event.toolName, event.input ?? {}, true);
 		// Browser recovery is selected from the actual outcome at result time.
 		// Its earlier generic hint cannot consume a later uncertain-action hint.
-		const mayMatchResult = event.toolName === 'browser_session' && !shown.has('browser-session-recovery');
+		const mayMatchResult = ['browser_session', 'chrome', 'computer_use'].includes(event.toolName) && !shown.has('browser-session-recovery');
 		if (!mayMatchResult && (!success || shown.has(success.key)) && (!failure || shown.has(failure.key))) return;
 		// Aborted/unpaired calls cannot retain an unbounded per-session map.
 		if (pending.size >= 256) pending.delete(pending.keys().next().value!);

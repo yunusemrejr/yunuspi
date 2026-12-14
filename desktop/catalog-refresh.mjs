@@ -24,3 +24,23 @@ export async function refreshWorkerCatalogs({ workers, withTemporaryWorker }) {
   await Promise.allSettled(live.filter(worker => worker !== lead).map(worker => worker.request('refresh_models', { cachedOnly: true }, REREAD_TIMEOUT_MS)));
   return { total: pass.total, errors: Array.isArray(pass.errors) ? pass.errors : [], aborted: pass.aborted === true, models: pass.models };
 }
+
+// A login can change while several Rust sessions hold the previous catalog.
+// Discover once per transition, then reread the saved list in each worker on use.
+export function accountCatalogGuard(signature, discover) {
+  let current;
+  return async worker => {
+    const key = signature();
+    if (worker.accountSignature === key) return;
+    if (current?.key !== key) {
+      const pending = { key, ready: discover() };
+      current = pending;
+      pending.ready.catch(() => { if (current === pending) current = undefined; });
+    }
+    const pass = current;
+    await pass.ready;
+    await worker.request('refresh_models', { cachedOnly: true });
+    if (signature() !== key || pass !== current) throw Error('Login changed while listing models. Reopen the picker.');
+    worker.accountSignature = key;
+  };
+}

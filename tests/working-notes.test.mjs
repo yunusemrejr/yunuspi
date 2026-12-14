@@ -180,8 +180,12 @@ test('PI_WORKING_NOTES=0 removes the section', t => {
 });
 
 test('the default system prompt carries the notes before user and project additions; a custom prompt does not', t => {
-  resetWorkingNotesCache();
-  t.after(resetWorkingNotesCache);
+  const prior = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = agentDir(t);
+  t.after(() => {
+    if (prior === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = prior;
+  });
   const options = {
     cwd: '/work/project', selectedTools: ['read', 'bash'],
     appendSystemPrompt: 'APPENDED-BY-USER', contextFiles: [{ path: '/work/project/AGENTS.md', content: 'PROJECT-RULES' }],
@@ -229,4 +233,12 @@ test('a delegated child gets the short notes after its role prompt, with the sam
     assert.ok(received.includes(OWNER_RULE), role);
     assert.ok(received.includes(ITERATE_RULE), role);
   }
+});
+
+test('file guidance only names tools the session can call', () => {
+  const prompt = selectedTools => buildSystemPrompt({ cwd: '/project', selectedTools }).split('YunusPi\'s own documentation')[0];
+  assert.doesNotMatch(prompt(['read']), /Change files with|use write directly/);
+  assert.match(prompt(['write']), /Change files with write\./);
+  assert.match(prompt(['edit', 'write']), /use write directly/);
+  assert.doesNotMatch(prompt(['edit']), /use write directly/);
 });
