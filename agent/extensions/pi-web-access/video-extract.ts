@@ -351,11 +351,13 @@ async function uploadToFilesApi(
 	const uploadUrl = initRes.headers.get("x-goog-upload-url");
 	if (!uploadUrl) throw new Error("No upload URL in response headers");
 
-	const fileData = await readFile(info.absolutePath);
+	// Fetch derives Content-Length from the buffer. Setting it manually can
+	// duplicate the header with Node 22's dispatcher.
+	const fileData = await readFile(info.absolutePath, { signal });
+	if (fileData.length !== info.sizeBytes) throw new Error("Video size changed during upload. Select the file again.");
 	const uploadRes = await fetchGeminiApi(uploadUrl, {
 		method: "PUT",
 		headers: {
-			"Content-Length": String(info.sizeBytes),
 			"X-Goog-Upload-Offset": "0",
 			"X-Goog-Upload-Command": "upload, finalize",
 		},

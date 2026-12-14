@@ -159,7 +159,7 @@ test("Gemini authenticated fetches reject redirects and accept a validated resum
   const provider = createServer(async (req, res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
-    received.push({ method: req.method, url: req.url, key: req.headers["x-goog-api-key"], body: Buffer.concat(chunks) });
+    received.push({ method: req.method, url: req.url, key: req.headers["x-goog-api-key"], length: req.headers["content-length"], body: Buffer.concat(chunks) });
     const json = value => { res.setHeader("content-type", "application/json"); res.end(JSON.stringify(value)); };
     if (req.url === "/redirect") {
       res.writeHead(307, { location: `http://127.0.0.1:${landing.address().port}/` }).end();
@@ -203,6 +203,7 @@ test("Gemini authenticated fetches reject redirects and accept a validated resum
   ]);
   assert.ok(received.every(request => request.key === "synthetic-gemini"));
   assert.deepEqual(received[2].body, contents);
+  assert.equal(received[2].length, String(contents.length));
   assertReceipt(receipts, "gemini-gateway", "completed", { tokens: 0, estimated: 0, unknown: true, subscription: false });
 });
 
