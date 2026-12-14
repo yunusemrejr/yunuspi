@@ -45,7 +45,7 @@ export const USAGE = "Usage: /team [show]";
 
 export const ROW_LABELS = {
  helper: "Helper model", legwork: "Legwork model", taste: "Taste model", sublegwork: "Sub-legwork model",
- advisor: "Advisor model", consultant: "Consultant model", decision: "Main decision model",
+ advisor: "Advisor model", consultant: "Consultant model", judge: "Judge model", decision: "Main decision model",
  decisionSubagent: "Subagent decision model", decisionSubsubagent: "Sub-subagent decision model",
  helperThinking: "Helper thinking ceiling", legworkThinking: "Legwork thinking ceiling",
  sideCalls: "Side calls", free: "Free models", subscriptionPoints: "ChatGPT quota points per session",
@@ -60,6 +60,7 @@ export const ROW_ORDER: readonly TeamRowId[] = [
 	"sublegwork",
 	"advisor",
 	"consultant",
+	"judge",
 	"decision",
 	"decisionSubagent",
 	"decisionSubsubagent",
@@ -88,7 +89,7 @@ export interface TeamChange {
 	agent?: string;
 }
 
-export type ModelRowId = "helper" | "legwork" | "taste" | "sublegwork" | "advisor" | "consultant" | "decision" | "decisionSubagent" | "decisionSubsubagent";
+export type ModelRowId = "helper" | "legwork" | "taste" | "sublegwork" | "advisor" | "consultant" | "judge" | "decision" | "decisionSubagent" | "decisionSubsubagent";
 const modelText = (setting: string, inheritText = "same as the session"): string => (setting === "inherit" ? inheritText : setting);
 const budgetText = (value: number): string => (value === 0 ? "off" : String(value));
 
@@ -126,6 +127,8 @@ export function teamRows(config: TeamConfig, freeText: string = config.team.free
 				return { id, label, value: modelText(team[id], "same as subagent decision") };
 			case "sublegwork":
 				return { id, label, value: modelText(team.sublegwork, "same as legwork") };
+			case "judge":
+				return { id, label, value: modelText(team.judge, "same as the helper") };
 			case "helperThinking":
 				return { id, label, value: team.maxThinking.helper };
 			case "legworkThinking":
@@ -169,6 +172,7 @@ export function showText(config: TeamConfig, freeText: string = config.team.free
 		["Sub-legwork model", modelText(team.sublegwork, "same as legwork")],
 		["Advisor model", team.advisor],
 		["Consultant model", team.consultant],
+		["Judge model", modelText(team.judge, "same as the helper")],
 		["Decision model", team.decision],
 		["Subagent decision model", modelText(team.decisionSubagent, "same as main decision")],
 		["Sub-subagent decision model", modelText(team.decisionSubsubagent, "same as subagent decision")],
@@ -191,7 +195,7 @@ export function showText(config: TeamConfig, freeText: string = config.team.free
 /** Options for a model row: the row's own first choice, the tier selectors, every available model, then the stored one. */
 export function modelChoices(row: ModelRowId, current: string, models: readonly string[], selectors: readonly string[] = []): string[] {
 	if (row === "decision") return [...new Set(["Auto", "Jev only", "Kev only", "Off", ...selectors, ...models, ...(["auto", "jev", "kev", "off"].includes(current) ? [] : [current])])];
-	const first = row === "advisor" || row === "consultant" ? "Off" : row === "sublegwork" ? "Same as legwork" : "Same as the session";
+	const first = row === "advisor" || row === "consultant" ? "Off" : row === "sublegwork" ? "Same as legwork" : row === "judge" ? "Same as the helper" : "Same as the session";
 	const options = [first, ...(["helper", "legwork", "taste", "sublegwork"].includes(row) ? ["Auto"] : [])];
 	for (const route of [...selectors, ...models]) if (!options.some((option) => modelChoiceValue(option) === modelChoiceValue(route))) options.push(route);
 	if (current !== "inherit" && current !== "off" && !options.some((option) => modelChoiceValue(option) === current)) options.push(current);
@@ -200,7 +204,7 @@ export function modelChoices(row: ModelRowId, current: string, models: readonly 
 
 /** The stored value an option stands for. */
 export function modelChoiceValue(option: string): string {
-	if (option === "Same as the session" || option === "Same as legwork") return "inherit";
+	if (option === "Same as the session" || option === "Same as legwork" || option === "Same as the helper") return "inherit";
 	if (option === "Auto") return "auto";
 	if (option === "Jev only") return "jev";
 	if (option === "Kev only") return "kev";
@@ -321,6 +325,7 @@ export function withTeamChange(patch: TeamPatch, change: TeamChange): TeamPatch 
 		case "decisionSubagent":
 		case "decisionSubsubagent":
 		case "consultant":
+		case "judge":
 			next.team[change.row] = String(change.value);
 			return next;
 		case "helperThinking":
@@ -421,7 +426,8 @@ async function chooseChange(
 		case "taste":
 		case "sublegwork":
 		case "advisor":
-		case "consultant": {
+		case "consultant":
+		case "judge": {
 			const current = config.team[row.id];
 			const options = modelChoices(row.id, current, models.map((model) => model.route), selectors.map((selector) => selector.setting));
 			const names = new Map(models.filter((model) => model.name && model.name !== model.route).map((model) => [model.route, model.name as string]));

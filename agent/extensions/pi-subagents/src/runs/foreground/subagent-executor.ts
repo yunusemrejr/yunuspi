@@ -356,6 +356,8 @@ export interface SubagentParamsLike {
 	model?: string;
 	/** Internal-only exact route candidates supplied by native helper dispatch. */
 	modelRouteCandidates?: import("../../shared/model-route.ts").ModelRouteCandidate[];
+	/** Internal-only route a native dispatch wants tried first (the quality judge); the role's own routes follow it. */
+	preferredRoute?: string;
 	/** Internal recovery provenance for a resolved model override. */
 	fast?: boolean;
 	thinking?: string | false;
@@ -2905,13 +2907,14 @@ function toExecutionErrorResult(params: SubagentParamsLike, error: unknown, cont
 }
 
 type StaticLaunchSummary = { agent: string; role?: TeamRole; model?: string; thinking?: string; maxThinking?: ThinkingLevel };
-type ChildRouteForAgent = (agent: AgentConfig, callRole: TeamRole | undefined) => ChildRoute;
+type ChildRouteForAgent = (agent: AgentConfig, callRole: TeamRole | undefined, preferRoute?: string) => ChildRoute;
 
 /** The route a child of this run takes: its role's model, or the session's for a forked child. */
 function childRouteResolver(data: Pick<ExecutionContextData, "ctx" | "parentModel" | "effectiveCwd" | "contextPolicy">): ChildRouteForAgent {
-	return (agent, callRole) => resolveChildRoute({
+	return (agent, callRole, preferRoute) => resolveChildRoute({
 		agent,
 		callRole,
+		preferRoute,
 		forked: shouldForkAgent(data.contextPolicy, agent.name),
 		parentModel: data.parentModel,
 		availableModels: () => data.ctx.modelRegistry.getAvailable().map(toModelInfo),
@@ -3288,7 +3291,7 @@ async function runAsyncPath(data: ExecutionContextData, deps: ExecutorDeps): Pro
 		if ((a.runner?.type === "external-cli" || a.runner?.type === "external-job") && (params.fast ?? a.fast) === true) {
 			return buildRequestedModeError(params, `Agent '${a.name}' uses runner.type='${a.runner.type}' and does not support fast mode.`);
 		}
-		const route = a.runner?.type === "external-cli" || a.runner?.type === "external-job" ? undefined : childRoute(a, params.role);
+		const route = a.runner?.type === "external-cli" || a.runner?.type === "external-job" ? undefined : childRoute(a, params.role, params.preferredRoute);
 		const modelOverride = route?.model;
 		const launchThinking = route ? thinkingOverrideForTask(params.agent!, 0, route.maxThinking) : undefined;
 		const launchOptions =compactOptional<Parameters<typeof executeAsyncSingle>[1]>({
@@ -3709,7 +3712,7 @@ async function runSinglePath(data: ExecutionContextData, deps: ExecutorDeps): Pr
 	const currentProvider = parentModel?.provider;
 	const availableModels: ModelInfo[] = ctx.modelRegistry.getAvailable().map(toModelInfo);
 	let task = typeof params.task === "string" ? params.task : "";
-	const route = agentConfig.runner?.type === "external-cli" || agentConfig.runner?.type === "external-job" ? undefined : childRouteResolver(data)(agentConfig, params.role);
+	const route = agentConfig.runner?.type === "external-cli" || agentConfig.runner?.type === "external-job" ? undefined : childRouteResolver(data)(agentConfig, params.role, params.preferredRoute);
 	const modelOverride = route?.model;
 	const launchThinking = route ? thinkingOverrideForTask(params.agent!, 0, route.maxThinking) : undefined;
 	let skillOverride: string[] | false | undefined = normalizeSkillInput(params.skill);
@@ -4761,8 +4764,8 @@ export function createSubagentExecutor(deps: ExecutorDeps): {
 		const normalizedGate = normalizeGateParams(params);
 		if (!normalizedGate.ok) return buildRequestedModeError(params, normalizedGate.error);
 		let requestParams = normalizedGate.params;
-		if (!delegatedExecution && requestParams.modelRouteCandidates !== undefined) {
-			const { modelRouteCandidates: _untrustedRouteCandidates, ...publicParams } = requestParams;
+		if (!delegatedExecution && (requestParams.modelRouteCandidates !== undefined || requestParams.preferredRoute !== undefined)) {
+			const { modelRouteCandidates: _untrustedRouteCandidates, preferredRoute: _untrustedPreferredRoute, ...publicParams } = requestParams;
 			requestParams = publicParams;
 		}
 		const dispatchDefaults = adaptiveDispatchDefaults(requestParams, deps.config, currentExecutionProfile(ctx));

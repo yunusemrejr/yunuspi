@@ -9,6 +9,7 @@ export const TEAM_ROLES = [
   { key: 'sublegwork', title: 'Sub-legwork', hint: 'Legwork launched by a legwork child', fallback: 'inherit', first: { value: 'inherit', label: 'Same as legwork' } },
   { key: 'advisor', title: 'Advisor', hint: 'One hard question at a time', fallback: 'off', first: { value: 'off', label: 'Off' } },
   { key: 'consultant', title: 'Consultant', hint: 'A second model for one hard question', fallback: 'off', first: { value: 'off', label: 'Off' } },
+  { key: 'judge', title: 'Judge', hint: 'Reviews a finished task before it counts as done', fallback: 'openai-codex/latest-astra', first: { value: 'inherit', label: 'Same as the helper' } },
   { key: 'decision', title: 'Decision model (main)', hint: 'Thinking adjustments using configured providers; turns off when unavailable', fallback: 'auto', decisionOnly: true, first: { value: 'auto', label: 'Auto' } },
   { key: 'decisionSubagent', title: 'Subagent decision model', hint: 'Thinking adjustments for subagents (inherits main by default)', fallback: 'inherit', decisionOnly: true, first: { value: 'inherit', label: 'Same as main decision' } },
   { key: 'decisionSubsubagent', title: 'Sub-subagent decision model', hint: 'Thinking adjustments for nested sub-subagents (inherits subagent by default)', fallback: 'inherit', decisionOnly: true, first: { value: 'inherit', label: 'Same as subagent decision' } },
@@ -80,7 +81,7 @@ export function teamOptions(role, models = [], saved, selectors = [], decisionOp
     seen.add(value);
     options.push({ value, label: teamLabel(model), ...(typeof model.name === 'string' && model.name && model.name !== model.id ? { name: model.name } : {}) });
   }
-  const selected = typeof saved === 'string' && saved.trim() ? saved : role.first.value;
+  const selected = typeof saved === 'string' && saved.trim() ? saved : role.fallback;
   if (!seen.has(selected)) options.push({ value: selected, label: selected });
   return options.map(option => ({ ...option, selected: option.value === selected }));
 }

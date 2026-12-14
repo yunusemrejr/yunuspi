@@ -11,7 +11,7 @@ const scratch = () => fs.mkdtempSync(path.join(os.tmpdir(), 'yunuspi-team-catalo
 const role = key => TEAM_ROLES.find(candidate => candidate.key === key);
 const models = [{ provider: 'desktop-example', id: 'desktop-fixture' }, { provider: 'openrouter', id: 'vendor/model-a' }];
 
-const defaults = { helper: 'inherit', legwork: 'inherit', taste: 'inherit', sublegwork: 'inherit', advisor: 'off', consultant: 'off', decision: 'auto', decisionSubagent: 'inherit', decisionSubsubagent: 'inherit', paidVendors: 'block', subscriptionPoints: 3 };
+const defaults = { helper: 'inherit', legwork: 'inherit', taste: 'inherit', sublegwork: 'inherit', advisor: 'off', consultant: 'off', judge: 'openai-codex/latest-astra', decision: 'auto', decisionSubagent: 'inherit', decisionSubsubagent: 'inherit', paidVendors: 'block', subscriptionPoints: 3 };
 
 test('a missing team block reads as the session model for the working roles, no advisor or consultant, paid vendors blocked and 3 quota points', () => {
   assert.deepEqual(readTeam(undefined), defaults);
@@ -25,7 +25,9 @@ test('helper, legwork and taste offer the session model first, sub-legwork offer
   for (const key of ['helper', 'legwork', 'taste']) assert.deepEqual(teamOptions(role(key), [], 'inherit')[0], { value: 'inherit', label: 'Same as the session', selected: true });
   assert.deepEqual(teamOptions(role('sublegwork'), [], 'inherit')[0], { value: 'inherit', label: 'Same as legwork', selected: true });
   for (const key of ['advisor', 'consultant']) assert.deepEqual(teamOptions(role(key), [], 'off')[0], { value: 'off', label: 'Off', selected: true });
-  assert.deepEqual(TEAM_ROLES.map(item => item.key), ['helper', 'legwork', 'taste', 'sublegwork', 'advisor', 'consultant', 'decision', 'decisionSubagent', 'decisionSubsubagent']);
+  assert.deepEqual(TEAM_ROLES.map(item => item.key), ['helper', 'legwork', 'taste', 'sublegwork', 'advisor', 'consultant', 'judge', 'decision', 'decisionSubagent', 'decisionSubsubagent']);
+  assert.deepEqual(teamOptions(role('judge'), [], undefined)[0], { value: 'inherit', label: 'Same as the helper', selected: false }, 'a missing judge shows the Astra default, not the first option');
+  assert.equal(teamOptions(role('judge'), [], undefined).find(option => option.selected).value, 'openai-codex/latest-astra');
   assert.deepEqual(teamOptions(role('taste'), models, 'inherit').map(({ value, label }) => [value, label]), teamOptions(role('helper'), models, 'inherit').map(({ value, label }) => [value, label]), 'the taste picker offers the same choices as the helper');
 });
 

@@ -320,6 +320,30 @@ test("ordinary public execution still launches and ignores caller-supplied priva
   assert.deepEqual(f.records(), [{ candidate: { route } }]);
 });
 
+test("a delegated launch tries its preferred route first; a public call's preferred route is ignored", { timeout: 30_000 }, async t => {
+  const judge = { ...model, provider: "example", id: "judge", name: "Judge fixture" };
+  const first = argv => argv[argv.indexOf("--model") + 1].replace(/:(off|minimal|low|medium|high|xhigh|max)$/, "");
+  const delegated = fixture(t, { captureNative: true, models: [judge] });
+  const result = await delegated.executor.executeDelegated("preferred-request", {
+    agent: "route-fixture", task: "Inspect the source", context: "fresh", async: false, artifacts: false, preferredRoute: "example/judge",
+  }, new AbortController().signal, undefined, delegated.ctx);
+  assert.notEqual(result.isError, true, JSON.stringify(result));
+  assert.deepEqual(delegated.records().filter(row => row.phase === "start").map(row => first(row.argv)), ["example/judge"]);
+  assert.equal(result.details.results[0].model, "example/judge", "the result reports the model that ran");
+  const unlisted = fixture(t, { captureNative: true });
+  const kept = await unlisted.executor.executeDelegated("unlisted-request", {
+    agent: "route-fixture", task: "Inspect the source", context: "fresh", async: false, artifacts: false, preferredRoute: "example/judge",
+  }, new AbortController().signal, undefined, unlisted.ctx);
+  assert.notEqual(kept.isError, true, JSON.stringify(kept));
+  assert.deepEqual(unlisted.records().filter(row => row.phase === "start").map(row => first(row.argv)), [route], "a route the registry does not list is not launched");
+  const publicCall = fixture(t, { captureNative: true, models: [judge] });
+  const ignored = await publicCall.executor.execute("public-preferred", {
+    agent: "route-fixture", task: "Inspect the source", context: "fresh", async: false, artifacts: false, preferredRoute: "example/judge",
+  }, new AbortController().signal, undefined, publicCall.ctx);
+  assert.notEqual(ignored.isError, true, JSON.stringify(ignored));
+  assert.deepEqual(publicCall.records().filter(row => row.phase === "start").map(row => first(row.argv)), [route], "only a native dispatch can name the first route");
+});
+
 test("executor returns typed private-safe runtime diagnostics before launch without trying providers", async t => {
   for (const background of [false, true]) for (const ErrorType of [ReferenceError, TypeError, SyntaxError]) {
     const f = fixture(t);

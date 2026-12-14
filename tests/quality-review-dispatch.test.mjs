@@ -29,10 +29,10 @@ function defaultLaunch(params){
   return {details:{results:[compactForegroundResult({exitCode:0,messages:[{role:'assistant',content:[{type:'toolCall',id:'source-read',name:'read',arguments:{path:'src/value.js'}}]},{role:'toolResult',toolCallId:'source-read',toolName:'read',isError:false,content:[{type:'text',text:'source'}]}],output:JSON.stringify({reviews:assigned.map(a=>({aspect:a.id,outcome:'pass',evidence:['src/value.js:1: checked the stated input contract against source'],findings:[],gap:''}))}),...(params.agent==='taste'?{sessionFile:tasteSessionFile}:{})})]}};
 }
 // model: the session model (null for none). branch: session history entries. tools: active tool names.
-function fixture({model=sessionModel(),branch=[],branchThrows=false,result,appendThrows=false,tools=['quality_review','subagent']}={}) {
+function fixture({model=sessionModel(),registry,branch=[],branchThrows=false,result,appendThrows=false,tools=['quality_review','subagent']}={}) {
  const hooks=new Map(),calls=[],entries=[];
  let session='parent';
- const ctx={cwd:root,model,sessionManager:{getSessionFile:()=>session,getBranch:()=>{if(branchThrows)throw Error('history unreadable');return branch;}}};
+ const ctx={cwd:root,model,...(registry?{modelRegistry:registry}:{}),sessionManager:{getSessionFile:()=>session,getBranch:()=>{if(branchThrows)throw Error('history unreadable');return branch;}}};
  const pi={on:(name,fn)=>hooks.set(name,[...(hooks.get(name)??[]),fn]),getActiveTools:()=>tools,appendEntry:(customType,data)=>{if(appendThrows)throw Error('sink unavailable');entries.push({customType,data});}};
  registerQualityReviewRunner(pi,async(id,params,signal)=>{
   calls.push({id,params,signal});
@@ -106,10 +106,33 @@ try {
  assert.ok(f.calls.every(c=>!c.params.capabilityCeiling.allowedTools.includes('sandbox_run')&&!c.params.capabilityCeiling.allowedTools.includes('artifact_check')),'bounded source reviewers do not spend calls on a second test environment or image headers');
  assert.ok(f.calls.filter(c=>c.params.agent==='reviewer').every(c=>c.params.task.includes('at most 6 evidence strings')),'prompt and parser share evidence bounds');
  assert.ok(f.calls.filter(c=>c.params.agent==='reviewer').every(c=>c.params.task.includes("'pass' requires actual source evidence and an empty gap")&&c.params.task.includes('never in gap')),'pass requires an empty gap; scope notes belong in findings or evidence');
- // Reviewers inherit the session model: no launch names a model or route.
- const inherit=fixture({model:sessionModel(['text','image'])});await inherit.run();
+ // Without a judge model to use, reviewers keep their usual route: no launch names a model or route, and each reviewer verdict says it was not judged by the configured judge.
+ const inherit=fixture({model:sessionModel(['text','image'])});const inherited=await inherit.run();
  assert.equal(inherit.calls.length,3);
- assert.ok(inherit.calls.every(({params})=>(params.agent==='reviewer'||params.agent==='taste')&&!('model' in params)&&!('modelRouteCandidates' in params)&&!('modelOrigin' in params)&&!('delegatedThinkingOverride' in params)),'no launch carries a model param; reviewers run on the session model');
+ assert.ok(inherit.calls.every(({params})=>(params.agent==='reviewer'||params.agent==='taste')&&!('model' in params)&&!('modelRouteCandidates' in params)&&!('preferredRoute' in params)&&!('modelOrigin' in params)&&!('delegatedThinkingOverride' in params)),'no launch carries a model param; reviewers run on their usual route');
+ const evidenceOf=r=>JSON.parse(r.text).evidence;
+ assert.ok(inherited.filter(r=>r.aspect!=='interface').every(r=>evidenceOf(r)[0]==='Not judged by the configured judge openai-codex/latest-astra: no model registry is reachable from here. Judged by the reviewer\'s usual model.'),'a reviewer verdict says it was not judged by the configured judge, never silently');
+ assert.ok(!evidenceOf(inherited.find(r=>r.aspect==='interface')).some(line=>/judge/i.test(line)),'the taste verdict keeps its own route and says nothing of the judge');
+ // The default judge is Astra; team.judge replaces it. Reviewers try the judge first, and a verdict says which model really ran.
+ const listed=(...models)=>({getAvailable:()=>models,refresh:async()=>({errors:new Map()})});
+ const model=(provider,id)=>({provider,id,api:'x',input:['text']});
+ const ranOn=(route,attempts)=>(params,_signal,launch)=>{const base=launch();base.details.results[0].model=route;if(attempts)base.details.results[0].modelAttempts=attempts;return base;};
+ const astra=fixture({registry:listed(model('openai-codex','gpt-6-astra')),result:ranOn('openai-codex/gpt-6-astra')});const judged=await astra.run();
+ assert.deepEqual(astra.calls.map(({params})=>[params.agent,params.preferredRoute]).sort(),[['reviewer','openai-codex/gpt-6-astra'],['reviewer','openai-codex/gpt-6-astra'],['taste',undefined]],'reviewers prefer the default Astra route; the taste leg keeps its own');
+ assert.ok(judged.filter(r=>r.aspect!=='interface').every(r=>evidenceOf(r)[0]==='Judged by openai-codex/gpt-6-astra, the configured judge (openai-codex/latest-astra).'),'a reviewer verdict starts with the judge line');
+ fs.writeFileSync(path.join(root,'settings.json'),JSON.stringify({team:{judge:'example/judge-1'}}));
+ const configured=fixture({registry:listed(model('openai-codex','gpt-6-astra'),model('example','judge-1')),result:ranOn('example/judge-1')});await configured.run();
+ assert.ok(configured.calls.filter(c=>c.params.agent==='reviewer').every(c=>c.params.preferredRoute==='example/judge-1'),'a model set in team.judge replaces Astra');
+ fs.writeFileSync(path.join(root,'settings.json'),JSON.stringify({team:{judge:'inherit'}}));
+ const kept=fixture({registry:listed(model('openai-codex','gpt-6-astra'))});await kept.run();
+ assert.ok(kept.calls.every(({params})=>!('preferredRoute' in params)),'team.judge inherit keeps the usual route');
+ fs.rmSync(path.join(root,'settings.json'));
+ const fellBack=fixture({registry:listed(model('openai-codex','gpt-6-astra')),result:ranOn('parent/session',[{model:'openai-codex/gpt-6-astra',success:false,routeFailure:'the provider refused the credentials'},{model:'parent/session',success:true}])});
+ const fellBackReports=await fellBack.run();
+ assert.ok(fellBackReports.filter(r=>r.aspect!=='interface').every(r=>evidenceOf(r)[0]==='Not judged by the configured judge openai-codex/latest-astra: the provider refused the credentials. Judged by parent/session.'),'a judge route that failed to start is reported, not hidden');
+ const unknownOnly=fixture({registry:listed(model('openai-codex','gpt-6-astra')),result:params=>({details:{results:[compactForegroundResult({exitCode:0,messages:[start,receipt],output:JSON.stringify({reviews:assignedOf(params).map(a=>({aspect:a.id,outcome:'unknown',evidence:[],findings:[],gap:'The source could not be read to a verdict.'}))})})]}})});
+ const unknownReports=await unknownOnly.run({...request,aspects:[aspects[0]]});
+ assert.deepEqual(evidenceOf(unknownReports[0]),[],'a report with no evidence stays evidence-free: the judge line must not turn an unknown into a reviewed pass');
  const repair=fixture();
  await repair.run({...request,previousReview:{revision:1,changedFiles:['src/value.js'],reports:aspects.map(aspect=>({aspect:aspect.id,outcome:'changes',gap:'',findings:[{id:aspect.id+'-1',file:'src/value.js',detail:'Earlier blocker owned by '+aspect.id+' requires checking its repaired source contract.'}]}))}});
  assert.equal(repair.calls.length,3,'repair focus preserves all independent reviewer slots');

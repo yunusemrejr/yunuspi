@@ -212,6 +212,7 @@ test('the picker shows every row with its exact label and current value', async 
     `${ROW_LABELS.sublegwork} — same as legwork`,
     `${ROW_LABELS.advisor} — off`,
     `${ROW_LABELS.consultant} — off`,
+    `${ROW_LABELS.judge} — openai-codex/latest-astra`,
     `${ROW_LABELS.decision} — auto`,
     `${ROW_LABELS.decisionSubagent} — same as main decision`,
     `${ROW_LABELS.decisionSubsubagent} — same as subagent decision`,

@@ -262,6 +262,7 @@
     "model-tiers.ts",
     "vendor-policy.ts",
     "codex-usage.ts",
+    "review-judge.ts",
     "cold-resume.ts",
     "free-models.ts",
     "audio-studio.ts",

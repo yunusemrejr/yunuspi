@@ -77,6 +77,8 @@ export interface TeamSettings {
 	advisor: string;
 	/** "off" or a model setting: a second consult model next to the advisor. */
 	consultant: string;
+	/** "inherit" (the reviewers' usual route, the helper's) or a model setting: the judge of a completion review. It is tried first; the usual route stays behind it. */
+	judge: string;
 	/** auto (typed Jev/Kev), jev, kev, off, or a registered model for effort decisions. */
 	decision: string;
 	decisionSubagent: string;
@@ -115,6 +117,7 @@ export interface TeamPatch {
 		sublegwork?: string;
 		advisor?: string;
 		consultant?: string;
+		judge?: string;
 		decision?: string;
 		decisionSubagent?: string;
 		decisionSubsubagent?: string;
@@ -136,6 +139,7 @@ export const DEFAULT_TEAM_CONFIG: Readonly<TeamConfig> = Object.freeze({
 		sublegwork: "inherit",
 		advisor: "off",
 		consultant: "off",
+		judge: "openai-codex/latest-astra",
 		decision: "auto",
 		decisionSubagent: "inherit",
 		decisionSubsubagent: "inherit",
@@ -150,7 +154,7 @@ export const DEFAULT_TEAM_CONFIG: Readonly<TeamConfig> = Object.freeze({
 });
 
 const MODEL_ID = /^[^\s/]+\/\S+$/;
-const TEAM_KEYS: readonly string[] = ["helper", "legwork", "taste", "advisor", "roles", "maxThinking", "sideCalls", "free", "consultant", "decision", "sublegwork", "subscriptionPoints", "paidVendors", "decisionSubagent", "decisionSubsubagent"];
+const TEAM_KEYS: readonly string[] = ["helper", "legwork", "taste", "advisor", "roles", "maxThinking", "sideCalls", "free", "consultant", "judge", "decision", "sublegwork", "subscriptionPoints", "paidVendors", "decisionSubagent", "decisionSubsubagent"];
 
 export function resolveDecisionSetting(team: Pick<TeamSettings, "decision" | "decisionSubagent" | "decisionSubsubagent">, tier: DecisionTier = "main"): string {
 	if (tier === "subsubagent" && team.decisionSubsubagent && team.decisionSubsubagent !== "inherit") return team.decisionSubsubagent;
@@ -202,6 +206,7 @@ export function parseTeamPatch(settings: Record<string, unknown>, file: string):
 		if ("taste" in team) patch.team.taste = parseModelSetting(team.taste, file, "team.taste", "inherit");
 		if ("advisor" in team) patch.team.advisor = parseModelSetting(team.advisor, file, "team.advisor", "off");
 		if ("consultant" in team) patch.team.consultant = parseModelSetting(team.consultant, file, "team.consultant", "off");
+		if ("judge" in team) patch.team.judge = parseModelSetting(team.judge, file, "team.judge", "inherit");
 		for (const key of ["decision", "decisionSubagent", "decisionSubsubagent"] as const) {
 			if (!(key in team)) continue;
 			const choice = team[key];
@@ -272,6 +277,7 @@ export function mergeTeamPatches(...patches: TeamPatch[]): TeamConfig {
 		if (team.sublegwork !== undefined) merged.team.sublegwork = team.sublegwork;
 		if (team.advisor !== undefined) merged.team.advisor = team.advisor;
 		if (team.consultant !== undefined) merged.team.consultant = team.consultant;
+		if (team.judge !== undefined) merged.team.judge = team.judge;
 		if (team.decision !== undefined) merged.team.decision = team.decision;
 		if (team.decisionSubagent !== undefined) merged.team.decisionSubagent = team.decisionSubagent;
 		if (team.decisionSubsubagent !== undefined) merged.team.decisionSubsubagent = team.decisionSubsubagent;

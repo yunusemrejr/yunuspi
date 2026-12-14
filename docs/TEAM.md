@@ -40,6 +40,7 @@ Put the block in the agent settings file (`settings.json`). A project's settings
 
 - `helper`, `legwork`, `taste`: `"inherit"` (the session's model, the default) or a model, below. Taste has no thinking ceiling: it is a top-tier judge, so give it a model that can see images.
 - `sublegwork`: `"inherit"` (the default: the same model as `legwork`) or a model. It applies to a child launched by a legwork child.
+- `judge`: the model that reviews a finished task before it counts as done (the reviewers of a completion review run on it). The default is `openai-codex/latest-astra`, the newest Astra on the signed-in ChatGPT account. `"inherit"` keeps the reviewers on their usual route, the helper's. When the judge cannot be used (no login, the quota is spent, the model is not listed, or its route fails to start) the review runs on the usual route and every verdict says it was not judged by the configured judge. The taste verdict does not use it: it stays on `taste`.
 - `advisor`, `consultant`: `"off"` (the default) or a model. The consultant is a second model for the same kind of question, below.
 - `subscriptionPoints`: how many points of the weekly ChatGPT quota one session may add before helpers on an `openai-codex` model run on the legwork model instead. `8` is the default; `0` never falls back.
 - `paidVendors`: `"block"` (the default) or `"allow"`, below.

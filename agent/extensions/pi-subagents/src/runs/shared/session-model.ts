@@ -101,6 +101,8 @@ export function resolveChildRoute(input: {
 	sessionId?: string;
 	/** Whether the root session has used its `team.subscriptionPoints` of the ChatGPT subscription; reads the usage cache by default. */
 	overBudget?: (sessionId: string | undefined, points: number) => boolean;
+	/** A route to try before the role's own (the judge's, see lib/astra-judge.ts); used only when the registry lists it, and the role's routes follow it as fallbacks. */
+	preferRoute?: string;
 }): ChildRoute {
 	if (input.forked) return { model: sessionChildModel(input.parentModel) };
 	const team = input.team ?? loadTeamConfig(input.cwd).team;
@@ -130,11 +132,12 @@ export function resolveChildRoute(input: {
 		available: typeof input.availableModels === "function" ? input.availableModels() : input.availableModels,
 		paidVendors: team.paidVendors,
 	});
-	const routes = [...new Set([...free, roleModel, ...alternatives])];
-	const model = routes[0]!;
-	// A child runs at no level its model lacks: launch and report clamp to the highest it supports (see clampThinkingForModel).
 	let known: AvailableModelInfo[] | undefined;
 	try { known = typeof input.availableModels === "function" ? input.availableModels() : input.availableModels; } catch { /* the launch reads the registry again and reports the failure */ }
+	const preferred = input.preferRoute && known?.some((info) => info.fullId === input.preferRoute) ? [input.preferRoute] : [];
+	const routes = [...new Set([...preferred, ...free, roleModel, ...alternatives])];
+	const model = routes[0]!;
+	// A child runs at no level its model lacks: launch and report clamp to the highest it supports (see clampThinkingForModel).
 	for (const route of routes) {
 		const info = findModelInfo(route, known);
 		if (info?.reasoning !== undefined) rememberModelThinkingLevels(route, getSupportedThinkingLevels(info));

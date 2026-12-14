@@ -3139,7 +3139,7 @@
       {
         "name": "team",
         "source": "agent/extensions/team-command.ts",
-        "line": 579
+        "line": 585
       },
       {
         "name": "used",
@@ -4259,7 +4259,7 @@
       }
     ],
     "coverage": {
-      "sourceFiles": 762,
+      "sourceFiles": 763,
       "registrationSites": 72,
       "indirectRegistrationSites": 21,
       "stableRegistrationRows": 88,
@@ -5134,6 +5134,10 @@
       },
       {
         "path": "agent/extensions/lib/review-coordinator.ts",
+        "exists": true
+      },
+      {
+        "path": "agent/extensions/lib/review-judge.ts",
         "exists": true
       },
       {

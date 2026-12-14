@@ -192,6 +192,20 @@ test('forbiddenPaidRoute refuses Claude, GPT and Gemini outside a subscription a
   for (const set of [policy.SUBSCRIPTION_PROVIDERS, policy.SUBSCRIPTION_AGGREGATOR_PROVIDERS, policy.FIRST_PARTY_PROVIDERS]) assert.ok(set instanceof Set && set.size > 0);
 });
 
+test('a launch can name a route to try first (the judge); the role\'s own routes stay behind it, and an unlisted or forked route is ignored', () => {
+  const astra = [...AVAILABLE, { ...ref('openai-codex/gpt-6-astra'), fullId: 'openai-codex/gpt-6-astra' }];
+  const reviewer = { name: 'reviewer', tools: ['read'] };
+  const plain = childRoute({ agent: reviewer, availableModels: astra });
+  assert.equal(plain.model, 'openai-codex/gpt-6-terra', 'a helper without a preferred route keeps its role model');
+  const judged = childRoute({ agent: reviewer, availableModels: astra, preferRoute: 'openai-codex/gpt-6-astra' });
+  assert.equal(judged.model, 'openai-codex/gpt-6-astra');
+  assert.equal(judged.routes[0], 'openai-codex/gpt-6-astra');
+  assert.ok(judged.routes.includes('openai-codex/gpt-6-terra'), 'the role route is the fallback behind the judge');
+  assert.equal(judged.shownRole, 'helper', 'a child off the session model shows its role');
+  assert.equal(childRoute({ agent: reviewer, availableModels: AVAILABLE, preferRoute: 'openai-codex/gpt-6-astra' }).model, 'openai-codex/gpt-6-terra', 'a route the registry does not list is ignored');
+  assert.equal(childRoute({ agent: reviewer, availableModels: astra, preferRoute: 'openai-codex/gpt-6-astra', forked: true }).model, 'openai-codex/gpt-6-sol', 'a fork stays on the session model');
+});
+
 test('fast mode is the openai-codex luna and sol models of any version', () => {
   for (const route of ['openai-codex/gpt-5.6-luna', 'openai-codex/gpt-5.6-sol', 'openai-codex/gpt-7.2-sol', 'openai-codex/gpt-6-luna']) assert.equal(piArgs.supportsFastMode(route), true, route);
   for (const route of ['openai-codex/gpt-6-terra', 'openai-codex/gpt-6-astra', 'openai-codex/gpt-6-sol-pro', 'openai/gpt-6-sol', 'openrouter/openai-codex/gpt-6-sol', 'gpt-6-sol', 'openai-codex/sol-x']) assert.equal(piArgs.supportsFastMode(route), false, route);
