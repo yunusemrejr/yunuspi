@@ -42,7 +42,7 @@ function passiveStatsPrefix(id, text) {
 }
 function costExplanation(stats) {
   if (stats?.accountingIncomplete) return 'Part of the saved conversation could not be read.';
-  const gaps = stats?.costGaps;
+  const gaps = stats?.costParts?.gaps;
   if (!gaps) return '';
   const sources = ['main', 'delegated', 'helpers'].filter(key => gaps[key]);
   return [gaps.pending ? `${gaps.pending} pending` : '', sources.length ? `Missing prices for ${sources.join(', ')}` : ''].filter(Boolean).join(' · ');

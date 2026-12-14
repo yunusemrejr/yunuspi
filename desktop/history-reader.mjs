@@ -60,7 +60,7 @@ export function readHistory({ directory, sessionId, cwd, before, revision, stats
 // accounting. The transcript collector used for saved history owns cost (aux
 // receipts, child runs, subscription and unknown states), so live stats take
 // their cost fields from it and a session shows one label live and reloaded.
-const accountingKeys = ['cost', 'costLabel', 'costGaps', 'costParts', 'costRoutes', 'accountingIncomplete'];
+const accountingKeys = ['cost', 'costLabel', 'costParts', 'costRoutes', 'accountingIncomplete'];
 export function withTranscriptAccounting(live, saved) {
   if (!saved?.costLabel || live?.costLabel) return live;
   return { ...live, ...Object.fromEntries(accountingKeys.filter(key => saved[key] !== undefined).map(key => [key, saved[key]])) };

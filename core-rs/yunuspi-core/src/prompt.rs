@@ -14,13 +14,11 @@ const PACKAGE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../core/coding-ag
 const MAX_USER_NOTES_CHARS: usize = 32_000;
 const MAX_CONTEXT_FILE_CHARS: usize = 65_536;
 
-const HABITS: [&str; 6] = [
+const HABITS: [&str; 4] = [
     "Before choosing an approach, weigh the tools, languages, engines and providers that fit the task on this machine and its real targets (servers, repositories, deploy paths); what the user named explicitly is decided, not an option.",
     "Send every independent read, search or check you already know you need in one assistant turn, and chain dependent inspection steps into one shell command; each extra turn re-reads the whole conversation.",
     "Do not repeat a file read or command whose result is already in context unless the file changed or a different range is needed.",
     "Keep reasoning on routine tool continuations brief; reserve deep reasoning for design, diagnosis and failures.",
-    "Change files with edit or write, never by authoring or rewriting file content through bash heredocs, python -c, perl -pi or sed -i.",
-    "Be concise, and show file paths clearly when working with files.",
 ];
 
 /// The text of a JavaScript string literal that starts right after `marker`.
@@ -203,7 +201,25 @@ pub fn system_prompt(
         .filter_map(|spec| spec["promptGuidelines"].as_array())
         .flatten()
         .filter_map(Value::as_str);
-    for guideline in from_tools.chain(HABITS) {
+    let file_tools = match (has("edit"), has("write")) {
+        (true, true) => Some("edit or write"),
+        (true, false) => Some("edit"),
+        (false, true) => Some("write"),
+        _ => None,
+    };
+    let change =
+        file_tools.map(|names| format!("Change files with {names}. Avoid shell rewrites."));
+    let file_guidance = [
+        change.as_deref(),
+        has("write").then_some(
+            "For a new file with known content, use write directly. It creates parent directories.",
+        ),
+        Some("Be concise, and show file paths clearly when working with files."),
+    ];
+    for guideline in from_tools
+        .chain(HABITS)
+        .chain(file_guidance.into_iter().flatten())
+    {
         let guideline = guideline.trim();
         if !guideline.is_empty() && !guidelines.contains(&guideline) {
             guidelines.push(guideline);
