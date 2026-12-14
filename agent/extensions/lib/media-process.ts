@@ -22,11 +22,11 @@ export function integer(value: unknown, fallback: number, min: number, max: numb
 /** `field` names the argument in the error, so a model that left it out knows which one to send. */
 export function textPath(value: unknown, field?: string): string {
   if (value === undefined || value === null || value === "") throw new Error(field ? `${field} is required: a local file path` : "A file path is required here");
-  if (typeof value !== "string" || value.length > 4096 || /[\x00-\x1f]/.test(value) || hasProtocolPrefix(value)) throw new Error("Use a local filesystem path, not a URL or protocol");
+  if (typeof value !== "string" || value.length > 4096 || /[\x00-\x1f]/.test(value) || hasProtocolPrefix(value)) throw new Error(`${field ? `${field}: use` : "Use"} a local filesystem path, not a URL or protocol`);
   return value;
 }
-export async function inputFile(value: unknown, cwd: string): Promise<string> {
-  const file = canonicalMutationPath(textPath(value), cwd);
+export async function inputFile(value: unknown, cwd: string, field?: string): Promise<string> {
+  const file = canonicalMutationPath(textPath(value, field), cwd);
   const stat = await fs.stat(file);
   if (!stat.isFile()) throw new Error("Input must be a regular local file");
   return file;

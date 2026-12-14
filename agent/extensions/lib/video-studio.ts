@@ -214,13 +214,13 @@ async function qaIdentity(file: string, dir: string | undefined, signal?: AbortS
 async function qaReview(params: any, cwd: string, signal?: AbortSignal) {
   // Name a missing argument before any file is read: it used to surface as an unnamed path error.
   for(const field of params.action==='supersede' ? ['report','path','replacement'] : ['report','path']) textPath(params[field],field);
-  const reportPath=await inputFile(params.report,cwd), file=await inputFile(params.path,cwd);
+  const reportPath=await inputFile(params.report,cwd,'report'), file=await inputFile(params.path,cwd,'path');
   if((await fs.stat(reportPath)).size>2*1024*1024)throw Error('QA report exceeds 2 MiB');
   const report=JSON.parse(await fs.readFile(reportPath,'utf8'));
   if(report.format!=='yunuspi-video-qa-v2' || report.path!==file || !report.identity)throw Error('Use the qa.json returned by video_qa analyze for this video');
   const identity=await qaIdentity(file,report.project,signal,report.references ?? []);
   if(params.action==='supersede') {
-    const replacement = await inputFile(params.replacement,cwd);
+    const replacement = await inputFile(params.replacement,cwd,'replacement');
     if(replacement === file) throw Error('A replacement must be a different delivered video');
     if(!(await probe(replacement,signal)).streams.some((s:any)=>s.codec_type==='video')) throw Error('The replacement needs a decoded video stream');
     if(typeof params.reason!=='string' || params.reason.trim().length<12 || params.reason.length>1200) throw Error('Superseding a delivery needs a concrete reason');
@@ -264,7 +264,7 @@ export async function videoQa(params: any, cwd: string, signal?: AbortSignal, pr
   if(params.action==='listen') { const { videoListen } = await import('./video-listen.ts'); return videoListen(params,cwd,signal,progress); }
   if(['record','status','supersede'].includes(params.action))return qaReview(params,cwd,signal);
   if(params.action!==undefined && params.action!=='analyze')throw Error('action must be analyze, listen, record, status or supersede');
-  const file = await inputFile(params.path, cwd);
+  const file = await inputFile(params.path, cwd, 'path');
   const info = await probe(file, signal);
   const video = info.streams?.find((s: any) => s.codec_type === "video");
   if (!video) throw new Error("Input has no video stream");

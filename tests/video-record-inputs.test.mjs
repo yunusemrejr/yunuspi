@@ -32,3 +32,12 @@ test('record, status and supersede name the missing field in the tool itself', a
   await assert.rejects(videoQa({ action: 'record', report: 'qa.json', reviews: pass }, cwd), /path is required/);
   await assert.rejects(videoQa({ action: 'supersede', path: 'a.mp4', report: 'qa.json' }, cwd), /replacement is required/);
 });
+
+// A URL given for a path-like field used to be refused without saying which field held it.
+test('a URL in a path field is refused with the field named', async () => {
+  const { videoQa } = await import('../agent/extensions/lib/video-studio.ts');
+  assert.throws(() => textPath('https://fixmint.cc', 'report'), /report: use a local filesystem path, not a URL or protocol/);
+  await assert.rejects(videoQa({ action: 'record', path: 'take.mp4', report: 'https://fixmint.cc/qa.json' }, process.cwd()), /report: use a local filesystem path/);
+  await assert.rejects(videoQa({ action: 'status', path: 'https://fixmint.cc/a.mp4', report: 'qa.json' }, process.cwd()), /path: use a local filesystem path/);
+  await assert.rejects(videoQa({ action: 'analyze', path: 'https://fixmint.cc/a.mp4' }, process.cwd()), /path: use a local filesystem path/);
+});

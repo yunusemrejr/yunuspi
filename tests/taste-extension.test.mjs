@@ -532,6 +532,9 @@ test('an over-long verdict is cut to the limits and the result says what was cut
   Object.assign(observed, observations());
   const tool = tools.get('taste_verdict');
   assert.match(tool.description, /mustFix at most 12 items of 300 characters/);
+  // The parameter descriptions carry the caps too, so they are read where the field is filled in.
+  assert.match(tool.parameters.properties.mustFix.description, /one finding per item.*at most 12 items of 300 characters/);
+  assert.match(tool.parameters.properties.scope.description, /at most 12 items of \d+ characters/);
   const oversize = verdict('REVISE', { mustFix: Array.from({ length: 15 }, (_, i) => `item ${i} ${'x'.repeat(i === 0 ? 400 : 5)}`), scope: Array.from({ length: 14 }, (_, i) => `file-${i}`) });
   // The harness runs prepareArguments before schema validation, so an oversize call never reaches a size refusal.
   const result = await tool.execute('v1', tool.prepareArguments(oversize));

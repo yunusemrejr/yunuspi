@@ -407,8 +407,8 @@ const verdictParameters = Type.Object(
 		fields: Type.Optional(Type.Array(choices(TASTE_FIELDS), { minItems: 1, maxItems: 3, description: "Direction: 1–3 relevant fresh notebook fields." })),
 			mode: choices(TASTE_MODES, "direction: the concrete direction to build from. verdict: the judgment on the finished work."),
 		verdict: Type.Optional(choices(TASTE_VERDICTS, "Required for mode verdict: PASS, REVISE, BLOCKED or NOT_TASTE.")),
-		scope: Type.Array(Type.String({ minLength: 1, maxLength: MAX_SCOPE_CHARS }), { minItems: 1, maxItems: MAX_SCOPE, description: "What this decision covers: the surfaces, fields or files judged." }),
-		mustFix: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: MAX_MUST_FIX_CHARS }), { maxItems: MAX_MUST_FIX, description: "For REVISE: each must-fix item, most important first." })),
+		scope: Type.Array(Type.String({ minLength: 1, maxLength: MAX_SCOPE_CHARS }), { minItems: 1, maxItems: MAX_SCOPE, description: `What this decision covers: the surfaces, fields or files judged; ${limits(MAX_SCOPE, MAX_SCOPE_CHARS)}.` }),
+		mustFix: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: MAX_MUST_FIX_CHARS }), { maxItems: MAX_MUST_FIX, description: `For REVISE: one finding per item, most important first; ${limits(MAX_MUST_FIX, MAX_MUST_FIX_CHARS)}.` })),
 		direction: Type.Optional(
 			Type.Object(
 				{
