@@ -5,7 +5,7 @@ import os from 'node:os';
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
-import { readHistory, closeHistoryReaders, cancelPendingHistoryReads } from '../desktop/history-reader.mjs';
+import { readHistory, closeHistoryReaders, cancelPendingHistoryReads, withTranscriptAccounting } from '../desktop/history-reader.mjs';
 
 const coreRoot = process.env.YUNUSPI_HISTORY_TEST_CORE_ROOT || path.resolve(import.meta.dirname, '../core/coding-agent');
 after(closeHistoryReaders);
@@ -331,4 +331,27 @@ test('large history reuses bounded previews and invalidates it on file changes',
   const refreshed = await readHistory(request);
   assert.equal(reads(), 3);
   assert.equal(refreshed.messages.at(-1).content, 'new');
+});
+
+test('live stats without a cost label take the transcript accounting, so live and reloaded sessions agree', async t => {
+  const usage = { input: 1200, output: 80, cacheRead: 0, cacheWrite: 0, totalTokens: 1280, cost: { input: 0.0012, output: 0.0004, cacheRead: 0, cacheWrite: 0, total: 0.0016 } };
+  const f = fixture(t, { entries: [
+    entry('ask', null, 'hello'),
+    { type: 'message', id: 'reply', parentId: 'ask', timestamp: new Date().toISOString(), message: { role: 'assistant', content: [{ type: 'text', text: 'hi' }], provider: 'deepseek', model: 'deepseek-flash', api: 'openai-completions', usage, stopReason: 'stop', timestamp: Date.now() } },
+  ] });
+  const saved = (await readHistory({ ...f, statsOnly: true })).stats;
+  assert.equal(typeof saved.costLabel, 'string');
+  assert.match(saved.costLabel, /0\.0016/, 'the fixture reply is priced from its usage');
+  // The Rust core's get_session_stats shape: counts, tokens, a bare cost and context use, no label.
+  const rust = { sessionId: f.sessionId, userMessages: 1, assistantMessages: 1, toolCalls: 0, toolResults: 0, totalMessages: 2, tokens: { input: 1200, output: 80, cacheRead: 0, cacheWrite: 0, total: 1280 }, cost: 0, contextUsage: { tokens: 1280, contextWindow: 1000000, percent: 0.1 } };
+  const merged = withTranscriptAccounting(rust, saved);
+  assert.equal(merged.costLabel, saved.costLabel);
+  assert.equal(merged.cost, saved.cost);
+  assert.deepEqual(merged.costParts, saved.costParts);
+  assert.deepEqual(merged.contextUsage, rust.contextUsage, 'live context use is kept');
+  assert.equal(merged.toolCalls, 0);
+  // A core that already accounts (the JS core) and an unreadable transcript both leave live stats as sent.
+  const js = { ...rust, costLabel: '$0.001600' };
+  assert.equal(withTranscriptAccounting(js, saved), js);
+  assert.equal(withTranscriptAccounting(rust, undefined), rust);
 });

@@ -10,7 +10,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { codexCliAuthPath } from '../core/coding-agent/src/core/codex-cli-login.js';
 import { SessionStore, rememberedThinkingLevel } from './session-store.mjs';
 import { AgentWorker } from './agent-worker.mjs';
-import { readHistory, closeHistoryReaders, cancelPendingHistoryReads } from './history-reader.mjs';
+import { readHistory, closeHistoryReaders, cancelPendingHistoryReads, withTranscriptAccounting } from './history-reader.mjs';
 import { getRecoveredInput, listRecoveredInput, validateDesktopImages } from './recovered-input.mjs';
 import { applyTeamValue, readTeam } from './renderer/team-settings.mjs';
 import { teamCatalog } from './team-catalog.mjs';
@@ -91,12 +91,19 @@ function turnFailure(event) {
   return last?.stopReason === 'error' ? String(last.errorMessage || 'The model returned an error.') : '';
 }
 const accountingEntries = new Set(['auxiliary-model-usage-v1', 'subagent-cost-v1', 'subagent-lifecycle-v1', 'jev-usage-v1', 'span-usage-v1']);
+// A live session's stats come from its core; cost comes from the transcript
+// collector when the core sends none (see withTranscriptAccounting).
+async function liveStats(id, worker) {
+  const live = await worker.request('get_session_stats', {}, 10_000);
+  if (live?.costLabel) return live;
+  return withTranscriptAccounting(live, await savedHistory(id, { statsOnly: true }).then(history => history?.stats, () => undefined));
+}
 function refreshWorkerStats(id, worker) {
   worker.statsDirty = true;
   if (worker.statsPending || workers.get(id) !== worker || worker.stopping) return;
   worker.statsDirty = false;
   worker.statsPending = true;
-  void worker.request('get_session_stats', {}, 10_000).then(data => {
+  void liveStats(id, worker).then(data => {
     if (workers.get(id) === worker) send({ type: 'stats', sessionId: id, data });
   }).catch(() => {}).finally(() => {
     worker.statsPending = false;
@@ -685,7 +692,7 @@ async function dispatch(action, input = {}) {
       store.update(input.id, { thinkingLevel: input.level }); publish(); return input.level;
     }
     // A passive /cost refresh only reads transcript accounting.
-    case 'stats': return workers.has(input.id) ? (await workerFor(input.id)).request('get_session_stats') : (await savedHistory(input.id, { statsOnly: true })).stats;
+    case 'stats': return workers.has(input.id) ? liveStats(input.id, await workerFor(input.id)) : (await savedHistory(input.id, { statsOnly: true })).stats;
     case 'commands': return (await workerFor(input.id)).request('get_commands');
     case 'checkCommand': return checkCommand(input.id, text(input.message));
     case 'extensionResponse': {

@@ -56,6 +56,16 @@ export function readHistory({ directory, sessionId, cwd, before, revision, stats
   });
 }
 
+// The Rust core's live stats carry counts, tokens and context use but no cost
+// accounting. The transcript collector used for saved history owns cost (aux
+// receipts, child runs, subscription and unknown states), so live stats take
+// their cost fields from it and a session shows one label live and reloaded.
+const accountingKeys = ['cost', 'costLabel', 'costParts', 'costRoutes', 'accountingIncomplete'];
+export function withTranscriptAccounting(live, saved) {
+  if (!saved?.costLabel || live?.costLabel) return live;
+  return { ...live, ...Object.fromEntries(accountingKeys.filter(key => saved[key] !== undefined).map(key => [key, saved[key]])) };
+}
+
 export async function closeHistoryReaders() {
   const active = [...readers.values()]; readers.clear();
   for (const reader of active) reader.fail(Error('History reader closed. The transcript is retained.'));

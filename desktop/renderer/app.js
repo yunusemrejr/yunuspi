@@ -42,7 +42,9 @@ function passiveStatsPrefix(id, text) {
 }
 // The core's cost label is a compact footer token ("sub", "$?", "$~1.20+?"); spell it out here.
 const costText = stats => {
-  const rawLabel = String(stats.costLabel || '$?');
+  // No label means the accounting could not be read: say nothing rather than "unknown".
+  if (!stats?.costLabel) return '';
+  const rawLabel = String(stats.costLabel);
   const label = /^\$~?-/.test(rawLabel) || Number(stats.cost) < 0 || Number(stats.cost?.total) < 0 || Number(stats.totalCost) < 0 ? '$0.00' : rawLabel;
   if (label.startsWith('sub')) return `subscription${label.includes('+?') ? ', some cost unknown' : ''}`;
   if (label === '$?') return 'cost unknown';
@@ -232,7 +234,7 @@ function renderChrome() {
   const stats = state?.stats;
   // A `~` in the cost label marks an estimate: say so in the tooltip and to a screen reader. Token totals are measured.
   const usage = $('usage-caption'), estimated = Boolean(stats) && String(stats.costLabel ?? '').includes('~');
-  usage.textContent = stats ? `${Number(stats.tokens?.total || 0).toLocaleString()} tokens · ${costText(stats)}` : '';
+  usage.textContent = stats ? [`${Number(stats.tokens?.total || 0).toLocaleString()} tokens`, costText(stats)].filter(Boolean).join(' · ') : '';
   usage.title = estimated ? 'The cost is estimated' : '';
   if (estimated) usage.append(element('span', 'sr-only', ' (estimated)'));
   const eaten = stats?.contextUsage?.percent, pie = $('context-pie');
