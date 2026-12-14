@@ -128,7 +128,7 @@ test('an unknown first model is a programming error', async () => {
   harness(() => jsonOk(answers(0.9)));
   await assert.rejects(
     jev.askJev('detour', 'state', Q, { first: 'example/not-a-first' }),
-    /first must be perplexity\/pplx-decider-v1\.2/,
+    /unsupported first decision model/,
   );
 });
 

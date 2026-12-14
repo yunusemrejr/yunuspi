@@ -54,6 +54,7 @@ export function teamOptions(role, models = [], saved, selectors = [], decisionOp
     const fallback = [
       { value: 'auto', label: 'Auto' }, { value: 'jev', label: 'Jev only' },
       { value: 'kev', label: 'Kev only' }, { value: 'pplx', label: 'Perplexity Decider' },
+      { value: 'drex', label: 'Drex Max v2' }, { value: 'liquid', label: 'Liquid D1.3 Ultra' },
       ...models.filter(model => typeof model?.provider === 'string' && typeof model.id === 'string' && model.id).map(model => ({ value: teamValue(model), label: model.name || teamLabel(model) })),
       { value: 'off', label: 'Off' },
     ];
@@ -187,6 +188,7 @@ export function validTeamValue(key, value) {
   if (key === 'subscriptionPoints') return /^\d+(\.\d+)?$/.test(value) && Number.isFinite(Number(value));
   const role = roleFor(key);
   if (!role) return false;
+  if (value === 'drex' || value === 'liquid') return !!role.decisionOnly;
   if (['auto', 'off', 'inherit', 'jev', 'kev', 'pplx'].includes(value)) return true;
   if (value === 'inherit') return role.fallback === 'inherit';
   if (value === 'off') return role.fallback === 'off';

@@ -22,6 +22,8 @@ const BUILTINS: DecisionModelOption[] = [
   { value: "auto", label: "Auto", description: "Choose an available low-cost model", category: "builtin" },
   { value: "jev", label: "Jev (typesafe/jev-latest)", description: "Typed judge · ~$0.042/M", category: "builtin" },
   { value: "kev", label: "Kev (jaredpalmer/kev-4b)", description: "Typed judge · fast", category: "builtin" },
+  { value: "drex", label: "Drex Max v2", description: "Typed judge · $0.06/M · 262k context", category: "builtin" },
+  { value: "liquid", label: "Liquid D1.3 Ultra", description: "Typed judge · $0.042/M · 65k context", category: "builtin" },
   { value: "pplx", label: "Perplexity Decider (perplexity/pplx-decider-v1.2)", description: "Typed judge · ~$0.02/M · ultra-fast", category: "builtin" },
 ];
 

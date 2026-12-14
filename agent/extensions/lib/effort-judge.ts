@@ -3,7 +3,7 @@ import { selectAutoModel } from "@yunuspi/coding-agent";
  * intentionally do not use this configurable role. */
 import { createHash, randomUUID } from "node:crypto";
 import { raceWithAbortSignal } from "@yunuspi/ai/utils/abort";
-import { askJev, FIRST_MODEL, jevEnabled, type JevAskOpts, type JevAskResult } from "./jev-client.ts";
+import { askJev, FIRST_MODEL, DREX_MODEL, LIQUID_MODEL, jevEnabled, type JevAskOpts, type JevAskResult } from "./jev-client.ts";
 import { loadTeamConfig, resolveDecisionSetting, resolveModelSetting, type DecisionTier } from "./team.ts";
 import { redactSecrets } from "./memory-redaction.ts";
 import { forbiddenPaidRoute, paidRouteRefusal } from "./vendor-policy.ts";
@@ -47,7 +47,13 @@ export async function askEffortJudge(ctx: any, site: string, state: unknown, que
   if (choice === "jev" || choice === "kev") {
     return askJev(site, state, questions, { ...options, family: choice, first: undefined });
   }
-  if (choice === "pplx") return askJev(site, state, questions, { ...options, first: FIRST_MODEL, family: undefined });
+  if (choice === "drex" || choice === "liquid") {
+    if (process.env.PI_DECISIONS_SENSITIVE === "1") return skip("decision-unavailable");
+    let evidence: string;
+    try { evidence = JSON.stringify({ state, questions }); } catch { return skip("decision-private-or-large"); }
+    if (evidence.length > 6500 || sensitivity.test(evidence) || redactSecrets(evidence) !== evidence) return skip("decision-private-or-large");
+  }
+  if (choice === "pplx" || choice === "drex" || choice === "liquid") return askJev(site, state, questions, { ...options, first: choice === "drex" ? DREX_MODEL : choice === "liquid" ? LIQUID_MODEL : FIRST_MODEL, family: undefined });
   const registry = ctx?.modelRegistry;
   if (!registry?.completeSimple || process.env.PI_OFFLINE === "1" || process.env.PI_DECISIONS_SENSITIVE === "1") return skip("decision-unavailable");
   let serialized: string;

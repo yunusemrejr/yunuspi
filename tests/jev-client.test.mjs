@@ -1184,3 +1184,42 @@ test('an HTTP refusal without a bill is a rejected zero; a gateway timeout stays
   assert.ok(unproven.length > 0);
   for (const data of unproven) assert.equal(data.usage, undefined, 'a 504 does not prove nothing was billed');
 });
+
+
+test('explicit typed models pin providers and fall back on uncertain answers', async () => {
+  for (const [slug, provider, price] of [[jev.DREX_MODEL, 'deepinfra/fp4', 0.06], [jev.LIQUID_MODEL, 'liquid', 0.042]]) {
+    const seen = [];
+    harness(async (_url, opts) => {
+      const body = JSON.parse(opts.body); seen.push(body);
+      return jsonOk({model: body.model, answers: {ping: {type:'noul', noul: body.model === slug ? 0.5 : 0.95}}});
+    });
+    const result = await jev.askJev('explicit-model', {task:'inspect code'}, {ping:{type:'noul', instructions:'yes?'}}, {first:slug, timeoutMs:3000});
+    assert.equal(result.ok, true);
+    assert.equal(seen[0].model, slug);
+    assert.deepEqual(seen[0].provider, {only:[provider],allow_fallbacks:false,data_collection:'deny',max_price:{prompt:price,completion:0}});
+    assert.ok(seen.slice(1).some(body => body.model !== slug), 'uncertain result falls back');
+  }
+});
+
+test('Drex batches above 16 questions go directly to the regular cascade', async () => {
+  const seen=[];
+  const questions=Object.fromEntries(Array.from({length:17}, (_,i)=>['q'+i,{type:'noul',instructions:'yes?'}]));
+  harness(async (_url,opts)=>{ const body=JSON.parse(opts.body); seen.push(body.model); return jsonOk({answers:Object.fromEntries(Object.keys(questions).map(k=>[k,{type:'noul',noul:0.9}]))}); });
+  const result=await jev.askJev('batch-limit', 'inspect code', questions, {first:jev.DREX_MODEL, timeoutMs:3000});
+  assert.equal(result.ok,true);
+  assert.equal(seen.includes(jev.DREX_MODEL),false);
+});
+
+
+test('new typed routes reject mismatched served models and accept dated revisions', async () => {
+  for (const slug of [jev.DREX_MODEL, jev.LIQUID_MODEL]) {
+    for (const [served, accepted] of [[slug+'-20261214',true],['unrelated/model',false]]) {
+      const seen=[];
+      harness(async (_url,opts)=>{const body=JSON.parse(opts.body); seen.push(body.model); return jsonOk({model:body.model===slug?served:body.model,answers:ANSWERS});});
+      const result=await jev.askJev('served-model',{task:served},{ping:{type:'noul',instructions:'yes?'}},{first:slug,timeoutMs:3000});
+      assert.equal(result.ok,true);
+      assert.equal(result.usage.model===slug,accepted);
+      if (!accepted) assert.ok(seen.length>1);
+    }
+  }
+});

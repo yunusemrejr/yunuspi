@@ -25,6 +25,12 @@ test('decision tiers inherit and override independently', () => {
   assert.equal(resolveDecisionSetting(team, 'subsubagent'), 'jev');
   team.decisionSubsubagent = 'pplx';
   assert.equal(resolveDecisionSetting(team, 'subsubagent'), 'pplx');
+  for (const name of ['drex', 'liquid']) {
+    const cfg = parseTeamPatch({team:{decision:name,decisionSubagent:name,decisionSubsubagent:name}}, 'test');
+    assert.equal(cfg.team.decision, name);
+    assert.equal(cfg.team.decisionSubagent, name);
+    assert.equal(cfg.team.decisionSubsubagent, name);
+  }
   assert.throws(() => parseTeamPatch({team:{decisionSubagent:'invalid'}}, 'test'));
 });
 
@@ -42,7 +48,7 @@ test('offline catalog uses only eligible registry models and supplies controls',
   globalThis.fetch = async () => { throw Error('offline'); };
   try {
     const options = await loadLiveDecisionModelOptions({registry:{getAvailable:()=>[{provider:'openrouter',id:'qwen/qwen-32b',contextWindow:65536,cost:{input:0.1,output:0.2}}, {provider:'other',id:'qwen/qwen-32b',contextWindow:65536,cost:{input:0,output:0}}]}});
-    assert.deepEqual(options.map(x=>x.value), ['auto','jev','kev','pplx','other/qwen/qwen-32b','openrouter/qwen/qwen-32b','off']);
+    assert.deepEqual(options.map(x=>x.value), ['auto','jev','kev','drex','liquid','pplx','other/qwen/qwen-32b','openrouter/qwen/qwen-32b','off']);
   } finally { globalThis.fetch = original; }
 });
 
@@ -92,4 +98,21 @@ test('unregistered routes are blocked for an inheriting sub-subagent', async () 
   assert.equal((await askEffortJudge(ctx,'single-seg-live',{request:'fix typo'},q,{tier:'subsubagent'})).skipped,'decision-route-blocked');
   fs.writeFileSync(path.join(dir,'settings.json'), JSON.stringify({team:{decision:'openrouter/anthropic/claude-new'}}));
   assert.equal((await askEffortJudge(ctx,'blocked-live',{request:'fix typo'},q,{})).skipped,'decision-route-blocked');
+});
+
+
+test('explicit typed selectors respect offline and sensitive privacy controls', async () => {
+  const q={simple:{type:'noul',instructions:'Simple?'}};
+  for (const decision of ['drex','liquid']) {
+    fs.writeFileSync(path.join(dir,'settings.json'),JSON.stringify({team:{decision}}));
+    try {
+      process.env.PI_OFFLINE='1';
+      assert.equal((await askEffortJudge({cwd:dir},'private', {request:'normal task'}, q, {})).skipped,'disabled');
+      delete process.env.PI_OFFLINE;
+      process.env.PI_DECISIONS_SENSITIVE='1';
+      assert.equal((await askEffortJudge({cwd:dir},'private', {request:'normal task'}, q, {})).skipped,'decision-unavailable');
+      delete process.env.PI_DECISIONS_SENSITIVE;
+      assert.equal((await askEffortJudge({cwd:dir},'private', {request:'confidential task'}, q, {})).skipped,'decision-private-or-large');
+    } finally { delete process.env.PI_OFFLINE; delete process.env.PI_DECISIONS_SENSITIVE; }
+  }
 });

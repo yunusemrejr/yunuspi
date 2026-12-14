@@ -74,13 +74,19 @@ export const JEV_PRICE_PER_M_INPUT = 0.042;
  * joins the route table, the alternation, the breaker or the Jev answer cache. */
 export const FIRST_MODEL = "perplexity/pplx-decider-v1.2";
 export const FIRST_PRICE_PER_M_INPUT = 0.02;
+export const DREX_MODEL = "nace-ai/drex-max-v2";
+export const LIQUID_MODEL = "liquid/d1.3-ultra";
+const FIRST_ROUTES: Record<string, { price: number; provider: Record<string, unknown> }> = {
+  [FIRST_MODEL]: { price: FIRST_PRICE_PER_M_INPUT, provider: { only: ["perplexity"], allow_fallbacks: false, data_collection: "deny" } },
+  [DREX_MODEL]: { price: 0.06, provider: { only: ["deepinfra/fp4"], allow_fallbacks: false, data_collection: "deny", max_price: { prompt: 0.06, completion: 0 } } },
+  [LIQUID_MODEL]: { price: 0.042, provider: { only: ["liquid"], allow_fallbacks: false, data_collection: "deny", max_price: { prompt: 0.042, completion: 0 } } },
+};
 /** Its slice of the call: at most this long, and never more than half the caller's budget. A check asked
  * half a minute apart meets a closed connection, and a new TLS handshake alone was measured at 0.5 s. */
 export const FIRST_MAX_MS = 1_400;
 /** A first answer stands alone only outside this band for every noul question. */
 export const FIRST_UNSURE_LOW = 0.25;
 export const FIRST_UNSURE_HIGH = 0.75;
-const FIRST_PROVIDER = { only: ["perplexity"], allow_fallbacks: false, data_collection: "deny" };
 export const JEV_REQUEST_TIMEOUT_MS = 15_000;
 export const JEV_DISCOVERY_TTL_MS = 10 * 60 * 1000;
 export const JEV_CACHE_TTL_MS = 30 * 60 * 1000;
@@ -597,6 +603,10 @@ async function postDecisions(
     }
     const body = await boundedJson(response) as { answers?: Record<string, JevAnswer>; model?: string };
     readUsage(body);
+    if ((slug === DREX_MODEL || slug === LIQUID_MODEL) && typeof body?.model === "string"
+      && body.model !== slug && !new RegExp(`^${slug.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}-[0-9]{8}$`).test(body.model)) {
+      throw Error("decisions: unexpected serving model");
+    }
     deadline.check();
     signal.throwIfAborted();
     if (!body || typeof body !== "object" || !body.answers || typeof body.answers !== "object" || Array.isArray(body.answers))
@@ -669,9 +679,8 @@ export type JevAskOpts = {
    * short one (for example 3.5 s) so a slow judge never delays the request;
    * omitted means the full JEV_REQUEST_TIMEOUT_MS cascade deadline. */
   timeoutMs?: number;
-  /** Ask FIRST_MODEL first, then let the Jev cascade take over in the time
-   * left of the same budget. Only FIRST_MODEL is accepted; any other value is
-   * a programming error and throws. */
+  /** Ask an allowed typed model first, then let the Jev cascade take over
+   * within the same deadline. Unsupported model slugs throw. */
   first?: string;
 };
 type JevCallerOpts = JevAskOpts & { deadlineAt: number; signal: AbortSignal };
@@ -759,25 +768,27 @@ async function askFirstLocal(
   deadline: SharedJevDeadline,
   accounting?: DecisionAccounting,
   onFailed?: (call: FailedDecision) => void,
+  slug: string = FIRST_MODEL,
 ): Promise<JevAskResult> {
+  if (slug === DREX_MODEL && Object.keys(questions).length > 16) return { ok: false, skipped: "question-budget" };
   const key = openRouterKey();
   if (!key) return { ok: false, skipped: "no-key" };
   const chars = JSON.stringify([state, questions]).length;
   if (chars > JEV_MAX_INPUT_CHARS) return { ok: false, skipped: "input-budget" };
   deadline.check();
   if (deadline.signal.aborted) return { ok: false, skipped: "aborted" };
-  const id = cacheKey(FIRST_MODEL, state, questions);
+  const id = cacheKey(slug, state, questions);
   const hit = cacheGet(id);
   if (hit) return { ok: true, answers: hit.answers,
-    usage: { model: FIRST_MODEL, inputTokens: 0, costUsd: 0, ms: 0, cached: true } };
+    usage: { model: slug, inputTokens: 0, costUsd: 0, ms: 0, cached: true } };
   const started = deps.now();
   try {
-    const response = await postDecisions(FIRST_MODEL, state, questions, key, deadline.signal,
-      deadline, accounting, estimateJevTokens(chars), { provider: FIRST_PROVIDER, onFailed });
+    const response = await postDecisions(slug, state, questions, key, deadline.signal,
+      deadline, accounting, estimateJevTokens(chars), { provider: FIRST_ROUTES[slug].provider, onFailed });
     const inputTokens = response.inputTokens ?? estimateJevTokens(chars);
-    const costUsd = response.costUsd ?? (inputTokens / 1_000_000) * FIRST_PRICE_PER_M_INPUT;
+    const costUsd = response.costUsd ?? (inputTokens / 1_000_000) * FIRST_ROUTES[slug].price;
     const result: JevAskResult = { ok: true, answers: response.answers, usage: {
-      model: FIRST_MODEL,
+      model: slug,
       inputTokens,
       costUsd,
       costSource: response.costSource ?? "estimate",
@@ -787,7 +798,7 @@ async function askFirstLocal(
     } };
     // Uncertain answers must still pass through the normal cascade.
     if (!deadline.signal.aborted && firstAnswerSure(response.answers)) {
-      cacheSet(id, { answers: response.answers, inputTokens, model: FIRST_MODEL });
+      cacheSet(id, { answers: response.answers, inputTokens, model: slug });
     }
     return result;
   } catch {
@@ -801,8 +812,8 @@ async function askJevLocal(
   questions: Record<string, unknown>,
   opts: JevAskOpts = {},
 ): Promise<JevAskResult> {
-  if (opts.first !== undefined && opts.first !== FIRST_MODEL) {
-    throw new TypeError(`first must be ${FIRST_MODEL}`);
+  if (opts.first !== undefined && !Object.hasOwn(FIRST_ROUTES, opts.first)) {
+    throw new TypeError("unsupported first decision model");
   }
   const started = deps.now();
   const budget = cascadeDeadline(opts);
@@ -918,7 +929,7 @@ async function askJevShared(site: string, state: unknown, questions: Record<stri
         ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]))
         : value);
     [state, questions] = JSON.parse(serialized);
-    identity = createHash('sha256').update(serialized).update(`\0${firstOnly ? FIRST_MODEL : opts.family ?? ''}`).digest('hex');
+    identity = createHash('sha256').update(serialized).update(`\0${firstOnly ? opts.first : opts.family ?? ''}`).digest('hex');
   } catch { return {ok:false,skipped:'invalid-input'}; }
   let entry = inflight.get(identity);
   // A cancelled transport may still be running and billed. Keep its identity
@@ -941,7 +952,7 @@ async function askJevShared(site: string, state: unknown, questions: Record<stri
       try {
         const failed = (call: FailedDecision) => ledger(opts.pi, { site, cached: false, ...call });
         result = firstOnly
-          ? await askFirstLocal(state, questions, shared.deadline, accounting, failed)
+          ? await askFirstLocal(state, questions, shared.deadline, accounting, failed, opts.first)
           : await askJevOnce(state, questions, opts.family, shared.deadline, accounting, failed);
         if (result.ok && !result.usage.cached) ledger(opts.pi, { site, ...result.usage });
       }

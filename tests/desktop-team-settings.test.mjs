@@ -160,7 +160,7 @@ test('the catalog drops routes the vendor policy refuses and lists one selector 
     assert.deepEqual(routes(blocked), ['openrouter/qwen/qwen3.8-flash', 'openai/gpt-6', 'openai-codex/gpt-6-terra', 'openai-codex/gpt-6.1-terra', 'openai-codex/gpt-6.1-terra-pro']);
     assert.deepEqual(blocked.selectors, [{ setting: 'openai-codex/latest-terra', label: 'latest terra → gpt-6.1-terra' }]);
     assert.ok(blocked.models.every(model => !('baseUrl' in model)));
-    assert.deepEqual(blocked.decisionModels.slice(0, 4).map(option => option.value), ['auto', 'jev', 'kev', 'pplx']);
+    assert.deepEqual(blocked.decisionModels.slice(0, 6).map(option => option.value), ['auto', 'jev', 'kev', 'drex', 'liquid', 'pplx']);
     assert.equal(blocked.decisionModels.at(-1).value, 'off');
     const oauth = await teamCatalog({ libDirs: [path.join(agentDir, 'extensions/lib')], models: available, paidVendors: 'block', oauthProviders: new Set(['anthropic']) });
     assert.ok(routes(oauth).includes('anthropic/claude-y') && !routes(oauth).includes('openrouter/anthropic/claude-x'));
@@ -221,6 +221,8 @@ test('decision pickers allow configured providers and preserve live ranking and 
     { value: 'jev', label: 'Jev', description: 'Typed judge', category: 'builtin' },
     { value: 'kev', label: 'Kev', description: 'Typed judge', category: 'builtin' },
     { value: 'pplx', label: 'Perplexity Decider', description: 'Typed judge', category: 'builtin' },
+    { value: 'drex', label: 'Drex Max v2', description: 'Typed judge', category: 'builtin' },
+    { value: 'liquid', label: 'Liquid D1.3 Ultra', description: 'Typed judge', category: 'builtin' },
     { value: 'openrouter/free/model', label: 'Free', description: 'Free · 262k context · JSON', category: 'recommended' },
     { value: 'openrouter/cheap/model', label: 'Cheap', description: '~$0.01/M · 524k context · JSON', category: 'recommended' },
     { value: 'off', label: 'Off', description: 'Disable', category: 'control' },
@@ -229,15 +231,15 @@ test('decision pickers allow configured providers and preserve live ranking and 
   for (const key of ['decision', 'decisionSubagent', 'decisionSubsubagent']) {
     const options = teamOptions(role(key), models, role(key).fallback, [{ setting: 'openai-codex/latest-astra', label: 'Astra' }], live);
     assert.deepEqual(options.map(o => o.value), [...(key === 'decision' ? [] : ['inherit']), ...live.map(o => o.value), 'desktop-example/desktop-fixture', 'openrouter/vendor/model-a']);
-    assert.equal(options.find(o => o.value === 'openrouter/free/model').description, live[4].description);
+    assert.equal(options.find(o => o.value === 'openrouter/free/model').description, live.find(o => o.value === 'openrouter/free/model').description);
     assert.equal(options.find(o => o.value === 'openrouter/free/model').category, 'recommended');
-    for (const value of ['auto', 'jev', 'kev', 'pplx', 'off', 'openrouter/vendor/model-a', 'openai-codex/latest-astra', 'desktop-example/desktop-fixture']) assert.equal(validTeamValue(key, value), true);
+    for (const value of ['auto', 'jev', 'kev', 'pplx', 'drex', 'liquid', 'off', 'openrouter/vendor/model-a', 'openai-codex/latest-astra', 'desktop-example/desktop-fixture']) assert.equal(validTeamValue(key, value), true);
     for (const value of ['invalid', '/model', 'provider/', 'has space/model']) assert.equal(validTeamValue(key, value), false);
     assert.equal(validTeamValue(key, 'inherit'), true);
   }
   assert.equal(teamOptions(role('decisionSubagent'))[0].label, 'Same as main decision');
   assert.equal(teamOptions(role('decisionSubsubagent'))[0].label, 'Same as subagent decision');
-  assert.deepEqual(teamOptions(role('decision'), models, 'kev').map(option => option.value), ['auto', 'jev', 'kev', 'pplx', 'desktop-example/desktop-fixture', 'openrouter/vendor/model-a', 'off']);
+  assert.deepEqual(teamOptions(role('decision'), models, 'kev').map(option => option.value), ['auto', 'jev', 'kev', 'pplx', 'drex', 'liquid', 'desktop-example/desktop-fixture', 'openrouter/vendor/model-a', 'off']);
 });
 
 test('prices read as short dollar figures per million tokens, free when zero, n/a when missing', () => {
@@ -294,4 +296,10 @@ test('subscription choices stay on the first page even behind a large API catalo
   const ranked = rankModels([...api, codex, shared], '', api[50].value);
   assert.deepEqual(ranked.slice(0, 3), [api[50], codex, shared]);
   assert.equal(ranked.length, 302);
+});
+
+
+test('typed decision aliases are not valid for ordinary model roles', () => {
+  for (const key of ['helper', 'legwork', 'taste', 'advisor', 'consultant'])
+    for (const value of ['drex', 'liquid']) assert.equal(validTeamValue(key, value), false);
 });
