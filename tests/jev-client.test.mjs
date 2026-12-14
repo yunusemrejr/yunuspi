@@ -1151,9 +1151,9 @@ test('a request that never got an answer leaves a zero-token ledger entry that n
   assert.equal(typeof failed.ms, 'number');
   assert.equal(failed.billingReceiptId, receipts[1].data.id);
   assert.equal(ledger.at(-1).data.outcome, 'ok');
-  // Without the receipt (no auxiliary accounting bound) the entry stands alone: still no price, no "unknown".
+  // A missing receipt cannot prove whether the provider processed the failed call.
   const alone = [{ type: 'custom', customType: 'jev-usage-v1', data: { ...failed, billingReceiptId: undefined } }];
-  assert.equal(collectSessionCost(alone).unknown, false);
+  assert.equal(collectSessionCost(alone).unknown, true);
   assert.equal(collectSessionCost(alone).reported + collectSessionCost(alone).estimated, 0);
   assert.deepEqual(collectSessionMetrics(alone).jev.bySite['no-answer'], { hits: 1, tokens: 0, costUsd: 0 });
   // A failed call the provider did bill keeps its price and tokens.
@@ -1170,4 +1170,17 @@ test('a failed call the provider billed carries its tokens and price into the le
   const failed = ledger.find(row => row.data.outcome === 'failed').data;
   assert.deepEqual([failed.inputTokens, failed.costUsd, failed.costSource], [12, 0.004, 'provider-reported']);
   assert.equal(failed.billingReceiptId, receipts.find(row => row.data.status === 'failed').data.id);
+});
+
+test('an HTTP refusal without a bill is a rejected zero; a gateway timeout stays unknown', async () => {
+  const refused = harness(async () => httpFail(429, '{"error":"slow down"}'));
+  assert.equal((await jev.askJev('refused','synthetic',{ping:{type:'noul'}},{pi:refused.pi})).ok,false);
+  const terminal = refused.receipts.map(row => row.data).filter(data => data.status === 'failed');
+  assert.ok(terminal.length > 0);
+  for (const data of terminal) assert.deepEqual(data.usage, {dispatchOutcome:'rejected'});
+  const timedOut = harness(async () => httpFail(504, 'Gateway Time-out'));
+  assert.equal((await jev.askJev('proxy-timeout','synthetic',{ping:{type:'noul'}},{pi:timedOut.pi})).ok,false);
+  const unproven = timedOut.receipts.map(row => row.data).filter(data => data.status === 'failed');
+  assert.ok(unproven.length > 0);
+  for (const data of unproven) assert.equal(data.usage, undefined, 'a 504 does not prove nothing was billed');
 });

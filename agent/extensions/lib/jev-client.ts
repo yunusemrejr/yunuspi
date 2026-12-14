@@ -536,7 +536,7 @@ async function postDecisions(
   deadline.check();
   signal.throwIfAborted();
   const finish = beginHarnessActivity('jev');
-  let returned = false, dispatched = false, dispatchedAt = 0;
+  let returned = false, dispatched = false, dispatchedAt = 0, refused = false;
   let bill: DecisionUsage = {};
   let settledModel: string | undefined;
   const id = accounting && randomUUID();
@@ -546,7 +546,7 @@ async function postDecisions(
       : bill.inputTokens !== undefined || bill.costUsd !== undefined ? {
       ...(bill.inputTokens !== undefined ? { input: bill.inputTokens, output: 0 } : {}),
       ...(bill.costUsd !== undefined ? { cost: { total: bill.costUsd, source: bill.costSource, complete: true } } : {}),
-    } : undefined;
+    } : refused && status === "failed" ? { dispatchOutcome: "rejected" as const } : undefined;
     return accounting?.({ id, owner: 'jev', provider: 'openrouter', model: slug, status,
       ...(settledModel ? { settledModel } : {}), ...(usage ? { usage } : {}) }) === true;
   };
@@ -579,7 +579,14 @@ async function postDecisions(
     });
     if (!response.ok) {
       const body = await boundedBody(response, 4096).catch(() => "");
-      try { readUsage(JSON.parse(body)); } catch { /* Error content is not billing evidence. */ }
+      try {
+        const errorBody = JSON.parse(body);
+        readUsage(errorBody);
+        // A single HTTP request, before any answers. Never infer billing from
+        // error text, an opaque proxy response, a timeout or a partial reply.
+        refused = [400, 401, 402, 403, 404, 413, 415, 422, 429].includes(response.status)
+          && !!errorBody?.error && !errorBody.usage && !errorBody.id && !errorBody.answers;
+      } catch { /* Error content is not billing evidence. */ }
       deadline.check();
       signal.throwIfAborted();
       // Provider error bodies may echo the submitted state. Retain only the

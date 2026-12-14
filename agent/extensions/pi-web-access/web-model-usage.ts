@@ -28,7 +28,7 @@ export async function trackWebCompletion(
 	}
 	try {
 		const response = await complete();
-		const usage = plan
+		const usage = plan && !response.usage?.costDetails && response.usage?.cost?.billing !== "metered"
 			? { ...response.usage, costDetails: { reported: 0, estimated: 0, unknown: true, subscription: true, seen: false } }
 			: response.usage;
 		const status = response.stopReason === "aborted"

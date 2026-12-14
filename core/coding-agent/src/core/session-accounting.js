@@ -3,6 +3,24 @@ import { addUsageToTotals, createUsageTotals } from './usage-totals.js';
 import { isFlatPlanProvider } from '@yunuspi/ai/utils/flat-plan';
 import { applyRetainedChildCost } from './subagent-cost-recovery.js';
 export { recoverRetainedChildCosts } from './subagent-cost-recovery.js';
+// Older provider adapters stored a structured rate-limit refusal in the
+// error string. A status prefix alone cannot distinguish a failed retry or
+// a partial stream from a refused request.
+function rateLimitRefusal(message) {
+  const usage = message.usage;
+  if (message.stopReason !== 'error' || !usage || message.responseId || message.content?.length ||
+      usage.dispatchOutcome || usage.costDetails || usage.cost?.source || typeof usage.cost === 'number' ||
+      usage.cost?.total || usage.input || usage.output || usage.totalTokens || usage.cacheRead || usage.cacheWrite || usage.reasoning ||
+      (message.providerRetry?.status != null && message.providerRetry.status !== 429)) return false;
+  const text = message.errorMessage;
+  if (typeof text !== 'string' || text.length > 8192 || !/^429[: ]+\{/.test(text)) return false;
+  try {
+    const body = JSON.parse(text.slice(text.indexOf('{')));
+    return body.code === 429 && typeof body.message === 'string' && /rate limit/i.test(body.message) &&
+      !body.usage && !body.id && !body.output && !body.choices;
+  } catch { return false; }
+}
+
 /** Compact accounting facts; no prompt, endpoint, credential or response text. */
 export function readCostEvidence(usage, provider) {
   const valid = n => typeof n === 'number' && Number.isFinite(n) && n >= 0;
@@ -12,7 +30,8 @@ export function readCostEvidence(usage, provider) {
     return {reported:details.reported, estimated:details.estimated, unknown:details.unknown, subscription:details.subscription, seen:details.seen, estimatedUsage:details.estimatedUsage === true || details.estimated > 0};
   }
   const cost = usage?.cost;
-  if (usage?.dispatchOutcome === 'not-dispatched')
+  if (usage?.dispatchOutcome === 'not-dispatched' || (usage?.dispatchOutcome === 'rejected' &&
+      !details && cost == null && !['input','output','cacheRead','cacheWrite','reasoning','totalTokens'].some(key => usage[key])))
     return {reported:0, estimated:0, unknown:false, subscription:false, seen:true, estimatedUsage:false};
   if (provider === 'openai-codex' || isFlatPlanProvider(provider ?? cost?.provider) || cost?.billing === 'subscription')
     return {reported:0, estimated:0, unknown:false, subscription:true, seen:false, estimatedUsage:false};
@@ -143,7 +162,8 @@ export function collectAuxiliaryModelUsage(entries) {
     if (old) {
       // Provider billing may correct an earlier estimate down to zero. Missing
       // or replayed estimate receipts cannot erase already measured usage.
-      if (costEvidenceQuality(evidence) < costEvidenceQuality(old.evidence)) next.evidence = old.evidence;
+      if (costEvidenceQuality(evidence) < costEvidenceQuality(old.evidence) ||
+          data.usage?.dispatchOutcome === 'rejected' && (old.usageRecorded || old.evidence.seen)) next.evidence = old.evidence;
       if (!usageRecorded || old.usageRecorded && tokens < old.tokens) {
         next.usage = old.usage; next.usageRecorded = old.usageRecorded; next.tokens = old.tokens;
       }
@@ -362,9 +382,7 @@ export function collectSessionCost(entries, _legacySubscription = false, auxilia
       // A logical decision can be saved after navigation. Its source branch
       // owns the submitted request, so following the metric must not move cost.
       if (linkedAuxiliaryMetric(data)) continue;
-      // A request that was sent but never answered has no tokens and no price: it is a call made
-      // (the metrics below count it), not a priced one and not an unknown price.
-      if (data?.outcome && data.outcome !== 'ok' && !valid(data.costUsd) && !(data.inputTokens > 0)) continue;
+      // A timeout without a receipt is still unpriced activity.
       const known = valid(data?.costUsd) && (!span || data.costUsd > 0 || data.costSource === 'provider-reported');
       const cost = known ? data.costUsd : 0;
       const reported = span ? data?.costSource !== 'estimate' : data?.costSource === 'provider-reported';
@@ -378,7 +396,7 @@ export function collectSessionCost(entries, _legacySubscription = false, auxilia
     const usage = m ? m.usage : entry.usage;
     const provider = m?.provider ?? usage?.cost?.provider;
     const model = m?.model ?? usage?.cost?.model;
-    const evidence = readCostEvidence(usage, provider);
+    const evidence = readCostEvidence(isMain && rateLimitRefusal(m) ? { dispatchOutcome: 'rejected' } : usage, provider);
     const scope = isMain ? 'main' : 'auxiliary';
     const route = provider && model ? `${provider}/${model}` : 'unattributed usage';
     if (typeof m?.responseId === 'string' && m.responseId) {
@@ -482,6 +500,8 @@ export function collectSessionCost(entries, _legacySubscription = false, auxilia
   }
   const evidence = mergeCostEvidence(mergeCostEvidence(main,auxiliary),children);
   evidence.unknown ||= pending.size > 0 || truncated;
+  // Empty history has no spend. A missing price on a recorded request stays unknown.
+  if (!evidence.seen && !evidence.unknown && !evidence.subscription && !rows.size && !nodes.size) evidence.seen = true;
   const total = evidence.reported + evidence.estimated;
   const amount = total > 0 && total < 0.000001 ? total.toExponential(3) : total > 0 && total < 1 ? total.toFixed(6) : total.toFixed(3);
   const formatted = evidence.seen ? `$${evidence.estimatedUsage ? '~' : ''}${amount}${evidence.unknown ? '+?' : ''}${evidence.subscription ? ' (sub)' : ''}` : evidence.subscription ? `sub${evidence.unknown ? '+?' : ''}` : '$?';

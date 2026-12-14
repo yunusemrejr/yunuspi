@@ -584,6 +584,10 @@ export function buildSessionJsonExport(input: SessionJsonExportInput): any {
     reported: cost?.reported ?? null,
     estimated: cost?.estimated ?? null,
     unknown: cost?.unknown ?? true,
+    // With the state these reproduce `total` through formatCost(usd, state, flags).
+    seen: (cost as any)?.seen === true,
+    subscription: (cost as any)?.subscription === true,
+    estimatedUsage: (cost as any)?.estimatedUsage === true,
     pending: cost?.pending ?? 0,
     rows: Array.isArray(cost?.rows)
       ? cost.rows.map((row: any) => ({

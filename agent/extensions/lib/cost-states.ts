@@ -40,7 +40,10 @@ export function classifyCostState(input: CostStateInput): CostState {
 	const reported = valid(input.reported) ? input.reported : 0;
 	const estimated = valid(input.estimated) ? input.estimated : 0;
 	const total = reported + estimated;
-	if (input.subscription === true && input.seen !== true && total === 0) return "subscription";
+	if (input.subscription === true && input.seen !== true && total === 0) {
+		// A plan with an unpriced remainder reads "sub+?", never a settled "sub".
+		return (input.pending ?? 0) > 0 || input.unknown === true ? "pending" : "subscription";
+	}
 	if (input.freeProven === true && total === 0) return "free-evidence";
 	if (input.seen !== true) return "unknown";
 	if ((input.pending ?? 0) > 0 || input.unknown === true) {
@@ -53,23 +56,35 @@ export function classifyCostState(input: CostStateInput): CostState {
 	return "estimated";
 }
 
+/** What the state alone cannot say: whether the amount is a price estimate and whether a plan covers the route. */
+export interface CostLabelDetail {
+	estimatedUsage?: boolean;
+	subscription?: boolean;
+	seen?: boolean;
+}
+
 /**
  * Format a cost total under its state. Unknown/pending never render as $0;
  * verified zero renders $0.000 with an explicit marker so it cannot be
- * confused with missing evidence.
+ * confused with missing evidence. With `detail` (the evidence the state was
+ * classified from) a pending total keeps its provider-reported/estimated
+ * form and its plan marker, so the label matches the session footer's.
  */
-export function formatCost(total: number, state: CostState): string {
+export function formatCost(total: number, state: CostState, detail?: CostLabelDetail): string {
 	const amount = !(typeof total === "number" && Number.isFinite(total) && total >= 0)
 		? "?"
 		: total > 0 && total < 0.000001 ? total.toExponential(3) : total > 0 && total < 1 ? total.toFixed(6) : total.toFixed(3);
+	const plan = detail?.subscription === true ? " (sub)" : "";
 	switch (state) {
 		case "unknown": return "$?";
-		case "pending": return total > 0 ? `$~${amount}+?` : "$+?";
+		case "pending":
+			if (!detail) return total > 0 ? `$~${amount}+?` : "$+?";
+			return detail.seen === false && detail.subscription === true ? "sub+?" : `$${detail.estimatedUsage ? "~" : ""}${amount}+?${plan}`;
 		case "subscription": return total > 0 ? `$${amount} (sub)` : "sub";
 		case "free-evidence": return "$0.000 (free)";
-		case "verified-zero": return "$0.000 (verified)";
-		case "provider-reported": return `$${amount}`;
-		case "estimated": return `$~${amount}`;
+		case "verified-zero": return detail ? `$0.000${plan}` : "$0.000 (verified)";
+		case "provider-reported": return `$${amount}${plan}`;
+		case "estimated": return `$~${amount}${plan}`;
 	}
 }
 

@@ -93,7 +93,7 @@ test("live SDK and passive history costs depend on dispatched requests rather th
   const mixed = await labels(session);
   assert.equal(calls(), 3);
   assert.deepEqual({empty, unpriced, plan, mixed}, {
-    empty:["$?", "$?", "$?"], unpriced:["$?", "$?", "$?"], plan:["sub", "sub", "sub"], mixed:["sub+?", "sub+?", "sub+?"],
+    empty:["$0.000", "$0.000", "$0.000"], unpriced:["$?", "$?", "$?"], plan:["sub", "sub", "sub"], mixed:["sub+?", "sub+?", "sub+?"],
   });
 });
 

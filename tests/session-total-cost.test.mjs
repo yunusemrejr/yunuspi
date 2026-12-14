@@ -30,10 +30,10 @@ test('session stats report one total over main, delegated and helper model calls
   assert.ok(stats.costRoutes.length>=3&&stats.costRoutes[0].cost>=stats.costRoutes[1].cost);
 });
 
-test('an empty session has no metered cost to show',()=>{
+test('an empty session has spent exactly nothing',()=>{
   const stats=AgentSession.prototype.getSessionStats.call(session([entries[0]]));
   assert.equal(stats.cost,0);
-  assert.equal(stats.costLabel,'$?');
+  assert.equal(stats.costLabel,'$0.000');
 });
 
 test('session stats retain the recorded total across partial and missing usage receipts',()=>{

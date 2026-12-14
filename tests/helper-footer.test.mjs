@@ -24,7 +24,7 @@ test('extension loader and terminal share the owned accounting exports',async()=
    export default function(pi){pi.registerCommand('accounting-fixture',{description:'fixture',handler:async()=>({cost:collectSessionCost([]).formatted,responses:collectSessionMetrics([]).responses})});}`);
   const result=await loadExtensions([file],dir);
   assert.deepEqual(result.errors,[]);
-  assert.deepEqual(await result.extensions[0].commands.get('accounting-fixture').handler(),{cost:'$?',responses:0});
+  assert.deepEqual(await result.extensions[0].commands.get('accounting-fixture').handler(),{cost:'$0.000',responses:0});
  }finally{await rm(dir,{recursive:true,force:true});}
 });
 
@@ -179,7 +179,7 @@ test('footer reuses unchanged ledger and branch projections and keeps live telem
  manager.createBranchedSession(first);
  assert.match(render(),/Cache 80\.0%.*\$0\.020000 total/,'truncation refreshes the cumulative ledger');
  manager.newSession();
- assert.match(render(),/Cache \?.*\$\? total/,'reset clears derived state');
+ assert.match(render(),/Cache \?.*\$0\.000 total/,'reset clears derived state');
  manager.appendSessionInfo('Renamed fixture');
  assert.match(render(),/ · Renamed fixture/);
 });

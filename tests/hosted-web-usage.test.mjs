@@ -205,3 +205,12 @@ test("Gemini authenticated fetches reject redirects and accept a validated resum
   assert.deepEqual(received[2].body, contents);
   assertReceipt(receipts, "gemini-gateway", "completed", { tokens: 0, estimated: 0, unknown: true, subscription: false });
 });
+
+test('a plan completion keeps explicit mixed billing evidence', async () => {
+  const { trackWebCompletion } = await import('../agent/extensions/pi-web-access/web-model-usage.ts');
+  const receipts = [];
+  const costDetails = { reported: 0.30, estimated: 0, unknown: false, subscription: true, seen: true };
+  await trackWebCompletion({ modelRegistry: {}, onUsage: data => receipts.push(data) },
+    { provider: 'kimi-coding', id: 'fixture' }, undefined, async () => ({ stopReason: 'stop', usage: { costDetails } }));
+  assert.deepEqual(receipts.at(-1).usage.costDetails, costDetails);
+});
