@@ -8,6 +8,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import { _electron } from 'playwright';
 import { SessionStore } from '../desktop/session-store.mjs';
 import { SessionManager } from '../core/coding-agent/dist/core/session-manager.js';
@@ -115,6 +116,17 @@ const baseUrl = `http://127.0.0.1:${server.address().port}/v1`;
 fs.writeFileSync(path.join(agentDir, 'settings.json'), JSON.stringify({ packages: [], skills: [], defaultProvider: 'desktop-example', defaultModel: 'desktop-fixture', defaultThinkingLevel: 'off', retry: { enabled: false } }));
 const fixtureModel = { id: 'desktop-fixture', name: 'Local fixture', contextWindow: 100_000, maxTokens: 2000, reasoning: true, thinkingLevelMap: { max: 'high', ultra: 'high' }, input: ['text', 'image'], cost: { input: 4, output: 30, cacheRead: 0, cacheWrite: 0 } };
 fs.writeFileSync(path.join(agentDir, 'models.json'), JSON.stringify({ providers: { 'desktop-example': { api: 'openai-completions', baseUrl, apiKey: 'synthetic-example-key', models: [fixtureModel] }, openrouter: { api: 'openai-completions', baseUrl: 'http://127.0.0.1:9/v1', apiKey: 'synthetic-key', models: [{ ...fixtureModel, id: 'qwen/qwen3.8-flash', name: 'Qwen fixture' }] } } }));
+// What LM Studio and Ollama look like on this computer is fixed, so the run needs neither installed and never starts either:
+// LM Studio is installed with three models and its first two Starts (the picker's, then the row's) fail with a command to run by hand; Ollama is not installed.
+fs.mkdirSync(path.join(agentDir, 'extensions/lib'), { recursive: true });
+fs.writeFileSync(path.join(agentDir, 'extensions/lib/local-models.ts'), `export * from ${JSON.stringify(pathToFileURL(path.join(repo, 'agent/extensions/lib/local-models.ts')).href)};
+let starts = 0;
+export const detectLocalInstalls = async () => [
+  { kind: 'lmstudio', installed: true, baseUrl: 'http://127.0.0.1:1', evidence: ['e2e'], models: ['qwen3-8b', 'gemma-3-12b', 'llama-3.1-8b'].map(id => ({ id, display: id })), startHint: 'Run lms server start.', canStart: true },
+  { kind: 'ollama', installed: false, baseUrl: 'http://127.0.0.1:2', evidence: [], models: [], startHint: '', canStart: false },
+];
+export const startLocalServer = async () => (starts++ >= 2 ? { ok: true, message: 'Started.' } : { ok: false, message: 'LM Studio could not be started here. Run lms server start in a terminal.' });
+`);
 fs.mkdirSync(dataDir, { recursive: true });
 fs.writeFileSync(path.join(dataDir, 'openrouter-upstreams.json'), JSON.stringify({ 'qwen/qwen3.8-flash': { at: Date.now(), speedChecked: true, upstreams: ['fixture-one', 'fixture-two'], upstreamDetails: { 'fixture-one': { name: 'Fixture One', promptPrice: 0.1, completionPrice: 0.2, context: 100000, quantization: 'FP8' }, 'fixture-two': { name: 'Fixture Two', promptPrice: 0.3, completionPrice: 0.4, context: 100000, quantization: 'FP16' } } } }));
 fs.writeFileSync(path.join(agentDir, 'extensions/desktop-fixture.ts'), `import {spawn} from 'node:child_process';
@@ -661,7 +673,8 @@ try {
   await page.waitForFunction(() => /is not a command/.test(document.getElementById('toast').textContent));
   assert.equal(await page.locator('#prompt').inputValue(), '/nonsensecommand now', 'the draft stays for editing');
   await page.evaluate(() => { document.getElementById('toast').textContent = ''; });
-  await page.locator('#prompt').fill('/tre');
+  // A trailing space keeps the slash menu closed: it also lists installed skills whose description holds "tre", which Enter would pick instead.
+  await page.locator('#prompt').fill('/tre ');
   await page.keyboard.press('Enter');
   await page.waitForFunction(() => /\/tree works in the terminal app only/.test(document.getElementById('toast').textContent));
   assert.equal(await page.locator('#dialog').evaluate(node => node.open), false, 'a terminal-only command is explained, never offered as a correction to send');
@@ -703,8 +716,36 @@ try {
   await page.locator('#dialog-content .dialog-search').press('ArrowDown');
   assert.ok(await page.evaluate(() => document.activeElement?.classList.contains('model-pick')), 'ArrowDown moves from the search to the first row');
   await page.screenshot({ path: path.join(output, 'desktop-model-picker.png') }); report.screenshots.push('desktop-model-picker.png');
+  // An installed program whose server is down gets one line above the list; Start says so when it cannot start it.
+  {
+    const notice = page.locator('#dialog-content .catalog-note');
+    await notice.waitFor({ timeout: 30_000 });
+    assert.match(await notice.innerText(), /^LM Studio is not running\.$/);
+    assert.equal(await page.locator('#dialog-content .catalog-note').count(), 1, 'Ollama is not installed, so it gets no line');
+    await page.screenshot({ path: path.join(output, 'desktop-model-picker-start.png') }); report.screenshots.push('desktop-model-picker-start.png');
+    await page.getByRole('button', { name: 'Start LM Studio' }).click();
+    await page.waitForFunction(() => document.querySelector('#dialog-content .catalog-note')?.dataset.tone === 'warn', null, { timeout: 30_000 });
+    assert.match(await notice.innerText(), /Run lms server start in a terminal/);
+  }
+  // The footer adds a local server or endpoint: the form takes the dialog, and Back returns to the list.
+  {
+    await page.getByRole('button', { name: 'Add a local server or endpoint' }).click();
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'local-kind', 'the cursor moves into the form');
+    assert.equal(await page.locator('#dialog-title').innerText(), 'Add a local server or endpoint');
+    await page.locator('#local-kind').selectOption('anthropic');
+    assert.equal(await page.locator('#local-address').getAttribute('placeholder'), 'https://api.example.com/anthropic');
+    assert.equal(await page.locator('#local-model-ids').getAttribute('placeholder'), 'Optional, comma separated');
+    await page.locator('#local-model-ids').fill('claude-sonnet, claude-haiku');
+    await page.screenshot({ path: path.join(output, 'desktop-model-picker-add.png') }); report.screenshots.push('desktop-model-picker-add.png');
+    await page.locator('#local-kind').selectOption('ollama');
+    assert.equal(await page.locator('#local-model-ids').isVisible(), false, 'only the compatible kinds take model ids');
+    await page.getByRole('button', { name: 'Back to models' }).click();
+    assert.equal(await page.locator('#dialog-title').innerText(), 'Choose a model');
+    assert.equal(await page.evaluate(() => document.activeElement?.classList.contains('dialog-search')), true, 'Back puts the cursor in the search');
+    assert.ok(await page.locator('#dialog-content .model-row').count(), 'the list is back');
+  }
   await page.locator('#dialog-close').click();
-  check('the model menu opens at once on a session whose runtime is still starting');
+  check('the model menu opens at once on a session whose runtime is still starting, and adds a local server from its footer');
   await page.locator('#model-button').click();
   await page.waitForSelector('#dialog-content .dialog-search', { timeout: 60_000 });
   await page.locator('#dialog-content .dialog-search').fill('qwen3.8-flash');
@@ -952,10 +993,35 @@ try {
       await resizeViewport(...wide);
     };
     try {
+      // A Team picker ends with the way to add a server: it opens the Local models tab with the cursor in the form.
+      await page.locator('#settings').click(); await page.locator('#settings-tab-team').click(); await ready();
+      await page.locator('#team-helper').click();
+      await page.locator('.team-panel:not([hidden]) .catalog-action').waitFor();
+      await page.screenshot({ path: path.join(output, 'desktop-settings-team-picker.png') }); report.screenshots.push('desktop-settings-team-picker.png');
+      await page.locator('.team-panel:not([hidden]) .catalog-action').click();
+      assert.equal(await page.locator('#settings-tab-local').getAttribute('aria-selected'), 'true');
+      assert.equal(await page.evaluate(() => document.activeElement?.id), 'local-kind');
+      await page.keyboard.press('Escape'); assert.equal(await page.locator('#dialog').evaluate(node => node.open), false);
       await page.locator('#settings').click(); await page.locator('#settings-tab-local').click();
       await pane.locator('.local-row').first().waitFor(); await settled();
       assert.equal(await pane.locator('.local-row').count(), 2, 'LM Studio and Ollama on this computer are listed');
       assert.equal(await page.locator('#local-detect').isChecked(), true);
+      // Each detected program says whether it is installed; a stopped one can be started, and a refusal says what to run by hand.
+      const lmRow = pane.locator('.local-row').filter({ hasText: 'LM Studio' }), ollamaRow = pane.locator('.local-row').filter({ hasText: 'Ollama' });
+      assert.equal(await lmRow.locator('.local-state').first().innerText(), 'Installed, not running · 3 models on disk');
+      assert.equal(await ollamaRow.locator('.local-state').first().innerText(), 'Not installed');
+      assert.equal(await ollamaRow.getByRole('button', { name: /^Start/ }).count(), 0, 'a program that is not installed has no Start');
+      await page.screenshot({ path: path.join(output, 'desktop-settings-local.png') }); report.screenshots.push('desktop-settings-local.png');
+      await lmRow.getByRole('button', { name: 'Start LM Studio' }).click();
+      await lmRow.locator('.local-state[data-tone="warn"]').waitFor({ timeout: 30_000 });
+      assert.match(await lmRow.locator('.local-state[data-tone="warn"]').innerText(), /Run lms server start in a terminal/);
+      await page.screenshot({ path: path.join(output, 'desktop-settings-local-start.png') }); report.screenshots.push('desktop-settings-local-start.png');
+      await page.locator('#local-kind').selectOption('anthropic');
+      assert.equal(await page.locator('#local-model-ids').isVisible(), true);
+      await page.locator('#local-address').fill('https://api.example.com/anthropic'); await page.locator('#local-model-ids').fill('claude-sonnet, claude-haiku');
+      await page.locator('#local-kind').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: path.join(output, 'desktop-settings-local-form.png') }); report.screenshots.push('desktop-settings-local-form.png');
+      await page.locator('#local-address').fill(''); await page.locator('#local-model-ids').fill('');
       await page.screenshot({ path: '/tmp/localmodels-empty.png' }); await narrowShot('empty');
       await page.locator('#local-kind').selectOption('openai');
       assert.equal(await page.locator('#local-address').getAttribute('placeholder'), 'http://127.0.0.1:8000/v1', 'the address hint follows the kind');
