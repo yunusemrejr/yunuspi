@@ -870,6 +870,12 @@ try {
   await page.locator('#settings').click(); await page.locator('#settings-tab-team').click(); await ready();
   await page.locator('#team-helper').scrollIntoViewIfNeeded();
   await page.screenshot({ path: path.join(output, 'desktop-settings-team.png') }); report.screenshots.push('desktop-settings-team.png');
+  // Smart controls: the five learning controllers list with their switches and modes.
+  await page.locator('#settings-tab-ml').click();
+  await page.waitForFunction(() => document.querySelectorAll('#settings-pane-ml select').length >= 5, null, { timeout: 15000 });
+  await page.screenshot({ path: path.join(output, 'desktop-settings-ml.png') }); report.screenshots.push('desktop-settings-ml.png');
+  check('Settings shows the five smart controls with a mode each');
+  await page.locator('#settings-tab-team').click(); await ready();
   // The two non-model controls look like the pickers: same height, fill and border, and nothing is cut off at the bottom.
   const teamControls = () => page.evaluate(() => {
     const dialog = document.getElementById('dialog'), frame = dialog.getBoundingClientRect();

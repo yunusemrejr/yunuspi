@@ -1,5 +1,10 @@
 ## Unreleased
 
+## 0.75.1 — 2026-12-14
+
+- The five smart-control libraries ship like the other library subfolders, so the installed integrity check and CI's short tests pass again.
+- The desktop end-to-end check opens Settings > Smart controls and photographs it.
+
 ## 0.75.0 — 2026-12-14
 
 Local models

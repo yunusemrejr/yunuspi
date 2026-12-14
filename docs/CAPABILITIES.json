@@ -4926,38 +4926,6 @@
         "exists": true
       },
       {
-        "path": "agent/extensions/lib/ml/config.ts",
-        "exists": true
-      },
-      {
-        "path": "agent/extensions/lib/ml/context-salience.ts",
-        "exists": true
-      },
-      {
-        "path": "agent/extensions/lib/ml/engine.ts",
-        "exists": true
-      },
-      {
-        "path": "agent/extensions/lib/ml/loop-predictor.ts",
-        "exists": true
-      },
-      {
-        "path": "agent/extensions/lib/ml/math.ts",
-        "exists": true
-      },
-      {
-        "path": "agent/extensions/lib/ml/session-control.ts",
-        "exists": true
-      },
-      {
-        "path": "agent/extensions/lib/ml/thought-budget.ts",
-        "exists": true
-      },
-      {
-        "path": "agent/extensions/lib/ml/token-economy.ts",
-        "exists": true
-      },
-      {
         "path": "agent/extensions/lib/model-competence.ts",
         "exists": true
       },

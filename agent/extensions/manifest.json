@@ -293,15 +293,7 @@
     "yunuschrome.ts",
     "yunskills.ts",
     "local-cli.ts",
-    "yunskills-active.ts",
-    "ml/config.ts",
-    "ml/context-salience.ts",
-    "ml/engine.ts",
-    "ml/loop-predictor.ts",
-    "ml/math.ts",
-    "ml/session-control.ts",
-    "ml/thought-budget.ts",
-    "ml/token-economy.ts"
+    "yunskills-active.ts"
   ],
   "forks": {
     "extensions/pi-background-tasks": "pi-background-tasks",
