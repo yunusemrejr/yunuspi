@@ -1,5 +1,10 @@
 ## Unreleased
 
+## 0.75.2 — 2026-12-14
+
+- Adaptive Thinking Time keeps a thinking level the session started with when it differs from the settings default (a --thinking flag, a resumed session, a goal), the same as a level picked with /thinking.
+- On Anthropic's API it changes the level only before the first reply, since a later change drops the cached conversation.
+
 ## 0.75.1 — 2026-12-14
 
 - The five smart-control libraries ship like the other library subfolders, so the installed integrity check and CI's short tests pass again.

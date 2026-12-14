@@ -28,13 +28,20 @@ export default function mlEngineExtension(pi: any) {
   let touchedFiles = new Set<string>();
   const checkCmd = /\b(?:node\s+--test|npm\s+test|pytest|cargo\s+test|go\s+test|vitest|jest|tsc\b|eslint|ruff)\b/i;
   let automaticLevel: string | undefined; let settingsQueue: Promise<void> = Promise.resolve();
+  // A level the session started with counts as the user's choice (a --thinking flag, a resumed session, a goal) unless it is
+  // the plain settings default; and on Anthropic's API a thinking change after the first reply drops the cached messages.
+  let startLevelChecked = false, repliedThisSession = false;
+  const settingsDefaultLevel = async (): Promise<string | undefined> => { try { const level = JSON.parse(await fs.readFile(settingsPath, 'utf8'))?.defaultThinkingLevel; return typeof level === 'string' ? level : undefined; } catch { return undefined; } };
   const on = (name: string, handler: (event: any, ctx: any) => any) => pi.on(name, async (event: any, ctx: any) => { try { return await handler(event, ctx); } catch { return undefined; } });
-  const resetLocalCounters = () => { cacheWarm = false; justCompacted = false; lastCacheHitRate = 0; turnIndex = 0; toolResultChars = 0; maxLoopProb = 0; touchedFiles.clear(); };
+  const resetLocalCounters = () => { startLevelChecked = false; repliedThisSession = false; cacheWarm = false; justCompacted = false; lastCacheHitRate = 0; turnIndex = 0; toolResultChars = 0; maxLoopProb = 0; touchedFiles.clear(); };
   on('session_start', async () => { await ready; await engine.reloadSettingsFromDisk(); resetLocalCounters(); engine.onSessionStart(); });
   on('session_tree', () => { resetLocalCounters(); engine.onSessionReset(); });
   on('session_shutdown', async () => { await ready; await settingsQueue; await engine.flush(); });
   on('before_agent_start', async (event, ctx) => {
-    await ready; await engine.reloadSettingsFromDisk(); prompt = event.prompt ?? ''; const model = ctx.model; const result = engine.onBeforeAgentStart({ prompt, model, currentThinkingLevel: pi.getThinkingLevel(), availableThinkingLevels: available(model), ...utilization(ctx), turnIndex, cacheHitRate: lastCacheHitRate, isLocal: localProvider(model ?? '') });
+    await ready; await engine.reloadSettingsFromDisk(); prompt = event.prompt ?? ''; const model = ctx.model;
+    if (!startLevelChecked) { startLevelChecked = true; const start = pi.getThinkingLevel(); if (start !== await settingsDefaultLevel()) engine.onUserThinkingPin(start); }
+    if (repliedThisSession && model?.api === 'anthropic-messages') engine.onUserThinkingPin(pi.getThinkingLevel());
+    const result = engine.onBeforeAgentStart({ prompt, model, currentThinkingLevel: pi.getThinkingLevel(), availableThinkingLevels: available(model), ...utilization(ctx), turnIndex, cacheHitRate: lastCacheHitRate, isLocal: localProvider(model ?? '') });
     const thought = result.thoughtBudget; if (thought.applied && thought.decision?.changed && available(model).includes(thought.decision.level)) { programmatic = true; automaticLevel = thought.decision.level; try { pi.setThinkingLevel(thought.decision.level, { automatic: true }); } finally { programmatic = false; } }
     const sc = result.sessionControl.applied ? result.sessionControl.decision : null;
     const hint = sc?.steeringHint ?? (sc?.shouldSuggestCompact ? `Context degradation hazard elevated (${Math.round(sc.hazard * 100)}%); keep outputs concise or compact soon.` : null);
@@ -63,6 +70,7 @@ export default function mlEngineExtension(pi: any) {
   });
   on('turn_end', (event, ctx) => {
     const usage = event.message?.usage ?? {}; const model = ctx.model;
+    repliedThisSession = true;
     const hitRate = (usage.cacheRead ?? 0) / Math.max(1, (usage.input ?? 0) + (usage.cacheRead ?? 0));
     const isLocal = localProvider(model ?? '');
     lastCacheHitRate = hitRate;

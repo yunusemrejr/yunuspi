@@ -104,7 +104,7 @@ test('ml-engine.ts extension wires lifecycle hooks, user pins, and /ml commands 
     if (prevEnv === undefined) delete process.env.PI_CODING_AGENT_DIR;
     else process.env.PI_CODING_AGENT_DIR = prevEnv;
   });
-  fs.writeFileSync(path.join(agentDir, 'settings.json'), JSON.stringify({ theme: 'dark', keepMe: 42 }, null, 2));
+  fs.writeFileSync(path.join(agentDir, 'settings.json'), JSON.stringify({ theme: 'dark', keepMe: 42, defaultThinkingLevel: 'high' }, null, 2));
 
   const handlers = new Map();
   let cmd;
@@ -137,6 +137,23 @@ test('ml-engine.ts extension wires lifecycle hooks, user pins, and /ml commands 
   const beforePinCalls = setThinkingCalls.length;
   await handlers.get('before_agent_start')({ prompt: 'Fix another simple typo' }, ctx);
   assert.equal(setThinkingCalls.length, beforePinCalls, 'user thinking pin must not be overridden');
+
+  // A session that starts on a level other than the settings default (a --thinking flag, a resumed session) is pinned too.
+  await handlers.get('session_start')({}, ctx);
+  thinking = 'medium';
+  const beforeStartPin = setThinkingCalls.length;
+  await handlers.get('before_agent_start')({ prompt: 'Fix a simple typo' }, ctx);
+  assert.equal(setThinkingCalls.length, beforeStartPin, 'a level chosen at startup must not be overridden');
+
+  // On Anthropic's API a thinking change after the first reply would drop the cached messages: the level stays.
+  await handlers.get('session_start')({}, ctx);
+  thinking = 'high';
+  const anthropicCtx = { ...ctx, model: { ...ctx.model, api: 'anthropic-messages' } };
+  await handlers.get('before_agent_start')({ prompt: 'Fix simple typo in README' }, anthropicCtx);
+  await handlers.get('turn_end')({ message: { usage: { input: 10, output: 5, cacheRead: 100 } } }, anthropicCtx);
+  const afterFirstReply = setThinkingCalls.length;
+  await handlers.get('before_agent_start')({ prompt: 'Fix another simple typo' }, anthropicCtx);
+  assert.equal(setThinkingCalls.length, afterFirstReply, 'no thinking change mid-session on a cached Anthropic conversation');
 
   // /ml commands: list, off, mode, recommend, reset, help
   await cmd.handler('list', ctx);

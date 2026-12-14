@@ -82,7 +82,8 @@ function sandbox() {
 	const model = { id: "m1", reasoning: true, contextWindow: 100_000, maxTokens: 4000, cost: { input: PRICE.input, output: PRICE.output, cacheRead: 0, cacheWrite: 0 } };
 	writeFileSync(join(agent, "models.json"), JSON.stringify({ providers: { fake: { baseUrl: `${origin}/v1`, api: "openai-completions", apiKey: "sk-test", models: [model] } } }), { mode: 0o600 });
 	// Spend must stay clear of the course checks (soft $5) and below the goal's hard ceiling only while the baseline holds.
-	writeFileSync(join(agent, "settings.json"), JSON.stringify({ defaultProvider: "fake", defaultModel: "m1", defaultThinkingLevel: "high", retry: { enabled: false }, run: { hardUsd: CEILING } }));
+	// The thinking-time controller samples a level for the settings default; this test checks the overrun retry's own step down.
+	writeFileSync(join(agent, "settings.json"), JSON.stringify({ defaultProvider: "fake", defaultModel: "m1", defaultThinkingLevel: "high", retry: { enabled: false }, run: { hardUsd: CEILING }, ml: { thoughtBudget: { enabled: false } } }));
 	writeFileSync(join(cwd, "note.txt"), "draft\n");
 	writeFileSync(join(cwd, "note.test.mjs"), `import assert from "node:assert/strict";\nimport { readFileSync } from "node:fs";\nimport { test } from "node:test";\ntest("note", () => assert.equal(readFileSync(new URL("./note.txt", import.meta.url), "utf8"), "final\\n"));\n`);
 	return { dir, agent, cwd, home, sessions: join(dir, "transcripts") };
