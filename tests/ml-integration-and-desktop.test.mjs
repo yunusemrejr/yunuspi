@@ -175,7 +175,7 @@ test('desktop/ml-api.mjs handles list, toggle, setMode, setAll, per-algo reset c
 
   const shadow = await handle({ op: 'setMode', id: 'loopPredictor', mode: 'shadow' });
   assert.equal(shadow.algorithms.find((a) => a.id === 'loopPredictor').mode, 'shadow');
-  assert.equal(shadow.totals.shadowCount, 1);
+  assert.equal(shadow.totals.shadowCount, 2);
 
   // Per-algorithm reset must clear BOTH state.algorithms[id] AND state.models[id] AND recompute totals
   await handle({ op: 'reset', id: 'thoughtBudget' });
@@ -327,4 +327,41 @@ test('MlEngine fail-safe on malformed settings.json, unwritable state dir diagno
   await engine2.flush();
   assert.equal(engine2.getDiagnostics().stateError, null);
   assert.equal(JSON.parse(fs.readFileSync(path.join(stateDir, 'ml-state.json'), 'utf8')).version, 1);
+
+  // Failed tool results (isError OR non-zero exitCode) are NEVER distilled by tokenEconomy
+  const noisyErr = Array.from({ length: 500 }, (_, i) => `diagnostic line ${i}: trace detail`).join('\n');
+  const errRes1 = engine2.onToolResult({ toolCallId: 'e1', toolName: 'bash', input: { command: ['npm', 'test'] }, content: [{ type: 'text', text: noisyErr }], isError: true });
+  assert.equal(errRes1.content[0].text, noisyErr);
+  const errRes2 = engine2.onToolResult({ toolCallId: 'e2', toolName: 'bash', input: { command: 'npm test' }, content: [{ type: 'text', text: noisyErr }], isError: false, exitCode: 1 });
+  assert.equal(errRes2.content[0].text, noisyErr);
+
+  // Per-model deserialize failure keeps stateLoadFailed=true so flush does NOT overwrite corrupt state
+  const badModelState = JSON.stringify({
+    version: 1,
+    algorithms: { thoughtBudget: { totalDecisions: 9, estimatedTokensSaved: 999 } },
+    totals: { totalDecisions: 9, estimatedTokensSaved: 999, avgLatencyMs: 0.1, updatedAt: '2026-12-14T00:00:00Z' },
+    models: { thoughtBudget: { totalDecisions: -999, arms: null } },
+  });
+  fs.writeFileSync(path.join(stateDir, 'ml-state.json'), badModelState);
+  const engine3 = new MlEngine({ agentDir, rng: createRng(55) });
+  await engine3.loadState();
+  assert.ok(engine3.getDiagnostics().stateError?.includes('thoughtBudget'));
+  engine3.onBeforeAgentStart({ prompt: 'Fix typo', currentThinkingLevel: 'high', availableThinkingLevels: ['low', 'high'], contextUtilization: 0.1, contextWindow: 100000, turnIndex: 0, cacheHitRate: 0, isLocal: false });
+  await engine3.flush();
+  assert.equal(fs.readFileSync(path.join(stateDir, 'ml-state.json'), 'utf8'), badModelState);
+
+  // Concurrent sessions flushing to the same ml-state.json merge counts instead of last-writer-wins
+  const concDir = mkTempDir(t, 'yp-ml-concurrent-');
+  const sA = new MlEngine({ agentDir: concDir, rng: createRng(1) });
+  const sB = new MlEngine({ agentDir: concDir, rng: createRng(2) });
+  await Promise.all([sA.loadState(), sB.loadState()]);
+  for (let i = 0; i < 3; i++) {
+    sA.onBeforeAgentStart({ prompt: 'Fix typo A', currentThinkingLevel: 'high', availableThinkingLevels: ['low', 'high'], contextUtilization: 0.1, contextWindow: 100000, turnIndex: i, cacheHitRate: 0, isLocal: false });
+  }
+  for (let i = 0; i < 4; i++) {
+    sB.onBeforeAgentStart({ prompt: 'Fix typo B', currentThinkingLevel: 'high', availableThinkingLevels: ['low', 'high'], contextUtilization: 0.1, contextWindow: 100000, turnIndex: i, cacheHitRate: 0, isLocal: false });
+  }
+  await Promise.all([sA.flush(), sB.flush()]);
+  const merged = JSON.parse(fs.readFileSync(path.join(concDir, 'state', 'ml-state.json'), 'utf8'));
+  assert.equal(merged.algorithms.thoughtBudget.totalDecisions, 7);
 });

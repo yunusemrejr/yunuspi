@@ -150,17 +150,21 @@ test('Algorithm 3 (contextSalience): STRICT warm-prefix byte-stability, cold/com
     { role: 'user', content: 'Apply fix' },
   ];
 
-  // Lock first 6 messages as warm cached prefix
+  // Lock first 6 messages as committed prefix: NEVER rewrite even if cacheWarm is false (only at compaction boundary!)
   model.markPrefixCommitted(messages, 6);
   const frozenBefore = JSON.stringify(messages.slice(0, 6));
   const warmRes = model.distillContext({
-    messages, activePrompt: 'Fix TypeError in src/app.ts',
+    messages, activePrompt: 'Fix unrelated docs',
     cacheWarm: true, atCompactionBoundary: false, expectedRemainingTurns: 20, protectedTailCount: 2,
   });
-  // STRICT INVARIANT: committed warm prefix MUST remain 100% byte-identical!
   assert.equal(JSON.stringify(warmRes.messages.slice(0, 6)), frozenBefore);
+  const coldCommittedRes = model.distillContext({
+    messages, activePrompt: 'Fix unrelated docs',
+    cacheWarm: false, atCompactionBoundary: false, expectedRemainingTurns: 20, protectedTailCount: 2,
+  });
+  assert.equal(JSON.stringify(coldCommittedRes.messages.slice(0, 6)), frozenBefore);
 
-  // At compaction boundary (or cold cache), superseded read c1 IS distilled into a tombstone preserving toolCallId
+  // At compaction boundary, superseded read c1 IS distilled into a tombstone preserving toolCallId
   const compactRes = model.distillContext({
     messages, activePrompt: 'Fix unrelated docs',
     cacheWarm: true, atCompactionBoundary: true, expectedRemainingTurns: 5, protectedTailCount: 2,
@@ -169,6 +173,31 @@ test('Algorithm 3 (contextSalience): STRICT warm-prefix byte-stability, cold/com
   const m2 = compactRes.messages[2];
   assert.equal(m2.toolCallId, 'c1');
   assert.ok(m2.content[0].text.startsWith('[ML-Salience:'));
+
+  // Deterministic replay: passing fresh original history again replays exact same tombstone bytes
+  model.markPrefixCommitted(compactRes.messages, compactRes.messages.length);
+  const replayRes = model.distillContext({
+    messages: [...messages, { role: 'user', content: 'next turn' }],
+    activePrompt: 'Fix unrelated docs',
+    cacheWarm: true, atCompactionBoundary: false, expectedRemainingTurns: 5, protectedTailCount: 2,
+  });
+  assert.equal(JSON.stringify(replayRes.messages.slice(0, compactRes.messages.length)), JSON.stringify(compactRes.messages));
+
+  // Different slices (offset/limit) of the same file are NOT treated as superseding each other
+  const sliceModel = new ContextSalienceModel();
+  const sliceMsgs = [
+    { role: 'user', content: 'read file' },
+    { role: 'assistant', content: [{ type: 'toolCall', id: 's1', name: 'read', arguments: { path: 'big.ts', offset: 1, limit: 100 } }] },
+    { role: 'toolResult', toolCallId: 's1', toolName: 'read', content: [{ type: 'text', text: 'lines 1-100\n' + 'alpha beta gamma delta\n'.repeat(40) }] },
+    { role: 'assistant', content: [{ type: 'toolCall', id: 's2', name: 'read', arguments: { path: 'big.ts', offset: 101, limit: 100 } }] },
+    { role: 'toolResult', toolCallId: 's2', toolName: 'read', content: [{ type: 'text', text: 'lines 101-200\n' + 'epsilon zeta eta theta\n'.repeat(40) }] },
+    { role: 'user', content: 'done' },
+  ];
+  const slicePlan = sliceModel.planCompactionRetention(sliceMsgs, 'read file');
+  // Both slices should have nearly identical high salience (neither penalized as superseded!)
+  const s1Score = slicePlan.find((r) => r.index === 2).score;
+  const s2Score = slicePlan.find((r) => r.index === 4).score;
+  assert.ok(Math.abs(s1Score - s2Score) < 0.25, `different ranges wrongly superseded: s1=${s1Score}, s2=${s2Score}`);
 
   // Self-correction: re-reading a compacted path triggers online perceptron weight update
   const beforeFp = model.getStats().falsePositives;
@@ -226,6 +255,11 @@ test('Algorithm 4 (loopPredictor): detects 1-step repeat, 2-step oscillation, 3-
   m4.recordToolStep({ toolName: 'bash', command: 'run 1', isError: true, error: 'Connection refused on port 5434 retrying database' });
   const r4 = m4.recordToolStep({ toolName: 'bash', command: 'run 1', isError: true, error: 'Connection refused on port 5435 retrying database' });
   assert.ok(r4.pattern === 'entropy_collapse' || r4.pattern === 'error_streak' || r4.loopProbability >= 0.7);
+
+  // Non-string args (array command, object target) must never throw
+  const m5 = new LoopPredictorModel();
+  const safeRes = m5.recordToolStep({ toolName: 'bash', command: ['npm', 'test', '--watch'], target: { file: 'a.ts', line: 10 }, isError: false });
+  assert.equal(safeRes.pattern, 'none');
 });
 
 test('Algorithm 5 (tokenEconomy): ranks zero-cost local Ollama/LM Studio models, distills CRLF + progress spam + multipart, preserves errors, rejects bogus isLocal', () => {

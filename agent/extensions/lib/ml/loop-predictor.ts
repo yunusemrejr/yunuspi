@@ -1,11 +1,17 @@
 import { clamp, fnv1aHex, shannonEntropy, tokenize } from './math.ts';
-export interface ToolStepInput { toolName: string; target?: string; path?: string; command?: string; outcome?: 'ok' | 'err'; isError?: boolean; error?: string; errorMessage?: string }
+export interface ToolStepInput { toolName: unknown; target?: unknown; path?: unknown; command?: unknown; outcome?: 'ok' | 'err'; isError?: boolean; error?: unknown; errorMessage?: unknown }
 export type LoopPattern = 'none' | 'repeat' | 'oscillation' | 'cycle' | 'error_streak' | 'entropy_collapse';
 export interface LoopPrediction { loopProbability: number; pattern: LoopPattern; consecutiveFailures: number; retryFailProb: number; shouldIntervene: boolean; hint: string | null }
 type Entry = { key: string; family: string; error: string; failed: boolean };
 type Posterior = { alpha: number; beta: number };
-const norm = (s: string) => s.toLowerCase().replace(/\\/g, '/').replace(/\s+/g, ' ').trim();
-const signature = (s: string) => norm(s).replace(/0x[0-9a-f]+|\b\d+\b/g, '#').slice(0, 500);
+const coerceText = (v: unknown): string => {
+  if (typeof v === 'string') return v;
+  if (Array.isArray(v)) return v.map(item => (typeof item === 'string' || typeof item === 'number' || typeof item === 'boolean') ? String(item) : '').filter(Boolean).join(' ');
+  if (v && typeof v === 'object') { try { return JSON.stringify(v); } catch { return ''; } }
+  return v === undefined || v === null ? '' : String(v);
+};
+const norm = (s: unknown) => coerceText(s).toLowerCase().replace(/\\/g, '/').replace(/\s+/g, ' ').trim();
+const signature = (s: unknown) => norm(s).replace(/0x[0-9a-f]+|\b\d+\b/g, '#').slice(0, 500);
 function similarity(a: string,b: string): number { const x = new Set(tokenize(a)), y = new Set(tokenize(b)); if (!x.size || !y.size) return 0; let n=0; for (const t of x) if (y.has(t)) n++; return n/(x.size+y.size-n); }
 export class LoopPredictorModel {
   private window: Entry[] = []; private transitions = new Map<string, Map<string, number>>(); private posterior = new Map<string, Posterior>();
@@ -13,8 +19,12 @@ export class LoopPredictorModel {
   private loopsDetected = 0; private successfulPivots = 0; private estimatedTokensSaved = 0; private totalDecisions = 0;
   recordToolStep(step: ToolStepInput): LoopPrediction {
     this.totalDecisions++;
-    const family = norm(step.toolName || 'unknown'); const target = norm(step.target ?? step.path ?? (step.command ?? '').split(/\s+/).slice(0,3).join(' ')); const failed = step.isError === true || step.outcome === 'err';
-    const error = signature(step.error ?? step.errorMessage ?? ''); const key = fnv1aHex(`${family}:${target}:${failed ? 'err':'ok'}`);
+    const family = norm(step?.toolName) || 'unknown';
+    const rawTarget = step?.target ?? step?.path ?? coerceText(step?.command).split(/\s+/).slice(0, 3).join(' ');
+    const target = norm(rawTarget);
+    const failed = step?.isError === true || step?.outcome === 'err';
+    const error = signature(step?.error ?? step?.errorMessage);
+    const key = fnv1aHex(`${family}:${target}:${failed ? 'err':'ok'}`);
     if (this.streak && this.streakFamily) { const pk = `${this.streakFamily}:${Math.min(4,this.streak)}`; const p = this.posterior.get(pk) ?? {alpha:1,beta:1}; p.alpha = 1+(p.alpha-1)*0.99; p.beta = 1+(p.beta-1)*0.99; if (failed && family === this.streakFamily) p.alpha++; else p.beta++; this.posterior.set(pk,p); }
     this.streak = failed ? (family === this.streakFamily ? this.streak+1 : 1) : 0; this.streakFamily = failed ? family : '';
     for (let order=1;order<=3;order++) if (this.window.length >= order) { const state = `${order}:`+this.window.slice(-order).map(x=>x.key).join(','); let next=this.transitions.get(state); if (!next) { if (this.transitions.size>=128) this.transitions.delete(this.transitions.keys().next().value!); next=new Map(); this.transitions.set(state,next); } next.set(key,(next.get(key)??0)+1); if (next.size>24) next.delete(next.keys().next().value!); }
@@ -36,6 +46,6 @@ export class LoopPredictorModel {
   resetSession():void {this.window=[];this.transitions.clear();this.streak=0;this.streakFamily='';this.cooldown=0;this.pending=null;}
   getStats(){return {totalDecisions:this.totalDecisions,loopsDetected:this.loopsDetected,successfulPivots:this.successfulPivots,estimatedTokensSaved:this.estimatedTokensSaved,windowSize:this.window.length,transitionStates:this.transitions.size};}
   serialize(){return {posterior:[...this.posterior],totalDecisions:this.totalDecisions,loopsDetected:this.loopsDetected,successfulPivots:this.successfulPivots,estimatedTokensSaved:this.estimatedTokensSaved};}
-  deserialize(data:unknown):void {if(!data || typeof data!=='object')return; const d=data as Record<string,unknown>; if(!Array.isArray(d.posterior))return; const p=new Map<string,Posterior>(); for(const item of d.posterior.slice(0,512)) {if(!Array.isArray(item)||typeof item[0]!=='string'||!item[1]||typeof item[1]!=='object')continue; const x=item[1] as Posterior; if(Number.isFinite(x.alpha)&&x.alpha>0&&Number.isFinite(x.beta)&&x.beta>0)p.set(item[0],{alpha:x.alpha,beta:x.beta});} this.posterior=p; for(const k of ['totalDecisions','loopsDetected','successfulPivots','estimatedTokensSaved'] as const) if(typeof d[k]==='number'&&Number.isFinite(d[k])&&(d[k] as number)>=0)this[k]=d[k] as number; this.resetSession();}
+  deserialize(data:unknown):boolean {if(!data || typeof data!=='object')return false; const d=data as Record<string,unknown>; if(!Array.isArray(d.posterior))return false; const p=new Map<string,Posterior>(); for(const item of d.posterior.slice(0,512)) {if(!Array.isArray(item)||typeof item[0]!=='string'||!item[1]||typeof item[1]!=='object')continue; const x=item[1] as Posterior; if(Number.isFinite(x.alpha)&&x.alpha>0&&Number.isFinite(x.beta)&&x.beta>0)p.set(item[0],{alpha:x.alpha,beta:x.beta});} this.posterior=p; for(const k of ['totalDecisions','loopsDetected','successfulPivots','estimatedTokensSaved'] as const) if(typeof d[k]==='number'&&Number.isFinite(d[k])&&(d[k] as number)>=0)this[k]=d[k] as number; this.resetSession(); return true;}
   reset():void {this.posterior.clear();this.totalDecisions=this.loopsDetected=this.successfulPivots=this.estimatedTokensSaved=0;this.resetSession();}
 }

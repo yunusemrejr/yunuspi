@@ -84,25 +84,25 @@ export class ThoughtBudgetController {
   }
   getStats() { return { totalDecisions: this.totalDecisions, totalUpdates: this.totalUpdates, estimatedTokensSaved: this.estimatedTokensSaved, lastDecision: this.lastDecision && { ...this.lastDecision, features: [...this.lastDecision.features] }, arms: structuredClone(this.arms) }; }
   serialize() { return this.getStats(); }
-  deserialize(data: unknown): void {
-    if (!isRecord(data)) return;
+  deserialize(data: unknown): boolean {
+    if (!isRecord(data)) return false;
     const { totalDecisions, totalUpdates, estimatedTokensSaved, arms: rawArms, lastDecision: rawDecision } = data;
-    if (!isNonnegativeInteger(totalDecisions) || !isNonnegativeInteger(totalUpdates) || !isFiniteNumber(estimatedTokensSaved) || estimatedTokensSaved < 0 || !isRecord(rawArms)) return;
+    if (!isNonnegativeInteger(totalDecisions) || !isNonnegativeInteger(totalUpdates) || !isFiniteNumber(estimatedTokensSaved) || estimatedTokensSaved < 0 || !isRecord(rawArms)) return false;
 
     const arms = {} as Record<ThoughtArm, ArmState>;
     for (const a of THOUGHT_ARMS) {
       const v = rawArms[a];
-      if (!isRecord(v)) return;
+      if (!isRecord(v)) return false;
       const aInv = v.aInv, b = v.b, pulls = v.pulls, rewardSum = v.rewardSum, avgThinkingTokens = v.avgThinkingTokens;
-      if (!Array.isArray(aInv) || aInv.length !== 64 || !Array.isArray(b) || b.length !== 8 || !aInv.every(isFiniteNumber) || !b.every(isFiniteNumber) || !isNonnegativeInteger(pulls) || !isFiniteNumber(rewardSum) || !isFiniteNumber(avgThinkingTokens) || avgThinkingTokens < 0) return;
+      if (!Array.isArray(aInv) || aInv.length !== 64 || !Array.isArray(b) || b.length !== 8 || !aInv.every(isFiniteNumber) || !b.every(isFiniteNumber) || !isNonnegativeInteger(pulls) || !isFiniteNumber(rewardSum) || !isFiniteNumber(avgThinkingTokens) || avgThinkingTokens < 0) return false;
       const m = aInv as number[];
       const l = Array<number>(64).fill(0);
       for (let i = 0; i < 8; i++) for (let j = 0; j <= i; j++) {
-        if (Math.abs(m[i * 8 + j] - m[j * 8 + i]) > 1e-8) return;
+        if (Math.abs(m[i * 8 + j] - m[j * 8 + i]) > 1e-8) return false;
         let value = m[i * 8 + j];
         for (let k = 0; k < j; k++) value -= l[i * 8 + k] * l[j * 8 + k];
         if (i === j) {
-          if (!(value > 0)) return;
+          if (!(value > 0)) return false;
           l[i * 8 + j] = Math.sqrt(value);
         } else {
           l[i * 8 + j] = value / l[j * 8 + j];
@@ -113,9 +113,9 @@ export class ThoughtBudgetController {
 
     let lastDecision: ThoughtDecision | null = null;
     if (rawDecision !== null) {
-      if (!isRecord(rawDecision)) return;
+      if (!isRecord(rawDecision)) return false;
       const { level, changed, skippedReason, features, estimatedTokensSaved: decisionSaved } = rawDecision;
-      if (!THOUGHT_LEVELS.includes(level) || typeof changed !== 'boolean' || (skippedReason !== undefined && !THOUGHT_SKIPPED_REASONS.has(skippedReason)) || !Array.isArray(features) || features.length !== 8 || !features.every((x: unknown) => isFiniteNumber(x) && x >= 0 && x <= 1) || !isFiniteNumber(decisionSaved) || decisionSaved < 0) return;
+      if (!THOUGHT_LEVELS.includes(level) || typeof changed !== 'boolean' || (skippedReason !== undefined && !THOUGHT_SKIPPED_REASONS.has(skippedReason)) || !Array.isArray(features) || features.length !== 8 || !features.every((x: unknown) => isFiniteNumber(x) && x >= 0 && x <= 1) || !isFiniteNumber(decisionSaved) || decisionSaved < 0) return false;
       lastDecision = {
         level: level as ThoughtLevel,
         changed,
@@ -130,6 +130,7 @@ export class ThoughtBudgetController {
     this.totalUpdates = totalUpdates;
     this.estimatedTokensSaved = estimatedTokensSaved;
     this.lastDecision = lastDecision;
+    return true;
   }
   static deserialize(serialized: string | Record<string, unknown>): ThoughtBudgetController {
     const model = new ThoughtBudgetController();

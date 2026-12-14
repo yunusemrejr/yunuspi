@@ -124,7 +124,7 @@ test('ML config registry, normalization, kill switch, summary, and cross-OS path
 
   const def = defaultMlSettings();
   for (const id of ML_ALGORITHM_IDS) {
-    assert.deepEqual(def[id], { enabled: true, mode: 'active' });
+    assert.deepEqual(def[id], { enabled: true, mode: id === 'contextSalience' ? 'shadow' : 'active' });
   }
 
   const normalized = normalizeMlSettings({
@@ -135,15 +135,15 @@ test('ML config registry, normalization, kill switch, summary, and cross-OS path
   });
   assert.deepEqual(normalized.thoughtBudget, { enabled: false, mode: 'active' });
   assert.deepEqual(normalized.sessionControl, { enabled: true, mode: 'shadow' });
-  assert.deepEqual(normalized.contextSalience, { enabled: true, mode: 'active' });
+  assert.deepEqual(normalized.contextSalience, { enabled: true, mode: 'shadow' });
   assert.deepEqual(normalized.loopPredictor, { enabled: true, mode: 'active' });
 
   assert.equal(isMlGloballyDisabled({ PI_ML: 'off' }), true);
   assert.equal(isMlGloballyDisabled({ PI_ML: '0' }), true);
   assert.equal(isMlGloballyDisabled({ PI_ML: 'on' }), false);
 
-  assert.equal(summarizeMlSettings(def), '5/5 on');
-  assert.equal(summarizeMlSettings(normalized), '3 on, 1 shadow / 5');
+  assert.equal(summarizeMlSettings(def), '4 on, 1 shadow / 5');
+  assert.equal(summarizeMlSettings(normalized), '2 on, 2 shadow / 5');
 
   const p = resolveMlStatePath('/tmp/custom-agent');
   assert.equal(p, path.join(path.resolve('/tmp/custom-agent'), 'state', 'ml-state.json'));

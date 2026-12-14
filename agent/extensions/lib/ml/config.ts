@@ -59,7 +59,7 @@ export const ML_ALGORITHMS: readonly MlAlgorithmMeta[] = [
     algorithm: 'Online Averaged Perceptron + BM25 + Prefix-Epoch Lock',
     summary: 'Scores historical tool outputs for relevance and supersession, compacting stale artifacts only at cache-safe boundaries and self-correcting on re-reads.',
     defaultEnabled: true,
-    defaultMode: 'active',
+    defaultMode: 'shadow',
   },
   {
     id: 'loopPredictor',
