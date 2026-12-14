@@ -156,6 +156,7 @@ test('passive totals refresh an owned child receipt even when the parent revisio
   assert.equal(pending.messages, undefined);
   assert.equal(pending.stats.cost, 0.25);
   assert.equal(pending.stats.costLabel, '$0.250000+?');
+  assert.equal(pending.stats.costGaps.delegated, true);
   append(childFile, hosted('completed', 0));
   assert.equal((await readHistory({ ...f, statsOnly: true })).stats.costLabel, '$0.250000');
 

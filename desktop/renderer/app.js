@@ -40,6 +40,13 @@ function passiveStatsPrefix(id, text) {
   return prefix.startsWith('/') && statsCommands.some(command => command.startsWith(prefix)) &&
     !workspace.runtime.some(worker => worker.id === id);
 }
+function costExplanation(stats) {
+  if (stats?.accountingIncomplete) return 'Part of the saved conversation could not be read.';
+  const gaps = stats?.costGaps;
+  if (!gaps) return '';
+  const sources = ['main', 'delegated', 'helpers'].filter(key => gaps[key]);
+  return [gaps.pending ? `${gaps.pending} pending` : '', sources.length ? `Missing prices for ${sources.join(', ')}` : ''].filter(Boolean).join(' · ');
+}
 // The core's cost label is a compact footer token ("sub", "$?", "$~1.20+?"); spell it out here.
 const costText = stats => {
   // No label means the accounting could not be read: say nothing rather than "unknown".
@@ -49,7 +56,7 @@ const costText = stats => {
   if (label.startsWith('sub')) return `subscription${label.includes('+?') ? ', some cost unknown' : ''}`;
   if (label === '$?') return 'cost unknown';
   // "$~0.002000" reads as "~$0.0020": the tilde leads, and the figure keeps at most four decimals.
-  const figure = label.replace(/^\$(~?)(\d+)\.(\d+)/, (_, tilde, whole, decimals) => `${tilde}$${decimals.length > 4 ? Number(`${whole}.${decimals}`).toFixed(4) : `${whole}.${decimals}`}`);
+  const figure = label.replace(/^\$(~?)(\d+)\.(\d+)/, (_, tilde, whole, decimals) => `${tilde}$${decimals.length > 4 && Number(`${whole}.${decimals}`) >= 0.0001 ? Number(`${whole}.${decimals}`).toFixed(4) : `${whole}.${decimals}`}`);
   return `${figure.replace(' (sub)', ' incl. subscription').replace('+?', ' + unknown')} total`;
 };
 const tryAction = task => Promise.resolve().then(task).catch(error => toast(safeError(error), 'error'));
@@ -235,7 +242,7 @@ function renderChrome() {
   // A `~` in the cost label marks an estimate: say so in the tooltip and to a screen reader. Token totals are measured.
   const usage = $('usage-caption'), estimated = Boolean(stats) && String(stats.costLabel ?? '').includes('~');
   usage.textContent = stats ? [`${Number(stats.tokens?.total || 0).toLocaleString()} tokens`, costText(stats)].filter(Boolean).join(' · ') : '';
-  usage.title = estimated ? 'The cost is estimated' : '';
+  usage.title = [estimated ? 'The cost is estimated' : '', costExplanation(stats)].filter(Boolean).join(' · ');
   if (estimated) usage.append(element('span', 'sr-only', ' (estimated)'));
   const eaten = stats?.contextUsage?.percent, pie = $('context-pie');
   pie.hidden = !(typeof eaten === 'number' && Number.isFinite(eaten));
@@ -684,7 +691,7 @@ function renderContext() {
     if (state.stats) fragment.append(contextCard('This session', 'chat', `${state.stats.userMessages} requests · ${state.stats.toolCalls} tool calls · ${state.stats.totalMessages} messages`));
     if (state.stats?.costLabel) {
       const parts = Object.entries({ Main: state.stats.costParts?.main, Delegated: state.stats.costParts?.delegated, Helpers: state.stats.costParts?.helpers }).filter(([, cost]) => cost > 0);
-      fragment.append(contextCard('Total cost', 'chat', `${costText(state.stats)}${parts.length > 1 ? ` · ${parts.map(([name, cost]) => `${name} $${cost.toFixed(3)}`).join(' · ')}` : ''}`));
+      fragment.append(contextCard('Total cost', 'chat', `${[costText(state.stats), costExplanation(state.stats)].filter(Boolean).join(' · ')}${parts.length > 1 ? ` · ${parts.map(([name, cost]) => `${name} $${cost.toFixed(3)}`).join(' · ')}` : ''}`));
     }
     for (const [key, value] of viewOf(activeId).widgets) {
       if (!value) continue;

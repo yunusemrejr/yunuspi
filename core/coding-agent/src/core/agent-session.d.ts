@@ -209,6 +209,7 @@ export interface SessionStats {
     /** `cost` formatted with partial (`+?`), estimate (`~`) and subscription markers. */
     costLabel: string;
     accountingIncomplete?: true;
+    costGaps?: { pending: number; main: boolean; delegated: boolean; helpers: boolean };
     costParts: { main: number; delegated: number; helpers: number };
     costRoutes: Array<{ route: string; cost: number }>;
     contextUsage?: ContextUsage;

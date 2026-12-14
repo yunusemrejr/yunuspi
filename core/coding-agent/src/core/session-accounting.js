@@ -527,6 +527,10 @@ export function collectSessionStats(entries) {
     tokens: {input, output, cacheRead, cacheWrite, total: input + output + cacheRead + cacheWrite},
     cost: accounting.total,
     costLabel: accounting.formatted,
+    ...(accounting.unknown ? { costGaps: {
+      pending: accounting.pending,
+      main: accounting.main.unknown, delegated: accounting.children.unknown, helpers: accounting.auxiliary.unknown,
+    } } : {}),
     costParts: {main:spent(accounting.main), delegated:spent(accounting.children), helpers:spent(accounting.auxiliary)},
     costRoutes: [...byRoute].filter(([, cost]) => cost > 0).sort((a, b) => b[1] - a[1]).map(([route, cost]) => ({route, cost})),
   };
