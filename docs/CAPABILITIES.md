@@ -1220,7 +1220,7 @@ Tool names come from literal registrations and source-owned factory definitions,
 - /bg — [`agent/extensions/pi-background-tasks/src/extension.ts`](../agent/extensions/pi-background-tasks/src/extension.ts) (line 645)
 - /bg-clear — [`agent/extensions/pi-background-tasks/src/extension.ts`](../agent/extensions/pi-background-tasks/src/extension.ts) (line 679)
 - /budget — [`agent/extensions/cost-governor.ts`](../agent/extensions/cost-governor.ts) (line 1147)
-- /catalog-status — [`agent/extensions/live-models.ts`](../agent/extensions/live-models.ts) (line 1910)
+- /catalog-status — [`agent/extensions/live-models.ts`](../agent/extensions/live-models.ts) (line 1911)
 - /commands — [`agent/extensions/session-signals.ts`](../agent/extensions/session-signals.ts) (line 1191)
 - /cost — [`agent/extensions/session-signals.ts`](../agent/extensions/session-signals.ts) (line 1077)
 - /curator — [`agent/extensions/pi-web-access/index.ts`](../agent/extensions/pi-web-access/index.ts) (line 108)
@@ -1244,7 +1244,7 @@ Tool names come from literal registrations and source-owned factory definitions,
 - /lens-toggle — [`agent/extensions/pi-lens/dist/index.js`](../agent/extensions/pi-lens/dist/index.js) (line 113883)
 - /lens-tools — [`agent/extensions/pi-lens/dist/index.js`](../agent/extensions/pi-lens/dist/index.js) (line 114120)
 - /lens-widget-toggle — [`agent/extensions/pi-lens/dist/index.js`](../agent/extensions/pi-lens/dist/index.js) (line 113897)
-- /local-models — [`agent/extensions/live-models.ts`](../agent/extensions/live-models.ts) (line 1892)
+- /local-models — [`agent/extensions/live-models.ts`](../agent/extensions/live-models.ts) (line 1893)
 - /logs — [`agent/extensions/pi-background-tasks/src/extension.ts`](../agent/extensions/pi-background-tasks/src/extension.ts) (line 702)
 - /memory-prime — [`agent/extensions/pi-memory/priming.ts`](../agent/extensions/pi-memory/priming.ts) (line 222)
 - /metrics — [`agent/extensions/lib/session-telemetry.ts`](../agent/extensions/lib/session-telemetry.ts) (line 67)
@@ -1298,6 +1298,7 @@ This section reports source owners with explicit MCP or wrapper/adapter/client e
 - [`agent/extensions/lib/harness-capabilities.ts`](../agent/extensions/lib/harness-capabilities.ts) — `MCP`
 - [`agent/extensions/lib/image-generate.ts`](../agent/extensions/lib/image-generate.ts) — `wrapper/adapter`
 - [`agent/extensions/lib/jev-client.ts`](../agent/extensions/lib/jev-client.ts) — `wrapper/adapter`
+- [`agent/extensions/lib/local-models.ts`](../agent/extensions/lib/local-models.ts) — `wrapper/adapter`
 - [`agent/extensions/lib/project-intelligence-impl.ts`](../agent/extensions/lib/project-intelligence-impl.ts) — `wrapper/adapter`
 - [`agent/extensions/lib/project-intelligence/client.mjs`](../agent/extensions/lib/project-intelligence/client.mjs) — `wrapper/adapter`
 - [`agent/extensions/lib/tool-discovery.ts`](../agent/extensions/lib/tool-discovery.ts) — `wrapper/adapter`
@@ -1510,6 +1511,7 @@ The manifest is the source of truth for the shipped extension, library, fork, su
 - [`agent/extensions/lib/jev-fusion.ts`](../agent/extensions/lib/jev-fusion.ts)
 - [`agent/extensions/lib/lean-policy.ts`](../agent/extensions/lib/lean-policy.ts)
 - [`agent/extensions/lib/local-cli.ts`](../agent/extensions/lib/local-cli.ts)
+- [`agent/extensions/lib/local-installs.ts`](../agent/extensions/lib/local-installs.ts)
 - [`agent/extensions/lib/local-intelligence.mjs`](../agent/extensions/lib/local-intelligence.mjs)
 - [`agent/extensions/lib/local-models.ts`](../agent/extensions/lib/local-models.ts)
 - [`agent/extensions/lib/machine-facts.ts`](../agent/extensions/lib/machine-facts.ts)
@@ -1542,6 +1544,7 @@ The manifest is the source of truth for the shipped extension, library, fork, su
 - [`agent/extensions/lib/office-read.ts`](../agent/extensions/lib/office-read.ts)
 - [`agent/extensions/lib/office-render.ts`](../agent/extensions/lib/office-render.ts)
 - [`agent/extensions/lib/office-zip.ts`](../agent/extensions/lib/office-zip.ts)
+- [`agent/extensions/lib/ollama-chat.ts`](../agent/extensions/lib/ollama-chat.ts)
 - [`agent/extensions/lib/output-distiller.ts`](../agent/extensions/lib/output-distiller.ts)
 - [`agent/extensions/lib/output-overrun.ts`](../agent/extensions/lib/output-overrun.ts)
 - [`agent/extensions/lib/owner-recall.ts`](../agent/extensions/lib/owner-recall.ts)

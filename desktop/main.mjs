@@ -14,7 +14,7 @@ import { readHistory, closeHistoryReaders, cancelPendingHistoryReads, withTransc
 import { getRecoveredInput, listRecoveredInput, validateDesktopImages } from './recovered-input.mjs';
 import { applyTeamValue, readTeam } from './renderer/team-settings.mjs';
 import { teamCatalog } from './team-catalog.mjs';
-import { createLocalModelsApi } from './local-models-api.mjs';
+import { createLocalModelsApi, localModelsSignature } from './local-models-api.mjs';
 import { createModelChoices } from './model-choices.mjs';
 import { accountCatalogGuard, refreshWorkerCatalogs } from './catalog-refresh.mjs';
 import { createUpstreamCatalog } from './openrouter-upstreams.mjs';
@@ -129,7 +129,8 @@ function fileSignature(files) {
   return createHash('sha256').update(parts.join('|')).digest('hex');
 }
 const accountSignature = () => fileSignature(['auth.json', ...(process.env.YUNUSPI_CODEX_CLI_LOGIN === '0' ? [] : [codexCliAuthPath()]), 'models.json']);
-const teamModelsSignature = () => accountSignature() + fileSignature(['live-model-catalog.json', 'models-store.json']);
+// The local servers of settings.json are part of what the pickers list: only that block is hashed, so any other setting leaves the lists cached.
+const teamModelsSignature = () => accountSignature() + fileSignature(['live-model-catalog.json', 'models-store.json']) + localModelsSignature(agentDir);
 async function withTemporaryWorker(run) {
   const entry = path.join(root, 'core/coding-agent/dist/rpc-entry.js');
   if (!fs.existsSync(entry)) throw Error('Build the owned core with npm run build:core first.');

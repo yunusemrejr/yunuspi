@@ -2874,7 +2874,7 @@
       {
         "name": "catalog-status",
         "source": "agent/extensions/live-models.ts",
-        "line": 1910
+        "line": 1911
       },
       {
         "name": "commands",
@@ -2994,7 +2994,7 @@
       {
         "name": "local-models",
         "source": "agent/extensions/live-models.ts",
-        "line": 1892
+        "line": 1893
       },
       {
         "name": "logs",
@@ -4259,7 +4259,7 @@
       }
     ],
     "coverage": {
-      "sourceFiles": 763,
+      "sourceFiles": 765,
       "registrationSites": 72,
       "indirectRegistrationSites": 21,
       "stableRegistrationRows": 88,
@@ -4869,6 +4869,10 @@
         "exists": true
       },
       {
+        "path": "agent/extensions/lib/local-installs.ts",
+        "exists": true
+      },
+      {
         "path": "agent/extensions/lib/local-intelligence.mjs",
         "exists": true
       },
@@ -4994,6 +4998,10 @@
       },
       {
         "path": "agent/extensions/lib/office-zip.ts",
+        "exists": true
+      },
+      {
+        "path": "agent/extensions/lib/ollama-chat.ts",
         "exists": true
       },
       {
@@ -6684,6 +6692,12 @@
       },
       {
         "source": "agent/extensions/lib/jev-client.ts",
+        "signals": [
+          "wrapper/adapter"
+        ]
+      },
+      {
+        "source": "agent/extensions/lib/local-models.ts",
         "signals": [
           "wrapper/adapter"
         ]

@@ -6,6 +6,7 @@ import {
 } from "./lib/model-directory.ts";
 import {boundedContextLimit,normalizeModelLimits} from "./lib/context-limits.ts";
 import { localModelsHandler, registerLocalModels, type LocalModelsSetting } from "./lib/local-models.ts";
+import { streamOllamaChat } from "./lib/ollama-chat.ts";
 /**
  * Live Model Catalog — auto-lists provider models that the native pi.dev
  * catalog does not carry yet.
@@ -1887,7 +1888,7 @@ export default async function registerLiveModels(
 ): Promise<void> {
 	// A local server may not take over a provider id the harness already has.
 	const reservedProviderIds = new Set<string>([...getBuiltinProviders(), ...Object.keys(DEFAULT_BASE_URLS), ...Object.keys(REFRESHERS)]);
-	const localModels = registerLocalModels(pi, AGENT_DIR, { reservedIds: reservedProviderIds });
+	const localModels = registerLocalModels(pi, AGENT_DIR, { reservedIds: reservedProviderIds, ollamaStream: streamOllamaChat });
 	const localProviderIds = localModels.ids;
 	pi.registerCommand?.("local-models", {
 		description: "Show, add or remove local and self-hosted inference servers (LM Studio, Ollama, llama.cpp, any OpenAI-compatible server)",

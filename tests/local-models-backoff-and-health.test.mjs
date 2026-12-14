@@ -4,10 +4,12 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { gunzipSync } from 'node:zlib';
-import { registerLocalModels } from '../agent/extensions/lib/local-models.ts';
+import { registerLocalModels as register } from '../agent/extensions/lib/local-models.ts';
+import { fakeInstallDeps } from './helpers/install-fixtures.mjs';
 import healthLog from '../agent/extensions/health-log.ts';
 import { sharedCapabilityHealth } from '../agent/extensions/lib/capability-health.ts';
 
+const registerLocalModels = (pi, dir) => register(pi, dir, { installDeps: fakeInstallDeps().deps });
 const sink = Symbol.for('yunus-pi.health.v1');
 test('local server adaptive TTL, health transitions, force and recovery', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'local-backoff-'));
@@ -18,8 +20,9 @@ test('local server adaptive TTL, health transitions, force and recovery', async 
     fs.writeFileSync(path.join(dir, 'models.json'), JSON.stringify({ providers: { 'ollama-local': {} } }));
     Date.now = () => now;
     globalThis[sink] = (kind, data) => { if (kind === 'local.refresh') events.push(data); };
-    globalThis.fetch = async () => {
-      calls++;
+    globalThis.fetch = async (url) => {
+      // A probe is one model-list request; the per-model detail request that follows a list is not counted.
+      if (!String(url).endsWith('/api/show')) calls++;
       if (mode === 'absent') throw new TypeError('offline');
       if (mode === 'unavailable') return new Response('{}', { status: 500 });
       return new Response(JSON.stringify({ models: mode === 'models' ? [{ name: 'fixture', context_length: 4096 }] : [] }));

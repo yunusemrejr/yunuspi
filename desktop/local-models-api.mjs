@@ -1,19 +1,38 @@
 // Local and self-hosted inference servers in Settings, main-process side. The harness's own
 // lib decides what a valid server is and what its model list says, loaded as it is, so Settings
-// and /local-models never disagree. A server is asked only when the user opens the tab, presses
-// Test or Refresh: nothing here runs at start-up, and nothing starts, loads or downloads a model.
-// Free of Electron for node --test.
+// and /local-models never disagree. A server is asked only when a picker or the Local models tab
+// opens, or on Test or Refresh. Only the `start` op, answering a click on Start, launches a server;
+// nothing here loads or downloads a model. Free of Electron for node --test.
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const OPS = new Set(['list', 'probe', 'test', 'add', 'remove', 'auto', 'saveKey']);
+const OPS = new Set(['list', 'probe', 'test', 'add', 'remove', 'auto', 'saveKey', 'installs', 'start']);
+/** The two programs the harness detects on this computer, by the kind it speaks to. */
+const INSTALLED_PROGRAMS = { lmstudio: 'LM Studio', ollama: 'Ollama' };
+const MAX_MODEL_IDS = 64;
+const INSTALL_PROBE_MS = 2_000;
 const text = (value, max) => (typeof value === 'string' ? value.slice(0, max) : '');
 /** A field of the add form: absent counts as empty, a non-string or an over-long one is refused, never cut short. */
 function within(value, max, label) {
   if (value === undefined || value === null) return '';
   if (typeof value !== 'string' || value.length > max) throw Error(`${label} is too long or not text.`);
   return value;
+}
+
+/** A hash of only the `localModels` block of settings.json, so a model list cached for other servers is never reused. */
+export function localModelsSignature(agentDir) {
+  let block;
+  try { block = JSON.parse(fs.readFileSync(path.join(agentDir, 'settings.json'), 'utf8'))?.localModels; } catch { block = undefined; }
+  return createHash('sha256').update(JSON.stringify(block ?? null)).digest('hex');
+}
+
+/** The ids of a form's "Model ids" field: comma or line separated, trimmed, each once. */
+function modelIdsOf(value) {
+  const ids = [...new Set(within(value, 8192, 'The model ids').split(/[\n,]+/).map(id => id.trim()).filter(Boolean))];
+  if (ids.length > MAX_MODEL_IDS) throw Error(`Up to ${MAX_MODEL_IDS} model ids can be listed.`);
+  return ids;
 }
 
 /**
@@ -46,13 +65,14 @@ export function createLocalModelsApi({ libDirs, agentDir, settingsManager, readK
   const load = async () => (lib ??= await loadLocalModelsLib(libDirs));
 
   const read = async () => {
-    const { loadLocalConfig, readLocalServers } = await load();
+    const { loadLocalConfig, readLocalServers, localEndpoints } = await load();
     const config = loadLocalConfig(agentDir);
     // A stored login under a server's own id (its key) does not make the id another provider's.
     const reserved = new Set(await reservedIds());
     const own = config.settings?.localModels?.servers;
     for (const entry of Array.isArray(own) ? own : []) if (typeof entry?.id === 'string') reserved.delete(entry.id);
-    const found = readLocalServers(config.settings, config.modelsJson, { reservedIds: reserved });
+    // The servers found on this computer listen where their own settings say (LM Studio's port file, OLLAMA_HOST).
+    const found = readLocalServers(config.settings, config.modelsJson, { reservedIds: reserved, ...(localEndpoints ? { endpoints: localEndpoints() } : {}) });
     return { config, ...found, reserved, issues: [...config.issues, ...found.issues] };
   };
   const block = config => (config.settings?.localModels && typeof config.settings.localModels === 'object' && !Array.isArray(config.settings.localModels) ? { ...config.settings.localModels } : {});
@@ -81,9 +101,10 @@ export function createLocalModelsApi({ libDirs, agentDir, settingsManager, readK
     const context = within(draft.contextWindow, 12, 'The context length').trim();
     if (context && !/^\d+$/.test(context)) throw Error('The context length must be a whole number of tokens.');
     const { reserved } = await read();
+    const models = modelIdsOf(draft.models);
     const id = suggestLocalServerId(kind, baseUrl, new Set([...taken, ...reserved]));
     const checked = validateLocalServer(
-      { id, kind, baseUrl, ...(name ? { name } : {}), ...(context ? { contextWindow: Number(context) } : {}) },
+      { id, kind, baseUrl, ...(name ? { name } : {}), ...(context ? { contextWindow: Number(context) } : {}), ...(models.length ? { models } : {}) },
       { reservedIds: reserved, takenIds: taken },
     );
     if (!checked.ok) throw Error(checked.error);
@@ -92,12 +113,12 @@ export function createLocalModelsApi({ libDirs, agentDir, settingsManager, readK
     return { setting: checked.server, server, key: within(draft.key, 8192, 'The API key').trim() };
   };
 
-  const ask = async (server, apiKey) => {
+  const ask = async (server, apiKey, timeoutMs = 15_000) => {
     const { probeLocalServer, loopbackBase } = await load();
     if (process.env.PI_OFFLINE === '1' && !loopbackBase(server.apiBase)) {
       return { ok: false, absent: false, refused: false, error: 'Offline mode is on (PI_OFFLINE=1). Servers on other computers are not asked.', notes: [], models: [] };
     }
-    return shapeProbe(await probeLocalServer(server, { apiKey: apiKey || undefined, signal: AbortSignal.timeout(15_000) }));
+    return shapeProbe(await probeLocalServer(server, { apiKey: apiKey || undefined, signal: AbortSignal.timeout(timeoutMs) }));
   };
 
   const idOf = value => {
@@ -120,6 +141,34 @@ export function createLocalModelsApi({ libDirs, agentDir, settingsManager, readK
           enabled: server.enabled, contextWindow: server.contextWindow ?? null, keySaved: Boolean(await readKey(server.id)),
         }))),
       };
+    }
+    if (op === 'installs') {
+      if (process.env.PI_LOCAL_MODELS === 'off') return [];
+      const { detectLocalInstalls } = await load();
+      if (typeof detectLocalInstalls !== 'function') throw Error('This YunusPi cannot look for LM Studio or Ollama. Run yunuspi update.');
+      // Running means the program's own server answered within 2 s (a server that wants a key still answers).
+      const running = async install => {
+        try {
+          const { server } = await draftServer({ draft: { kind: install.kind, baseUrl: install.baseUrl } }, new Set());
+          const probe = await ask(server, undefined, INSTALL_PROBE_MS);
+          return probe.ok || probe.refused;
+        } catch { return false; }
+      };
+      const found = (await detectLocalInstalls()).filter(install => Object.hasOwn(INSTALLED_PROGRAMS, install?.kind));
+      return Promise.all(found.map(async install => ({
+        kind: install.kind, name: INSTALLED_PROGRAMS[install.kind], installed: install.installed === true, running: await running(install),
+        baseUrl: text(install.baseUrl, 2048), modelCount: Array.isArray(install.models) ? install.models.length : 0,
+        startHint: text(install.startHint, 400), canStart: install.canStart === true,
+      })));
+    }
+    if (op === 'start') {
+      const kind = text(input.kind, 20);
+      if (!Object.hasOwn(INSTALLED_PROGRAMS, kind)) throw Error('Choose LM Studio or Ollama.');
+      if (process.env.PI_LOCAL_MODELS === 'off') throw Error('Local models are turned off by PI_LOCAL_MODELS=off.');
+      const { startLocalServer } = await load();
+      if (typeof startLocalServer !== 'function') throw Error('This YunusPi cannot start LM Studio or Ollama. Run yunuspi update.');
+      const answer = await startLocalServer(kind);
+      return { ok: answer?.ok === true, message: text(answer?.message, 1000) };
     }
     if (op === 'probe') {
       const id = idOf(input.id);

@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
+import { fakeInstallDeps } from './helpers/install-fixtures.mjs';
 
 // Values the public-safety scan (scripts/check-public.mjs) would flag are assembled at run time.
 const lan = (...octets) => octets.join('.');
@@ -15,7 +16,9 @@ const agent = [path.join(root, 'agent'), path.resolve(root, '..', 'agent'), path
   fs.existsSync(path.join(p, 'extensions/lib/local-models.ts')),
 );
 const lib = await import(pathToFileURL(path.join(agent, 'extensions/lib/local-models.ts')));
-const { readLocalServers, validateLocalServer, probeLocalServer, suggestLocalServerId, registerLocalModels, localModelsHandler, MIN_USEFUL_CONTEXT, MAX_SERVERS } = lib;
+const { readLocalServers, validateLocalServer, probeLocalServer, suggestLocalServerId, localModelsHandler, MIN_USEFUL_CONTEXT, DEFAULT_LOCAL_CONTEXT, MAX_SERVERS } = lib;
+/** The registration as the harness makes it, on a computer with neither LM Studio nor Ollama installed. */
+const registerLocalModels = (pi, dir, options = {}) => lib.registerLocalModels(pi, dir, { installDeps: fakeInstallDeps().deps, ...options });
 
 /** A throwaway metadata server on a random loopback port. `routes` maps a path to a body, a status or a function. */
 async function serve(routes) {
@@ -118,58 +121,95 @@ test('models.json providers keep their key, headers, compat and per-model overri
   assert.deepEqual([explicit.apiKey, explicit.api], [secret('k2'), 'openai-completions']);
 });
 
-test('LM Studio: only loaded models, with their allocated context, never the architecture maximum', async () => {
+test('LM Studio: loaded models keep the context they were loaded with, downloaded ones are listed with the default window, capped by their own maximum', async () => {
   const lm = await serve({
     '/api/v1/models': { models: [
       { type: 'llm', key: 'a', display_name: 'Loaded', max_context_length: 131072, loaded_instances: [{ id: 'a', config: { context_length: 16384 } }], capabilities: { trained_for_tool_use: false } },
       { type: 'vlm', key: 'v', loaded_instances: [{ id: 'v', config: { context_length: 40000 } }] },
-      { type: 'llm', key: 'idle', max_context_length: 131072, loaded_instances: [] },
+      { type: 'llm', key: 'idle', display_name: 'Idle', max_context_length: 131072, loaded_instances: [] },
+      { type: 'llm', key: 'short', max_context_length: 8192, loaded_instances: [] },
       { type: 'embedding', key: 'e', loaded_instances: [{ id: 'e', config: { context_length: 2048 } }] },
     ] },
   });
   try {
     const probe = await probeLocalServer(serverFor({ id: 'lmstudio', kind: 'lmstudio', baseUrl: lm.url }));
     assert.equal(probe.ok, true);
-    assert.deepEqual(probe.models.map((m) => [m.id, m.contextWindow, m.tooSmall, m.input.join('+')]), [['a', 16384, true, 'text'], ['v', 40000, false, 'text+image']]);
+    assert.deepEqual(probe.models.map((m) => [m.id, m.contextWindow, m.tooSmall, m.input.join('+')]), [['a', 16384, true, 'text'], ['v', 40000, false, 'text+image'], ['idle', DEFAULT_LOCAL_CONTEXT, false, 'text'], ['short', 8192, true, 'text']]);
     assert.match(probe.models[0].name, /^Loaded \(local, 16384 context; tool use untrained; too small for YunusPi\)$/);
     assert.equal(probe.models[1].name, 'v (local, 40000 context)');
+    assert.equal(probe.models[2]._piAllocatedContext, undefined, 'a model that is not loaded has no allocation yet');
+    assert.deepEqual(probe.models[0].cost, { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, knownFree: true }, 'loopback models are known to be free');
+    const asked = await probeLocalServer(serverFor({ id: 'lmstudio', kind: 'lmstudio', baseUrl: lm.url, contextWindow: 20000 }, { lmstudio: { modelOverrides: { idle: { contextWindow: 12000 } } } }));
+    assert.deepEqual(asked.models.map((m) => [m.id, m.contextWindow]), [['a', 16384], ['v', 20000], ['idle', 12000], ['short', 8192]], 'the configured window is the target; the reported or maximum context only lowers it');
   } finally { await lm.close(); }
 });
 
 test('LM Studio older than /api/v1 answers on /api/v0', async () => {
-  const lm = await serve({ '/api/v0/models': { data: [{ type: 'llm', id: 'old', state: 'loaded', loaded_context_length: 8192 }, { type: 'llm', id: 'cold', state: 'not-loaded' }] } });
+  const lm = await serve({ '/api/v0/models': { data: [{ type: 'llm', id: 'old', state: 'loaded', loaded_context_length: 8192 }, { type: 'llm', id: 'cold', state: 'not-loaded', max_context_length: 4096 }, { type: 'embeddings', id: 'emb' }] } });
   try {
     const probe = await probeLocalServer(serverFor({ id: 'lmstudio', kind: 'lmstudio', baseUrl: lm.url }));
-    assert.deepEqual(probe.models.map((m) => [m.id, m.contextWindow]), [['old', 8192]]);
+    assert.deepEqual(probe.models.map((m) => [m.id, m.contextWindow]), [['old', 8192], ['cold', 4096]]);
     assert.deepEqual(lm.hits.map((h) => h.url), ['/api/v1/models', '/api/v0/models']);
   } finally { await lm.close(); }
 });
 
-test('Ollama lists loaded models with their real context and asks /api/tags only when a context is configured', async () => {
-  const routes = {
-    '/api/ps': { models: [{ name: 'loaded:8b', context_length: 8192 }, { name: 'nomic-embed-text', context_length: 2048 }] },
-    '/api/tags': { models: [{ name: 'loaded:8b' }, { name: 'cold:70b' }, { name: 'bge-reranker' }] },
-  };
-  const ollama = await serve(routes);
+const show = (arch, context, capabilities) => ({ model_info: { 'general.architecture': arch, [`${arch}.context_length`]: context }, capabilities });
+
+test('Ollama: installed models with their capabilities, context up to their own maximum, details asked once per digest', async () => {
+  const ollama = await serve({
+    '/api/tags': { models: [
+      { name: 'big:70b', digest: 'd1' }, { name: 'small:1b', digest: 'd2' }, { name: 'eyes:7b', digest: 'd3' }, { name: 'plain:7b', digest: 'd4' },
+      { name: 'vec:1b', digest: 'd5' }, { name: 'nomic-embed-text', digest: 'd6' },
+    ] },
+    '/api/show': (req) => new Promise((resolve) => {
+      let body = '';
+      req.on('data', (part) => { body += part; });
+      req.on('end', () => {
+        const { model } = JSON.parse(body);
+        resolve({
+          'big:70b': show('llama', 131072, ['completion', 'tools', 'thinking']),
+          'small:1b': show('gemma', 8192, ['completion', 'tools']),
+          'eyes:7b': show('qwen', 262144, ['completion', 'tools', 'vision']),
+          'plain:7b': show('llama', 65536, ['completion']),
+          'vec:1b': show('bert', 512, ['embedding']),
+        }[model]);
+      });
+    }),
+  });
   try {
-    const bare = await probeLocalServer(serverFor({ id: 'ollama-local', kind: 'ollama', baseUrl: ollama.url }));
-    assert.deepEqual(bare.models.map((m) => [m.id, m.contextWindow]), [['loaded:8b', 8192]]);
-    assert.deepEqual(ollama.hits.map((h) => h.url), ['/api/ps'], 'no guess about models that are not loaded');
-    const configured = await probeLocalServer(serverFor({ id: 'ollama-local', kind: 'ollama', baseUrl: ollama.url, contextWindow: 32768 }));
-    assert.deepEqual(configured.models.map((m) => [m.id, m.contextWindow, m.tooSmall]), [['loaded:8b', 8192, true], ['cold:70b', 32768, false]]);
-    const capped = await probeLocalServer(serverFor({ id: 'ollama-local', kind: 'ollama', baseUrl: ollama.url, contextWindow: 4096 }));
-    assert.deepEqual(capped.models.map((m) => [m.id, m.contextWindow]), [['loaded:8b', 4096], ['cold:70b', 4096]]);
+    const memory = new Map();
+    const probe = await probeLocalServer(serverFor({ id: 'ollama-local', kind: 'ollama', baseUrl: ollama.url }), { memory });
+    assert.equal(probe.ok, true);
+    assert.deepEqual(probe.models.map((m) => [m.id, m.contextWindow, m.reasoning, m.input.join('+'), m.api]), [
+      ['big:70b', DEFAULT_LOCAL_CONTEXT, true, 'text', 'ollama-chat'],
+      ['small:1b', 8192, false, 'text', 'ollama-chat'],
+      ['eyes:7b', DEFAULT_LOCAL_CONTEXT, false, 'text+image', 'ollama-chat'],
+      ['plain:7b', DEFAULT_LOCAL_CONTEXT, false, 'text', 'ollama-chat'],
+    ], 'the embedding models are left out, by capability or by name');
+    assert.match(probe.models[3].name, /^plain:7b \(local, 65536 context; tool use untrained\)$/);
+    assert.equal(ollama.hits.filter((hit) => hit.url === '/api/show').length, 5, 'every chat or unknown model is asked about once; the embedding name is not');
+    assert.equal(ollama.hits.some((hit) => hit.url === '/api/ps'), false, 'the loaded list is no longer needed');
+    await probeLocalServer(serverFor({ id: 'ollama-local', kind: 'ollama', baseUrl: ollama.url }), { memory });
+    assert.equal(ollama.hits.filter((hit) => hit.url === '/api/show').length, 5, 'unchanged digests are not asked again');
+    const lowered = await probeLocalServer(serverFor({ id: 'ollama-local', kind: 'ollama', baseUrl: ollama.url, contextWindow: 32768 }), { memory });
+    assert.deepEqual(lowered.models.map((m) => [m.id, m.contextWindow, m.tooSmall]), [['big:70b', 32768, false], ['small:1b', 8192, true], ['eyes:7b', 32768, false], ['plain:7b', 32768, false]]);
   } finally { await ollama.close(); }
 });
 
-test('Ollama keeps the loaded models when /api/tags fails', async () => {
-  const ollama = await serve({ '/api/ps': { models: [{ name: 'a', context_length: 4096 }] }, '/api/tags': 500 });
+test('Ollama: a failed /api/show keeps the model with the default window and says so; a failed /api/tags is a fault', async () => {
+  const ollama = await serve({ '/api/tags': { models: [{ name: 'a', digest: 'x' }, { name: 'b', digest: 'y' }] }, '/api/show': 500 });
   try {
-    const probe = await probeLocalServer(serverFor({ id: 'o', kind: 'ollama', baseUrl: ollama.url, contextWindow: 8192 }));
-    assert.equal(probe.ok, true);
-    assert.deepEqual(probe.models.map((m) => m.id), ['a']);
-    assert.match(probe.notes.join(' '), /installed models could not be listed/);
+    const memory = new Map();
+    const probe = await probeLocalServer(serverFor({ id: 'o', kind: 'ollama', baseUrl: ollama.url }), { memory });
+    assert.deepEqual([probe.ok, probe.models.map((m) => [m.id, m.contextWindow])], [true, [['a', DEFAULT_LOCAL_CONTEXT], ['b', DEFAULT_LOCAL_CONTEXT]]]);
+    assert.match(probe.notes.join(' '), /details of 2 models could not be read/);
+    assert.equal(memory.size, 0, 'a failure is not remembered');
   } finally { await ollama.close(); }
+  const broken = await serve({ '/api/tags': 500 });
+  try {
+    const probe = await probeLocalServer(serverFor({ id: 'o', kind: 'ollama', baseUrl: broken.url }));
+    assert.deepEqual([probe.ok, probe.absent, probe.error], [false, false, "HTTP 500 from the server's model list."]);
+  } finally { await broken.close(); }
 });
 
 test('llama.cpp reads the context of one slot from /props and lets a configured value only lower it', async () => {
@@ -221,9 +261,12 @@ test('OpenAI-compatible: only max_model_len counts as the served context, else t
 });
 
 test('the context threshold marks small models in their name and keeps them listed', async () => {
-  const tiny = await serve({ '/api/ps': { models: [{ name: 'tiny', context_length: MIN_USEFUL_CONTEXT - 1 }, { name: 'fits', context_length: MIN_USEFUL_CONTEXT }] } });
+  const tiny = await serve({ '/api/v1/models': { models: [
+    { type: 'llm', key: 'tiny', loaded_instances: [{ id: 'tiny', config: { context_length: MIN_USEFUL_CONTEXT - 1 } }] },
+    { type: 'llm', key: 'fits', loaded_instances: [{ id: 'fits', config: { context_length: MIN_USEFUL_CONTEXT } }] },
+  ] } });
   try {
-    const probe = await probeLocalServer(serverFor({ id: 'o', kind: 'ollama', baseUrl: tiny.url }));
+    const probe = await probeLocalServer(serverFor({ id: 'o', kind: 'lmstudio', baseUrl: tiny.url }));
     assert.deepEqual(probe.models.map((m) => [m.id, m.tooSmall]), [['tiny', true], ['fits', false]]);
     assert.equal(probe.models[0].name, `tiny (local, ${MIN_USEFUL_CONTEXT - 1} context; too small for YunusPi)`);
     assert.equal(probe.models[1].name, `fits (local, ${MIN_USEFUL_CONTEXT} context)`);
@@ -300,7 +343,7 @@ const withAgentDir = async (files, run) => {
 };
 
 test('registerLocalModels registers every enabled server and refreshes through models.json overrides (back-compat)', async () => {
-  const ollama = await serve({ '/api/ps': { models: [{ name: 'm', context_length: 40000 }] } });
+  const ollama = await serve({ '/api/tags': { models: [{ name: 'm' }] }, '/api/show': show('llama', 40000, ['completion', 'tools']) });
   const vllm = await serve({ '/v1/models': { data: [{ id: 'served', max_model_len: 65536 }] } });
   try {
     await withAgentDir({
@@ -311,13 +354,13 @@ test('registerLocalModels registers every enabled server and refreshes through m
       'models.json': { providers: { 'ollama-local': { baseUrl: `${ollama.url}/v1`, apiKey: secret('local'), headers: { 'X-Local': '1' } } } },
     }, async (dir) => {
       const { pi, providers } = fakeHost();
-      const runtime = registerLocalModels(pi, dir);
+      const runtime = registerLocalModels(pi, dir, { ollamaStream: () => {} });
       assert.deepEqual(runtime.ids, ['box-vllm', 'lmstudio', 'ollama-local']);
       assert.deepEqual(runtime.servers.map((s) => [s.id, s.enabled]), [['box-vllm', true], ['off-box', false], ['lmstudio', true], ['ollama-local', true]]);
       const box = providers.get('box-vllm');
       assert.deepEqual([box.name, box.baseUrl, box.apiKey, box.api], ['vLLM on box', `${vllm.url}/v1`, 'local-no-key', 'openai-completions']);
       const local = providers.get('ollama-local');
-      assert.deepEqual([local.baseUrl, local.apiKey, local.headers], [`${ollama.url}/v1`, secret('local'), { 'X-Local': '1' }]);
+      assert.deepEqual([local.baseUrl, local.api, local.apiKey, local.headers, typeof local.streamSimple], [ollama.url, 'ollama-chat', secret('local'), { 'X-Local': '1' }, 'function'], 'Ollama is asked through its own chat API, at the server root');
       const live = await local.refreshModels({ allowNetwork: true, force: true, signal: new AbortController().signal });
       assert.deepEqual(live.map((m) => [m.id, m.contextWindow, 'tooSmall' in m]), [['m', 40000, false]]);
       assert.equal(ollama.hits.at(-1).headers['x-local'], '1', 'the refresh sends the same headers the provider is registered with');
@@ -486,18 +529,65 @@ test('probes send the provider headers, resolved as models.json writes them, and
   } finally { delete process.env.PI_TEST_TOKEN; await box.close(); }
 });
 
-test('Ollama lists installed models only where a configured context covers them', async () => {
-  const ollama = await serve({ '/api/ps': { models: [] }, '/api/tags': { models: [{ name: 'a:7b' }, { name: 'b:7b' }, { name: 'nomic-embed-text' }] } });
+test('a manual model list: for a server with no list, or to add ids it lacks; each model needs a context from its entry or the server', async () => {
+  const box = await serve({ '/v1/models': { data: [{ id: 'listed', max_model_len: 50000 }] } });
+  const bare = await serve({});
   try {
-    const bare = await probeLocalServer(serverFor({ id: 'o', kind: 'ollama', baseUrl: ollama.url }));
-    assert.deepEqual([bare.models.length, bare.notes], [0, []]);
-    assert.equal(ollama.hits.some((hit) => hit.url === '/api/tags'), false, 'nothing configured: the installed list is not asked for');
-    const perModel = await probeLocalServer(serverFor({ id: 'o', kind: 'ollama', baseUrl: ollama.url }, { o: { modelOverrides: { 'a:7b': { contextWindow: 16384 }, 'b:7b': { contextWindow: 'big' } } } }));
-    assert.deepEqual(perModel.models.map((m) => [m.id, m.contextWindow]), [['a:7b', 16384]], 'only the model with a usable configured context is admitted');
-    assert.deepEqual(perModel.notes, []);
-    const wide = await probeLocalServer(serverFor({ id: 'o', kind: 'ollama', baseUrl: ollama.url, contextWindow: 8192 }, { o: { modelOverrides: { 'a:7b': { contextWindow: 4096 } } } }));
-    assert.deepEqual(wide.models.map((m) => [m.id, m.contextWindow]), [['a:7b', 4096], ['b:7b', 8192]], 'the lower of the two applies');
-  } finally { await ollama.close(); }
+    const mixed = await probeLocalServer(serverFor({ id: 'box', kind: 'openai', baseUrl: `${box.url}/v1`, models: ['extra', { id: 'listed', name: 'Listed model', vision: true }, { id: 'sized', contextWindow: 12000, maxTokens: 900, reasoning: true }], contextWindow: 20000 }));
+    assert.deepEqual(mixed.models.map((m) => [m.id, m.contextWindow, m.maxTokens, m.reasoning, m.input.join('+')]), [['listed', 20000, 5000, false, 'text+image'], ['extra', 20000, 5000, false, 'text'], ['sized', 12000, 900, true, 'text']]);
+    assert.equal(mixed.models[0].name, 'Listed model (local, 20000 context; too small for YunusPi)');
+    const none = await probeLocalServer(serverFor({ id: 'box', kind: 'openai', baseUrl: `${bare.url}/v1`, models: ['only', { id: 'sized', contextWindow: 9000 }] }));
+    assert.deepEqual([none.ok, none.models.map((m) => [m.id, m.contextWindow]), none.notes.length], [true, [['sized', 9000]], 1], 'a server with no list endpoint is fine; a model with no context is skipped and the reason given');
+  } finally { await box.close(); await bare.close(); }
+});
+
+test('a manual model can switch vision and reasoning off where the server setting has them on', async () => {
+  const box = await serve({ '/v1/models': { data: [{ id: 'plain', max_model_len: 50000 }, { id: 'inherit', max_model_len: 50000 }] } });
+  try {
+    const entries = [{ id: 'plain', vision: false, reasoning: false }, { id: 'inherit' }, { id: 'extra', contextWindow: 9000, vision: false }];
+    const result = await probeLocalServer(serverFor({ id: 'box', kind: 'openai', baseUrl: `${box.url}/v1`, vision: true, reasoning: true, contextWindow: 20000, models: entries }));
+    assert.deepEqual(result.models.map((m) => [m.id, m.reasoning, m.input.join('+')]), [['plain', false, 'text'], ['inherit', true, 'text+image'], ['extra', true, 'text']]);
+  } finally { await box.close(); }
+  const checked = validateLocalServer({ id: 'box', kind: 'openai', baseUrl: `http://${lan(10, 0, 0, 5)}:8000/v1`, models: [{ id: 'a', vision: false, reasoning: false }] });
+  assert.deepEqual(checked.server.models, [{ id: 'a', vision: false, reasoning: false }], 'an explicit false is kept');
+});
+
+test('manual models are validated like every other field', () => {
+  const base = { id: 'box', kind: 'openai', baseUrl: `http://${lan(10, 0, 0, 5)}:8000/v1` };
+  const ok = validateLocalServer({ ...base, models: ['a', { id: ' b ', name: ' Bee ', contextWindow: '4096', vision: true, junk: 1 }] });
+  assert.deepEqual(ok.server.models, [{ id: 'a' }, { id: 'b', name: 'Bee', contextWindow: 4096, vision: true }]);
+  const error = (models) => { const result = validateLocalServer({ ...base, models }); assert.equal(result.ok, false); return result.error; };
+  assert.match(error('a,b'), /models must be a list/);
+  assert.match(error(Array.from({ length: 65 }, (_, n) => `m${n}`)), /up to 64/);
+  assert.match(error([{}]), /each model needs an id/);
+  assert.match(error(['a'.repeat(257)]), /each model needs an id/);
+  assert.match(error(['a', 'a']), /listed twice/);
+  assert.match(error([{ id: 'a', contextWindow: 0 }]), /contextWindow of model "a" must be/);
+  assert.match(error([{ id: 'a', reasoning: 'yes' }]), /reasoning of model "a" must be true or false/);
+  assert.match(error([{ id: 'a', name: 'x'.repeat(81) }]), /name of model "a"/);
+  assert.equal(validateLocalServer({ ...base, models: [] }).server.models, undefined);
+});
+
+test('the anthropic kind: the Messages wire, x-api-key and anthropic-version, models from /v1/models', async () => {
+  const claude = await serve({ '/v1/models?limit=1000': { data: [{ id: 'proxy-model-1', display_name: 'Proxy One', max_input_tokens: 200000 }, { id: 'proxy-model-2' }], has_more: false } });
+  try {
+    const setting = { id: 'my-anthropic', kind: 'anthropic', baseUrl: `${claude.url}/v1`, contextWindow: 100000 };
+    const server = serverFor(setting);
+    assert.deepEqual([server.apiBase, server.root], [claude.url, claude.url], 'the client adds /v1 itself');
+    const probe = await probeLocalServer(server, { apiKey: secret('ant') });
+    assert.deepEqual(probe.models.map((m) => [m.id, m.contextWindow, m.api]), [['proxy-model-1', 100000, 'anthropic-messages'], ['proxy-model-2', 100000, 'anthropic-messages']]);
+    assert.equal(probe.models[0].name, 'Proxy One (local, 100000 context)');
+    const seen = claude.hits.at(-1).headers;
+    assert.deepEqual([seen['x-api-key'], seen['anthropic-version'], seen.authorization], [secret('ant'), '2023-06-01', `Bearer ${secret('ant')}`]);
+    const noContext = await probeLocalServer(serverFor({ ...setting, contextWindow: undefined }));
+    assert.deepEqual(noContext.models.map((m) => [m.id, m.contextWindow]), [['proxy-model-1', 200000]], 'max_input_tokens is the served context when the server gives it; the other model is skipped');
+    const { pi, providers } = (() => { const map = new Map(); return { providers: map, pi: { registerProvider: (id, config) => map.set(id, config) } }; })();
+    await withAgentDir({ 'settings.json': { localModels: { autoDetect: false, servers: [setting] } } }, async (dir) => {
+      registerLocalModels(pi, dir);
+      const registered = providers.get('my-anthropic');
+      assert.deepEqual([registered.api, registered.baseUrl, registered.streamSimple], ['anthropic-messages', claude.url, undefined]);
+    });
+  } finally { await claude.close(); }
 });
 
 const until = async (check) => { for (let i = 0; i < 200 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 10)); assert.ok(check(), 'condition not reached'); };

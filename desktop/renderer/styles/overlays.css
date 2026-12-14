@@ -187,7 +187,8 @@ dialog.dialog.settings {
   padding: var(--s-3) 0;
 }
 
-.catalog-refresh-button {
+.catalog-refresh-button,
+.catalog-action {
   min-height: 34px;
   padding: 6px 12px;
   border: 1px solid var(--line);
@@ -196,17 +197,20 @@ dialog.dialog.settings {
   color: var(--ink);
 }
 
-.catalog-refresh-button svg {
+.catalog-refresh-button svg,
+.catalog-action svg {
   width: 16px;
   height: 16px;
   flex: none;
 }
 
-.catalog-refresh-button[aria-busy="true"] {
+.catalog-refresh-button[aria-busy="true"],
+.catalog-action[aria-busy="true"] {
   cursor: progress;
 }
 
-.catalog-refresh-status {
+.catalog-refresh-status,
+.catalog-note {
   flex: 1 1 14rem;
   min-width: 0;
   margin: 0;
@@ -216,11 +220,13 @@ dialog.dialog.settings {
   overflow-wrap: anywhere;
 }
 
-.catalog-refresh-status[data-tone="ok"] {
+.catalog-refresh-status[data-tone="ok"],
+.catalog-note[data-tone="ok"] {
   color: var(--success);
 }
 
-.catalog-refresh-status[data-tone="warn"] {
+.catalog-refresh-status[data-tone="warn"],
+.catalog-note[data-tone="warn"] {
   color: var(--warning);
 }
 
