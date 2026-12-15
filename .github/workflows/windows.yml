@@ -33,8 +33,7 @@ on:
       - 'package.json'
       - 'package-lock.json'
       - '.github/actions/installer-cache/**'
-      - 'core-rs/Cargo.lock'
-      - 'core-rs/rust-toolchain.toml'
+      - 'core-rs/**'
       - '.github/workflows/windows.yml'
   pull_request:
     paths:
@@ -61,8 +60,7 @@ on:
       - 'package.json'
       - 'package-lock.json'
       - '.github/actions/installer-cache/**'
-      - 'core-rs/Cargo.lock'
-      - 'core-rs/rust-toolchain.toml'
+      - 'core-rs/**'
       - '.github/workflows/windows.yml'
   schedule:
     - cron: '23 4 * * 3'

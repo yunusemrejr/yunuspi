@@ -10,11 +10,8 @@ runs:
       run: |
         set -euo pipefail
         rustup toolchain install --no-self-update
-        # Rust embeds JS prompt sources, themes and HTML assets via include_str!.
-        # Git tree IDs include names and deletions, and ignore generated dist/target.
-        git rev-parse HEAD:core-rs HEAD:core/coding-agent/src HEAD:scripts/install.mjs HEAD:.github/actions/installer-cache > "$RUNNER_TEMP/native-inputs"
-        rustc -vV >> "$RUNNER_TEMP/native-inputs"
-        echo "digest=$(git hash-object "$RUNNER_TEMP/native-inputs")" >> "$GITHUB_OUTPUT"
+        digest=$(node ../scripts/ci-native-inputs.mjs)
+        echo "digest=$digest" >> "$GITHUB_OUTPUT"
     - name: Restore exact release executable
       id: native
       uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4

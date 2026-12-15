@@ -35,8 +35,7 @@ on:
       - 'package.json'
       - 'package-lock.json'
       - '.github/actions/installer-cache/**'
-      - 'core-rs/Cargo.lock'
-      - 'core-rs/rust-toolchain.toml'
+      - 'core-rs/**'
       - '.github/workflows/macos.yml'
   pull_request:
     paths:
@@ -67,8 +66,7 @@ on:
       - 'package.json'
       - 'package-lock.json'
       - '.github/actions/installer-cache/**'
-      - 'core-rs/Cargo.lock'
-      - 'core-rs/rust-toolchain.toml'
+      - 'core-rs/**'
       - '.github/workflows/macos.yml'
   schedule:
     - cron: '41 4 * * 3'
@@ -107,7 +105,9 @@ jobs:
           test "$(uname -s)" = Darwin
       - name: Find the pinned Electron version
         id: electron
-        run: echo "version=$(node scripts/ci-electron.mjs version)" >> "$GITHUB_OUTPUT"
+        run: |
+          version=$(node scripts/ci-electron.mjs version)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/electron-cache

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parse } from 'yaml';
@@ -166,7 +166,7 @@ test('a push runs only the quick checks; the complete suite runs as shards weekl
 });
 
 test('CI check pipelines retain failing exit codes and publish failure tails', () => {
-  for (const file of ['public-safety.yml', 'public-parallel.yml', 'desktop.yml']) {
+  for (const file of ['public-safety.yml', 'public-parallel.yml', 'linux.yml', 'desktop.yml']) {
     const workflow = parse(fs.readFileSync(path.join(root, '.github/workflows', file), 'utf8'));
     assert.match(workflow.concurrency.group, /github\.workflow.*github\.event_name.*github\.ref/);
     assert.equal(workflow.concurrency['cancel-in-progress'], true);
@@ -196,4 +196,72 @@ test('a crashed child annotates its error line, not the Node source location pri
   assert.match(line, /::Error \[ERR_FS_CP_EEXIST\]%3A Target already exists/);
   assert.doesNotMatch(line, /cp-sync/);
   assert.equal(annotation({ name: 'plain', details: { error: { message: 'expected 1, got 2' } } }, root), '::error title=plain::expected 1%2C got 2\n');
+});
+
+test('installer jobs require native builds on each architecture and reserve fresh builds for manual and weekly runs', () => {
+  const read = file => parse(fs.readFileSync(path.join(root, '.github', file), 'utf8'));
+  for (const [file, job] of [['linux', 'linux-install-smoke'], ['macos', 'macos'], ['windows', 'windows']]) {
+    const workflow = read(`workflows/${file}.yml`);
+    const { steps, strategy } = workflow.jobs[job];
+    assert.deepEqual(strategy.matrix.include.map(row => row.arch).sort(), ['arm64', 'x64']);
+    assert.ok(workflow.on.schedule.length && Object.hasOwn(workflow.on, 'workflow_dispatch'));
+    const cache = steps.findIndex(step => step.uses === './.github/actions/installer-cache');
+    const smoke = steps.findIndex(step => step.run?.includes('node scripts/install-smoke.mjs'));
+    assert.ok(cache >= 0 && smoke > cache);
+    assert.equal(steps[smoke].env.YUNUSPI_SMOKE_REQUIRE_RUST, '1');
+  }
+  const steps = read('actions/installer-cache/action.yml').runs.steps;
+  const native = steps.find(step => step.id === 'native');
+  assert.match(native.with.key, /runner.os.*runner.arch.*digest/);
+  assert.equal(native.with['restore-keys'], undefined);
+  const reuse = steps.find(step => step.run?.includes('YUNUSPI_SMOKE_REUSE_RUST=1'));
+  assert.match(reuse.if, /cache-hit == 'true'/);
+  assert.match(reuse.if, /'push'.*'pull_request'/);
+  assert.doesNotMatch(reuse.if, /schedule|workflow_dispatch/);
+});
+
+test('native cache tracks embedded JS and assets, with conservative fallback for dynamic inputs', async () => {
+  const { embeddedInputs } = await import('../scripts/ci-native-inputs.mjs');
+  const files = ['core-rs/example/src/lib.rs'];
+  const inputs = embeddedInputs(files, () => `
+    include_str!("prompts/local.txt");
+    include_str!(
+      "../../../core/example/prompt.js"
+    );
+    include_bytes!("../../../core/example/data.bin");
+  `);
+  assert.deepEqual(inputs, ['core/example/data.bin', 'core/example/prompt.js']);
+  assert.equal(embeddedInputs(files, () => 'include_str!(concat!("a", "b"))'), null);
+  assert.equal(embeddedInputs(['core-rs/example/build.rs'], () => ''), null);
+});
+
+test('native digest invalidates on compiler, embedded and uncertain inputs but not unrelated UI edits', async t => {
+  const { nativeDigest } = await import('../scripts/ci-native-inputs.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'native-inputs-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', ['-C', dir, ...args], { stdio: 'pipe' });
+  const write = (name, text) => {
+    fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+    fs.writeFileSync(path.join(dir, name), text);
+  };
+  const digest = () => {
+    git('add', '.');
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgSign=false', 'commit', '-qm', 'fixture');
+    return nativeDigest(dir, 'compiler');
+  };
+  git('init', '-q');
+  for (const file of ['scripts/ci-native-inputs.mjs', 'scripts/install.mjs', '.github/actions/installer-cache/action.yml', 'asset.txt']) write(file, 'sample');
+  write('core-rs/lib.rs', 'include_str!("../asset.txt");');
+  const original = digest();
+  assert.notEqual(nativeDigest(dir, 'new compiler'), original);
+  write('ui.js', 'ui');
+  assert.equal(digest(), original);
+  write('asset.txt', 'new asset');
+  assert.notEqual(digest(), original);
+  for (const code of ['include_str! /* comment */ ("../asset.txt");', '// include_str!("../absent");']) {
+    write('core-rs/lib.rs', code);
+    const fallback = digest();
+    write('ui.js', code);
+    assert.notEqual(digest(), fallback);
+  }
 });
