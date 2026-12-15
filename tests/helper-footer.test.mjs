@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { FooterComponent } from '../core/coding-agent/dist/modes/interactive/components/footer.js';
+import { FooterComponent, formatLocationLine } from '../core/coding-agent/dist/modes/interactive/components/footer.js';
 import { initTheme } from '../core/coding-agent/dist/modes/interactive/theme/theme.js';
 import { stripTerminalSequences, visibleWidth } from '@yunuspi/tui';
 import { AgentSession, SessionManager } from '@yunuspi/coding-agent';
@@ -12,6 +12,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadExtensions } from '../core/coding-agent/dist/core/extensions/loader.js';
 initTheme('dark', false);
+
+test('location preserves the path leaf and branch within narrow widths',()=>{
+ const cwd='/long/workspace/parent/repo', branch='x', name='a long session name';
+ for(const width of [10,36,48,60]){
+  const line=formatLocationLine(cwd,branch,name,width);
+  assert.ok(visibleWidth(line)<=width,`${width}: ${line}`);
+  assert.match(line,/repo/); assert.match(line,/\(x\)/);
+ }
+ assert.equal(formatLocationLine(cwd,branch,name,100),`${cwd} (${branch}) · ${name}`);
+ for(let width=1;width<40;width++) assert.ok(visibleWidth(formatLocationLine(cwd,'a-very-long-branch-name',name,width))<=width);
+});
 
 test('extension loader and terminal share the owned accounting exports',async()=>{
  const shared=await import('@yunuspi/coding-agent/session-accounting');

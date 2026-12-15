@@ -1,4 +1,4 @@
-import { Box, Container, getCapabilities, Image, MouseRegion, sanitizeDisplayText, Spacer, Text, truncateToWidth, } from "@yunuspi/tui";
+import { Box, Container, getCapabilities, Image, MouseRegion, sanitizeDisplayText, Spacer, stripTerminalSequences, Text, truncateToWidth, visibleWidth, } from "@yunuspi/tui";
 import { getTextOutput as getRenderedTextOutput } from "../../../core/tools/render-utils.js";
 import { convertToPng } from "../../../utils/image-convert.js";
 import { theme } from "../theme/theme.js";
@@ -8,15 +8,47 @@ const ERROR_PREVIEW_LINES = 6;
 /** Bound physical terminal rows, including a single very long JSON line. */
 class ResultPreview extends Text {
     limit;
-    constructor(text, limit, paddingX = 0, paddingY = 0, bgFn) {
+    headTail = false;
+    previewPaddingX;
+    previewPaddingY;
+    headerLines;
+    constructor(text, limit, paddingX = 0, paddingY = 0, bgFn, headerLines = 0) {
         super(text, paddingX, paddingY, bgFn);
         this.limit = limit;
+        this.previewPaddingX = Math.max(0, paddingX);
+        this.previewPaddingY = Math.max(0, paddingY);
+        this.headerLines = Math.max(0, headerLines);
+    }
+    formatBanner(text, width) {
+        const padX = Math.min(this.previewPaddingX, Math.floor(Math.max(0, width - 1) / 2));
+        const innerWidth = Math.max(1, width - padX * 2);
+        const clipped = truncateToWidth(text, innerWidth, "…");
+        const line = " ".repeat(padX) + clipped + " ".repeat(Math.max(0, width - padX - visibleWidth(clipped)));
+        return this.customBgFn ? this.customBgFn(line) : line;
     }
     render(width) {
         const lines = super.render(width);
         if (lines.length <= this.limit) return lines;
-        const hint = truncateToWidth(theme.fg("muted", `${lines.length - this.limit} more rows · `) + keyHint("app.tools.expand", "expand"), width, "…");
-        return [...lines.slice(0, this.limit), this.customBgFn ? this.customBgFn(hint) : hint];
+        if (this.headTail && this.limit >= 4) {
+            const padY = this.previewPaddingY;
+            const leadingPad = padY > 0 && lines.length > padY * 2 ? lines.slice(0, padY) : [];
+            const trailingPad = padY > 0 && lines.length > padY * 2 ? lines.slice(-padY) : [];
+            const body = leadingPad.length ? lines.slice(leadingPad.length, -trailingPad.length) : lines;
+            let last = body.length - 1;
+            while (last >= 0 && !stripTerminalSequences(body[last]).trim()) last--;
+            const effective = last < 0 ? body : body.slice(0, last + 1);
+            if (effective.length + leadingPad.length + trailingPad.length <= this.limit) return [...leadingPad, ...effective, ...trailingPad];
+            const budget = Math.max(4, this.limit - leadingPad.length - trailingPad.length);
+            const headCount = Math.min(budget - 1, Math.max(1, this.headerLines + Math.floor(Math.max(0, budget - this.headerLines) / 3)));
+            const tailCount = budget - headCount;
+            const omitted = effective.length - headCount - tailCount;
+            if (omitted > 0) {
+                const marker = theme.fg("muted", `… ${omitted} ${omitted === 1 ? "row" : "rows"} omitted · `) + keyHint("app.tools.expand", "expand");
+                return [...leadingPad, ...effective.slice(0, headCount), this.formatBanner(marker, width), ...effective.slice(-tailCount), ...trailingPad];
+            }
+        }
+        const hint = theme.fg("muted", `${lines.length - this.limit} more rows · `) + keyHint("app.tools.expand", "expand");
+        return [...lines.slice(0, this.limit), this.formatBanner(hint, width)];
     }
 }
 export class ToolExecutionComponent extends Container {
@@ -60,7 +92,7 @@ export class ToolExecutionComponent extends Container {
         // selfRenderContainer is used when the tool renders its own framing.
         // contentText is reserved for generic fallback rendering when no tool definition exists.
         this.contentBox = new Box(1, 1, (text) => theme.bg("toolPendingBg", text));
-        this.contentText = new ResultPreview("", Infinity, 1, 1, (text) => theme.bg("toolPendingBg", text));
+        this.contentText = new ResultPreview("", Infinity, 1, 1, (text) => theme.bg("toolPendingBg", text), 2);
         this.contentTextRegion = this.createResultRegion(this.contentText);
         this.selfRenderContainer = new Container();
         if (this.hasRendererDefinition()) {
@@ -111,7 +143,9 @@ export class ToolExecutionComponent extends Container {
             return undefined;
         }
         const text = output.split("\n").map(line => theme.fg("toolOutput", line)).join("\n");
-        return new ResultPreview(text, this.expanded ? Infinity : this.result?.isError ? ERROR_PREVIEW_LINES : FALLBACK_PREVIEW_LINES);
+        const preview = new ResultPreview(text, this.expanded ? Infinity : this.result?.isError ? ERROR_PREVIEW_LINES : FALLBACK_PREVIEW_LINES);
+        preview.headTail = Boolean(this.result?.isError) && !this.expanded;
+        return preview;
     }
     createResultRegion(component) {
         return new MouseRegion(component, (event) => {
@@ -285,6 +319,7 @@ export class ToolExecutionComponent extends Container {
             // Only text is collapsed. Native image components retain their
             // transport sequences and height below the preview.
             this.contentText.limit = this.expanded || !this.result ? Infinity : (this.result.isError ? ERROR_PREVIEW_LINES : FALLBACK_PREVIEW_LINES) + 3;
+            this.contentText.headTail = Boolean(this.result?.isError) && !this.expanded;
             this.contentText.setCustomBgFn(bgFn);
             this.contentText.setText(this.formatToolExecution());
             hasContent = true;

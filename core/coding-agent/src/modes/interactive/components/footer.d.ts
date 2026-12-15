@@ -6,6 +6,7 @@ import type { ReadonlyFooterDataProvider } from "../../../core/footer-data-provi
  */
 export declare function formatTokens(count: number): string;
 export declare function formatCwdForFooter(cwd: string, home: string | undefined): string;
+export declare function formatLocationLine(cwdText: string, branch: string | undefined, sessionName: string | undefined, width: number): string;
 /**
  * Footer component that shows pwd, token stats, and context usage.
  * Computes token/context stats from session, gets git branch and extension statuses from provider.

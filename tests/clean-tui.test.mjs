@@ -78,8 +78,13 @@ test('fallback tool previews bound wrapped JSON rows and expansion keeps the ful
       tool.setExpanded(false);
       const collapsed=tool.render(width); safe(collapsed,width);
       assert.ok(collapsed.length <= (isError ? 12 : 9), `preview grew to ${collapsed.length}`);
-      if (width>=40) assert.match(plain(collapsed), /more rows/);
-      assert.doesNotMatch(plain(collapsed), /LAST-EVIDENCE/);
+      if (width>=40) assert.match(plain(collapsed), isError ? /rows? omitted/ : /more rows/);
+      if (isError && width >= 40) {
+        assert.match(plain(collapsed).replace(/\s+/g,''), /LAST-EVIDENCE/);
+        assert.doesNotMatch(plain(collapsed), /"id":30/);
+      } else if (!isError) {
+        assert.doesNotMatch(plain(collapsed), /LAST-EVIDENCE/);
+      }
       tool.setExpanded(true);
       const expanded=tool.render(width); safe(expanded,width);
       assert.match(plain(expanded).replace(/\s+/g,''), /LAST-EVIDENCE/);

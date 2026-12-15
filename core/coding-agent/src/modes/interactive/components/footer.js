@@ -1,10 +1,36 @@
 import { collectSessionCost, collectSessionMetrics, collectAuxiliaryModelUsage } from "../../../core/session-accounting.js";
 import { isAbsolute, relative, resolve, sep } from "node:path";
-import { sanitizeDisplayText, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@yunuspi/tui";
+import { sanitizeDisplayText, sliceByColumn, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@yunuspi/tui";
 import { areExperimentalFeaturesEnabled } from "../../../core/experimental.js";
 import { theme } from "../theme/theme.js";
 import { keyText } from "./keybinding-hints.js";
 const metricsView = Symbol.for("yunus-pi.metrics-view.v1");
+export function formatLocationLine(cwdText, branch, sessionName, width) {
+    width = Math.max(1, Math.floor(width));
+    const suffix = branch ? ` (${branch})` : "";
+    const session = sessionName ? ` · ${sessionName}` : "";
+    const base = cwdText + suffix;
+    if (visibleWidth(base + session) <= width) return base + session;
+    if (!branch) return truncateToWidth(base + session, width, "…");
+    if (visibleWidth(base) <= width) {
+        const rem = width - visibleWidth(base);
+        return rem >= 4 ? base + truncateToWidth(session, rem, "…") : base;
+    }
+    const cwdWidth = visibleWidth(cwdText);
+    const minCwd = cwdWidth ? Math.min(cwdWidth, Math.max(1, Math.floor(width * 0.4))) : 0;
+    const maxSuffix = Math.max(0, width - minCwd);
+    let shortSuffix;
+    if (visibleWidth(suffix) <= maxSuffix) {
+        shortSuffix = suffix;
+    } else if (maxSuffix >= 4) {
+        shortSuffix = ` (${truncateToWidth(branch, maxSuffix - 3, "…")})`;
+    } else {
+        shortSuffix = truncateToWidth(suffix, maxSuffix, "…");
+    }
+    const available = Math.max(0, width - visibleWidth(shortSuffix));
+    const path = cwdWidth <= available ? cwdText : available <= 1 ? (available === 1 ? "…" : "") : "…" + sliceByColumn(cwdText, cwdWidth - (available - 1), available - 1, true);
+    return truncateToWidth(path + shortSuffix, width, "…");
+}
 /**
  * Sanitize text for display in a single-line status.
  * Removes newlines, tabs, carriage returns, and other control characters.
@@ -185,12 +211,10 @@ export class FooterComponent {
         const contextPercent = Number.isFinite(contextUsage?.percent) ? contextPercentValue.toFixed(1) : "?";
         const dim = text => theme.fg("dim", text);
         const lines = [];
-        let location = sanitizeStatusText(formatCwdForFooter(this.session.sessionManager.getCwd(), process.env.HOME || process.env.USERPROFILE));
+        const location = sanitizeStatusText(formatCwdForFooter(this.session.sessionManager.getCwd(), process.env.HOME || process.env.USERPROFILE));
         const branch = sanitizeStatusText(this.footerData.getGitBranch());
-        if (branch) location += ` (${branch})`;
         const sessionName = sanitizeStatusText(snapshot.name);
-        if (sessionName) location += ` · ${sessionName}`;
-        lines.push(theme.fg("text", truncateToWidth(location, width, "…")));
+        lines.push(theme.fg("text", formatLocationLine(location, branch, sessionName, width)));
 
         // Keep the selected model and effort visible even when KPI traffic grows.
         const modelName = sanitizeStatusText(state.model?.id || "no-model");
