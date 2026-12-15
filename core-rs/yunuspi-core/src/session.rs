@@ -13,6 +13,7 @@ mod lifecycle;
 mod queries;
 mod record;
 mod run;
+mod unknown_tool;
 mod user_bash;
 
 use std::path::{Path, PathBuf};
@@ -58,6 +59,10 @@ pub struct State {
     host_error: Mutex<Option<String>>,
     /// The tools the model is offered, by name.
     active_tools: Mutex<Vec<String>>,
+    /// Every tool the session has, offered or not.
+    registered_tools: Mutex<Vec<String>>,
+    /// What the model last saw of each file.
+    seen: yp_tools::Seen,
     /// The system prompt before any extension changed it for one run.
     base_prompt: Mutex<String>,
     /// The last prompt extensions built in `before_agent_start` and the base it was built from.
@@ -425,6 +430,8 @@ impl Session {
             port: runtime.port.clone(),
             host_error: Mutex::new(None),
             active_tools: Mutex::new(TOOLS.map(str::to_owned).to_vec()),
+            registered_tools: Mutex::new(TOOLS.map(str::to_owned).to_vec()),
+            seen: yp_tools::Seen::default(),
             base_prompt: Mutex::new(String::new()),
             carried_prompt: Mutex::new(None),
             pending_bash: Mutex::default(),
@@ -575,6 +582,7 @@ impl Session {
         }
         let mut toolbox = lock(&self.toolbox);
         toolbox.add(tools);
+        *lock(&self.state.registered_tools) = toolbox.names();
         self.agent.set_tools(toolbox.active(&active));
     }
 

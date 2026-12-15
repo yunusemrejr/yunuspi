@@ -73,6 +73,11 @@ pub trait Hooks: Send + Sync {
         Box::pin(ready(Ok(kept)))
     }
 
+    /// What to tell a model that called a tool it was not offered, beyond that it was not found.
+    fn unknown_tool(&self, _name: &str, _offered: &[&str]) -> Option<String> {
+        None
+    }
+
     /// May change `args`; they run as changed. An error keeps the tool from running.
     fn before_tool_call<'a>(
         &'a self,

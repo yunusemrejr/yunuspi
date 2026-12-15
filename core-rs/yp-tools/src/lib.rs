@@ -20,11 +20,13 @@ mod ls;
 mod paths;
 mod read;
 mod search;
+mod seen;
 mod shell;
 mod text;
 mod write;
 
-pub use paths::resolve_literal;
+pub use paths::{resolve_literal, similarity};
+pub use seen::Seen;
 pub use shell::kill_running_commands;
 
 /// The rewrite of a call's arguments that happens before they are validated.
@@ -65,6 +67,8 @@ pub struct Context {
     pub command_prefix: Option<String>,
     /// The `images.autoResize` setting.
     pub resize_images: bool,
+    /// What the model last saw of each file; without it a `write` is not checked.
+    pub seen: Option<Seen>,
 }
 
 impl Context {
@@ -77,6 +81,7 @@ impl Context {
             shell_path: None,
             command_prefix: None,
             resize_images: true,
+            seen: None,
         }
     }
 }

@@ -193,6 +193,11 @@ pub fn open_target(
 }
 
 impl Target {
+    /// Whether the file was there before it was opened.
+    pub fn existed(&self) -> bool {
+        !self.creating
+    }
+
     pub fn commit(mut self, bytes: &[u8], abort: &Abort) -> Result<()> {
         let path = self.path.display().to_string();
         if current(&self.path)?.as_ref() != Some(&self.initial) {

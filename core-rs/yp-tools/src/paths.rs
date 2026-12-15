@@ -250,7 +250,7 @@ fn distance(a: &[u16], b: &[u16], cap: usize) -> Option<usize> {
     previous.last().copied().filter(|value| *value <= cap)
 }
 
-fn similarity(wanted: &str, existing: &str) -> f64 {
+pub fn similarity(wanted: &str, existing: &str) -> f64 {
     if wanted == existing {
         return 1.0;
     }

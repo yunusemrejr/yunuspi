@@ -422,3 +422,36 @@ async fn built_in_tools_that_change_state_run_alone_and_the_others_overlap() {
         ]
     );
 }
+
+/// A reply with many calls must not start them all at once, and order is kept.
+#[tokio::test]
+async fn calls_of_one_response_run_at_most_ten_at_once_in_order() {
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    let (running, most) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let (now, peak) = (running.clone(), most.clone());
+    let slow: Run = Box::new(move |id| {
+        let (now, peak, id) = (now.clone(), peak.clone(), id.to_owned());
+        Box::pin(async move {
+            peak.fetch_max(now.fetch_add(1, SeqCst) + 1, SeqCst);
+            // Later calls finish sooner, so the order of the results is not the order of ending.
+            let nth: u64 = id.parse().unwrap();
+            tokio::time::sleep(Duration::from_millis(60 - nth * 2)).await;
+            now.fetch_sub(1, SeqCst);
+            id
+        })
+    });
+    let ids: Vec<String> = (0..25).map(|id| id.to_string()).collect();
+    let many: Vec<_> = ids
+        .iter()
+        .map(|id| (id.as_str(), "slow", json!({})))
+        .collect();
+    let replies = vec![calls(&many), finished()];
+    let (agent, _) = agent(replies, vec![Stand::named("slow", slow)]);
+    agent.prompt_text("go", Vec::new()).await.unwrap();
+    assert_eq!(most.load(SeqCst), 10);
+    assert_eq!(running.load(SeqCst), 0);
+    let messages = agent.messages();
+    let results = messages.iter().filter(|held| held["role"] == "toolResult");
+    let order: Vec<_> = results.map(|held| held["toolCallId"].as_str()).collect();
+    assert_eq!(order, ids.iter().map(|id| Some(&**id)).collect::<Vec<_>>());
+}

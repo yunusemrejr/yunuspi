@@ -15,7 +15,7 @@ use yp_agent::{
 use yp_policy::compaction::is_flat_plan;
 
 use super::record::{Recorder, protocol};
-use super::{Runtime, State, lock, text};
+use super::{Runtime, State, lock, text, unknown_tool};
 use crate::config::Config;
 use crate::port::HostPort;
 
@@ -189,6 +189,10 @@ impl Hooks for SessionHooks {
         })))
     }
 
+    fn unknown_tool(&self, name: &str, offered: &[&str]) -> Option<String> {
+        unknown_tool::hint(name, offered, &lock(&self.state.registered_tools))
+    }
+
     fn before_tool_call<'a>(
         &'a self,
         context: ToolCallContext<'a>,
@@ -332,6 +336,7 @@ pub fn tool_context(
                 .is_some_and(|kinds| kinds.iter().any(|kind| kind == "image")),
         });
         let store = lock(&state.store);
+        context.seen = Some(state.seen.clone());
         context.session = Some(yp_tools::Session {
             id: store.session_id().to_owned(),
             file: Some(store.path().display().to_string()),

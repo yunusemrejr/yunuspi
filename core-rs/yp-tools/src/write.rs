@@ -35,9 +35,19 @@ pub fn prepare(args: Args, context: Context) -> Result<Job> {
             })?;
         }
         abort.check()?;
-        open_target(&absolute, OpenOptions::new().write(true), true, abort)
-            .map_err(|(_, error)| ToolError::from(error))?
-            .commit(args.content.as_bytes(), abort)?;
+        let target = open_target(&absolute, OpenOptions::new().write(true), true, abort)
+            .map_err(|(_, error)| ToolError::from(error))?;
+        // Compared after opening: `commit` refuses if the file changes between here and there.
+        if let Some(seen) = &context.seen
+            && target.existed()
+            && let Some(refusal) = seen.conflict(&absolute, &args.path, &args.content)
+        {
+            return Err(ToolError::new(refusal));
+        }
+        target.commit(args.content.as_bytes(), abort)?;
+        if let Some(seen) = &context.seen {
+            seen.record(&absolute, &args.content);
+        }
         let details = evidence::mutation(&absolute, None, &args.content)
             .map(|proof| json!({ "documentMutation": proof }));
         Ok(Output::text(

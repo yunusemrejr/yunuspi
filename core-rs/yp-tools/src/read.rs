@@ -82,7 +82,7 @@ fn execute(args: &Args, absolute: &Path, context: &Context, abort: &Abort) -> Re
         .map_err(failed)?;
     match image_input::detect(&sniff) {
         Some(mime) => read_image(sniff, file, mime, absolute, context),
-        None => read_text(args, sniff.as_slice().chain(file), absolute, abort),
+        None => read_text(args, sniff.as_slice().chain(file), absolute, context, abort),
     }
 }
 
@@ -201,7 +201,13 @@ impl Selection {
     }
 }
 
-fn read_text(args: &Args, mut source: impl Read, absolute: &Path, abort: &Abort) -> Result {
+fn read_text(
+    args: &Args,
+    mut source: impl Read,
+    absolute: &Path,
+    context: &Context,
+    abort: &Abort,
+) -> Result {
     // As JavaScript: no offset, or zero, starts at the first line.
     let start = args
         .offset
@@ -309,6 +315,11 @@ fn read_text(args: &Args, mut source: impl Read, absolute: &Path, abort: &Abort)
             "contentHash".into(),
             json!(edit::content_hash(&edit::to_lf(text))),
         );
+        if let Some(seen) = &context.seen {
+            seen.record(absolute, text);
+        }
+    } else if let Some(seen) = &context.seen {
+        seen.record_part(absolute);
     }
     if let Some(proof) = evidence::read(absolute, &truncation.content, complete) {
         details.insert("documentRead".into(), proof);
@@ -333,6 +344,7 @@ mod tests {
             &args,
             content.as_bytes(),
             Path::new("input.txt"),
+            &Context::new(".", "."),
             &Abort::default(),
         )
         .unwrap();

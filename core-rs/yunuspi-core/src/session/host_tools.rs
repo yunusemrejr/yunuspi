@@ -176,6 +176,11 @@ impl Toolbox {
             .collect()
     }
 
+    pub fn names(&self) -> Vec<String> {
+        let names = self.all.iter().map(|tool| tool.definition().name.clone());
+        names.collect()
+    }
+
     pub fn contains(&self, name: &str) -> bool {
         self.all.iter().any(|tool| tool.definition().name == name)
     }

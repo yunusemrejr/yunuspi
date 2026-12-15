@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use futures_util::future::join_all;
+use futures_util::stream::{self, StreamExt};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
@@ -12,6 +12,9 @@ use crate::message::{Message, message, now_ms, stop_reason};
 use crate::run::{Context, Env, Result, ToolExecution};
 use crate::tool::{Tool, ToolFailure, Updates};
 use crate::validate::validate_arguments;
+
+/// How many calls of one response run at once; the rest wait their turn.
+const MAX_PARALLEL_CALLS: usize = 10;
 
 pub(crate) struct Batch {
     pub results: Vec<Message>,
@@ -272,7 +275,7 @@ impl Runner<'_, '_> {
         })
     }
 
-    /// Calls are prepared in order, run together, and their messages announced in order.
+    /// Calls are prepared in order, run together up to the limit, and announced in order.
     async fn parallel(&self, calls: &[Call<'_>]) -> Result<Group> {
         let mut entries = Vec::new();
         for call in calls {
@@ -302,10 +305,11 @@ impl Runner<'_, '_> {
             let result = self.ready(call, &done).await?;
             Ok((done, result))
         });
-        let finished = join_all(running)
-            .await
-            .into_iter()
-            .collect::<Result<Vec<_>>>()?;
+        let finished: Vec<_> = stream::iter(running)
+            .buffered(MAX_PARALLEL_CALLS)
+            .collect()
+            .await;
+        let finished = finished.into_iter().collect::<Result<Vec<_>>>()?;
         for (_, result) in &finished {
             self.announce(result).await?;
         }
@@ -340,7 +344,14 @@ impl Runner<'_, '_> {
             return immediate(Finished::deferred());
         }
         let Some(tool) = self.context.tool(call.name) else {
-            return immediate(Finished::error(format!("Tool {} not found", call.name)));
+            let offered = self.context.tools.iter();
+            let offered: Vec<_> = offered.map(|tool| &*tool.definition().name).collect();
+            let hint = self.env.hooks.unknown_tool(call.name, &offered);
+            let hint = hint.map(|hint| format!(". {hint}")).unwrap_or_default();
+            return immediate(Finished::error(format!(
+                "Tool {} not found{hint}",
+                call.name
+            )));
         };
         let validated = tool
             .prepare_arguments(call.value["arguments"].clone())

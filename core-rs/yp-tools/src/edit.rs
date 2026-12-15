@@ -146,6 +146,9 @@ pub fn prepare(args: Value, context: Context) -> Result<Job> {
             with_original_endings(content, &normalized, &plan)
         );
         target.commit(finished.as_bytes(), abort)?;
+        if let Some(seen) = &context.seen {
+            seen.record_edit(&absolute, &raw, &finished);
+        }
         let (shown, first_changed) = diff::display(&normalized, &updated);
         let mut details = json!({
             "diff": shown,
