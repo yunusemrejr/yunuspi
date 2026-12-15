@@ -4,7 +4,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -12,7 +12,7 @@ const workspace = fileURLToPath(new URL("..", import.meta.url));
 const rustCli = join(process.env.CARGO_TARGET_DIR ?? join(workspace, "target"), "debug", "yunuspi-core");
 const root = mkdtempSync(join(tmpdir(), "yp-guards-"));
 
-let steps; // each step: () => [tool name, arguments], or nothing to answer
+let steps; // each step answers the calls of one reply: [tool name, arguments], or a list of those
 let requests;
 const server = createServer((req, res) => {
 	let body = "";
@@ -20,8 +20,9 @@ const server = createServer((req, res) => {
 	req.on("end", () => {
 		requests.push(JSON.parse(body));
 		const called = steps[requests.length - 1]?.();
-		const delta = called
-			? { role: "assistant", tool_calls: [{ index: 0, id: `call_${requests.length}`, type: "function", function: { name: called[0], arguments: JSON.stringify(called[1]) } }] }
+		const calls = called && (Array.isArray(called[0]) ? called : [called]);
+		const delta = calls
+			? { role: "assistant", tool_calls: calls.map(([name, args], index) => ({ index, id: `call_${requests.length}_${index}`, type: "function", function: { name, arguments: JSON.stringify(args) } })) }
 			: { role: "assistant", content: "done" };
 		const chunk = (choices, extra) => `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", model: "m1", choices, ...extra })}\n\n`;
 		res.writeHead(200, { "content-type": "text/event-stream" });
@@ -86,10 +87,28 @@ test("a change made by someone else survives the model's next write, and the mod
 	assert.equal(file(), "step one\nadded by another session\nstep two\n");
 });
 
+test("two stale writes in one reply cannot use the first refusal to get the second through", async () => {
+	const { told, file } = await play((plan) => [
+		() => write("draft\n"),
+		() => {
+			writeFileSync(plan, "draft\nfrom another session\n");
+			return [write("final\n"), write("final\n"), ["read", { path: "plan.md" }], write("final\n")];
+		},
+		() => write("final\nfrom another session\n"),
+	]);
+	for (const at of [1, 2, 4]) assert.match(told[at], /^Write refused/, `result ${at}`);
+	assert.doesNotMatch(told[5], /refused/);
+	assert.equal(file(), "final\nfrom another session\n");
+});
+
 test("a change that lands while the model's own command runs is shown, not taken for the command's", async () => {
 	const { told, file } = await play((plan) => [
 		() => write("draft\n"),
-		() => ["bash", { command: `sleep 0.1; printf 'draft\\nfrom elsewhere\\n' > '${plan}'` }],
+		() => {
+			// A script and not a one-liner: no shell agrees with another on quoting.
+			writeFileSync(join(dirname(plan), "late.mjs"), 'import { writeFileSync } from "node:fs";\nwriteFileSync("plan.md", "draft\\nfrom elsewhere\\n");\n');
+			return ["bash", { command: "node late.mjs" }];
+		},
 		() => write("final\n"),
 		() => write("final\nfrom elsewhere\n"),
 	]);

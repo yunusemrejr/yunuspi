@@ -305,11 +305,16 @@ impl Runner<'_, '_> {
             let result = self.ready(call, &done).await?;
             Ok((done, result))
         });
-        let finished: Vec<_> = stream::iter(running)
-            .buffered(MAX_PARALLEL_CALLS)
+        // Not `buffered`: there a slow first call would keep the ones past the limit waiting.
+        let running = running.into_iter().enumerate();
+        let running = running.map(|(at, call)| async move { (at, call.await) });
+        let mut finished: Vec<_> = stream::iter(running)
+            .buffer_unordered(MAX_PARALLEL_CALLS)
             .collect()
             .await;
-        let finished = finished.into_iter().collect::<Result<Vec<_>>>()?;
+        finished.sort_unstable_by_key(|(at, _)| *at);
+        let finished = finished.into_iter().map(|(_, done)| done);
+        let finished = finished.collect::<Result<Vec<_>>>()?;
         for (_, result) in &finished {
             self.announce(result).await?;
         }

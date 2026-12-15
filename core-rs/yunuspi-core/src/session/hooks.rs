@@ -148,6 +148,8 @@ impl Hooks for SessionHooks {
         messages: Vec<Message>,
         signal: &'a Signal,
     ) -> BoxFuture<'a, Result<Vec<Message>, String>> {
+        // Every request of the run starts here, with the tool results so far.
+        self.state.seen.delivered();
         Box::pin(async move {
             let held: Vec<Value> = messages.iter().map(|held| Value::clone(held)).collect();
             let event = json!({ "type": "context", "messages": held });

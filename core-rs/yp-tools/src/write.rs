@@ -46,7 +46,7 @@ pub fn prepare(args: Args, context: Context) -> Result<Job> {
         }
         target.commit(args.content.as_bytes(), abort)?;
         if let Some(seen) = &context.seen {
-            seen.record(&absolute, &args.content);
+            seen.wrote(&absolute, &args.content);
         }
         let details = evidence::mutation(&absolute, None, &args.content)
             .map(|proof| json!({ "documentMutation": proof }));

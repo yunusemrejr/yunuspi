@@ -273,6 +273,17 @@ test('a chain that runs only some of the changed scripts leaves the rest owed',a
  assert.equal(await run('bash c.sh && python3 d.py','ok'),null);
 });
 
+test('a command whose exit 0 can hide a script that failed or never ran proves nothing about it',async t=>{
+ const shapes=['python3 a.py; python3 b.py','python3 a.py || python3 b.py','python3 a.py && python3 b.py || true','(python3 a.py && python3 b.py) || true',
+  'python3 a.py && python3 b.py &','python3 a.py & python3 b.py','cd sub && python3 a.py && python3 b.py','! python3 a.py && python3 b.py','if python3 a.py && python3 b.py; then :; fi',
+  'false && python3 a.py && python3 b.py || true','python3 a.py && echo python3 b.py'];
+ for (const command of shapes) {
+  const {api,run}=await session(t,{planned:false,files:['a.py','b.py'],setup:cwd=>fs.mkdirSync(path.join(cwd,'sub'))});
+  assert.equal(await run(command,'ok'),'assessment',command);
+  assert.match(api.notice(),/Not yet run: (?:a\.py, )?b\.py\./,command);
+ }
+});
+
 test('the offered chain leaves out names that need quoting and runners that are not obvious, and a lone file needs none',async t=>{
  const {api}=await session(t,{planned:false,files:['a.py','my script.py','b.py','tool.rb','$(touch x).py']});
  assert.equal(/One call covers them: `([^`]+)`/.exec(api.notice())?.[1],'python3 a.py && python3 b.py');

@@ -429,13 +429,21 @@ async fn calls_of_one_response_run_at_most_ten_at_once_in_order() {
     use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
     let (running, most) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
     let (now, peak) = (running.clone(), most.clone());
+    let last = Arc::new(tokio::sync::Notify::new());
     let slow: Run = Box::new(move |id| {
-        let (now, peak, id) = (now.clone(), peak.clone(), id.to_owned());
+        let (now, peak, last) = (now.clone(), peak.clone(), last.clone());
+        let id = id.to_owned();
         Box::pin(async move {
             peak.fetch_max(now.fetch_add(1, SeqCst) + 1, SeqCst);
-            // Later calls finish sooner, so the order of the results is not the order of ending.
-            let nth: u64 = id.parse().unwrap();
-            tokio::time::sleep(Duration::from_millis(60 - nth * 2)).await;
+            // The first call ends only after the last one has: it must not hold the others back.
+            if id == "0" {
+                last.notified().await;
+            } else {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            if id == "24" {
+                last.notify_one();
+            }
             now.fetch_sub(1, SeqCst);
             id
         })

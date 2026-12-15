@@ -316,10 +316,14 @@ fn read_text(
             json!(edit::content_hash(&edit::to_lf(text))),
         );
         if let Some(seen) = &context.seen {
-            seen.record(absolute, text);
+            seen.shows(absolute, text);
         }
-    } else if let Some(seen) = &context.seen {
-        seen.record_part(absolute);
+    } else if let Some(seen) = &context.seen
+        && start == 0
+        && truncation.truncated
+        && !first_line_too_long
+    {
+        seen.shows_start(absolute);
     }
     if let Some(proof) = evidence::read(absolute, &truncation.content, complete) {
         details.insert("documentRead".into(), proof);

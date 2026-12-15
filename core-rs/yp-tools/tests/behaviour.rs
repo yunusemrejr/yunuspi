@@ -122,7 +122,16 @@ fn reading_a_busy_directory_gets_its_size_and_no_names() {
     std::fs::remove_dir_all(&context.cwd).unwrap();
 }
 
+/// One call in a reply of its own: the model was sent the results before it.
 fn attempt(context: &Context, tool: &str, args: serde_json::Value) -> Result<String, String> {
+    if let Some(seen) = &context.seen {
+        seen.delivered();
+    }
+    beside(context, tool, args)
+}
+
+/// One more call of the same reply.
+fn beside(context: &Context, tool: &str, args: serde_json::Value) -> Result<String, String> {
     let job = prepare(tool, args, context).map_err(|error| error.message)?;
     job.run(&Abort::default(), &mut |_| {})
         .map(|output| output.content[0]["text"].as_str().unwrap().to_owned())
@@ -215,27 +224,29 @@ fn an_edit_beside_an_unseen_change_does_not_hide_it() {
 fn a_change_too_long_to_show_is_refused_until_the_file_was_read() {
     let context = watched("seen-long");
     let write = || attempt(&context, "write", json!({ "path": "f", "content": "x\n" }));
-    let read_some = || attempt(&context, "read", json!({ "path": "f", "limit": 5 }));
+    let read = |args: serde_json::Value| attempt(&context, "read", args).unwrap();
     write().unwrap();
     std::fs::write(context.cwd.join("f"), "line\n".repeat(60_000)).unwrap();
-    // A part read before the refusal says nothing about the rest.
-    read_some().unwrap();
+    // A read before the refusal, or of a few lines after it, says nothing about the rest.
+    read(json!({ "path": "f" }));
     for _ in 0..2 {
         let refused = write().unwrap_err();
         assert!(refused.contains("Read the file first"), "{refused}");
         assert!(refused.len() < 600, "{}", refused.len());
+        read(json!({ "path": "f", "limit": 5 }));
+        read(json!({ "path": "f", "limit": 0 }));
     }
-    // No read shows all of so long a file, so a part settles it, for this version only.
-    read_some().unwrap();
+    // No read shows all of so long a file: as much as one shows settles it, for this version.
+    read(json!({ "path": "f" }));
     std::fs::write(context.cwd.join("f"), "other\n".repeat(60_000)).unwrap();
     assert!(write().is_err());
-    read_some().unwrap();
+    read(json!({ "path": "f" }));
     assert!(write().is_ok());
     std::fs::remove_dir_all(&context.cwd).unwrap();
 }
 
 #[test]
-fn a_file_that_became_binary_or_huge_is_refused_once_without_being_loaded() {
+fn a_file_no_read_can_show_is_refused_once_and_a_huge_one_never_loaded() {
     let context = watched("seen-binary");
     let file = context.cwd.join("f");
     let write = || attempt(&context, "write", json!({ "path": "f", "content": "x\n" }));
@@ -243,10 +254,55 @@ fn a_file_that_became_binary_or_huge_is_refused_once_without_being_loaded() {
     std::fs::write(&file, [0xff, 0xfe, 0, 1]).unwrap();
     assert!(write().unwrap_err().contains("binary or very large"));
     write().unwrap();
+    // A read shows nothing of a first line this long, so it cannot settle anything.
+    std::fs::write(&file, "y".repeat(60_000)).unwrap();
+    assert!(write().unwrap_err().contains("first line is too long"));
+    write().unwrap();
     // Sparse: 8 GiB that nothing may try to hold in memory.
     let huge = std::fs::File::create(&file).unwrap();
     huge.set_len(8 << 30).unwrap();
     assert!(write().unwrap_err().contains("binary or very large"));
     write().unwrap();
+    std::fs::remove_dir_all(&context.cwd).unwrap();
+}
+
+#[test]
+fn the_calls_of_one_reply_do_not_know_each_others_results() {
+    let context = watched("seen-batch");
+    let file = context.cwd.join("f");
+    let args = |content: &str| json!({ "path": "f", "content": content });
+    let stale = args("draft\nmore\n");
+    let outside = |text: &str| std::fs::write(&file, text).unwrap();
+    attempt(&context, "write", args("draft\n")).unwrap();
+
+    outside("draft\nfrom elsewhere\n");
+    attempt(&context, "write", stale.clone()).unwrap_err();
+    beside(&context, "write", stale.clone()).unwrap_err();
+    // A read beside it, or an edit of the text that read shows, tells it no more.
+    beside(&context, "read", json!({ "path": "f" })).unwrap();
+    beside(&context, "write", stale.clone()).unwrap_err();
+    let edits = json!([{ "oldText": "draft", "newText": "Draft" }]);
+    beside(&context, "edit", json!({ "path": "f", "edits": edits })).unwrap();
+    beside(&context, "write", stale.clone()).unwrap_err();
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "Draft\nfrom elsewhere\n"
+    );
+    // The next reply was made with those results.
+    attempt(&context, "write", args("Draft\nmerged\n")).unwrap();
+    // What the model wrote itself it knows at once.
+    beside(&context, "read", json!({ "path": "f" })).unwrap();
+    beside(&context, "write", args("second\n")).unwrap();
+    attempt(&context, "write", args("third\n")).unwrap();
+
+    // The same holds for a file that can only be shown in part, or not at all.
+    outside(&"long\n".repeat(60_000));
+    attempt(&context, "write", stale.clone()).unwrap_err();
+    beside(&context, "read", json!({ "path": "f" })).unwrap();
+    beside(&context, "write", stale.clone()).unwrap_err();
+    std::fs::write(&file, [0xff, 0xfe]).unwrap();
+    attempt(&context, "write", stale.clone()).unwrap_err();
+    beside(&context, "write", stale.clone()).unwrap_err();
+    attempt(&context, "write", stale).unwrap();
     std::fs::remove_dir_all(&context.cwd).unwrap();
 }
