@@ -3147,6 +3147,11 @@
         "line": 585
       },
       {
+        "name": "turns",
+        "source": "agent/extensions/session-turns.ts",
+        "line": 73
+      },
+      {
         "name": "used",
         "source": "agent/extensions/session-signals.ts",
         "line": 1157
@@ -4264,7 +4269,7 @@
       }
     ],
     "coverage": {
-      "sourceFiles": 774,
+      "sourceFiles": 775,
       "registrationSites": 72,
       "indirectRegistrationSites": 21,
       "stableRegistrationRows": 88,
@@ -4457,6 +4462,10 @@
       },
       {
         "path": "agent/extensions/session-signals.ts",
+        "exists": true
+      },
+      {
+        "path": "agent/extensions/session-turns.ts",
         "exists": true
       },
       {

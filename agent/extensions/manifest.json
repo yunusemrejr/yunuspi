@@ -32,6 +32,7 @@
     "sandbox.ts",
     "utility-tools.ts",
     "session-export-json.ts",
+    "session-turns.ts",
     "model-config.ts",
     "model-routing-config.ts",
     "team-command.ts",

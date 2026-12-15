@@ -99,6 +99,8 @@ Less context does not guarantee a particular bill. Providers differ in tokenizat
 
 ## See what is happening
 
+`/turns` lists the current branch’s prompts, newest first. Pick a turn to see the final reply and tool counts, search with `/turns compiler`, or open `/turns #3` directly. It works across compaction without sending another model request or changing your session.
+
 Short terminal activity labels show tool actions without adding their display details to model context. The compact footer prioritizes active work and warnings; expanded details include named tool counts and the cumulative Guardian, ranking, hook and hint counters. Model-list warnings link to `/catalog-status`, which explains the full status and can refresh the selected provider.
 
 `/metrics` shows grouped failures, recovery clues, repeated output, large context contributors and review evidence gaps. Agents can inspect efficiency through `session_self({view:"efficiency"})`.
