@@ -632,8 +632,9 @@ export function createProjectTestLifecycle(pi: any, options: { shadow?: boolean;
     for (const file of files) {
       const runner = DIRECT_RUNNERS[path.extname(file).toLowerCase()], relative = path.relative(cwd, path.join(root, file)).split(path.sep).join('/');
       if (!runner || !/^[\w./@+-]+$/.test(relative) || relative.startsWith('-')) continue;
-      if (runs.length === RUN_ALL_FILES || runs.join(' && ').length + relative.length > RUN_ALL_CHARS) break;
-      runs.push(`${runner} ${relative}`);
+      const command = `${runner} ${relative}`;
+      if (runs.length === RUN_ALL_FILES || [...runs, command].join(' && ').length > RUN_ALL_CHARS) break;
+      runs.push(command);
     }
     return runs.length > 1 ? runs.join(' && ') : undefined;
   };
@@ -642,9 +643,10 @@ export function createProjectTestLifecycle(pi: any, options: { shadow?: boolean;
     if (!need || need === 'running') return '';
     // With no runner to name, the cheapest true check is the file itself: say so, and say which files are still owed.
     const unrun = need === 'assessment' && noTestSetup() ? notYetRun() : [];
-    const runAll = runAllCommand(unrun);
+    const runAll = unrun.length > 1 ? runAllCommand(unrun) : undefined;
+    const chainHint = runAll ? `One call covers them: \`${runAll}\`. Check any remaining files separately. A loop can hide earlier failures. ` : '';
     const message = unrun.length
-      ? `This project has no test setup, so each changed file is checked by running it (python3 file.py, node file.js, ./file.sh): exit 0 on the current revision is adopted automatically. Not yet run: ${unrun.slice(0, 5).join(', ')}${unrun.length > 5 ? ` and ${unrun.length - 5} more` : ''}. ${runAll ? `One call covers them: \`${runAll}\`. A \`for\` loop proves nothing, because its exit hides an earlier failure. ` : ''}For a file that cannot run on its own, use project_tests({action:"assess"}) to record not_needed or blocked with a concrete reason. ` + COUNTED_RUN
+      ? `This project has no test setup, so each changed file is checked by running it (python3 file.py, node file.js, ./file.sh): exit 0 on the current revision is adopted automatically. Not yet run: ${unrun.slice(0, 5).join(', ')}${unrun.length > 5 ? ` and ${unrun.length - 5} more` : ''}. ${chainHint}For a file that cannot run on its own, use project_tests({action:"assess"}) to record not_needed or blocked with a concrete reason. ` + COUNTED_RUN
       : need === 'assessment'
       ? 'Run the known focused check directly: current test-runner receipts are adopted automatically, so inspect/assess is not a prerequisite. Use project_tests({action:"inspect"}) only when the test setup or remaining evidence is unclear. Add regression coverage for changed contracts or demonstrated defects; avoid redundant runs and tests that mirror implementation. Use assess only to declare a different verification scope or record not_needed/blocked with a concrete reason. ' + COUNTED_RUN
       : need === 'failed'
