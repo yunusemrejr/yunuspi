@@ -314,6 +314,10 @@ function echoedStatus(output: string, pattern: string, at: 'first' | 'last'): nu
   const match = new RegExp(pattern).exec((at === 'first' ? lines[0] : lines[lines.length - 1]).replace(/\r$/, ''));
   return match ? Number(match[1]) : undefined;
 }
+/** How a changed file is run on its own, and how much of a run-them-all command the advice spells out. */
+const DIRECT_RUNNERS: Record<string, string> = { '.py': 'python3', '.js': 'node', '.mjs': 'node', '.cjs': 'node', '.sh': 'bash' };
+const RUN_ALL_FILES = 24;
+const RUN_ALL_CHARS = 1200;
 /** The one sentence every "that run did not count" message ends with. */
 const COUNTED_RUN = 'A run counts as the test command alone, its output sent to a file if you like (`> file 2>&1`), or that command followed by `; echo "exit=$?"`; `|| true`, a pipe into anything else or an echo without `$?` hides its exit status.';
 
@@ -464,7 +468,7 @@ export function createProjectTestLifecycle(pi: any, options: { shadow?: boolean;
   let hashes: Record<string, string> = {};
   const sourceDigests: SourceDigests = new Map();
   let lastCtx: any;
-  const starts = new Map<string, { revision: number; tree?: string; check: { key: string; label: string }; epoch: number; observeOnly?: boolean; direct?: string; echo?: { status: string; at: 'first' | 'last' }; chain?: { key: string; label: string; observeOnly: boolean }[] }>();
+  const starts = new Map<string, { revision: number; tree?: string; check: { key: string; label: string }; epoch: number; observeOnly?: boolean; direct?: string; echo?: { status: string; at: 'first' | 'last' }; chain?: { key: string; label: string; observeOnly: boolean; direct?: string }[] }>();
   const earlyTerminals = new Map<string, any>();
   // Recent commands that LOOK like a planned check (same executable) but did
   // not match any receipt key: the usual cause is composition (trailing echo,
@@ -621,13 +625,26 @@ export function createProjectTestLifecycle(pi: any, options: { shadow?: boolean;
     const ran = new Set(state.checks.filter(c => c.direct && c.revision === state.revision && c.outcome === 'passed').map(c => c.direct));
     return state.changed.filter(file => !ran.has(file));
   };
+  /** One `&&` chain that runs the files still owed: exit 0 proves each of them, so many files cost one call. Files whose
+   * name needs quoting or whose runner is not obvious stay out; the caller names them. */
+  const runAllCommand = (files: string[]): string | undefined => {
+    const cwd = canonicalPath(lastCtx?.cwd ?? state.root), root = canonicalPath(state.root || cwd), runs: string[] = [];
+    for (const file of files) {
+      const runner = DIRECT_RUNNERS[path.extname(file).toLowerCase()], relative = path.relative(cwd, path.join(root, file)).split(path.sep).join('/');
+      if (!runner || !/^[\w./@+-]+$/.test(relative) || relative.startsWith('-')) continue;
+      if (runs.length === RUN_ALL_FILES || runs.join(' && ').length + relative.length > RUN_ALL_CHARS) break;
+      runs.push(`${runner} ${relative}`);
+    }
+    return runs.length > 1 ? runs.join(' && ') : undefined;
+  };
   const advice = () => {
     const need = projectTestNeed(state);
     if (!need || need === 'running') return '';
     // With no runner to name, the cheapest true check is the file itself: say so, and say which files are still owed.
     const unrun = need === 'assessment' && noTestSetup() ? notYetRun() : [];
+    const runAll = runAllCommand(unrun);
     const message = unrun.length
-      ? `This project has no test setup, so each changed file is checked by running it (python3 file.py, node file.js, ./file.sh): exit 0 on the current revision is adopted automatically. Not yet run: ${unrun.slice(0, 5).join(', ')}${unrun.length > 5 ? ` and ${unrun.length - 5} more` : ''}. For a file that cannot run on its own, use project_tests({action:"assess"}) to record not_needed or blocked with a concrete reason. ` + COUNTED_RUN
+      ? `This project has no test setup, so each changed file is checked by running it (python3 file.py, node file.js, ./file.sh): exit 0 on the current revision is adopted automatically. Not yet run: ${unrun.slice(0, 5).join(', ')}${unrun.length > 5 ? ` and ${unrun.length - 5} more` : ''}. ${runAll ? `One call covers them: \`${runAll}\`. A \`for\` loop proves nothing, because its exit hides an earlier failure. ` : ''}For a file that cannot run on its own, use project_tests({action:"assess"}) to record not_needed or blocked with a concrete reason. ` + COUNTED_RUN
       : need === 'assessment'
       ? 'Run the known focused check directly: current test-runner receipts are adopted automatically, so inspect/assess is not a prerequisite. Use project_tests({action:"inspect"}) only when the test setup or remaining evidence is unclear. Add regression coverage for changed contracts or demonstrated defects; avoid redundant runs and tests that mirror implementation. Use assess only to declare a different verification scope or record not_needed/blocked with a concrete reason. ' + COUNTED_RUN
       : need === 'failed'
@@ -819,11 +836,12 @@ export function createProjectTestLifecycle(pi: any, options: { shadow?: boolean;
         await scan(ctx);
         if (starts.size >= 64) starts.delete(starts.keys().next().value!);
         starts.set(event.toolCallId, { revision: state.revision, tree: state.tree, check: candidate, epoch, observeOnly: !check, ...(direct ? { direct } : {}), ...(echoed ? { echo: { status: echoed.status, at: echoed.at } } : {}) });
-      } else if (!candidate && (chain = andChainChecks(event.input?.command, ctx.cwd, c => !!state.assessment?.checks.some(p => p.key === c.key) || !!projectCheckCommand(c.label, ctx.cwd)))) {
+      } else if (!candidate && (chain = andChainChecks(event.input?.command, ctx.cwd, c => !!state.assessment?.checks.some(p => p.key === c.key) || !!projectCheckCommand(c.label, ctx.cwd) || !!directRunOf(c.label, ctx.cwd)))) {
         await scan(ctx);
         if (chain.pipefail && typeof event.input?.command === 'string' && !/^\s*set -o pipefail\b/.test(event.input.command)) event.input.command = `set -o pipefail; ${event.input.command}`;
         if (starts.size >= 64) starts.delete(starts.keys().next().value!);
-        starts.set(event.toolCallId, { revision: state.revision, tree: state.tree, check: chain.checks[0], epoch, chain: chain.checks });
+        starts.set(event.toolCallId, { revision: state.revision, tree: state.tree, check: chain.checks[0], epoch,
+          chain: chain.checks.map(check => { const direct = directRunOf(check.label, ctx.cwd); return direct ? { ...check, direct } : check; }) });
       } else if (state.assessment?.revision === state.revision && state.assessment.disposition === 'required' && typeof event.input?.command === 'string') {
         const planned = new Set(state.assessment.checks.map(c => firstExe(c.label)));
         if (planned.has(firstExe(event.input.command))) {
@@ -880,7 +898,7 @@ export function createProjectTestLifecycle(pi: any, options: { shadow?: boolean;
         const exit = event.details?.execution?.exitCode ?? event.details?.exitCode ?? event.details?.exit_code;
         const noTests = /\bno tests? (?:found|ran|collected|to run)|\b(?:Ran 0 tests?|0 passing)\b/i.test(text);
         if (event.isError === false && exit === 0 && !noTests && !facts?.unavailable && !event.details?.task?.id && !/\[managed bash\] Still running/.test(text)) {
-          for (const [index, { observeOnly, ...check }] of start.chain.entries()) receipt({ ...start, check, observeOnly }, `${event.toolCallId}#${index}`, 'passed');
+          for (const [index, { observeOnly, direct, ...check }] of start.chain.entries()) receipt({ ...start, check, observeOnly, direct }, `${event.toolCallId}#${index}`, 'passed');
           planPassedBy(event.toolCallId, start.chain.filter(check => !check.observeOnly).map(check => check.key));
         }
       } else if (start && start.epoch === epoch) {

@@ -252,6 +252,33 @@ test('a failing script behind a pipe to tail counts as failed, through the pipef
  assert.match(api.notice(),FOLLOW_UP);
 });
 
+// Live trial 2026-12-15: a rename across 14 scripts, run in a `for` loop, brought the follow-up, and the model answered it
+// with 14 separate calls, then 14 more.
+test('many changed scripts are asked for as one chain, and that chain settles them',async t=>{
+ const files=Array.from({length:14},(_,i)=>`mod${i}.py`);
+ const {api,run}=await session(t,{planned:false,files});
+ assert.equal(await run('for f in mod*.py; do python3 "$f"; done','ok'),'assessment','a loop hides an earlier failure and proves nothing');
+ const command=/One call covers them: `([^`]+)`/.exec(api.notice())?.[1];
+ assert.equal(command,files.map(file=>`python3 ${file}`).join(' && '));
+ assert.equal(await run(command,'Traceback',{exit:1,isError:true}),'assessment','a chain that stopped proves none of them');
+ assert.equal(await run(command,'ok'),null);
+ assert.equal(api.notice(),'');
+ assert.match(api.snapshot().assessment.reason,/mod0\.py: ran directly, exit 0/);
+});
+
+test('a chain that runs only some of the changed scripts leaves the rest owed',async t=>{
+ const {api,run}=await session(t,{planned:false,files:['a.py','b.mjs','c.sh','d.py']});
+ assert.equal(await run('python3 a.py && node b.mjs','ok'),'assessment');
+ assert.match(api.notice(),/Not yet run: c\.sh, d\.py\. One call covers them: `bash c\.sh && python3 d\.py`/);
+ assert.equal(await run('bash c.sh && python3 d.py','ok'),null);
+});
+
+test('the offered chain leaves out names that need quoting and runners that are not obvious, and a lone file needs none',async t=>{
+ const {api}=await session(t,{planned:false,files:['a.py','my script.py','b.py','tool.rb','$(touch x).py']});
+ assert.equal(/One call covers them: `([^`]+)`/.exec(api.notice())?.[1],'python3 a.py && python3 b.py');
+ assert.doesNotMatch((await session(t,noSetup)).api.notice(),/One call covers them/);
+});
+
 test('a script path in quotes, with a space, is the file it names',async t=>{
  const {api,run}=await session(t,{planned:false,files:['my script.py']});
  assert.equal(await run('python3 "my script.py"','ok'),null);
