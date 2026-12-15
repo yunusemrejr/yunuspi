@@ -11,7 +11,7 @@ Three words are kept apart on this page. **Implemented** means the code path exi
 | Windows 11 on Arm (arm64) | Yes, the same code as x64 | Yes | Platform tests, install, launch, the keyless agent run, and a check that the installed Electron is the arm64 build. The desktop window is not booted there |
 | macOS on Intel (x86_64) | Yes, with a Seatbelt write guard | Yes | Platform tests including the write guard on a real Mac, install, launch, the keyless agent run, the native Electron check and a desktop window that boots |
 | macOS on Apple Silicon (arm64) | Yes, the same code as Intel | Yes | The same checks as Intel, on an Apple Silicon runner |
-| Linux arm64 | Not checked | No | No |
+| Linux arm64 (Ubuntu 24.04) | Yes, installer and native core | Yes | Installation, launch and a keyless agent run using shell and read tools. Desktop boot is tested on Linux x64 |
 
 No platform has been tested with a paid model in CI: the agent run uses a local keyless fixture model. Windows and macOS are checked on GitHub's hosted runners only (`windows-latest`, `windows-11-arm`, `macos-15-intel`, `macos-15`), not on older releases of either system. Nothing is signed or notarized, and there is no installer package or `.app` bundle: every platform installs from a source checkout with Node.js, and the desktop runs the Electron build that npm downloads for the machine's architecture.
 
@@ -67,4 +67,4 @@ Playwright needs a separate browser download and OS libraries. FFmpeg, LibreOffi
 
 ## Electron desktop
 
-The new graphical workspace is verified on Linux. WSL2 requires WSLg or another working graphical display for Electron; headless print/RPC mode remains available without one. On native Windows the desktop starts from `yunuspi`. CI opens its window on the Windows runner and checks that the first screen comes up without errors; the full desktop test runs on Linux. A packaged installer is not provided. Native macOS has not been verified. The full Linux harness remains the supported target.
+The new graphical workspace is verified on Linux. WSL2 requires WSLg or another working graphical display for Electron; headless print/RPC mode remains available without one. On native Windows the desktop starts from `yunuspi`. CI opens its window on the Windows runner and checks that the first screen comes up without errors; the full desktop test runs on Linux. A packaged installer is not provided. On Intel and Apple Silicon Macs, CI verifies that the desktop window opens. The full Linux harness remains the supported target.
