@@ -66,7 +66,7 @@ pub async fn run(current: &Current, mode: Mode, prompts: Vec<String>) -> Result<
                 let answer = answer_text(&last);
                 if let Some(prior) = session.before_verification() {
                     let original = answer_text(&prior);
-                    if !original.is_empty() && !answer.contains(&original) {
+                    if !original.is_empty() && answer != original {
                         output::write(&format!("{original}\n"));
                     }
                 }

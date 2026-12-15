@@ -54,7 +54,7 @@ async function fixture(t, { stopReason = "stop", history = false, verify = false
     getAuth: async () => ({ auth: { apiKey: ["synthetic", "fixture"].join("-") } }),
     streamSimple() {
       requests++;
-      const answer = message(verify && requests > 1 ? "Verified" : "OK", stopReason);
+      const answer = message(verify && requests > 1 ? "Verified: OK with tests" : "OK", stopReason);
       return { async *[Symbol.asyncIterator]() {
         yield { type: "start", partial: { ...answer, content: [] } };
         yield stopReason === "error" || stopReason === "aborted"
@@ -167,5 +167,5 @@ test("text mode keeps the requested result before an automatic verification repl
   const f = await fixture(t, { verify: true });
   const result = await captureOutput(() => runPrintMode(f.runtime, { mode: "text", initialMessage: "Reply OK" }));
   assert.equal(f.requests(), 2);
-  assert.equal(result.stdout, "OK\nVerified\n");
+  assert.equal(result.stdout, "OK\nVerified: OK with tests\n");
 });

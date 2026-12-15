@@ -140,7 +140,7 @@ export async function runPrintMode(runtimeHost, options) {
                     const text = message => message.content.filter(block => block.type === "text").map(block => block.text).join("\n");
                     const prior = beforeVerification && text(beforeVerification);
                     const answer = text(assistantMsg);
-                    if (prior && !answer.includes(prior)) writeRawStdout(`${prior}\n`);
+                    if (prior && answer !== prior) writeRawStdout(`${prior}\n`);
                     if (answer) writeRawStdout(`${answer}\n`);
                 }
             }

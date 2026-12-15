@@ -30,7 +30,7 @@ const server = createServer((req, res) => {
 	req.on("end", () => {
 		requests.push(JSON.parse(body));
 		res.writeHead(200, { "content-type": "text/event-stream" });
-		res.end(requests.length === 1 ? reply : reply.replace('"done"', '"Verified"'));
+		res.end(requests.length === 1 ? reply : reply.replace('"done"', '"Verified: done with tests"'));
 	});
 });
 let origin = "http://127.0.0.1:9";
@@ -147,5 +147,5 @@ test("project verification preserves the actual answer in text mode", async () =
 	});
 }`), undefined, 2,
 	);
-	assert.deepEqual(stdout.trim().split(/\r?\n/), ["done", "Verified"]);
+	assert.deepEqual(stdout.trim().split(/\r?\n/), ["done", "Verified: done with tests"]);
 });
