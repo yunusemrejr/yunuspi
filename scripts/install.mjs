@@ -171,23 +171,29 @@ export function buildRustCore({ runtime, offline = false, env = process.env, pla
   const crates = path.join(runtime, 'core-rs'), manifest = path.join(crates, 'Cargo.toml');
   const failed = reason => ({ built: false, binary: null, reason });
   if (!fs.existsSync(manifest)) return failed('core-rs is not in this source tree');
-  const probe = spawn('cargo', ['--version'], { encoding: 'utf8', env, timeout: 30_000 });
-  if (probe.error || probe.status !== 0) return failed(`cargo is not on PATH (${rustupHint(platform)})`);
-  const targetDir = env.CARGO_TARGET_DIR || path.join(userCacheRoot(env, platform), 'yunuspi', 'rust-target');
-  fs.mkdirSync(targetDir, { recursive: true });
+  const targetDir = env.CARGO_TARGET_DIR ? path.resolve(env.CARGO_TARGET_DIR) : path.join(userCacheRoot(env, platform), 'yunuspi', 'rust-target');
   const started = clock();
-  // rustup 1.28 no longer installs the toolchain named in rust-toolchain.toml on first use; it must not update itself.
-  if (!offline) spawn('rustup', ['toolchain', 'install', '--no-self-update'], { cwd: crates, env, stdio: 'inherit', timeout: 900_000 });
-  const build = spawn('cargo', ['build', '--release', '--locked', ...(offline ? ['--offline'] : []), '--manifest-path', manifest, '-p', 'yunuspi-core'],
-    { env: { ...env, CARGO_TARGET_DIR: targetDir }, stdio: 'inherit', timeout: 2_400_000 });
-  if (build.error || build.status !== 0) return failed(`cargo build failed (${build.error?.message ?? build.signal ?? `exit ${build.status}`})`);
   const built = path.join(targetDir, 'release', `yunuspi-core${platform === 'win32' ? '.exe' : ''}`);
+  // Only the isolated Actions smoke can opt into an exact compiler + source cache hit.
+  const reused = env.YUNUSPI_SMOKE_REUSE_RUST === '1' && env.GITHUB_ACTIONS === 'true' &&
+    Boolean(env.CARGO_TARGET_DIR) && fs.existsSync(built);
+  if (!reused) {
+    const probe = spawn('cargo', ['--version'], { encoding: 'utf8', env, timeout: 30_000 });
+    if (probe.error || probe.status !== 0) return failed(`cargo is not on PATH (${rustupHint(platform)})`);
+    try { fs.mkdirSync(targetDir, { recursive: true }); }
+    catch (error) { return failed(`Rust target directory unavailable: ${error.message}`); }
+    // rustup 1.28 no longer installs the toolchain named in rust-toolchain.toml on first use; it must not update itself.
+    if (!offline) spawn('rustup', ['toolchain', 'install', '--no-self-update'], { cwd: crates, env, stdio: 'inherit', timeout: 900_000 });
+    const build = spawn('cargo', ['build', '--release', '--locked', ...(offline ? ['--offline'] : []), '--manifest-path', manifest, '-p', 'yunuspi-core'],
+      { cwd: crates, env: { ...env, CARGO_TARGET_DIR: targetDir }, stdio: 'inherit', timeout: 2_400_000 });
+    if (build.error || build.status !== 0) return failed(`cargo build failed (${build.error?.message ?? build.signal ?? `exit ${build.status}`})`);
+  }
   if (!fs.existsSync(built)) return failed(`cargo built no ${path.basename(built)} in ${targetDir}`);
   const binary = rustCoreBinary(path.dirname(runtime), platform);
   fs.mkdirSync(path.dirname(binary), { recursive: true });
   fs.copyFileSync(built, binary);
   if (platform !== 'win32') fs.chmodSync(binary, 0o755);
-  return { built: true, binary: rustCoreRelative(platform), seconds: Number(((clock() - started) / 1000).toFixed(1)), targetDir };
+  return { built: true, reused, binary: rustCoreRelative(platform), seconds: Number(((clock() - started) / 1000).toFixed(1)), targetDir };
 }
 
 function assertTree(directory, skipped = new Set(['node_modules', '__pycache__'])) {
@@ -537,7 +543,8 @@ try {
   if (deps) {
     const started = performance.now();
     rustCore = phase('rust core', () => buildRustCore({ runtime, offline }));
-    if (rustCore.built) console.log(`Rust core built in ${((performance.now() - started) / 1000).toFixed(1)} s; dependencies cached in ${rustCore.targetDir}, so the next install is faster.`);
+    if (rustCore.reused) console.log('Rust core reused from the exact CI build cache.');
+    else if (rustCore.built) console.log(`Rust core built in ${((performance.now() - started) / 1000).toFixed(1)} s; dependencies cached in ${rustCore.targetDir}, so the next install is faster.`);
     else console.log(`Rust core not built: ${rustCore.reason}. This install runs the JavaScript core.`);
   } else if (fs.existsSync(crates)) {
     console.warn('Warning: --install-deps was not passed, so the Rust core was not built; this install defaults to the JavaScript core. Re-run with --apply --install-deps to build and enable the Rust core.');

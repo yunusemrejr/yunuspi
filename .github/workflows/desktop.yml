@@ -30,7 +30,7 @@ jobs:
         with:
           path: ~/.cache/electron
           key: ${{ runner.os }}-${{ runner.arch }}-electron-${{ steps.electron-version.outputs.version }}
-      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm ci --ignore-scripts --no-audit --no-fund --prefer-offline
       - name: Build core
         id: build-core
         shell: bash

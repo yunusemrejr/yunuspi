@@ -1,0 +1,40 @@
+name: Cache native installer builds
+description: Reuse a release binary only for identical source trees and compiler
+runs:
+  using: composite
+  steps:
+    - name: Identify compiler and complete build inputs
+      id: inputs
+      shell: bash
+      working-directory: core-rs
+      run: |
+        set -euo pipefail
+        rustup toolchain install --no-self-update
+        # Rust embeds JS prompt sources, themes and HTML assets via include_str!.
+        # Git tree IDs include names and deletions, and ignore generated dist/target.
+        git rev-parse HEAD:core-rs HEAD:core/coding-agent/src HEAD:scripts/install.mjs HEAD:.github/actions/installer-cache > "$RUNNER_TEMP/native-inputs"
+        rustc -vV >> "$RUNNER_TEMP/native-inputs"
+        echo "digest=$(git hash-object "$RUNNER_TEMP/native-inputs")" >> "$GITHUB_OUTPUT"
+    - name: Restore exact release executable
+      id: native
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      with:
+        path: ${{ runner.temp }}/yunuspi-native/yunuspi-core${{ runner.os == 'Windows' && '.exe' || '' }}
+        key: native-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.inputs.outputs.digest }}
+    - name: Enable exact reuse for push and PR smoke tests
+      if: steps.native.outputs.cache-hit == 'true' && (github.event_name == 'push' || github.event_name == 'pull_request')
+      shell: bash
+      run: |
+        mkdir -p "$RUNNER_TEMP/yunuspi-rust-target/release"
+        cp "$RUNNER_TEMP"/yunuspi-native/yunuspi-core* "$RUNNER_TEMP/yunuspi-rust-target/release/"
+        echo "YUNUSPI_SMOKE_REUSE_RUST=1" >> "$GITHUB_ENV"
+    - name: Restore Cargo dependencies for a source build
+      if: steps.native.outputs.cache-hit != 'true' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          ${{ runner.temp }}/yunuspi-rust-target
+        key: rust-install-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('core-rs/Cargo.lock', 'core-rs/rust-toolchain.toml') }}
+        restore-keys: rust-install-${{ runner.os }}-${{ runner.arch }}-

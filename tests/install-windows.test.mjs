@@ -153,7 +153,7 @@ test('a missing cargo leaves the install on the JavaScript core with the rustup 
   fs.mkdirSync(path.join(runtime, 'core-rs'));
   fs.writeFileSync(path.join(runtime, 'core-rs', 'Cargo.toml'), '[workspace]\n');
   const noCargo = fs.mkdtempSync(path.join(runtime, 'empty-path-'));
-  const result = buildRustCore({ runtime, env: { PATH: noCargo, HOME: runtime } });
+  const result = buildRustCore({ runtime, env: { PATH: noCargo, HOME: runtime, CARGO_TARGET_DIR: path.join(runtime, 'core-rs', 'Cargo.toml') } });
   assert.equal(result.built, false);
   assert.match(result.reason, /cargo is not on PATH.*rustup/);
   assert.equal(fs.existsSync(path.join(runtime, 'rust')), false);
@@ -170,7 +170,7 @@ test('builds with --locked, honours --offline, copies the binary and reuses the 
   fs.writeFileSync(path.join(runtime, 'core-rs', 'Cargo.toml'), '[workspace]\n');
   const calls = [];
   const spawn = (command, args, options) => {
-    calls.push([command, args, options.env?.CARGO_TARGET_DIR]);
+    calls.push([command, args, options.env?.CARGO_TARGET_DIR, options.cwd]);
     if (command === 'cargo' && args[0] === 'build') {
       fs.mkdirSync(path.join(targetDir, 'release'), { recursive: true });
       fs.writeFileSync(path.join(targetDir, 'release', 'yunuspi-core'), 'binary');
@@ -184,9 +184,23 @@ test('builds with --locked, honours --offline, copies the binary and reuses the 
     const build = calls.findLast(([command, args]) => command === 'cargo' && args[0] === 'build');
     assert.deepEqual(build[1], ['build', '--release', '--locked', ...(offline ? ['--offline'] : []), '--manifest-path', path.join(runtime, 'core-rs', 'Cargo.toml'), '-p', 'yunuspi-core']);
     assert.equal(build[2], targetDir);
+    assert.equal(build[3], path.join(runtime, 'core-rs'), 'rustup must see the pinned toolchain');
+    assert.equal(result.reused, false);
   }
   // Offline never asks rustup to download a toolchain: only the first (online) run did.
   assert.equal(calls.filter(([command]) => command === 'rustup').length, 1);
+  const env = { CARGO_TARGET_DIR: targetDir, YUNUSPI_SMOKE_REUSE_RUST: '1' };
+  assert.equal(buildRustCore({ runtime, env, platform: 'linux', spawn }).reused, false);
+  env.GITHUB_ACTIONS = 'true';
+  fs.unlinkSync(path.join(runtime, 'rust', 'yunuspi-core'));
+  const hit = buildRustCore({ runtime, env, platform: 'linux', spawn: () => assert.fail('unexpected rebuild') });
+  assert.equal(hit.reused, true);
+  assert.equal(fs.readFileSync(path.join(runtime, 'rust', 'yunuspi-core'), 'utf8'), 'binary');
+  fs.unlinkSync(path.join(targetDir, 'release', 'yunuspi-core'));
+  assert.equal(buildRustCore({ runtime, env, platform: 'linux', spawn }).reused, false);
+  const invalid = buildRustCore({ runtime, env: { CARGO_TARGET_DIR: path.join(runtime, 'core-rs', 'Cargo.toml') }, spawn });
+  assert.equal(invalid.built, false);
+  assert.match(invalid.reason, /target directory unavailable/);
   const failing = buildRustCore({ runtime, env: {}, spawn: (command, args) => ({ status: command === 'cargo' && args[0] === 'build' ? 101 : 0 }) });
   assert.deepEqual([failing.built, failing.reason], [false, 'cargo build failed (exit 101)']);
 });

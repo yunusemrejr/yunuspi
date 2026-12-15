@@ -110,3 +110,29 @@ test('retired Guardian binary is accepted only as exact reviewed history, never 
     assert.ok(scanGit(dir).some(f => f.origin === 'history' && f.path === 'renamed.wasm' && f.rule === 'binary-unreviewed-file'));
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('history checks renamed paths, merge-only files and deleted commit evidence', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'public-merge-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', ['-C', dir, ...args], { stdio: 'pipe' });
+  git('init', '-q', '-b', 'main');
+  git('config', 'user.email', 'test@example.com');
+  git('config', 'user.name', 'Test');
+  fs.writeFileSync(path.join(dir, 'plain.txt'), 'ordinary text');
+  git('add', '.');
+  git('commit', '-qm', 'root');
+  git('checkout', '-qb', 'side');
+  git('mv', 'plain.txt', 'auth.json');
+  git('commit', '-qm', 'rename');
+  git('checkout', '-q', 'main');
+  git('merge', '--no-ff', '--no-commit', 'side');
+  fs.writeFileSync(path.join(dir, 'merge only.txt'), JSON.stringify({ apiKey: canary }));
+  git('add', '.');
+  git('commit', '-qm', 'PASSWORD=' + canary);
+  git('rm', 'auth.json', 'merge only.txt');
+  git('commit', '-qm', 'cleanup');
+  const history = scanGit(dir).filter(f => f.origin === 'history');
+  for (const name of ['auth.json', 'merge only.txt', '(commit message)']) {
+    assert.ok(history.some(f => f.path === name), name);
+  }
+});

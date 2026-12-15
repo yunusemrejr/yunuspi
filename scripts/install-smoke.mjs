@@ -213,9 +213,13 @@ async function main() {
         assert(fs.existsSync(path.join(target, 'installation.json')), '--skip-install requires an installed scratch target');
         return 'reused scratch install';
       }
+      if (process.env.GITHUB_ACTIONS === 'true' && process.env.YUNUSPI_SMOKE_REUSE_RUST === '1') {
+        Object.assign(env, { GITHUB_ACTIONS: 'true', YUNUSPI_SMOKE_REUSE_RUST: '1' });
+      }
       if (!download) seedElectronCache(env.electron_config_cache);
       const { stdout } = await run(process.execPath, [path.join(root, 'scripts', 'install.mjs'), '--apply', '--install-deps', '--skip-needle'], { ...options, timeout: 1_800_000 });
       for (const line of stdout.split(/\r?\n/)) {
+        if (line.startsWith('Rust core reused')) console.log(line);
         const match = /^Phase (.+): ([\d.]+) s$/.exec(line);
         if (match) { console.log(line); timings.push([`install: ${match[1]}`, match[2]]); }
       }
@@ -226,6 +230,13 @@ async function main() {
       if (process.env.YUNUSPI_SMOKE_REQUIRE_RUST === '1') {
         assert.equal(rustCore?.built, true, `installation.json rustCore.built is not true: ${rustCore?.reason ?? 'no rustCore entry'}`);
         assert(fs.existsSync(path.join(target, rustCore.binary)), `The recorded Rust binary is missing: ${rustCore.binary}`);
+      }
+      // Populate the exact cache only from a successfully installed native binary.
+      // Cargo's dependency cache can contain an older executable on a source miss.
+      if (process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER_TEMP && rustCore?.built) {
+        const native = path.join(process.env.RUNNER_TEMP, 'yunuspi-native');
+        fs.mkdirSync(native, { recursive: true });
+        fs.copyFileSync(path.join(target, rustCore.binary), path.join(native, path.basename(rustCore.binary)));
       }
       listOutsideTarget(scratch, target);
     });

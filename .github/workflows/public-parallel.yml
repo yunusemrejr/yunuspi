@@ -33,7 +33,8 @@ jobs:
         run: node scripts/ci-failure-tail.mjs 'Scan public distribution' "$RUNNER_TEMP/public-scan.log"
 
   linux-install-smoke:
-    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+    # Keep native Linux preparation warm alongside the desktop and platform checks.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -52,18 +53,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/electron-cache
           key: electron-${{ runner.os }}-${{ runner.arch }}-${{ steps.electron.outputs.version }}
-      - name: Install the pinned Rust toolchain
-        working-directory: core-rs
-        shell: bash
-        run: rustup toolchain install
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            ${{ runner.temp }}/yunuspi-rust-target
-          key: rust-install-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('core-rs/Cargo.lock', 'core-rs/rust-toolchain.toml') }}
-          restore-keys: rust-install-${{ runner.os }}-${{ runner.arch }}-
+      - uses: ./.github/actions/installer-cache
       - name: Smoke-test the Linux installer
         id: install-smoke
         shell: bash

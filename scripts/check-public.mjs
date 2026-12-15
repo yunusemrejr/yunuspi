@@ -298,21 +298,26 @@ export function scanGit(root, { history = true } = {}) {
       .trim()
       .split("\n")
       .filter(Boolean);
-    for (const commit of commits) {
-      const rows = git(["ls-tree", "-rz", "--full-tree", commit])
-        .toString()
-        .split("\0")
-        .filter(Boolean);
-      for (const row of rows) {
-        const m = /^(\d+) (?:blob|commit) ([a-f0-9]+)\t([\s\S]+)$/.exec(row);
-        if (m) inspect(m[1], m[2], m[3], "history");
+    // Every path/mode/blob first appears in a root or a change against a
+    // parent. Include every merge parent and treat renames as new paths:
+    // binary approvals depend on the full name, even for unchanged bytes.
+    for (let start = 0; start < commits.length; start += 128) {
+      const group = commits.slice(start, start + 128);
+      const rows = git([
+        "diff-tree", "--stdin", "-r", "--root", "-m", "--no-renames",
+        "--ignore-submodules=none", "--no-abbrev", "--no-commit-id", "--raw", "-z",
+      ], group.join("\n") + "\n").toString().split("\0");
+      if (rows.pop() !== "" || rows.length % 2) throw Error("Truncated Git history diff");
+      for (let i = 0; i < rows.length; i += 2) {
+        const match = /^:\d{6} (\d{6}) [a-f0-9]+ ([a-f0-9]+) [ADMT]$/.exec(rows[i]);
+        if (!match || !rows[i + 1]) throw Error("Invalid Git history diff");
+        if (match[1] !== "000000") inspect(match[1], match[2], rows[i + 1], "history");
       }
-      findings.push(
-        ...scanContent(
-          "(commit message)",
-          git(["show", "-s", "--format=%B", commit]),
-        ).map((f) => ({ ...f, origin: "history" })),
-      );
+      const messages = git(["log", "--no-walk=unsorted", "-z", "--format=%B", ...group]).toString().split("\0");
+      if (messages.pop() !== "" || messages.length !== group.length) throw Error("Incomplete Git commit messages");
+      for (const message of messages) {
+        findings.push(...scanContent("(commit message)", Buffer.from(message)).map(f => ({ ...f, origin: "history" })));
+      }
     }
     const tags = git([
       "for-each-ref",

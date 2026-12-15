@@ -34,6 +34,7 @@ on:
       - 'tests/platform-persistence.test.mjs'
       - 'package.json'
       - 'package-lock.json'
+      - '.github/actions/installer-cache/**'
       - 'core-rs/Cargo.lock'
       - 'core-rs/rust-toolchain.toml'
       - '.github/workflows/macos.yml'
@@ -65,6 +66,7 @@ on:
       - 'tests/platform-persistence.test.mjs'
       - 'package.json'
       - 'package-lock.json'
+      - '.github/actions/installer-cache/**'
       - 'core-rs/Cargo.lock'
       - 'core-rs/rust-toolchain.toml'
       - '.github/workflows/macos.yml'
@@ -110,7 +112,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/electron-cache
           key: electron-${{ runner.os }}-${{ runner.arch }}-${{ steps.electron.outputs.version }}
-      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm ci --ignore-scripts --no-audit --no-fund --prefer-offline
       - run: npm run build:core
       - name: Platform tests (guard, launcher, locks, sessions)
         id: platform-tests
@@ -140,18 +142,7 @@ jobs:
       - name: Annotate macOS desktop boot failure
         if: ${{ failure() && steps.desktop-boot.outcome == 'failure' }}
         run: node scripts/ci-failure-tail.mjs 'Probe the macOS desktop boot' "$RUNNER_TEMP/desktop-boot.log"
-      - name: Install the pinned Rust toolchain
-        working-directory: core-rs
-        shell: bash
-        run: rustup toolchain install
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            ${{ runner.temp }}/yunuspi-rust-target
-          key: rust-install-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('core-rs/Cargo.lock', 'core-rs/rust-toolchain.toml') }}
-          restore-keys: rust-install-${{ runner.os }}-${{ runner.arch }}-
+      - uses: ./.github/actions/installer-cache
       - name: Smoke-test the macOS installer
         id: install-smoke
         env:
@@ -169,8 +160,9 @@ jobs:
         run: |
           scratch="$(sed -n 's/^Scratch: //p' "$RUNNER_TEMP/install-smoke.log" | head -n 1)"
           test -d "$scratch"
-          binary="$(find "$scratch" -path '*/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron' -type f | head -n 1)"
-          test -n "$binary"
+          scratchHome="$scratch/home"
+          binary="$scratchHome/.pi/agent/runtime/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron"
+          test -f "$binary"
           file "$binary"
           test "$(lipo -archs "$binary")" = "${{ matrix.machine }}"
           rm -rf "$scratch"
