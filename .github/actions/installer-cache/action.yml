@@ -10,6 +10,8 @@ runs:
       run: |
         set -euo pipefail
         rustup toolchain install --no-self-update
+        compiler=$(rustc -vV | git hash-object --stdin)
+        echo "compiler=$compiler" >> "$GITHUB_OUTPUT"
         digest=$(node ../scripts/ci-native-inputs.mjs)
         echo "digest=$digest" >> "$GITHUB_OUTPUT"
     - name: Restore exact release executable
@@ -33,5 +35,5 @@ runs:
           ~/.cargo/registry
           ~/.cargo/git
           ${{ runner.temp }}/yunuspi-rust-target
-        key: rust-install-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('core-rs/Cargo.lock', 'core-rs/rust-toolchain.toml') }}
+        key: rust-install-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('core-rs/Cargo.lock', 'core-rs/rust-toolchain.toml') }}-${{ steps.inputs.outputs.compiler }}
         restore-keys: rust-install-${{ runner.os }}-${{ runner.arch }}-
