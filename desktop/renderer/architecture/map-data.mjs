@@ -207,6 +207,8 @@ export const extensions = [
     'Adds timed checks and reminders at the right moment in a turn.'),
   standalone('thinking', 'Thinking levels', 'thinking.ts', 'runtime', 'model',
     'Exposes the thinking levels the current model allows.'),
+  standalone('session-turns', 'Session turns', 'session-turns.ts', 'runtime', 'context',
+    'Searches earlier requests and opens their replies without calling a model.'),
   standalone('session-signals', 'Session signals', 'session-signals.ts', 'runtime', 'result',
     'Shows usage, the effective prompt, tools and failures.', ['agent/extensions/lib/session-telemetry.ts']),
   standalone('render-and-wait', 'Render and wait', 'render-and-wait.ts', 'media', 'tool-run',

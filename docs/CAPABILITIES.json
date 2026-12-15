@@ -3624,13 +3624,13 @@
       {
         "name": "taste_notes",
         "source": "agent/extensions/taste.ts",
-        "line": 527,
+        "line": 534,
         "kind": "literal"
       },
       {
         "name": "taste_verdict",
         "source": "agent/extensions/taste.ts",
-        "line": 495,
+        "line": 498,
         "kind": "literal"
       },
       {
@@ -3993,13 +3993,13 @@
       {
         "name": "taste_notes",
         "source": "agent/extensions/taste.ts",
-        "line": 527,
+        "line": 534,
         "kind": "literal"
       },
       {
         "name": "taste_verdict",
         "source": "agent/extensions/taste.ts",
-        "line": 495,
+        "line": 498,
         "kind": "literal"
       },
       {
@@ -4230,7 +4230,7 @@
           "registerTool() receives a computed or indirect definition; the runtime name is not inferred"
         ],
         "lines": [
-          459
+          461
         ],
         "knownNames": [
           "taste_notes",
