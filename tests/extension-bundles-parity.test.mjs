@@ -19,7 +19,8 @@ import { discoverExtensionEntries } from "./helpers/extension-registry-dump.mjs"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const helper = path.join(repoRoot, "tests/helpers/extension-registry-dump.mjs");
-const EXPECTED_EXTENSIONS = 62;
+// 56 standalone entries, six forks and two fork resource modules.
+const EXPECTED_EXTENSIONS = 64;
 const RUN_TIMEOUT_MS = 5 * 60 * 1000;
 
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), "pi-extension-parity-"));
