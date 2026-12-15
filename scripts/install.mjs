@@ -178,14 +178,16 @@ export function buildRustCore({ runtime, offline = false, env = process.env, pla
   const reused = env.YUNUSPI_SMOKE_REUSE_RUST === '1' && env.GITHUB_ACTIONS === 'true' &&
     Boolean(env.CARGO_TARGET_DIR) && fs.existsSync(built);
   if (!reused) {
-    const probe = spawn('cargo', ['--version'], { encoding: 'utf8', env, timeout: 30_000 });
+    // Cargo's --offline only covers crates. Its rustup proxy may fetch the pinned compiler first.
+    const cargoEnv = offline ? { ...env, RUSTUP_AUTO_INSTALL: '0' } : env;
+    const probe = spawn('cargo', ['--version'], { encoding: 'utf8', env: cargoEnv, timeout: 30_000 });
     if (probe.error || probe.status !== 0) return failed(`cargo is not on PATH (${rustupHint(platform)})`);
     try { fs.mkdirSync(targetDir, { recursive: true }); }
     catch (error) { return failed(`Rust target directory unavailable: ${error.message}`); }
     // rustup 1.28 no longer installs the toolchain named in rust-toolchain.toml on first use; it must not update itself.
     if (!offline) spawn('rustup', ['toolchain', 'install', '--no-self-update'], { cwd: crates, env, stdio: 'inherit', timeout: 900_000 });
     const build = spawn('cargo', ['build', '--release', '--locked', ...(offline ? ['--offline'] : []), '--manifest-path', manifest, '-p', 'yunuspi-core'],
-      { cwd: crates, env: { ...env, CARGO_TARGET_DIR: targetDir }, stdio: 'inherit', timeout: 2_400_000 });
+      { cwd: crates, env: { ...cargoEnv, CARGO_TARGET_DIR: targetDir }, stdio: 'inherit', timeout: 2_400_000 });
     if (build.error || build.status !== 0) return failed(`cargo build failed (${build.error?.message ?? build.signal ?? `exit ${build.status}`})`);
   }
   if (!fs.existsSync(built)) return failed(`cargo built no ${path.basename(built)} in ${targetDir}`);

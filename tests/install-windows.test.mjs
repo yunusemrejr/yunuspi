@@ -170,7 +170,7 @@ test('builds with --locked, honours --offline, copies the binary and reuses the 
   fs.writeFileSync(path.join(runtime, 'core-rs', 'Cargo.toml'), '[workspace]\n');
   const calls = [];
   const spawn = (command, args, options) => {
-    calls.push([command, args, options.env?.CARGO_TARGET_DIR, options.cwd]);
+    calls.push([command, args, options.env?.CARGO_TARGET_DIR, options.cwd, options.env?.RUSTUP_AUTO_INSTALL]);
     if (command === 'cargo' && args[0] === 'build') {
       fs.mkdirSync(path.join(targetDir, 'release'), { recursive: true });
       fs.writeFileSync(path.join(targetDir, 'release', 'yunuspi-core'), 'binary');
@@ -185,6 +185,8 @@ test('builds with --locked, honours --offline, copies the binary and reuses the 
     assert.deepEqual(build[1], ['build', '--release', '--locked', ...(offline ? ['--offline'] : []), '--manifest-path', path.join(runtime, 'core-rs', 'Cargo.toml'), '-p', 'yunuspi-core']);
     assert.equal(build[2], targetDir);
     assert.equal(build[3], path.join(runtime, 'core-rs'), 'rustup must see the pinned toolchain');
+    assert.equal(build[4], offline ? '0' : undefined);
+    assert.equal(calls.findLast(([cmd, args]) => cmd === 'cargo' && args[0] === '--version')[4], build[4]);
     assert.equal(result.reused, false);
   }
   // Offline never asks rustup to download a toolchain: only the first (online) run did.
