@@ -1351,13 +1351,6 @@ This release includes 0.27's capability-aware image/video planning, resumable si
 
 ## Unreleased
 
-- Use `/turns` to find earlier requests and reopen their replies, even after compaction. Search with `/turns query` or jump to a specific reply with `/turns #3`. Browsing uses no model calls.
-- Compaction keeps the end of long tool results so the final diagnostic survives. The Rust core suggests similar tools for misspelled names and runs up to ten independent calls at once.
-- The Rust core checks for outside changes before replacing tracked files. When a change fits, the refusal shows a diff to merge.
-- One successful chain of test commands can cover several changed scripts. Text print mode keeps the answer when automatic verification adds a follow-up.
-- Taste reviews keep their own timeout in mixed batches and report how many required fixes were left out of a long list.
-- Installer checks now cover Linux x64 and arm64 alongside Windows and macOS. Matching builds reuse a tested native executable. Scheduled and manual runs still build from source.
-
 - Compact terminal footer with consistent KPI labels, a dedicated model/effort row, prioritized status previews and expandable accounting/helper details through the existing tool-expansion shortcut.
 - Shared scrollable `/metrics`, `/cost` and `/self` reports with section headings, readable diagnostic fields, keyboard navigation and stable resize anchors.
 - Wrapped tool result previews now have a row bound, with longer error previews and complete evidence available on expansion.

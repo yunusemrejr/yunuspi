@@ -37,7 +37,7 @@ test('error fallbacks show nonoverlapping head and diagnostic tail, while succes
 });
 
 test('formatLocationLine uses free columns for long branches, keeps closing paren, and omits clipped session stubs',()=>{
- const longBranch=formatLocationLine('~/app','feat/yunuscodex-74ca-terminal-ux-fixes',undefined,40);
+ const longBranch=stripTerminalSequences(formatLocationLine('~/app','feat/yunuscodex-74ca-terminal-ux-fixes',undefined,40));
  assert.ok(visibleWidth(longBranch)<=40);
  assert.ok(longBranch.startsWith('~/app (feat/yunuscodex-74ca-terminal'));
  assert.ok(longBranch.endsWith('…)'));
