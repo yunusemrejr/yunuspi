@@ -17,6 +17,7 @@ export async function runPrintMode(runtimeHost, options) {
     let exitCode = 0;
     let session = runtimeHost.session;
     let finalAssistantMessage;
+    let beforeVerification;
     let unsubscribe;
     let unsubscribeBackpressure;
     let disposal;
@@ -94,6 +95,10 @@ export async function runPrintMode(runtimeHost, options) {
             if (event.type === "message_end" && event.message.role === "assistant") {
                 finalAssistantMessage = event.message;
             }
+            if (mode === "text" && event.type === "message_end" && event.message.role === "custom"
+                && event.message.customType === "project-test-followup" && finalAssistantMessage?.stopReason === "stop") {
+                beforeVerification ??= finalAssistantMessage;
+            }
             if (mode === "json") {
                 const frame = toJsonEvent(event);
                 writeRawStdout(`${JSON.stringify(event.type === "agent_start" ? { ...frame, settlementEvent: "print_settled" } : frame)}\n`);
@@ -115,13 +120,13 @@ export async function runPrintMode(runtimeHost, options) {
         }
         await rebindSession();
         if (initialMessage) {
-            finalAssistantMessage = undefined;
+            beforeVerification = finalAssistantMessage = undefined;
             await session.prompt(initialMessage, { images: initialImages });
         }
         for (const message of messages) {
             // A slash command may complete without inference. Never print an
             // earlier turn's answer or error for that command.
-            finalAssistantMessage = undefined;
+            beforeVerification = finalAssistantMessage = undefined;
             await session.prompt(message);
         }
         if (mode === "text") {
@@ -132,11 +137,11 @@ export async function runPrintMode(runtimeHost, options) {
                     exitCode = 1;
                 }
                 else {
-                    for (const content of assistantMsg.content) {
-                        if (content.type === "text") {
-                            writeRawStdout(`${content.text}\n`);
-                        }
-                    }
+                    const text = message => message.content.filter(block => block.type === "text").map(block => block.text).join("\n");
+                    const prior = beforeVerification && text(beforeVerification);
+                    const answer = text(assistantMsg);
+                    if (prior && !answer.includes(prior)) writeRawStdout(`${prior}\n`);
+                    if (answer) writeRawStdout(`${answer}\n`);
                 }
             }
         }

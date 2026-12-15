@@ -712,6 +712,10 @@ impl Session {
 
     /// Only the current run can supply an answer. Resumed history and extension
     /// notices never populate the recorder's response slot.
+    pub fn before_verification(&self) -> Option<Message> {
+        self.recorder.before_verification()
+    }
+
     pub fn run_response(&self) -> Option<Message> {
         self.recorder.response().map(|(message, _)| message)
     }

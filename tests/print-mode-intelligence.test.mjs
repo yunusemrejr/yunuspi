@@ -13,15 +13,22 @@ import { collectSessionCost } from "../core/coding-agent/src/core/session-accoun
 
 // Exercise actual print mode, SDK, AgentSession, extension delivery, and runtime
 // disposal. Only the external provider transport is simulated.
-async function fixture(t, { stopReason = "stop", history = false } = {}) {
+async function fixture(t, { stopReason = "stop", history = false, verify = false } = {}) {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "print-intelligence-"));
   t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
   const settingsManager = SettingsManager.inMemory({ compaction: { enabled: false, keepRecentTokens: 0 }, retry: { enabled: false } });
   const loader = new DefaultResourceLoader({ cwd, agentDir: cwd, settingsManager, noExtensions: true,
     noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
     extensionFactories: [api => {
+      let sent = false;
+      if (verify) api.on("agent_end", () => {
+        if (sent) return;
+        sent = true;
+        if (requests === 1) return api.sendMessage({ customType: "project-test-followup", content: "Check it", display: false },
+          { deliverAs: "followUp", triggerTurn: true });
+      });
       api.registerCommand("fixture-compact", { handler: () => session.compact() });
-      api.on("agent_end", () => api.sendMessage({ customType: "prompt-analysis", content: "Advisory analysis finished.",
+      if (!verify) api.on("agent_end", () => api.sendMessage({ customType: "prompt-analysis", content: "Advisory analysis finished.",
         display: true, excludeFromContext: true }, { triggerTurn: false }));
       api.on("session_shutdown", () => {
         api.appendEntry("auxiliary-model-usage-v1", {
@@ -47,7 +54,7 @@ async function fixture(t, { stopReason = "stop", history = false } = {}) {
     getAuth: async () => ({ auth: { apiKey: ["synthetic", "fixture"].join("-") } }),
     streamSimple() {
       requests++;
-      const answer = message("OK", stopReason);
+      const answer = message(verify && requests > 1 ? "Verified" : "OK", stopReason);
       return { async *[Symbol.asyncIterator]() {
         yield { type: "start", partial: { ...answer, content: [] } };
         yield stopReason === "error" || stopReason === "aborted"
@@ -154,4 +161,11 @@ test("JSON print mode exposes durable attempt receipts and a linked compaction c
   assert.deepEqual(checkpoint.usage.summaryReceiptIds, receipts.filter(entry => entry.data.status === "completed").map(entry => entry.data.id));
   const entries = [...receipts, { type: "compaction", usage: checkpoint.usage }];
   assert.equal(collectSessionCost(entries).pending, 0);
+});
+
+test("text mode keeps the requested result before an automatic verification reply", async t => {
+  const f = await fixture(t, { verify: true });
+  const result = await captureOutput(() => runPrintMode(f.runtime, { mode: "text", initialMessage: "Reply OK" }));
+  assert.equal(f.requests(), 2);
+  assert.equal(result.stdout, "OK\nVerified\n");
 });

@@ -63,9 +63,15 @@ pub async fn run(current: &Current, mode: Mode, prompts: Vec<String>) -> Result<
                     None => eprintln!("Request {reason}"),
                 }
             } else {
-                let blocks = last["content"].as_array().into_iter().flatten();
-                for text in blocks.filter_map(|block| block["text"].as_str()) {
-                    output::write(&format!("{text}\n"));
+                let answer = answer_text(&last);
+                if let Some(prior) = session.before_verification() {
+                    let original = answer_text(&prior);
+                    if !original.is_empty() && !answer.contains(&original) {
+                        output::write(&format!("{original}\n"));
+                    }
+                }
+                if !answer.is_empty() {
+                    output::write(&format!("{answer}\n"));
                 }
             }
         }
@@ -74,6 +80,17 @@ pub async fn run(current: &Current, mode: Mode, prompts: Vec<String>) -> Result<
         output::line(&json!({ "type": "print_settled", "exitCode": u8::from(failed) }));
     }
     Ok(ExitCode::from(u8::from(failed)))
+}
+
+fn answer_text(message: &serde_json::Value) -> String {
+    message["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|block| block["type"] == "text")
+        .filter_map(|block| block["text"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// How long a run that already has a prompt waits for the first piped byte.

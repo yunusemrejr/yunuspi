@@ -34,6 +34,9 @@ struct Notes {
     /// Results saved as each finished, so their `message_end` is not saved again.
     saved_results: HashSet<String>,
     response: Option<(Message, Option<ProviderRequest>)>,
+    // Text print mode must keep the result when a hidden test request starts a second run.
+    last_answer: Option<Message>,
+    before_verification: Option<Message>,
     retry_attempt: u32,
     /// Whether this run had a good response, which restarts the retry budget.
     answered: bool,
@@ -184,6 +187,10 @@ impl Recorder {
         lock(&self.notes).response.clone()
     }
 
+    pub fn before_verification(&self) -> Option<Message> {
+        lock(&self.notes).before_verification.clone()
+    }
+
     pub fn clear_response(&self) {
         let mut notes = lock(&self.notes);
         notes.response = None;
@@ -319,6 +326,12 @@ impl Recorder {
 
     /// Writes a custom message as an entry; the host learns which held message it was.
     pub fn save_custom(&self, message: &Value) -> Result<(), String> {
+        if message["customType"] == "project-test-followup" {
+            let mut notes = lock(&self.notes);
+            if notes.before_verification.is_none() {
+                notes.before_verification = notes.last_answer.clone();
+            }
+        }
         let entry = NewEntry::CustomMessage {
             custom_type: message["customType"]
                 .as_str()
@@ -402,7 +415,16 @@ impl Recorder {
                     self.save_custom(message)?;
                 }
                 if role == "assistant" {
-                    lock(&self.notes).response = Some((message.clone(), provider_request.clone()));
+                    let mut notes = lock(&self.notes);
+                    notes.response = Some((message.clone(), provider_request.clone()));
+                    if notes.report == Report::Quiet {
+                        notes.last_answer =
+                            (message["stopReason"] == "stop").then(|| message.clone());
+                    }
+                } else if role == "user" {
+                    let mut notes = lock(&self.notes);
+                    notes.last_answer = None;
+                    notes.before_verification = None;
                 }
             }
             AgentEvent::AgentEnd { .. } => self.state.flush_bash()?,

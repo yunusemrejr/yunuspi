@@ -30,7 +30,7 @@ const server = createServer((req, res) => {
 	req.on("end", () => {
 		requests.push(JSON.parse(body));
 		res.writeHead(200, { "content-type": "text/event-stream" });
-		res.end(reply);
+		res.end(requests.length === 1 ? reply : reply.replace('"done"', '"Verified"'));
 	});
 });
 let origin = "http://127.0.0.1:9";
@@ -47,7 +47,7 @@ after(() => {
 });
 
 /** One print-mode run: the system text the model was sent, and what the run printed. */
-async function run(flags, prepare = () => {}, command) {
+async function run(flags, prepare = () => {}, command, expectedRequests = 1) {
 	requests = [];
 	const dir = mkdtempSync(join(root, "run-"));
 	const agent = join(dir, "agent");
@@ -77,7 +77,7 @@ async function run(flags, prepare = () => {}, command) {
 		assert.equal(requests.length, 0, stderr);
 		return { stdout };
 	}
-	assert.equal(requests.length, 1, stderr);
+	assert.equal(requests.length, expectedRequests, stderr);
 	const system = requests[0].messages.filter((message) => message.role === "system" || message.role === "developer")
 		.map((message) => (typeof message.content === "string" ? message.content : JSON.stringify(message.content))).join("\n");
 	return { system, stdout };
@@ -133,4 +133,19 @@ test("a notice-only command in a resumed session does not replay a previous answ
 		"/notice",
 	);
 	assert.equal(stdout.trim(), "");
+});
+
+test("project verification preserves the actual answer in text mode", async () => {
+	const { stdout } = await run(
+		({ dir }) => ["-p", "--mode", "text", "-e", join(dir, "verify.ts")],
+		({ dir }) => writeFileSync(join(dir, "verify.ts"), `export default function (pi) {
+	let sent = false;
+	pi.on("agent_end", () => {
+		if (sent) return;
+		sent = true;
+		pi.sendMessage({ customType: "project-test-followup", content: "Check it", display: false }, { deliverAs: "followUp", triggerTurn: true });
+	});
+}`), undefined, 2,
+	);
+	assert.deepEqual(stdout.trim().split(/\r?\n/), ["done", "Verified"]);
 });
