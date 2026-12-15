@@ -34,6 +34,7 @@ export interface TasteRecord {
 	verdict?: TasteVerdict;
 	scope: string[];
 	mustFix: string[];
+	omittedMustFix?: number;
 	overrules: string[];
 	reason?: string;
 	direction?: TasteDirection;
@@ -486,6 +487,7 @@ function recordFromEntry(entry: Record<string, unknown>, revision: string, curre
 		verdict,
 		scope: readScope(data),
 		mustFix,
+		...(verdict === "REVISE" && typeof data.omittedMustFix === "number" && Number.isSafeInteger(data.omittedMustFix) && data.omittedMustFix > 0 ? { omittedMustFix: data.omittedMustFix } : {}),
 		overrules: readOverrules(data),
 		reason: summary,
 		revision,
@@ -643,7 +645,7 @@ export function tasteReceipts(ledger: TasteLedger): TasteReceipt[] {
 			source: "taste",
 			state: "revise",
 			mustFix: allMustFix,
-			line: `Taste review returned REVISE for ${rounds.length} overlapping rounds. Every must-fix item is still open: ${listItems(allMustFix)}. Report each open item or ask the user how to proceed; do not revise silently again.`,
+			line: `Taste review returned REVISE for ${rounds.length} overlapping rounds. Every must-fix item is still open: ${listItems(allMustFix)}${latest.omittedMustFix ? ` (+${latest.omittedMustFix} clipped)` : ""}. Report each open item or ask the user how to proceed; do not revise silently again.`,
 		});
 		return receipts;
 	}
@@ -651,7 +653,7 @@ export function tasteReceipts(ledger: TasteLedger): TasteReceipt[] {
 		source: "taste",
 		state: "revise",
 		mustFix: latest.mustFix,
-		line: `Taste verdict REVISE: fix these items on the current revision and capture a new verdict: ${listItems(latest.mustFix)}.`,
+		line: `Taste verdict REVISE: fix these items on the current revision and capture a new verdict: ${listItems(latest.mustFix)}${latest.omittedMustFix ? ` (+${latest.omittedMustFix} clipped)` : ""}.`,
 	});
 	return receipts;
 }

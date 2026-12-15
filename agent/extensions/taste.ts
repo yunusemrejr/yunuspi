@@ -59,6 +59,7 @@ export type TasteRecordBody = {
 	verdict?: (typeof TASTE_VERDICTS)[number];
 	scope: string[];
 	mustFix?: string[];
+	omittedMustFix?: number;
 	direction?: { summary: string; decisions: TasteDirectionDecision[]; references: TasteReference[] };
 	overrules?: string[];
 	reason?: string;
@@ -360,8 +361,9 @@ const VERDICT_LIMITS = `Limits: scope ${limits(MAX_SCOPE, MAX_SCOPE_CHARS)}; mus
  * size cost two retries and about 25 s in a live session. Items past the limit
  * are dropped from the end, long text is cut with an ellipsis, URLs are never cut.
  */
-export function clipTasteVerdict(input: unknown): { input: unknown; notes: string[] } {
-	if (!isRecord(input)) return { input, notes: [] };
+export function clipTasteVerdict(input: unknown): { input: unknown; notes: string[]; omittedMustFix: number } {
+	if (!isRecord(input)) return { input, notes: [], omittedMustFix: 0 };
+	const omittedMustFix = Array.isArray(input.mustFix) ? Math.max(0, input.mustFix.length - MAX_MUST_FIX) : 0;
 	const notes: string[] = [];
 	const items = (value: unknown, label: string, max: number): unknown => {
 		if (!Array.isArray(value) || value.length <= max) return value;
@@ -399,7 +401,7 @@ export function clipTasteVerdict(input: unknown): { input: unknown; notes: strin
 		rows("references", MAX_REFERENCES, ["took"]);
 		return direction;
 	});
-	return { input: out, notes };
+	return { input: out, notes, omittedMustFix };
 }
 
 const verdictParameters = Type.Object(
@@ -471,6 +473,7 @@ export function registerTasteChild(
 	const directionsFile = path.join(path.dirname(file), "directions.json");
 	/** What prepareArguments cut from the call about to execute; the harness runs the two back to back. */
 	const clippedBy: string[] = [];
+	let omittedMustFix = 0;
 
 	pi.on?.("tool_result", (event: any, ctx: any) => {
 		try {
@@ -501,10 +504,13 @@ export function registerTasteChild(
 		prepareArguments(input: unknown) {
 			const clipped = clipTasteVerdict(input);
 			clippedBy.push(...clipped.notes);
+			omittedMustFix = clipped.omittedMustFix;
 			return clipped.input;
 		},
 		async execute(_id: string, params: any) {
 			const cut = clippedBy.splice(0);
+			const omitted = omittedMustFix;
+			omittedMustFix = 0;
 			try {
 				if (params?.mode === "direction" && Array.isArray(params.fields)) {
 						const reading = notebook.read(params.fields);
@@ -513,6 +519,7 @@ export function registerTasteChild(
 					const checked = validateTasteVerdict(params, observations, now);
 				if (!checked.ok) return failure(checked.error === NO_VISION_REFUSAL ? NO_VISION_REFUSAL : `Taste verdict refused: ${checked.error}.`);
 				const entry = checked.entry;
+				if (entry.mode === "verdict" && entry.verdict === "REVISE" && omitted > 0) entry.omittedMustFix = omitted;
 				if (typeof pi.appendEntry !== "function") return failure("The taste verdict could not be recorded: the session has no entry log.");
 				pi.appendEntry(TASTE_VERDICT_ENTRY, entry);
 				if (entry.mode === "direction") rememberTasteDirection(directionsFile, { project: path.basename(process.cwd()), summary: entry.direction.summary }, now());
@@ -567,8 +574,8 @@ export const TASTE_RECHECK_MS = 240_000;
 export const TASTE_RECHECK_BUDGET = { soft: 10, hard: 14, block: ["web_search", "fetch_content", "get_search_content", "web_research"] };
 const RECHECK_MARK = "Taste re-check, not a fresh review.";
 
-const recheckBrief = (mustFix: readonly string[]) =>
-	`${RECHECK_MARK} The previous taste verdict was REVISE with these must-fix items: ${mustFix.map((item, index) => `${index + 1}) ${item}`).join(" ")}\nLook at the current render and say for each item whether it is fixed or still open, then look once for regressions the fixes could have caused. Do not re-judge what the items did not touch and do not research again. You have about ${TASTE_RECHECK_MS / 1000} seconds and ${TASTE_RECHECK_BUDGET.soft} tool calls. Record the verdict with taste_verdict (mode verdict) and put every item still open in mustFix. If these items do not concern the files you are asked to judge, review from scratch instead.`;
+const recheckBrief = (mustFix: readonly string[], omittedMustFix = 0) =>
+	`${RECHECK_MARK} The previous taste verdict was REVISE with these must-fix items: ${mustFix.map((item, index) => `${index + 1}) ${item}`).join(" ")}\nLook at the current render and say for each item whether it is fixed or still open, then look once for regressions the fixes could have caused. ${omittedMustFix > 0 ? "Do not research again." : "Do not re-judge what the items did not touch, and do not research again."} You have about ${TASTE_RECHECK_MS / 1000} seconds and ${TASTE_RECHECK_BUDGET.soft} tool calls. Record the verdict with taste_verdict (mode verdict) and put every item still open in mustFix. If these items do not concern the files you are asked to judge, review from scratch instead.${omittedMustFix > 0 ? ` ${omittedMustFix} additional lower-priority must-fix ${omittedMustFix === 1 ? "item was" : "items were"} clipped from the previous verdict; inspect the full current render for any remaining defects beyond this list and do not record PASS while any clipped or unseen defect remains.` : ""}`;
 
 const firstRunBrief = `You have about ${TASTE_FIRST_RUN_MS / 60_000} minutes: look at the real result, then record the verdict; a verdict not recorded in time is lost.`;
 
@@ -577,20 +584,27 @@ const firstRunBrief = `You have about ${TASTE_FIRST_RUN_MS / 60_000} minutes: lo
  * brief carries its must-fix items and asks for a confirmation, not a second full judgment;
  * every run gets a time limit. Returns the limit applied, in ms, or undefined for no taste row.
  */
+const nestedTasteRows = (input: Record<string, any>): any[] => {
+	const flatten = (rows: any[]): any[] => rows.flatMap(row => Array.isArray(row?.parallel) ? flatten(row.parallel) : [row]);
+	return flatten([...(Array.isArray(input.tasks) ? input.tasks : []), ...(Array.isArray(input.chain) ? input.chain : [])]);
+};
+
 export function boundTasteLaunch(input: Record<string, any>, previous: TasteRecord | undefined): number | undefined {
-	const rows = [input, ...(Array.isArray(input.tasks) ? input.tasks : []), ...(Array.isArray(input.chain) ? input.chain : [])].filter(row => row?.agent === "taste");
+	const nested = nestedTasteRows(input);
+	const rows = [input, ...nested].filter(row => row?.agent === "taste");
 	if (!rows.length) return undefined;
 	const mustFix = previous?.mode === "verdict" && previous.verdict === "REVISE" ? previous.mustFix : [];
 	const recheck = mustFix.length > 0;
-	const brief = recheck ? recheckBrief(mustFix) : firstRunBrief;
+	const brief = recheck ? recheckBrief(mustFix, previous?.omittedMustFix) : firstRunBrief;
+	const limit = recheck ? TASTE_RECHECK_MS : TASTE_FIRST_RUN_MS;
+	const callLimit = typeof input.timeoutMs === "number" && input.timeoutMs > 0 ? Math.min(input.timeoutMs, limit) : limit;
 	for (const row of rows) {
 		if (typeof row.task === "string" && !row.task.includes(RECHECK_MARK) && !row.task.includes(firstRunBrief)) row.task = `${row.task}\n\n${brief}`;
 		if (recheck && row.toolBudget === undefined) row.toolBudget = { ...TASTE_RECHECK_BUDGET, block: [...TASTE_RECHECK_BUDGET.block] };
+		if (nested.length && row !== input) row.timeoutMs = Math.min(typeof row.timeoutMs === "number" && row.timeoutMs > 0 ? row.timeoutMs : callLimit, callLimit);
 	}
-	const nested = [input.tasks, input.chain].filter(Array.isArray).flat();
 	if (!(nested.length ? nested : [input]).every(row => row?.agent === "taste")) return undefined;
-	const limit = recheck ? TASTE_RECHECK_MS : TASTE_FIRST_RUN_MS;
-	input.timeoutMs = Math.min(typeof input.timeoutMs === "number" && input.timeoutMs > 0 ? input.timeoutMs : limit, limit);
+	input.timeoutMs = callLimit;
 	return limit;
 }
 
@@ -615,7 +629,7 @@ export default function registerTaste(pi: any, deps: TasteChildDeps = {}): boole
 	const reset = (ctx: any) => { ledger = resetSharedTasteLedger(); waiver = undefined; nudges = 0; nudged.clear(); launches.clear(); dispose?.(); dispose = undefined; owner = undefined; session(ctx); };
 	for (const name of ["session_start", "session_switch", "session_tree"]) pi.on(name, (_event: any, ctx: any) => { try { reset(ctx); } catch (error) { unavailable(error); } });
 	pi.on("input", (event: any, ctx: any) => { try { session(ctx); if (event?.source === "extension") return; nudges = 0; nudged.clear(); const text = String(event?.text ?? ""); if (!/\b(?:don't|do not|never|not)\b[\s\S]{0,30}\b(?:skip|waive|ship)\b/i.test(text) && (/\b(?:skip|waive|no)\s+(?:the\s+)?taste\s+review\b/i.test(text) || /\bship\s+it\s+as\s+is\b/i.test(text))) waiver = ledger.revision(); } catch (error) { unavailable(error); } });
-	pi.on("tool_call", (event: any, ctx: any) => { try { session(ctx); if (event?.toolName !== "subagent") return; const input = event.input ?? {}; if (["plan", "status", "list"].includes(input.action)) return; const hasTaste = input.agent === "taste" || [input.tasks, input.chain].some(rows => Array.isArray(rows) && rows.some((row: any) => row?.agent === "taste")); if (!hasTaste) return; boundTasteLaunch(input, ledger.latest()); /* Only a foreground answer is recorded, so a background request runs in the foreground. */ for (const row of [input, ...(input.tasks ?? []), ...(input.chain ?? [])]) if (row?.async === true && (row === input || row.agent === "taste")) row.async = false; if (typeof event.toolCallId === "string") { if (launches.size >= 256) launches.delete(launches.keys().next().value!); launches.set(event.toolCallId, ledger.revision()); } } catch (error) { unavailable(error); } });
+	pi.on("tool_call", (event: any, ctx: any) => { try { session(ctx); if (event?.toolName !== "subagent") return; const input = event.input ?? {}; if (["plan", "status", "list"].includes(input.action)) return; const rows = [input, ...nestedTasteRows(input)]; if (!rows.some(row => row?.agent === "taste")) return; boundTasteLaunch(input, ledger.latest()); /* Only a foreground answer is recorded, so a background request runs in the foreground. */ for (const row of rows) if (row?.async === true && (row === input || row.agent === "taste")) row.async = false; if (typeof event.toolCallId === "string") { if (launches.size >= 256) launches.delete(launches.keys().next().value!); launches.set(event.toolCallId, ledger.revision()); } } catch (error) { unavailable(error); } });
 	pi.on("tool_result", (event: any, ctx: any) => { try { session(ctx); const input = event?.input ?? {}; const cwd = ctx?.cwd; if (!event?.isError && ["write", "edit"].includes(event?.toolName)) { const file = event?.details?.fileMutation?.resolved ?? input.path; if (typeof file === "string") recordTasteMutation(ledger, file, { cwd }); } if (["bash", "bg_run"].includes(event?.toolName) && typeof input.command === "string") for (const file of shellWrittenFiles(input.command)) recordTasteMutation(ledger, file, { cwd }); const changed = event?.details?.inspection?.changed; if (event?.toolName === "subagent" && Array.isArray(changed)) for (const file of changed) if (typeof file === "string" && path.isAbsolute(file)) recordTasteMutation(ledger, file, { cwd }); if (event?.toolName === "subagent" && launches.has(event.toolCallId)) { const revision = launches.get(event.toolCallId)!; launches.delete(event.toolCallId); const rows = event?.details?.results; if (Array.isArray(rows)) for (const row of rows) if (row?.agent === "taste") ledger.capture(row, revision); } } catch (error) { unavailable(error); } });
 	pi.on("agent_settled", async (_event: any, ctx: any) => { try { session(ctx); if (finalTurn.stop !== "stop" || isSessionStopped(ctx) || ctx?.signal?.aborted || ctx?.hasPendingMessages?.() || resumesElsewhere(ctx?.sessionManager) || nudges >= 3 || waiver === ledger.revision()) return; const receipts = tasteReceipts(ledger); const row = receipts.find(item => item.state !== "outage" && !/for \d+ overlapping rounds/.test(item.line)); if (!row) return; const key = `${ledger.revision()}:${row.state}`; if (nudged.has(key)) return; nudged.add(key); nudges++; await pi.sendMessage({ customType: "taste-followup", content: row.line, display: false }, { deliverAs: "followUp", triggerTurn: true }); } catch (error) { unavailable(error); } });
 	return false;

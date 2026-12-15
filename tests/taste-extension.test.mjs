@@ -513,6 +513,10 @@ test('a taste child asked into the background runs in the foreground in every la
   const mixed = { tasks: [{ agent: 'other', async: true }, { agent: 'taste' }] };
   handlers.get('tool_call')({ toolName: 'subagent', input: mixed }, ctx);
   assert.equal(mixed.tasks[0].async, true);
+  const parallel = { chain: [{ parallel: [{ agent: 'worker', async: true }, { agent: 'taste', async: true }] }] };
+  handlers.get('tool_call')({ toolName: 'subagent', input: parallel }, ctx);
+  assert.equal(parallel.chain[0].parallel[0].async, true);
+  assert.equal(parallel.chain[0].parallel[1].async, false);
 });
 
 test('each named direction field must be fresh', async () => {
@@ -540,6 +544,10 @@ test('an over-long verdict is cut to the limits and the result says what was cut
   const result = await tool.execute('v1', tool.prepareArguments(oversize));
   assert.equal(result.isError, undefined);
   assert.equal(appended[0].data.mustFix.length, 12);
+  assert.equal(appended[0].data.omittedMustFix, 3);
+  const followup = { agent: 'taste', task: 'Review' };
+  boundTasteLaunch(followup, appended[0].data);
+  assert.match(followup.task, /3 additional lower-priority must-fix items were clipped.*inspect the full current render for any remaining defects beyond this list and do not record PASS/i);
   assert.equal(appended[0].data.mustFix[0].length, 300);
   assert.equal(appended[0].data.scope.length, 12);
   assert.match(textOf(result), /cut: scope had 14 items.*mustFix had 15 items, kept the first 12.*mustFix\[0\] had \d+ characters, cut to 300/);
@@ -585,12 +593,39 @@ test('a mixed launch only bounds the taste row and leaves the call timeout alone
   const mixed = { tasks: [{ agent: 'worker', task: 'a' }, { agent: 'taste', task: 'b' }] };
   assert.equal(boundTasteLaunch(mixed, undefined), undefined);
   assert.equal(mixed.timeoutMs, undefined);
+  assert.equal(mixed.tasks[0].timeoutMs, undefined);
+  assert.equal(mixed.tasks[1].timeoutMs, TASTE_FIRST_RUN_MS);
   assert.equal(mixed.tasks[0].task, 'a');
   assert.match(mixed.tasks[1].task, new RegExp(`about ${TASTE_FIRST_RUN_MS / 60_000} minutes`));
   assert.equal(boundTasteLaunch({ agent: 'worker', task: 'a' }, undefined), undefined);
   const noTask = { agent: 'taste' };
   assert.equal(boundTasteLaunch(noTask, undefined), TASTE_FIRST_RUN_MS);
   assert.equal(noTask.task, undefined);
+  const revise = { mode: 'verdict', verdict: 'REVISE', mustFix: ['fix'], scope: ['page'] };
+  for (const timeout of [undefined, 1000]) {
+    const next = { tasks: [{ agent: 'worker', task: 'a' }, { agent: 'taste', task: 'b', timeoutMs: timeout }] };
+    assert.equal(boundTasteLaunch(next, revise), undefined);
+    assert.equal(next.timeoutMs, undefined);
+    assert.equal(next.tasks[0].timeoutMs, undefined);
+    assert.equal(next.tasks[1].timeoutMs, timeout ?? TASTE_RECHECK_MS);
+  }
+  const chain = { chain: [{ parallel: [{ agent: 'worker', task: 'a' }, { agent: 'taste', task: 'b' }] }] };
+  assert.equal(boundTasteLaunch(chain, revise), undefined);
+  assert.deepEqual(chain.chain[0].parallel[0], { agent: 'worker', task: 'a' });
+  assert.equal(chain.chain[0].parallel[1].timeoutMs, TASTE_RECHECK_MS);
+  assert.match(chain.chain[0].parallel[1].task, /Taste re-check/);
+  assert.doesNotMatch(chain.chain[0].parallel[1].task, /and Do not/);
+  assert.ok(chain.chain[0].parallel[1].toolBudget);
+
+  const shorterCall = { timeoutMs: 30_000, tasks: [{ agent: 'taste', task: 'Judge' }] };
+  assert.equal(boundTasteLaunch(shorterCall, undefined), TASTE_FIRST_RUN_MS);
+  assert.equal(shorterCall.timeoutMs, 30_000);
+  assert.equal(shorterCall.tasks[0].timeoutMs, 30_000);
+
+  const clippedRecheck = { agent: 'taste', task: 'Recheck' };
+  boundTasteLaunch(clippedRecheck, { mode: 'verdict', verdict: 'REVISE', mustFix: ['Fix contrast'], omittedMustFix: 3, scope: ['page'] });
+  assert.match(clippedRecheck.task, /3 additional lower-priority must-fix items were clipped.*do not record PASS/i);
+  assert.doesNotMatch(clippedRecheck.task, /and Do not/);
 });
 
 test('two failed starts record an outage the agent can finish with, one failed start does not', async () => {

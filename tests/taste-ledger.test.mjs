@@ -217,7 +217,8 @@ test('a current PASS or NOT_TASTE closes; none, stale, REVISE and BLOCKED each r
 
     const notTaste = createTasteLedger();
     recordTasteMutation(notTaste, 'src/App.css', { content: 'v1' });
-    capture(notTaste, root, [verdictEntry('NOT_TASTE')]);
+    const notTasteRecord = capture(notTaste, root, [verdictEntry('NOT_TASTE', { omittedMustFix: 2 })]);
+    assert.equal(notTasteRecord.omittedMustFix, undefined);
     assert.deepEqual(tasteReceipts(notTaste), []);
 
     const none = createTasteLedger();
@@ -238,12 +239,14 @@ test('a current PASS or NOT_TASTE closes; none, stale, REVISE and BLOCKED each r
 
     const revise = createTasteLedger();
     recordTasteMutation(revise, 'src/App.css', { content: 'v1' });
-    capture(revise, root, [verdictEntry('REVISE')]);
+    const reviseRecord = capture(revise, root, [verdictEntry('REVISE', { omittedMustFix: 3 })]);
+    assert.equal(reviseRecord.omittedMustFix, 3);
     const reviseReceipt = tasteReceipts(revise)[0];
     assert.equal(reviseReceipt.state, 'revise');
     assert.deepEqual(reviseReceipt.mustFix, ['Weak hierarchy — hero — one headline scale']);
     assert.match(reviseReceipt.line, /Weak hierarchy/);
     assert.match(reviseReceipt.line, /capture a new verdict/);
+    assert.match(reviseReceipt.line, /\(\+3 clipped\)/);
 
     const blocked = createTasteLedger();
     recordTasteMutation(blocked, 'src/App.css', { content: 'v1' });
