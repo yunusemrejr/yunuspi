@@ -65,8 +65,8 @@ pub fn open_existing(path: &Path, options: &mut OpenOptions) -> io::Result<File>
     options.open(path)
 }
 
-#[derive(PartialEq)]
-struct Identity {
+#[derive(Debug, PartialEq)]
+pub struct Identity {
     device: u64,
     inode: u64,
     size: u64,
@@ -94,12 +94,12 @@ fn from_metadata(meta: &std::fs::Metadata) -> Identity {
 }
 
 #[cfg(unix)]
-fn identity(file: &File) -> io::Result<Identity> {
+pub fn identity(file: &File) -> io::Result<Identity> {
     Ok(from_metadata(&file.metadata()?))
 }
 
 #[cfg(windows)]
-fn identity(file: &File) -> io::Result<Identity> {
+pub fn identity(file: &File) -> io::Result<Identity> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{
         BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,

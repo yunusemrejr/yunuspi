@@ -318,12 +318,9 @@ fn read_text(
         if let Some(seen) = &context.seen {
             seen.shows(absolute, text);
         }
-    } else if let Some(seen) = &context.seen
-        && start == 0
-        && truncation.truncated
-        && !first_line_too_long
-    {
-        seen.shows_start(absolute);
+    } else if let Some(seen) = &context.seen {
+        let as_far = start == 0 && truncation.truncated && !first_line_too_long;
+        seen.shows_part(absolute, as_far);
     }
     if let Some(proof) = evidence::read(absolute, &truncation.content, complete) {
         details.insert("documentRead".into(), proof);

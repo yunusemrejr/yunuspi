@@ -306,3 +306,63 @@ fn the_calls_of_one_reply_do_not_know_each_others_results() {
     attempt(&context, "write", stale).unwrap();
     std::fs::remove_dir_all(&context.cwd).unwrap();
 }
+
+#[test]
+fn a_version_no_read_can_show_is_still_told_from_the_next_one() {
+    let context = watched("seen-opaque");
+    let file = context.cwd.join("f");
+    let write = || {
+        attempt(
+            &context,
+            "write",
+            json!({ "path": "f", "content": "mine\n" }),
+        )
+    };
+    for (unshowable, says) in [
+        ("y".repeat(60_000).into_bytes(), "first line is too long"),
+        (vec![0xff, 0xfe, 0, 1], "binary or very large"),
+        (vec![b'z'; 9 * 1024 * 1024], "binary or very large"),
+    ] {
+        write().unwrap();
+        std::fs::write(&file, &unshowable).unwrap();
+        assert!(write().unwrap_err().contains(says));
+        // Someone changes it again before the retry, first in a way that shows in no listing.
+        let times = std::fs::metadata(&file).unwrap().modified().unwrap();
+        let mut other = unshowable.clone();
+        *other.last_mut().unwrap() ^= 1;
+        std::fs::write(&file, other).unwrap();
+        let opened = std::fs::File::options().write(true).open(&file).unwrap();
+        opened.set_modified(times).unwrap();
+        drop(opened);
+        if cfg!(unix) {
+            assert!(write().unwrap_err().contains(says));
+        }
+        std::fs::write(&file, "new from elsewhere\n").unwrap();
+        write().unwrap_err();
+        assert_eq!(std::fs::read(&file).unwrap(), b"new from elsewhere\n");
+        // Once read, it is the version the model knows.
+        attempt(&context, "read", json!({ "path": "f" })).unwrap();
+        write().unwrap();
+    }
+    std::fs::remove_dir_all(&context.cwd).unwrap();
+}
+
+#[test]
+fn a_partial_read_is_the_version_later_changes_are_told_from() {
+    let context = watched("seen-part");
+    let file = context.cwd.join("f");
+    let write = |content: &str| {
+        let args = json!({ "path": "f", "content": content });
+        attempt(&context, "write", args)
+    };
+    let peek = || attempt(&context, "read", json!({ "path": "f", "limit": 1 })).unwrap();
+    std::fs::write(&file, "one\ntwo\n").unwrap();
+    peek();
+    std::fs::write(&file, "one\ntwo\nfrom elsewhere\n").unwrap();
+    // Another look at one line does not show the change.
+    peek();
+    let refused = write("one\n").unwrap_err();
+    assert!(refused.contains("+from elsewhere"), "{refused}");
+    write("one\n").unwrap();
+    std::fs::remove_dir_all(&context.cwd).unwrap();
+}
