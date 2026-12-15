@@ -285,6 +285,148 @@
   overflow-wrap: anywhere;
 }
 
+/* A diff's change count sits beside the time; the row grows one column for it. */
+.tool-card > summary.has-diff {
+  grid-template-columns: var(--s-4) minmax(0, 1fr) auto auto var(--s-3);
+}
+
+.tool-card > summary.has-diff > .tool-time {
+  grid-column: 4;
+}
+
+.tool-card > summary.has-diff::after {
+  grid-area: 1 / 5;
+}
+
+.tool-diff-stat {
+  grid-column: 3;
+  display: inline-flex;
+  gap: var(--s-2);
+  font: 600 var(--t-xs)/1.5 var(--font-code);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.diff-add {
+  color: var(--success);
+}
+
+.diff-del {
+  color: var(--danger);
+}
+
+/* What opens under a step: a quiet action row, then the output or the diff. */
+.tool-body {
+  min-width: 0;
+  margin: var(--s-1) var(--s-2) var(--s-2) var(--s-6);
+}
+
+.tool-bar {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.tool-copy {
+  padding: 2px var(--s-2);
+  border-radius: var(--r-m);
+  font: 500 var(--t-xs)/1.5 var(--font-ui);
+  color: var(--muted);
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+
+.tool-copy:hover,
+.tool-copy:focus-visible {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+
+.tool-body > pre.tool-output {
+  margin: 0;
+}
+
+.tool-note {
+  margin: var(--s-1) 0 0;
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+
+.tool-body > .tool-diff + pre.tool-output {
+  margin-top: var(--s-2);
+}
+
+.tool-diff {
+  max-height: 360px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-radius: var(--r-m);
+  background: var(--surface);
+  color: var(--ink);
+  font: 400 12.5px/1.6 var(--font-code);
+}
+
+.diff-row {
+  display: grid;
+  grid-template-columns: 4ch 2ch minmax(0, 1fr);
+  column-gap: var(--s-2);
+  padding-inline: var(--s-2);
+}
+
+.diff-row[data-kind="add"] {
+  background: var(--success-soft);
+}
+
+.diff-row[data-kind="del"] {
+  background: var(--danger-soft);
+}
+
+.diff-num,
+.diff-sign {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+  user-select: none;
+}
+
+.diff-sign {
+  text-align: center;
+}
+
+.diff-row[data-kind="add"] .diff-sign {
+  color: var(--success);
+}
+
+.diff-row[data-kind="del"] .diff-sign {
+  color: var(--danger);
+}
+
+.diff-code {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.diff-row[data-kind="gap"] .diff-code,
+.diff-row[data-kind="meta"] .diff-code {
+  color: var(--muted);
+}
+
+/* The rest of a long block of work, asked for. */
+.work-more {
+  display: block;
+  margin: var(--s-1) 0 var(--s-1) var(--s-2);
+  padding: var(--s-1) var(--s-2);
+  border-radius: var(--r-m);
+  font: 500 var(--t-s)/1.5 var(--font-ui);
+  color: var(--muted);
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+
+.work-more:hover,
+.work-more:focus-visible {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+
 pre.tool-output {
   margin: var(--s-1) var(--s-2) var(--s-2) var(--s-6);
   padding: var(--s-3);

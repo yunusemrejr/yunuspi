@@ -77,6 +77,20 @@ const activityDetails = (customType, details) => {
     return json.length <= 1024 ? JSON.parse(json) : undefined;
 };
 const clip = (value, limit) => typeof value === 'string' && value.length > limit ? value.slice(0, limit) + '\n[Desktop preview truncated; full content is retained in session history.]' : value;
+const DIFF_PREVIEW_CHARACTERS = 16_000;
+const DIFF_TRUNCATION_NOTICE = '\n[Diff truncated; full diff is retained in session history.]';
+/** The unified diff an edit-style tool kept in its details, bounded for the wire and never cut inside a surrogate pair. */
+function projectDiff(details, maxChars = DIFF_PREVIEW_CHARACTERS) {
+    if (typeof details?.diff !== 'string' || details.diff.length === 0) return undefined;
+    let diff = details.diff;
+    if (diff.length > maxChars) {
+        let limit = Math.max(0, maxChars - DIFF_TRUNCATION_NOTICE.length);
+        const unit = limit > 0 ? diff.charCodeAt(limit - 1) : 0;
+        if (limit > 0 && unit >= 0xD800 && unit <= 0xDBFF) limit--;
+        diff = diff.slice(0, limit) + DIFF_TRUNCATION_NOTICE;
+    }
+    return { diff, ...(Number.isInteger(details.firstChangedLine) && details.firstChangedLine > 0 ? { firstChangedLine: details.firstChangedLine } : {}) };
+}
 const isDesktopHistoryEntry = entry => entry.type === 'message' || entry.type === 'custom_message' || entry.type === 'compaction';
 function desktopEntryMessage(entry) {
     if (entry.type === 'message') return entry.message;
@@ -139,6 +153,22 @@ export function desktopMessage(message, budget = { remaining: 8 * 1024 * 1024 })
         preview.content.push(projected); remaining -= bytes; budget.remaining -= bytes;
     }
     if (preview.content.length < (message.content ?? []).length) preview.content.push({ type: 'text', text: '[Additional content retained in session history.]' });
+    }
+    // The diff takes what the content left of the byte budget, so a large tool output cannot starve it, nor the reverse.
+    if (message.role === 'toolResult' && budget.remaining >= 1024) {
+        const room = budget.remaining - 512;
+        let diff = projectDiff(message.details), bytes = diff ? Buffer.byteLength(diff.diff) : 0;
+        // Shrink in proportion to the bytes over, keeping total UTF-16 length (including notice) within budget.
+        for (let chars = diff ? Math.min(DIFF_PREVIEW_CHARACTERS, diff.diff.length) : 0, pass = 0; diff && bytes > room && chars > DIFF_TRUNCATION_NOTICE.length && pass < 5; pass++) {
+            const target = Math.max(DIFF_TRUNCATION_NOTICE.length, Math.floor(chars * room / bytes));
+            chars = target < chars ? target : chars - 1;
+            diff = projectDiff(message.details, chars);
+            bytes = Buffer.byteLength(diff.diff);
+        }
+        if (diff && bytes <= room) {
+            Object.assign(preview, { diff: diff.diff, ...(diff.firstChangedLine && { firstChangedLine: diff.firstChangedLine }) });
+            budget.remaining -= bytes;
+        }
     }
     return preview;
 }
@@ -231,7 +261,9 @@ export function desktopEvent(event) {
         const budget = { remaining: PENDING_TOOL_PREVIEW_BYTES };
         const result = desktopMessage({ ...event.result, role: 'toolResult' }, budget);
         const lanes = isSubagent(event.toolName) ? projectLanes(event.result?.details, true, event.isError) : undefined;
-        const projected = { ...event, result, ...(lanes && { lanes }) };
+        // The diff travels beside the result, once, not inside it.
+        const { diff, firstChangedLine, ...slim } = result;
+        const projected = { ...event, result: slim, ...(lanes && { lanes }), ...(diff !== undefined && { diff, ...(firstChangedLine && { firstChangedLine }) }) };
         // Reuse the byte count from projection. The observer receives this same
         // object after publication, and serialization leaves the symbol out.
         const bytes = typeof result.content === 'string' ? Buffer.byteLength(JSON.stringify(result.content))
@@ -276,16 +308,18 @@ export function createDesktopStreamingPreview() {
                 // Include JSON escapes, array separators, and the truncation marker.
                 const overhead = 512 + 6 * (toolCallId.length + toolName.length);
                 let content = event.result.content;
+                let diff = event.diff !== undefined ? { diff: event.diff, ...(event.firstChangedLine && { firstChangedLine: event.firstChangedLine }) } : undefined;
                 let bytes = overhead + event[toolContentBytes];
                 if (bytes > PENDING_TOOL_PREVIEW_BYTES) {
                     content = [{ type: 'text', text: '[Tool output exceeds the live history preview budget.]' }];
+                    diff = undefined;
                     bytes = overhead + 128;
                 }
                 forgetTool(toolCallId);
                 while (pendingTools.size >= PENDING_TOOL_PREVIEW_COUNT || pendingToolBytes + bytes > PENDING_TOOL_PREVIEW_BYTES) {
                     forgetTool(pendingTools.keys().next().value);
                 }
-                const message = { role: 'toolResult', toolCallId, toolName, isError: Boolean(event.isError), timestamp: Date.now(), content, ...(event.lanes && { lanes: event.lanes }) };
+                const message = { role: 'toolResult', toolCallId, toolName, isError: Boolean(event.isError), timestamp: Date.now(), content, ...(event.lanes && { lanes: event.lanes }), ...diff };
                 pendingTools.set(toolCallId, { message, bytes });
                 pendingToolBytes += bytes;
                 return;

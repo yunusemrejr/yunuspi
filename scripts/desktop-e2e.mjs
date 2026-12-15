@@ -1263,6 +1263,32 @@ try {
   await line('tools', 'tool', 'Running 3 tools');
   for (const id of ['state-1', 'state-2', 'state-3']) await inject({ type: 'tool_execution_end', toolCallId: id, toolName: 'bash', result: { content: [{ type: 'text', text: 'ok' }] } });
   await page.waitForFunction(() => document.querySelector('.tool-time[data-since]') === null);
+  const editDiff = '  6 export const defaults = {\n- 7   retries: 2,\n+ 7   retries: 3,\n  8 };';
+  await inject({ type: 'tool_execution_start', toolCallId: 'edit-1', toolName: 'edit', args: { path: 'src/config.js' } });
+  await inject({ type: 'tool_execution_end', toolCallId: 'edit-1', toolName: 'edit', diff: editDiff, firstChangedLine: 7,
+    result: { content: [{ type: 'text', text: 'Successfully edited src/config.js' }] } });
+  const card = page.locator('.tool-card').filter({ has: page.locator('.tool-diff-stat') }).last();
+  const group = page.locator('.work-head:visible').last();
+  if (await group.count() && await group.getAttribute('aria-expanded') === 'false') await group.click();
+  await card.locator('summary').click({ timeout: 5000 });
+  assert.equal(await card.locator('.diff-add').textContent(), '+1');
+  assert.equal(await card.locator('.diff-del').textContent(), '−1');
+  assert.match(await card.locator('.diff-row[data-kind="add"] .diff-code').textContent(), /retries: 3/);
+  const editViewport = await viewport();
+  for (const [width, height] of [[1320, 850], [560, 640]]) {
+    await resizeViewport(width, height);
+    await card.scrollIntoViewIfNeeded();
+    assert.ok(await card.evaluate(el => el.getBoundingClientRect().right <= innerWidth && el.scrollWidth <= el.clientWidth + 1));
+    await laneShot(`desktop-edit-${width}.png`);
+  }
+  // Only exercise the clipboard on the private X server.
+  if (xvfb) {
+    await card.locator('.tool-copy').click();
+    await card.getByRole('button', { name: 'Copied', exact: true }).waitFor({ timeout: 5000 });
+    assert.equal(await electron.evaluate(({ clipboard }) => clipboard.readText()), editDiff);
+  }
+  await resizeViewport(...editViewport);
+  check('expanded edit rows show the changed lines and fit narrow and wide windows');
   await inject({ type: 'auto_compaction_start' });
   await line('compacting', 'compacting', 'Making room in context');
   await inject({ type: 'auto_compaction_end' });

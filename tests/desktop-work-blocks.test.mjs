@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { applyAgentEvent, createConversation, duration, filesChanged, messageText, shortPath, since, toolIcon, toolKind, toolLine, toolTrouble, workBlocks, workSummary } from "../desktop/renderer/conversation.mjs";
+import { applyAgentEvent, createConversation, prependConversation, duration, filesChanged, messageText, shortPath, shortReason, since, toolIcon, toolKind, toolLine, toolTrouble, workBlocks, workSummary } from "../desktop/renderer/conversation.mjs";
 
 const tool = (name, args = {}, extra = {}) => ({ kind: "tool", name, args, status: "done", ...extra });
 
@@ -234,4 +234,38 @@ test('shortPath keeps a short path and shows a long one as its last two parts', 
 test('workSummary lists each kind of step as a part in reading order', () => {
   const steps = [tool('read', { path: 'a.ts' }), tool('bash', { command: 'npm test' })];
   assert.deepEqual(workSummary(steps).parts.map(part => part.kind), ['command', 'read']);
+});
+
+test('a failed step reads its trouble through OSC hyperlinks, colour codes and carriage returns', () => {
+  const output = '\x1b]8;;https://ex.com\x07link\x1b]8;;\x07\r\n\x1b[31m\x1b[1mError: ENOENT no such file\x1b[0m\r\nignored';
+  assert.equal(toolTrouble({ status: 'error', output }), 'ENOENT no such file');
+  assert.equal(toolTrouble({ status: 'error', output: '\x1b]0;title\x07\x1b[2Kfailed: boom' }), 'failed: boom');
+  assert.equal(toolTrouble({ status: 'done', output }), '');
+  assert.equal(shortReason('\x1b]0;t\x1b\\\x1b[31m429 Too Many Requests\x1b[0m'), 'rate limit');
+  assert.equal(shortReason('\x1bPdevice\x1b\\Something odd: detail'), 'Something odd');
+});
+
+test('a tool step keeps the diff its result carried, bounded, and a later plain result does not erase it', () => {
+  const state = createConversation();
+  applyAgentEvent(state, { type: 'tool_execution_start', toolCallId: 'e1', toolName: 'edit', args: { path: 'a.ts' } });
+  applyAgentEvent(state, { type: 'tool_execution_end', toolCallId: 'e1', toolName: 'edit', isError: false, result: { content: [{ type: 'text', text: 'ok' }] }, diff: '+1 a\n-1 b', firstChangedLine: 1 });
+  applyAgentEvent(state, { type: 'message_end', message: { role: 'toolResult', toolCallId: 'e1', toolName: 'edit', content: [{ type: 'text', text: 'ok' }], isError: false } });
+  const edit = state.messages.find(message => message.kind === 'tool');
+  assert.equal(edit.diff, '+1 a\n-1 b');
+  assert.equal(edit.firstChangedLine, 1);
+  const huge = createConversation([{ role: 'toolResult', toolCallId: 'e2', toolName: 'edit', content: [{ type: 'text', text: 'ok' }], diff: 'q'.repeat(30_000), firstChangedLine: -3 }]);
+  assert.equal(huge.messages[0].diff.length, 16_000);
+  assert.equal(huge.messages[0].firstChangedLine, undefined);
+});
+
+test('earlier history pages merge their diff into a tool step already live', () => {
+  const state = createConversation();
+  applyAgentEvent(state, { type: 'tool_execution_start', toolCallId: 'e3', toolName: 'edit', args: {} });
+  applyAgentEvent(state, { type: 'tool_execution_end', toolCallId: 'e3', toolName: 'edit', isError: false, result: { content: [{ type: 'text', text: 'ok' }] } });
+  assert.equal(state.messages[0].diff, undefined);
+  prependConversation(state, [{ role: 'toolResult', toolCallId: 'e3', toolName: 'edit', content: [{ type: 'text', text: 'ok' }], diff: '+2 x', firstChangedLine: 2 }]);
+  const edits = state.messages.filter(message => message.kind === 'tool');
+  assert.equal(edits.length, 1);
+  assert.equal(edits[0].diff, '+2 x');
+  assert.equal(edits[0].firstChangedLine, 2);
 });

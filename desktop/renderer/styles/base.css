@@ -141,6 +141,7 @@
   --rat-soft: light-dark(oklch(.955 .028 305), oklch(.29 .05 305));
   --route: light-dark(oklch(.47 .10 200), oklch(.80 .11 195));
   --success: light-dark(oklch(.47 .12 150), oklch(.80 .15 155));
+  --success-soft: light-dark(oklch(.955 .032 150), oklch(.29 .06 155));
   --danger: light-dark(oklch(.52 .19 28), oklch(.75 .17 28));
   --danger-soft: light-dark(oklch(.955 .032 28), oklch(.29 .07 28));
   --warning: light-dark(oklch(.55 .13 70), oklch(.83 .13 85));

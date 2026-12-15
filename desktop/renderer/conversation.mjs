@@ -10,12 +10,70 @@ const KIND_ICON = { command: 'terminal', read: 'file', edit: 'code', agent: 'peo
 export const toolIcon = name => KIND_ICON[toolKind(name)];
 export const kindIcon = kind => KIND_ICON[kind] ?? KIND_ICON.other;
 
+const OSC = /\x1b\][^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c|$|(?=\x1b))/g;
+const STRING_COMMAND = /\x1b[PX^_][\s\S]*?(?:\x1b\\|\x9c|$)/g;
+const CSI = /(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]/g;
+const ESCAPE = /\x1b(?:[()*+][0-9A-Za-z]|[0-~])/g;
+/**
+ * Plain text out of terminal output: operating-system commands (titles, OSC 8 hyperlinks, which keep
+ * their visible label), device and application strings, CSI colour and cursor codes, charset switches
+ * and carriage returns. Printable Unicode, tabs and newlines pass through.
+ */
+export function stripTerminalSequences(value) {
+  const text = String(value ?? '');
+  if (!/[\x1b\x9b\x9c\r]/.test(text)) return text;
+  return text.replace(OSC, '').replace(STRING_COMMAND, '').replace(CSI, '').replace(ESCAPE, '').replace(/\r\n?/g, match => match === '\r\n' ? '\n' : '');
+}
+
 /** The line of a failed call's output that says what went wrong: the first that names a failure, else the first line. */
 export function toolTrouble(tool) {
   if (tool?.status !== 'error') return '';
-  const lines = String(tool.output ?? '').replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').split('\n').map(line => line.trim()).filter(Boolean);
+  const lines = stripTerminalSequences(tool.output).split('\n').map(line => line.trim()).filter(Boolean);
   const telling = lines.find(line => /error|fail|not found|no such|denied|refused|cannot|unable|invalid|exit code|timed out|not ok|✖/i.test(line)) ?? lines[0] ?? '';
   return squeeze(telling.replace(/^(?:\W*RETRYABLE\W*|error:\s*|[✖✗×]\s*)/i, ''), 180);
+}
+
+const MAX_DIFF = 16_000, DIFF_NOTICE = '\n[Diff truncated; full diff is retained in session history.]';
+/** A diff as the transcript keeps it: bounded, and still ending on the truncation notice the wire put there. */
+const boundDiff = diff => typeof diff !== 'string' ? undefined : diff.length <= MAX_DIFF ? diff
+  : diff.endsWith(DIFF_NOTICE) ? diff.slice(0, MAX_DIFF - DIFF_NOTICE.length) + DIFF_NOTICE : diff.slice(0, MAX_DIFF);
+const carryDiff = (tool, source) => {
+  const diff = boundDiff(source?.diff);
+  if (!diff) return;
+  tool.diff = diff;
+  if (Number.isInteger(source.firstChangedLine) && source.firstChangedLine > 0) tool.firstChangedLine = source.firstChangedLine;
+};
+
+/**
+ * An edit tool's diff as rows to draw, with the totals over the whole text even when the rows are capped.
+ * Reads the numbered `+ 12 text` form the edit tools write and the standard unified form.
+ * Row kinds: add, del, ctx, gap and meta. Returns null when there is nothing to draw.
+ */
+export function parseToolDiff(diffText, maxRows = 400) {
+  if (typeof diffText !== 'string' || !diffText) return null;
+  const lines = stripTerminalSequences(diffText).split('\n');
+  // Prefer unified diff whenever unified headers/hunks are present so numeric content lines are never parsed as line numbers.
+  const hasUnifiedHeaders = lines.some(line => /^@@\s+-\d+/.test(line))
+    || (lines.some(line => /^---\s+/.test(line)) && lines.some(line => /^\+\+\+\s+/.test(line)));
+  const changed = lines.filter(line => /^[+-]/.test(line) && !/^(?:\+\+\+|---)(?:\s|$)/.test(line));
+  const numbered = !hasUnifiedHeaders && changed.length > 0 && /^[+-]\s*\d+(?: |$)/.test(changed[0]);
+  const rows = []; let added = 0, removed = 0, total = 0, drawn = false;
+  const push = (kind, line, text) => { total++; if (rows.length < maxRows) rows.push({ kind, line, text }); if (kind !== 'meta') drawn = true; };
+  for (const raw of lines) {
+    let match;
+    if (!raw) continue;
+    if (/^\[Diff truncated/.test(raw)) push('meta', '', raw);
+    else if (numbered) {
+      if ((match = /^\+(\s*\d*)\s?(.*)$/.exec(raw))) { added++; push('add', match[1].trim(), match[2]); }
+      else if ((match = /^-(\s*\d*)\s?(.*)$/.exec(raw))) { removed++; push('del', match[1].trim(), match[2]); }
+      else if (/^\s+\.\.\.\s*$/.test(raw)) push('gap', '', '…');
+      else if ((match = /^\s+(\d+)\s?(.*)$/.exec(raw))) push('ctx', match[1], match[2]);
+    } else if (raw.startsWith('@@') || /^(?:\+\+\+|---)(?:\s|$)/.test(raw) || raw.startsWith('\\')) push('meta', '', raw);
+    else if (raw[0] === '+') { added++; push('add', '', raw.slice(1)); }
+    else if (raw[0] === '-') { removed++; push('del', '', raw.slice(1)); }
+    else if (raw[0] === ' ') push('ctx', '', raw.slice(1));
+  }
+  return drawn ? { added, removed, rows, truncated: total > maxRows } : null;
 }
 
 /** The files a session changed, oldest first, with how many edits each took. A failed edit changed nothing. */
@@ -35,7 +93,7 @@ function markRetried(state) {
 }
 
 export function shortReason(text) {
-  const raw = String(text ?? '').replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').replace(/\s+/g, ' ').trim();
+  const raw = stripTerminalSequences(text).replace(/\s+/g, ' ').trim();
   if (!raw) return '';
   if (/\b429\b|rate.?limit|too many requests|quota/i.test(raw)) return 'rate limit';
   if (/overload|\b529\b|capacity/i.test(raw)) return 'provider overloaded';
@@ -213,6 +271,7 @@ export function prependConversation(state, messages) {
     existing.name = tool.name || existing.name;
     existing.args = Object.keys(tool.args || {}).length ? tool.args : existing.args;
     if (existing.status === 'running' && tool.status !== 'running') { existing.status = tool.status; existing.output = tool.output; existing.images = tool.images; }
+    if (existing.diff === undefined) carryDiff(existing, tool);
     if (tool.lanes && (!existing.lanes || existing.status !== 'running')) existing.lanes = tool.lanes;
     existing.revision++; earlier.messages[index] = existing; merged.add(tool.callId);
   }
@@ -247,6 +306,7 @@ function appendMessage(state, message) {
     const tool = ensureTool(state, message.toolCallId, message.toolName);
     if (Array.isArray(message.lanes)) tool.lanes = message.lanes;
     tool.status = message.isError ? 'error' : 'done'; tool.output = messageText(message).slice(0, 16000); tool.images = imageParts(message); tool.revision++;
+    carryDiff(tool, message);
     if (Number.isFinite(message.timestamp)) tool.at ??= message.timestamp;
     return;
   }
@@ -337,6 +397,7 @@ export function applyAgentEvent(state, event) {
       if (Array.isArray(event.lanes)) tool.lanes = event.lanes;
       else if (tool.lanes) tool.lanes = tool.lanes.map(lane => ['queued', 'running'].includes(lane.state) ? { ...lane, state: event.isError ? 'error' : 'done' } : lane);
       tool.status = event.isError ? 'error' : 'done'; tool.output = messageText(event.result).slice(0, 16000); tool.images = imageParts(event.result); tool.revision++;
+      carryDiff(tool, event);
       tool.at = Date.now();
       break;
     }

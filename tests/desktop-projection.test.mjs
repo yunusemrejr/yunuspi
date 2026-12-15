@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { runAgentLoop } from '../core/agent/src/agent-loop.js';
 import { streamSimple as openAICompletions } from '../core/ai/src/api/openai-completions.js';
 import { toJsonEvent } from '../core/coding-agent/src/modes/json-event.js';
-import { desktopHistory, desktopMessage, desktopEvent, desktopBranchMessages, desktopSessionHistory } from '../core/coding-agent/src/modes/rpc/desktop-projection.js';
+import { createDesktopStreamingPreview, desktopHistory, desktopMessage, desktopEvent, desktopBranchMessages, desktopSessionHistory } from '../core/coding-agent/src/modes/rpc/desktop-projection.js';
 import { applyAgentEvent, createConversation, messageText, prependConversation } from '../desktop/renderer/conversation.mjs';
 import { SessionManager } from '../core/coding-agent/src/core/session-manager.js';
 
@@ -189,4 +189,102 @@ test('one tool call split across history pages merges into one completed card', 
   assert.equal(tools[0].status, 'done');
   assert.equal(tools[0].output, 'Final file output');
   assert.equal(tools[0].args.path, 'fixture.txt');
+});
+
+const EDIT_DIFF = '-1 old line\n+1 new line\n 2 same';
+const editResult = (details, extra = {}) => ({ role: 'toolResult', toolCallId: 'edit-1', toolName: 'edit', isError: false, content: [{ type: 'text', text: 'Successfully replaced text.' }], details, ...extra });
+const unitsAt = (text, index) => text.charCodeAt(index);
+
+test('history projection carries an edit diff and its first changed line beside the result', () => {
+  const preview = desktopMessage(editResult({ diff: EDIT_DIFF, firstChangedLine: 7 }));
+  assert.equal(preview.diff, EDIT_DIFF);
+  assert.equal(preview.firstChangedLine, 7);
+  assert.equal(preview.details, undefined, 'raw tool details never reach the wire');
+  assert.equal(desktopMessage(editResult({ diff: EDIT_DIFF, firstChangedLine: 0 })).firstChangedLine, undefined);
+  assert.equal(desktopMessage(editResult({ diff: EDIT_DIFF, firstChangedLine: 2.5 })).firstChangedLine, undefined);
+  const state = createConversation([preview]);
+  assert.equal(state.messages[0].diff, EDIT_DIFF);
+  assert.equal(state.messages[0].firstChangedLine, 7);
+});
+
+test('legacy tool results without details or a diff project exactly as before', () => {
+  for (const details of [undefined, null, {}, { diff: '' }, { diff: 42 }, { results: [] }]) {
+    const preview = desktopMessage(editResult(details));
+    assert.ok(!('diff' in preview) && !('firstChangedLine' in preview), JSON.stringify(details));
+    assert.equal(messageText(preview), 'Successfully replaced text.');
+  }
+  assert.ok(!('diff' in desktopMessage({ role: 'user', content: 'hi', details: { diff: 'x' } })));
+});
+
+test('a long diff is clipped to 16 000 characters with a notice and never inside a surrogate pair', () => {
+  const notice = '\n[Diff truncated; full diff is retained in session history.]';
+  const bodyCap = 16_000 - notice.length;
+  const flat = desktopMessage(editResult({ diff: 'x'.repeat(40_000) })).diff;
+  assert.equal(flat, 'x'.repeat(bodyCap) + notice);
+  assert.equal(flat.length, 16_000);
+  // A pair that straddles the limit: the high surrogate sits right at bodyCap - 1.
+  const straddle = 'x'.repeat(bodyCap - 1) + '😀' + 'y'.repeat(100);
+  assert.equal(unitsAt(straddle, bodyCap - 1) >= 0xD800 && unitsAt(straddle, bodyCap - 1) <= 0xDBFF, true);
+  const clipped = desktopMessage(editResult({ diff: straddle })).diff;
+  assert.equal(clipped, 'x'.repeat(bodyCap - 1) + notice);
+  assert.ok(clipped.length <= 16_000);
+  assert.doesNotMatch(clipped, /[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+  assert.equal(JSON.parse(JSON.stringify(clipped)), clipped);
+  // A diff that fits is untouched.
+  assert.equal(desktopMessage(editResult({ diff: 'x'.repeat(16_000) })).diff.length, 16_000);
+});
+
+test('the diff shares the byte budget with the content and is shrunk or dropped when little is left', () => {
+  const diff = 'a'.repeat(16_000);
+  const roomy = { remaining: 8 * 1024 * 1024 };
+  const full = desktopMessage(editResult({ diff }), roomy);
+  assert.equal(full.diff.length, 16_000);
+  assert.equal(roomy.remaining, 8 * 1024 * 1024 - 16_000 - Buffer.byteLength(JSON.stringify(full.content[0])), 'diff bytes are deducted from the shared budget');
+  const tight = { remaining: 6_000 };
+  const shrunk = desktopMessage(editResult({ diff }, { content: [] }), tight);
+  assert.ok(shrunk.diff.endsWith('[Diff truncated; full diff is retained in session history.]'));
+  assert.ok(Buffer.byteLength(shrunk.diff) <= 6_000 - 512, `${Buffer.byteLength(shrunk.diff)} bytes`);
+  assert.ok(tight.remaining >= 512, 'the 512 byte reserve survives');
+  const starved = { remaining: 1_000 };
+  assert.ok(!('diff' in desktopMessage(editResult({ diff }, { content: [] }), starved)));
+  assert.equal(starved.remaining, 1_000);
+  // A short diff under a tight budget shrinks to fit instead of being dropped.
+  const tightShort = { remaining: 1_024 };
+  const kept = desktopMessage(editResult({ diff: 'a'.repeat(1_000) }, { content: [] }), tightShort);
+  assert.ok(kept.diff && kept.diff.endsWith('[Diff truncated; full diff is retained in session history.]'));
+  assert.ok(Buffer.byteLength(kept.diff) <= 512, `${Buffer.byteLength(kept.diff)} bytes`);
+  assert.ok(tightShort.remaining >= 512);
+});
+
+test('tool execution end carries the diff once, on the event, and keeps it for the live history preview', () => {
+  const event = desktopEvent({ type: 'tool_execution_end', toolCallId: 'edit-1', toolName: 'edit', isError: false, result: { content: [{ type: 'text', text: 'ok' }], details: { diff: EDIT_DIFF, firstChangedLine: 3 } } });
+  assert.equal(event.diff, EDIT_DIFF);
+  assert.equal(event.firstChangedLine, 3);
+  assert.ok(!('diff' in event.result) && !('details' in event.result), 'the result does not repeat the diff');
+  const state = createConversation();
+  applyAgentEvent(state, event);
+  assert.equal(state.messages[0].diff, EDIT_DIFF);
+  assert.equal(state.messages[0].firstChangedLine, 3);
+  const bare = desktopEvent({ type: 'tool_execution_end', toolCallId: 'r', toolName: 'read', isError: false, result: { content: [{ type: 'text', text: 'ok' }] } });
+  assert.ok(!('diff' in bare) && !('firstChangedLine' in bare));
+  const big = desktopEvent({ type: 'tool_execution_end', toolCallId: 'big', toolName: 'edit', isError: false, result: { content: [{ type: 'text', text: 'ok' }], details: { diff: 'z'.repeat(50_000) } } });
+  assert.ok(big.diff.length <= 16_000 + 100 && big.diff.includes('[Diff truncated'));
+  assert.equal(JSON.stringify(big).includes('z'.repeat(17_000)), false);
+});
+
+test('a refresh while an edit is still the newest step keeps its diff in the streaming preview', () => {
+  const preview = createDesktopStreamingPreview();
+  preview.observe({ type: 'agent_start' });
+  preview.observe(desktopEvent({ type: 'tool_execution_end', toolCallId: 'edit-1', toolName: 'edit', isError: false, result: { content: [{ type: 'text', text: 'ok' }], details: { diff: EDIT_DIFF, firstChangedLine: 1 } } }));
+  assert.equal(preview.toolMessages.length, 1);
+  assert.equal(preview.toolMessages[0].diff, EDIT_DIFF);
+  assert.equal(preview.toolMessages[0].firstChangedLine, 1);
+});
+
+test('a multi-byte diff shrinks to fit the byte reserve instead of overflowing it', () => {
+  const diff = '日本語のテキスト'.repeat(2_000);
+  const budget = { remaining: 9_000 };
+  const preview = desktopMessage(editResult({ diff }, { content: [] }), budget);
+  assert.ok(preview.diff && Buffer.byteLength(preview.diff) <= 9_000 - 512, `${Buffer.byteLength(preview.diff ?? '')} bytes`);
+  assert.ok(budget.remaining >= 512);
 });

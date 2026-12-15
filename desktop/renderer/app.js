@@ -1,4 +1,4 @@
-import { createConversation, prependConversation, recentTools, stagePendingInput, settlePendingInput, applyAgentEvent, messageText, imageParts, toolIcon, toolLine, toolTrouble, duration, since, shortPath, kindIcon, workSummary, workBlocks, filesChanged, shortReason } from './conversation.mjs';
+import { createConversation, prependConversation, recentTools, stagePendingInput, settlePendingInput, applyAgentEvent, messageText, imageParts, toolIcon, toolLine, toolTrouble, duration, since, shortPath, kindIcon, workSummary, workBlocks, filesChanged, shortReason, stripTerminalSequences as strip, parseToolDiff } from './conversation.mjs';
 import { element, icon, markdown } from './markdown.mjs'; import { laneFor, laneInitials } from './lanes.mjs'; import { toolLanes } from './conversation.mjs';
 import { readCommand, goalFromStatus } from './command-lens.mjs';
 import { refreshSummary } from './catalog-refresh.mjs';
@@ -32,8 +32,7 @@ let sessionIndex = indexWorkspace(workspace);
 const current = () => sessionIndex.byId.get(activeId);
 const projectOf = session => sessionIndex.groups.get(session?.projectId)?.project;
 const conversationOf = id => { if (!conversations.has(id)) conversations.set(id, createConversation()); return conversations.get(id); };
-const viewOf = id => { if (!views.has(id)) views.set(id, { pinned: true, top: 0, limit: 80, nodes: new Map(), widgets: new Map(), work: new Map() }); return views.get(id); };
-const strip = value => String(value ?? '').replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '');
+const viewOf = id => { if (!views.has(id)) views.set(id, { pinned: true, top: 0, limit: 80, nodes: new Map(), widgets: new Map(), work: new Map(), workLimit: new Map() }); return views.get(id); };
 const statsCommands = ['/cost', '/metrics', '/self', '/session'];
 const isStatsCommand = text => statsCommands.includes(text.trim());
 function passiveStatsPrefix(id, text) {
@@ -425,6 +424,7 @@ function place(node, parent, previous) {
 // One block of work: a header that says what it came to, and the steps behind it. A block still running
 // or with only a step or two stays open; a finished longer one folds to its header, and the user's own
 // click on the header wins over both.
+const WORK_LIMITED_ABOVE = 24, WORK_FIRST_STEPS = 20;
 function renderWork(block, view) {
   const node = view.nodes.get(block.key) || element('section', 'work');
   let head = node.firstElementChild, body = node.lastElementChild;
@@ -463,14 +463,72 @@ function renderWork(block, view) {
     const agentsLabel = !open && summary.agents.length ? `, ${summary.agents.map(({ agent }) => agent).join(', ')}${summary.moreAgents ? ` and ${summary.moreAgents} more` : ''}` : '';
     head.setAttribute('aria-label', `${title}${text ? `, ${text}` : ''}${flag ? `, ${flag}` : ''}${agentsLabel}. ${open ? 'Hide' : 'Show'} the ${summary.tools} steps`);
   }
+  if (!open) view.workLimit.delete(block.key);
   if (open) {
-    let previous = null;
-    for (const step of block.steps) {
-      const child = renderMessage(step, view.nodes.get(step.key)); view.nodes.set(step.key, child);
-      place(child, body, previous); previous = child;
+    // A long block draws a bounded window and expands on request, doubling each time, so it stays quick to open.
+    // While live, keep the newest steps visible at the bottom; once finished, show from the start.
+    const limited = block.steps.length > WORK_LIMITED_ABOVE, limit = view.workLimit.get(block.key) ?? WORK_FIRST_STEPS;
+    const shown = limited ? (block.live ? block.steps.slice(-limit) : block.steps.slice(0, limit)) : block.steps, drawn = new Set();
+    const hidden = limited ? block.steps.length - shown.length : 0;
+    let more = body.querySelector(':scope > .work-more');
+    if (hidden > 0 && !more) {
+      more = element('button', 'work-more'); more.type = 'button';
+      more.onclick = () => { view.workLimit.set(node.dataset.key, (view.workLimit.get(node.dataset.key) ?? WORK_FIRST_STEPS) * 2); renderMessages(); };
     }
+    let previous = null;
+    if (hidden > 0 && block.live) {
+      more.textContent = `Show earlier steps (${hidden} hidden)`;
+      place(more, body, previous); previous = more; drawn.add(more);
+    }
+    for (const step of shown) {
+      const child = renderMessage(step, view.nodes.get(step.key)); view.nodes.set(step.key, child);
+      place(child, body, previous); previous = child; drawn.add(child);
+    }
+    if (hidden > 0 && !block.live) {
+      more.textContent = `Show more steps (${hidden} remaining)`;
+      place(more, body, previous); drawn.add(more);
+    }
+    for (const child of [...body.children]) if (!drawn.has(child)) child.remove();
   }
   return node;
+}
+// The quiet action above a tool's output: copies via Electron's preload bridge (falling back to navigator.clipboard),
+// says so for a moment, and shows "Copy failed" briefly if rejected.
+function copyButton(text) {
+  const button = element('button', 'tool-copy', 'Copy'); button.type = 'button'; let timer;
+  const flash = label => { button.textContent = label; clearTimeout(timer); timer = setTimeout(() => { button.textContent = 'Copy'; }, 1500); };
+  button.onclick = () => {
+    const done = typeof api?.copyText === 'function' ? api.copyText(text) : navigator.clipboard?.writeText?.(text);
+    if (!done) { flash('Copy failed'); return; }
+    Promise.resolve(done).then(() => flash('Copied'), () => flash('Copy failed'));
+  };
+  return button;
+}
+function diffView(diff) {
+  const region = element('div', 'tool-diff'); region.setAttribute('role', 'region'); region.setAttribute('aria-label', 'File diff'); region.tabIndex = 0;
+  for (const { kind, line, text } of diff.rows) {
+    const row = element('div', 'diff-row'); row.dataset.kind = kind;
+    row.append(element('span', 'diff-num', line), element('span', 'diff-sign', kind === 'add' ? '+' : kind === 'del' ? '−' : ''), element('span', 'diff-code', text));
+    region.append(row);
+  }
+  return region;
+}
+// What opens under a tool step: its diff when it made one (drawn once the step is opened), else its output.
+function toolBody(message, details, diff) {
+  const text = strip(message.output);
+  if (!diff && !text) return element('pre', 'tool-output', message.status === 'running' ? 'Running…' : 'Complete');
+  const body = element('div', 'tool-body'), bar = element('div', 'tool-bar');
+  if (!diff) { bar.append(copyButton(text)); body.append(bar, element('pre', 'tool-output', text)); return body; }
+  const fill = () => {
+    if (body.hasChildNodes()) return;
+    bar.append(copyButton(strip(message.diff))); body.append(bar, diffView(diff));
+    if (diff.truncated) body.append(element('p', 'tool-note', 'The diff is cut short here; the rest is kept in the session history.'));
+    // A plain success line only repeats the step's title; anything else (a failure, per-edit notes) stays readable.
+    if (text && !/^Successfully\b[^\n]*$/.test(text)) body.append(element('pre', 'tool-output', text));
+  };
+  if (details.open) fill();
+  details.addEventListener('toggle', () => { if (details.open) fill(); });
+  return body;
 }
 function renderMessage(message, existing) {
   const node = existing || element('article', `message ${message.goal ? `goal-${message.goal.type}` : message.kind}${motion.entranceClass(message, !opening)}`);
@@ -484,6 +542,7 @@ function renderMessage(message, existing) {
     const line = toolLine(message), trouble = toolTrouble(message), took = duration(message.at - message.startedAt);
     const details = element('details', 'tool-card'); details.open = wasOpen || false; details.dataset.status = message.status;
     const summary = element('summary'), lanes = toolLanes(message);
+    const diff = lanes.length ? null : parseToolDiff(message.diff);
     if (lanes.length) {
       details.classList.add('lane-card');
       if (lanes.length === 1) details.dataset.lane = laneFor(lanes[0].role || lanes[0].agent);
@@ -523,14 +582,19 @@ function renderMessage(message, existing) {
       summary.append(icon(toolIcon(message.name)), title);
       // A tool that is running counts its own time; the shared ticker repaints it every second until it ends.
       const counting = message.status === 'running' && Number.isFinite(message.startedAt) && conversationOf(activeId).busy;
+      if (diff) {
+        const stat = element('span', 'tool-diff-stat');
+        if (diff.added) stat.append(element('span', 'diff-add', `+${diff.added}`));
+        if (diff.removed) stat.append(element('span', 'diff-del', `−${diff.removed}`));
+        summary.classList.add('has-diff'); summary.append(stat);
+      }
       const time = element('small', 'tool-time', counting ? duration(Date.now() - message.startedAt) : took);
       if (counting) time.dataset.since = String(message.startedAt);
       summary.append(time);
       if (trouble) summary.append(element('span', 'tool-trouble', trouble));
       summary.setAttribute('aria-label', `${line.verb} ${line.detail}, ${message.status === 'error' ? `failed${trouble ? `: ${trouble}` : ''}` : message.status}`);
     }
-    const output = element('pre', 'tool-output', strip(message.output) || (message.status === 'running' ? 'Running…' : 'Complete'));
-    details.append(summary, output); if (message.images?.length) details.append(imageNodes(message.images)); node.append(details);
+    details.append(summary, toolBody(message, details, diff)); if (message.images?.length) details.append(imageNodes(message.images)); node.append(details);
     if (laneFocused) summary.focus({ preventScroll: true });
   } else if (message.kind === 'notice') {
     node.dataset.tone = message.tone; node.append(icon(message.tone === 'info' ? 'pulse' : 'alert'), element('span', 'notice-text', `${message.text}${message.count > 1 ? `  ×${message.count}` : ''}`));
@@ -619,6 +683,7 @@ function renderMessages(restore = false) {
   const keep = new Set(visible.map(m => m.key)); for (const item of items) keep.add(item.key);
   for (const [key, node] of view.nodes) if (!keep.has(key)) { node.remove(); view.nodes.delete(key); }
   for (const key of view.work.keys()) if (!keep.has(key)) view.work.delete(key);
+  for (const key of view.workLimit.keys()) if (!keep.has(key)) view.workLimit.delete(key);
   let previous = null;
   for (const item of items) {
     const node = item.kind === 'work' ? renderWork(item, view) : renderMessage(item, view.nodes.get(item.key)); view.nodes.set(item.key, node);
