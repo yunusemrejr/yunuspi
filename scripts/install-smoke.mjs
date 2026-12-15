@@ -174,11 +174,11 @@ function listOutsideTarget(scratch, target) {
   console.log(`Scratch entries outside target: ${entries.sort().join(', ')}`);
 }
 
-function writeTimings(timings) {
+function writeTimings(timings, nativeBuild) {
   const summary = process.env.GITHUB_STEP_SUMMARY;
   if (!summary || !timings.length) return;
   const rows = timings.map(([name, secs]) => `| ${name} | ${secs} |`).join('\n');
-  fs.appendFileSync(summary, `### Installer smoke timings (${process.platform} ${process.arch})\n\n| Phase | Seconds |\n|---|---|\n${rows}\n\n`);
+  fs.appendFileSync(summary, `### Installer smoke timings (${process.platform} ${process.arch})\n\nNative core · ${nativeBuild}\n\n| Phase | Seconds |\n|---|---|\n${rows}\n\n`);
 }
 
 async function main() {
@@ -187,6 +187,7 @@ async function main() {
   const scratch = fs.mkdtempSync(path.join(temporary, 'yunuspi smoke '));
   console.log(`Scratch: ${scratch}`);
   let failed = false;
+  let nativeBuild = existing ? 'existing installation' : 'unavailable';
   const timings = [];
   const seconds = started => ((performance.now() - started) / 1000).toFixed(1);
   async function step(name, action, tolerated = false) {
@@ -219,13 +220,17 @@ async function main() {
       if (!download) seedElectronCache(env.electron_config_cache);
       const { stdout } = await run(process.execPath, [path.join(root, 'scripts', 'install.mjs'), '--apply', '--install-deps', '--skip-needle'], { ...options, timeout: 1_800_000 });
       for (const line of stdout.split(/\r?\n/)) {
-        if (line.startsWith('Rust core reused')) console.log(line);
+        if (line.startsWith('Rust core reused')) {
+          nativeBuild = 'exact cache hit';
+          console.log(line);
+        }
         const match = /^Phase (.+): ([\d.]+) s$/.exec(line);
         if (match) { console.log(line); timings.push([`install: ${match[1]}`, match[2]]); }
       }
       assert(fs.existsSync(path.join(target, 'installation.json')), 'Installer did not create the scratch target');
       const { rustCore } = JSON.parse(fs.readFileSync(path.join(target, 'installation.json'), 'utf8'));
-      console.log(`Rust core: ${rustCore?.built ? `built (${rustCore.binary})` : `not built (${rustCore?.reason ?? 'no receipt'})`}`);
+      if (rustCore?.built && nativeBuild === 'unavailable') nativeBuild = 'built from source';
+      console.log(`Rust core: ${rustCore?.built ? `${nativeBuild} (${rustCore.binary})` : `not built (${rustCore?.reason ?? 'no receipt'})`}`);
       // CI sets this on every runner that has the toolchain, so a silent fall back to the JavaScript core fails the job.
       if (process.env.YUNUSPI_SMOKE_REQUIRE_RUST === '1') {
         assert.equal(rustCore?.built, true, `installation.json rustCore.built is not true: ${rustCore?.reason ?? 'no rustCore entry'}`);
@@ -261,7 +266,7 @@ async function main() {
     }
   } finally {
     if (!keep) fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 3 });
-    writeTimings(timings);
+    writeTimings(timings, nativeBuild);
   }
   if (failed) process.exitCode = 1;
 }

@@ -17,6 +17,12 @@ No platform has been tested with a paid model in CI: the agent run uses a local 
 
 WSL2 on Windows and an Ubuntu virtual machine on a Mac remain the way to get the complete Linux harness, sandbox included, on those machines.
 
+## Preparing a release
+
+The Linux, macOS and Windows workflows run in parallel. Each installer job creates a scratch installation, checks the version and harness, then runs a keyless shell and file read. The job summary shows the time spent in each phase and whether Rust was compiled or restored.
+
+Push and pull request jobs can reuse the native executable for the same OS, architecture, compiler, Rust tree, embedded assets and build scripts. A miss builds the release executable with Cargo. Scheduled runs and manual dispatches always build from source, even on a cache hit. To rehearse a clean release, dispatch the three installer workflows on the same revision. Publishing a tag is separate.
+
 ## Native Windows
 
 Install Git for Windows and Node.js, then follow the PowerShell lines in [INSTALL.md](INSTALL.md). The installer writes `yunuspi.cmd` and `pi.cmd`, uses directory junctions where Linux uses links, and starts sessions through a Node launcher.
