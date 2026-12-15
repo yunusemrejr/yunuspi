@@ -95,7 +95,7 @@ fn plain(text: &str) -> String {
 
 /// The version of `path` on disk, with its text when it is a regular file of a size worth
 /// comparing. Never waits on a FIFO.
-fn on_disk(path: &Path) -> io::Result<(Version, Option<String>)> {
+fn on_disk(path: &Path) -> io::Result<(Version, Option<String>, Identity)> {
     let file = open_existing(path, OpenOptions::new().read(true))?;
     let (meta, marks) = (file.metadata()?, identity(&file)?);
     let mut text = String::new();
@@ -104,9 +104,9 @@ fn on_disk(path: &Path) -> io::Result<(Version, Option<String>)> {
         && file.take(MAX_LOADED + 1).read_to_string(&mut text).is_ok()
         && text.len() as u64 <= MAX_LOADED;
     Ok(if whole {
-        (Version::of(&text), Some(text))
+        (Version::of(&text), Some(text), marks)
     } else {
-        (Version::opaque(&marks), None)
+        (Version::opaque(&marks), None, marks)
     })
 }
 
@@ -164,7 +164,7 @@ impl Seen {
     /// A read showed a part of `path`. The first one is the version later changes are told from.
     /// One that went `as far` as a read goes also settles a refused write: a file too long for
     /// one read could otherwise never be written again.
-    pub(crate) fn shows_part(&self, path: &Path, as_far: bool) {
+    pub(crate) fn shows_part(&self, path: &Path, as_far: bool, opened: &Identity) {
         let file = key(path);
         let wanted = {
             let state = self.state();
@@ -173,7 +173,12 @@ impl Seen {
                 None => !state.shown.contains_key(&file),
             }
         };
-        if wanted && let Ok((version, _)) = on_disk(path) {
+        if wanted {
+            // A rename during the streamed read must never acknowledge the replacement.
+            let version = match on_disk(path) {
+                Ok((version, _, marks)) if &marks == opened => version,
+                _ => Version::opaque(opened),
+            };
             self.state().shown.insert(file, version);
         }
     }
@@ -188,7 +193,7 @@ impl Seen {
             let held = state.files.get(&file)?;
             (held.hash.clone(), held.text.clone())
         };
-        let Ok((version, current)) = on_disk(path) else {
+        let Ok((version, current, _)) = on_disk(path) else {
             return Some(format!(
                 "Write refused: {shown_path} cannot be read now, so nothing tells whether it changed since you last read or wrote it. No file was changed. Check it with bash first."
             ));
@@ -237,5 +242,28 @@ impl Seen {
         Some(format!(
             "Write refused: {shown_path} changed on disk after you last read or wrote it (optimistic-concurrency conflict), and this content would discard that change. No file was changed. {next}"
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn partial_read_does_not_acknowledge_a_replacement_at_the_same_path() {
+        let path = std::env::temp_dir().join(format!("yp-partial-{}", std::process::id()));
+        let original = std::fs::File::create_new(&path).unwrap();
+        let opened = identity(&original).unwrap();
+        drop(original);
+        std::fs::remove_file(&path).unwrap();
+        let mut replacement = std::fs::File::create_new(&path).unwrap();
+        std::io::Write::write_all(&mut replacement, b"new replacement").unwrap();
+        drop(replacement);
+        let seen = Seen::default();
+        seen.shows_part(&path, false, &opened);
+        seen.delivered();
+        let conflict = seen.conflict(&path, "f", "stale");
+        std::fs::remove_file(&path).unwrap();
+        assert!(conflict.is_some());
     }
 }

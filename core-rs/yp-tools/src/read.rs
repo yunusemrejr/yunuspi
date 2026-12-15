@@ -76,13 +76,26 @@ fn execute(args: &Args, absolute: &Path, context: &Context, abort: &Abort) -> Re
     let mut file = open(absolute, args, &context.cwd)?;
     let mut sniff = Vec::with_capacity(image_input::SNIFF_BYTES);
     let failed = |error: io::Error| ToolError::from(fs_error(&error, "read", absolute));
+    let opened = context
+        .seen
+        .as_ref()
+        .map(|_| crate::files::identity(&file))
+        .transpose()
+        .map_err(failed)?;
     Read::by_ref(&mut file)
         .take(image_input::SNIFF_BYTES as u64)
         .read_to_end(&mut sniff)
         .map_err(failed)?;
     match image_input::detect(&sniff) {
         Some(mime) => read_image(sniff, file, mime, absolute, context),
-        None => read_text(args, sniff.as_slice().chain(file), absolute, context, abort),
+        None => read_text(
+            args,
+            sniff.as_slice().chain(file),
+            opened,
+            absolute,
+            context,
+            abort,
+        ),
     }
 }
 
@@ -204,6 +217,7 @@ impl Selection {
 fn read_text(
     args: &Args,
     mut source: impl Read,
+    opened: Option<crate::files::Identity>,
     absolute: &Path,
     context: &Context,
     abort: &Abort,
@@ -318,9 +332,9 @@ fn read_text(
         if let Some(seen) = &context.seen {
             seen.shows(absolute, text);
         }
-    } else if let Some(seen) = &context.seen {
+    } else if let (Some(seen), Some(opened)) = (&context.seen, opened) {
         let as_far = start == 0 && truncation.truncated && !first_line_too_long;
-        seen.shows_part(absolute, as_far);
+        seen.shows_part(absolute, as_far, &opened);
     }
     if let Some(proof) = evidence::read(absolute, &truncation.content, complete) {
         details.insert("documentRead".into(), proof);
@@ -344,6 +358,7 @@ mod tests {
         let output = read_text(
             &args,
             content.as_bytes(),
+            None,
             Path::new("input.txt"),
             &Context::new(".", "."),
             &Abort::default(),
