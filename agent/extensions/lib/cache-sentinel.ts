@@ -156,8 +156,10 @@ export function createCacheSentinel(options: { ttlMs?: number } = {}) {
 		previous = { fp: sent.fp, total, at: now, route: sent.route };
 		if (!before || before.total < MIN_PREVIOUS_TOKENS || !cacheReported) return undefined;
 		const cached = Number(usage.cacheRead ?? 0);
-		if (cached >= before.total * HIT_FRACTION) return undefined;
-		const rebilledTokens = Math.max(0, before.total - cached);
+		if (cached >= Math.min(before.total, total) * HIT_FRACTION) return undefined;
+		// A fold can discard most of the old prefix. Tokens absent from
+		// this request cannot have been charged a second time.
+		const rebilledTokens = Math.max(0, Math.min(before.total, total) - cached);
 		const usd = (rebilledTokens * Math.max(0, premiumPerMillion)) / 1e6;
 		const miss: CacheMiss = { cause: "provider", rebilledTokens, usd };
 		if (before.route !== sent.route) miss.cause = "route";

@@ -151,3 +151,14 @@ test("a divergence early enough that the intact prefix could not have hit is a h
  assert.equal(misses[1].cause, "history");
  assert.equal(misses[1].atMessage, 1);
 });
+
+test("a folded request cannot re-bill tokens it no longer carries", () => {
+ const { misses, sentinel } = run([[body([], turn(1)), 140000, 120000], [body([], turn(2)), 22000, 1000]]);
+ assert.equal(misses[1].rebilledTokens, 21000);
+ assert.equal(sentinel.summary().rebilledTokens, 21000);
+});
+
+test("a shorter, fully cached prompt is not a miss", () => {
+ const { sentinel } = run([[body([], turn(1)), 110000, 0], [body([], turn(2)), 20000, 20000]]);
+ assert.equal(sentinel.summary().misses, 0);
+});

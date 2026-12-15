@@ -126,7 +126,10 @@ impl Compat {
                 .and_then(Value::as_str)
                 .map(str::to_owned)
                 .or_else(|| anthropic_cache.then(|| "anthropic".to_owned())),
-            send_session_affinity_headers: flag("sendSessionAffinityHeaders", false),
+            send_session_affinity_headers: flag(
+                "sendSessionAffinityHeaders",
+                model.origin() == "https://openrouter.ai",
+            ),
             session_affinity_format: word(
                 "sessionAffinityFormat",
                 if openrouter { "openrouter" } else { "openai" },

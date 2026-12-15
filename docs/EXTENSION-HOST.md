@@ -98,8 +98,8 @@ Handler failures follow the JavaScript core: a handler that throws is reported a
 | `send_user_message` | `{content, deliverAs?, authored?, userText?}` | `{}` once queued |
 | `set_model` | `{provider, modelId}` | `{ok}`; a run in progress answers its next request with the new model and the thinking level the model allows |
 | `set_thinking_level` | `{level}` | `{}` |
-| `set_active_tools` | `{names}` | `{}`; when the set differs from the active one, the core asks for a new system prompt, and a run in progress offers the new tools and prompt from its next request |
-| `tools_changed` | `{tools}` | `{}`: a tool was registered after load |
+| `set_active_tools` | `{names, basePrompt?}` | `{}`. The host sends the base prompt it built for the selection. The core applies both together when the set changes and every name matches. It requests a rebuild for a filtered selection or a names-only change. |
+| `tools_changed` | `{tools, names?, basePrompt?}` | `{}`. Registration carries the selected names and matching guidelines, including when a tool keeps its name. |
 | `abort` | `{}` | `{}` |
 | `compact` | `{customInstructions?}` | the compaction result |
 | `new_session` / `fork` / `switch_session` / `navigate_tree` | as `commandContextActions` | `{cancelled}` |

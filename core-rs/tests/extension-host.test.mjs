@@ -359,7 +359,10 @@ describe("extension host with fixture extensions", () => {
     assert.equal(seen("send_message")[0].deliverAs, "nextTurn");
     assert.equal(seen("send_user_message").length, 1);
     assert.equal(seen("send_user_message")[0].content, "from extension");
-    assert.deepEqual(seen("set_active_tools"), [{ names: ["read"] }]);
+    const activations = seen("set_active_tools");
+    assert.deepEqual(activations.map(change => change.names), [["read"]]);
+    const rebuilt = await core.ask("system_prompt", { tools: ["read"], reason: "test" });
+    assert.equal(activations[0].basePrompt, rebuilt.systemPrompt);
     assert.deepEqual(seen("set_thinking_level"), [{ level: "high" }]);
   });
 

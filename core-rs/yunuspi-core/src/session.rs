@@ -16,6 +16,7 @@ mod run;
 mod unknown_tool;
 mod user_bash;
 
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::AtomicU64;
@@ -217,6 +218,8 @@ pub struct Session {
     host: Option<Rc<host::Link>>,
     /// Every tool that can run; the active ones are in `State`.
     toolbox: Mutex<Toolbox>,
+    /// Monotonic on the session event loop. Names can repeat across a refresh.
+    prompt_generation: Cell<u64>,
     /// The runs in progress, whoever started them.
     busy: Arc<Busy>,
     /// Messages extensions held for the next prompt (`deliverAs: "nextTurn"`).
@@ -519,6 +522,7 @@ impl Session {
             recorder,
             host: None,
             toolbox: Mutex::new(Toolbox::new(built_in)),
+            prompt_generation: Cell::new(0),
             busy: Arc::default(),
             next_turn: Mutex::default(),
             background: Mutex::default(),
@@ -613,6 +617,12 @@ impl Session {
         true
     }
 
+    fn next_prompt_generation(&self) -> u64 {
+        let next = self.prompt_generation.get().wrapping_add(1);
+        self.prompt_generation.set(next);
+        next
+    }
+
     /// Asks the host for the system prompt that fits the active tools; without a host the
     /// built-in prompt stays.
     async fn refresh_prompt(&self, reason: &str) -> Result<(), String> {
@@ -620,6 +630,7 @@ impl Session {
         if !port.is_attached() {
             return Ok(());
         }
+        let generation = self.next_prompt_generation();
         let tools = lock(&self.state.active_tools).clone();
         let answer = port
             .request("system_prompt", json!({ "tools": tools, "reason": reason }))
@@ -630,6 +641,10 @@ impl Session {
         let prompt = answer["systemPrompt"]
             .as_str()
             .ok_or("The extension host answered system_prompt without a systemPrompt")?;
+        // A delayed rebuild cannot restore guidelines for a retired tool set.
+        if self.prompt_generation.get() != generation || *lock(&self.state.active_tools) != tools {
+            return Ok(());
+        }
         *lock(&self.state.base_prompt) = prompt.to_owned();
         self.agent.set_system_prompt(self.state.effective_prompt());
         Ok(())

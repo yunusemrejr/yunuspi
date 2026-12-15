@@ -159,7 +159,7 @@ export declare class ExtensionRunner {
     emitContext(messages: AgentMessage[], metadata?: Pick<ContextEvent, "requestMessages" | "requestId" | "turnId" | "requestMessageIndex">): Promise<AgentMessage[]>;
     emitBeforeProviderRequest(payload: unknown, metadata?: Pick<BeforeProviderRequestEvent, "model" | "signal" | "onOutcome">): Promise<unknown>;
     emitBeforeProviderHeaders(headers: ProviderHeaders): Promise<ProviderHeaders>;
-    completeAuxiliaryProviderRequest<T extends ProviderRequestOptions<any>>(purpose: AuxiliaryProviderRequestPurpose, model: Model<Api>, options: T | undefined, complete: (options: T | undefined) => Promise<AssistantMessage>): Promise<AssistantMessage>;
+    completeAuxiliaryProviderRequest<T extends ProviderRequestOptions<any>>(purpose: AuxiliaryProviderRequestPurpose, model: Model<Api>, options: T | undefined, complete: (options: T | undefined) => Promise<AssistantMessage>, systemPrompt?: string): Promise<AssistantMessage>;
     emitBeforeAgentStart(prompt: string, images: ImageContent[] | undefined, systemPrompt: string, systemPromptOptions: BuildSystemPromptOptions, requestSignal?: AbortSignal): Promise<BeforeAgentStartCombinedResult | undefined>;
     emitResourcesDiscover(cwd: string, reason: ResourcesDiscoverEvent["reason"]): Promise<{
         skillPaths: Array<{

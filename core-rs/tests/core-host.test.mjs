@@ -729,3 +729,64 @@ test("a followUp message with triggerTurn false joins the transcript at the end 
 	assert.equal(result.entries.filter((entry) => entry.customType === "bg-notice").length, 1);
 	assert.deepEqual(answered(result, "send_message").map((r) => r.ok), [true]);
 });
+
+test("input-time discovery gives the first extension prompt the same guidelines as the offered tools", async () => {
+	const extension = `export default function (pi) {
+		pi.registerTool({ name: "fx_hidden", label: "Hidden", description: "Hidden until requested",
+			promptGuidelines: ["FX-HIDDEN-GUIDANCE"], parameters: { type: "object", properties: {} },
+			async execute() { return { content: [] }; } });
+		pi.on("input", () => { pi.setActiveTools(["read"]); });
+		pi.on("before_agent_start", event => ({ systemPrompt: event.systemPrompt + "\\nFX-PRESERVED" }));
+	}`;
+	const setup = ({ agent }) => {
+		mkdirSync(join(agent, "extensions"));
+		writeFileSync(join(agent, "extensions", "fx.js"), extension);
+	};
+	const env = { YUNUSPI_EXTENSION_HOST: join(workspace, "host/extension-host.mjs"), PI_WORKING_NOTES: "off" };
+	const result = await prompt({}, () => say("done"), { env, setup });
+	assert.equal(result.status, 0, result.stderr);
+	assert.deepEqual(toolsOffered(requests[0]), ["read"]);
+	assert.match(systemOf(requests[0]), /FX-PRESERVED/);
+	assert.doesNotMatch(systemOf(requests[0]), /FX-HIDDEN-GUIDANCE/);
+});
+
+test("a host prompt for tools the core refused is rebuilt for the actual selection", async () => {
+	const send = { input: [{ m: "set_active_tools", p: { names: ["read", "absent"], basePrompt: "MISMATCH" } }] };
+	const result = await prompt({ $send: send }, () => say("ok"));
+	assert.equal(result.status, 0, result.stderr);
+	assert.deepEqual(toolsOffered(requests[0]), ["read"]);
+	assert.equal(systemOf(requests[0]), "HOST PROMPT tools=read");
+});
+
+test("a delayed prompt rebuild cannot overwrite a newer selection with the same names", async () => {
+	const send = {
+		input: [{ m: "set_active_tools", p: { names: ["read"] } }],
+		rebuild: [
+			{ m: "set_active_tools", p: { names: ["bash"], basePrompt: "B" }, once: true },
+			{ m: "set_active_tools", p: { names: ["read"], basePrompt: "latest A" }, once: true },
+		],
+	};
+	const result = await prompt({ $send: send }, () => say("ok"));
+	assert.equal(result.status, 0, result.stderr);
+	assert.deepEqual(toolsOffered(requests[0]), ["read"]);
+	assert.equal(systemOf(requests[0]), "latest A");
+});
+
+test("late registration publishes the new tool and its guidelines together", async () => {
+	const extension = `export default function (pi) {
+		pi.on("input", () => pi.registerTool({ name: "fx_late", label: "Late", description: "Late discovery",
+			promptGuidelines: ["FX-LATE-GUIDANCE"], parameters: { type: "object", properties: {} },
+			async execute() { return { content: [] }; } }));
+		pi.on("before_agent_start", event => ({ systemPrompt: event.systemPrompt + "\\nFX-PRESERVED" }));
+	}`;
+	const setup = ({ agent }) => {
+		mkdirSync(join(agent, "extensions"));
+		writeFileSync(join(agent, "extensions", "fx.js"), extension);
+	};
+	const env = { YUNUSPI_EXTENSION_HOST: join(workspace, "host/extension-host.mjs"), PI_WORKING_NOTES: "off" };
+	const result = await prompt({}, () => say("done"), { env, setup });
+	assert.equal(result.status, 0, result.stderr);
+	assert.ok(toolsOffered(requests[0]).includes("fx_late"));
+	assert.match(systemOf(requests[0]), /FX-PRESERVED/);
+	assert.match(systemOf(requests[0]), /FX-LATE-GUIDANCE/);
+});

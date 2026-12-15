@@ -74,7 +74,10 @@ pub(super) fn build(
     let mut tools = None;
     if !active.is_empty() {
         // The same tool set must serialize identically whatever order it was registered in.
-        if pricing::is_direct_deepseek(model) {
+        if pricing::is_direct_deepseek(model)
+            || (compat.session_affinity_format == "openrouter"
+                && model.id().to_ascii_lowercase().contains("deepseek"))
+        {
             active.sort_by(|a, b| js::text(a, "name").cmp(js::text(b, "name")));
         }
         tools = Some(convert_tools(&active, compat));

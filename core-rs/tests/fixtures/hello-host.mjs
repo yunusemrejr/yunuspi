@@ -107,6 +107,7 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
 		return;
 	}
 	if (["system_prompt", "before_agent_start", "tool_prepare", "tool_execute"].includes(frame.m)) {
+		if (frame.m === "system_prompt" && frame.p.reason === "tools") await sendScripted("rebuild");
 		const rule = script[`$${frame.m}`] ?? {};
 		if (rule.exit) process.exit(0);
 		for (const partial of rule.updates ?? []) send({ t: "note", m: "tool_update", p: { toolCallId: frame.p.toolCallId, partial } });

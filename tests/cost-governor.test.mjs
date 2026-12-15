@@ -891,3 +891,45 @@ test('a later passing line cannot erase a failed test from a folded receipt', ()
   assert.doesNotMatch(digest,/Verification seen/);
  }
 });
+
+test('warm history follows measured reuse and pricing, capped by route, window and user budget', async t => {
+	const old = process.env.PI_CONTEXT_BUDGET;
+	delete process.env.PI_CONTEXT_BUDGET;
+	t.after(() => { if (old !== undefined) process.env.PI_CONTEXT_BUDGET = old; else delete process.env.PI_CONTEXT_BUDGET; });
+	const { default: register } = await import(extensionUrl);
+	const messages = largeConversation(112);
+	const size = estimateMessagesTokens(messages);
+	assert.ok(size > 100000 && size < 145000);
+	const gpt = { provider: 'openai-codex', id: 'gpt-fixture', contextWindow: 272000 };
+	const cheap = { provider: 'gateway', id: 'fast', contextWindow: 256000, cost: { input: 1, cacheRead: 0.02 } };
+	const run = (model, override = {}, event, resume = false, history = messages) => {
+		const { pi, hooks } = fakePi();
+		register(pi);
+		const message = { role: 'assistant', provider: model.provider, model: model.id, timestamp: Date.now(), stopReason: 'toolUse',
+			usage: { input: 2000, cacheRead: size - 3000, cacheReadReported: true, ...override } };
+		const ctx = fakeCtx({ model, sessionManager: { getBranch: () => resume ? [{ type: 'message', message }] : [] } });
+		hooks.get('session_start')[0]({}, ctx);
+		if (!resume) hooks.get('message_end')[0]({ message }, ctx);
+		if (event) hooks.get(event)[0]({}, ctx);
+		return hooks.get('context')[0]({ messages: history }, ctx)?.messages?.[0]?.customType;
+	};
+	for (const model of [gpt, cheap]) {
+		assert.equal(run(model), undefined, model.provider);
+		assert.equal(run(model, {}, undefined, true), undefined, 'quick reopen');
+		assert.equal(run(model, { cacheReadReported: false }), 'context-fold');
+		assert.equal(run(model, { cacheRead: 0 }), 'context-fold');
+		assert.equal(run(model, { cacheRead: 10000 }), 'context-fold', 'small hit cannot justify a giant new prompt');
+		assert.equal(run(model, {}, 'session_compact'), 'context-fold');
+		assert.equal(run(model, {}, 'model_select'), 'context-fold');
+		assert.equal(run({ ...model, contextWindow: 128000 }), 'context-fold');
+	}
+	const expanded = syntheticConversation(230);
+	assert.ok(estimateMessagesTokens(expanded) > 66000 && estimateMessagesTokens(expanded) < 100000);
+	for (const route of [cheap, { ...cheap, provider: 'deepseek' }, { ...gpt, cost: { input: 1 } }]) {
+		assert.equal(run(route, { cacheRead: 48000 }, undefined, true, expanded), 'context-fold', 'resume evidence covers only 50k plus growth');
+	}
+	assert.equal(run(cheap, { cost: { rates: { input: 1, cacheRead: 0.95 } } }), "context-fold", "actual rates beat catalog");
+	assert.equal(run({ ...cheap, cost: { input: 1, cacheRead: 0.9 } }), 'context-fold');
+	process.env.PI_CONTEXT_BUDGET = '90000';
+	assert.equal(run(gpt), 'context-fold');
+});

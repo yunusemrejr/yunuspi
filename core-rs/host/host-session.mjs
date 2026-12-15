@@ -209,7 +209,13 @@ export class HostSession extends AgentSession {
   setActiveToolsByName(toolNames) {
     super.setActiveToolsByName(toolNames);
     const link = this._link;
-    if (link.ready && !this._refreshingTools) link.send("set_active_tools", { names: this.getActiveToolNames() });
+    if (link.ready && !this._refreshingTools) this._publishActiveTools();
+  }
+
+  // AgentSession already built the base for these exact tools. Publish them
+  // together so input completion cannot race a second system_prompt round trip.
+  _publishActiveTools() {
+    this._link.send("set_active_tools", { names: this.getActiveToolNames(), basePrompt: this._baseSystemPrompt });
   }
 
   /** A tool registered after start-up reaches the core before it can be made active. */
@@ -222,8 +228,9 @@ export class HostSession extends AgentSession {
     }
     const link = this._link;
     if (!link.ready) return;
-    link.send("tools_changed", { tools: this.hostToolDescriptors() });
-    link.send("set_active_tools", { names: this.getActiveToolNames() });
+    link.send("tools_changed", {
+      tools: this.hostToolDescriptors(), names: this.getActiveToolNames(), basePrompt: this._baseSystemPrompt,
+    });
   }
 
   /** The tools extensions registered, as the core needs to describe them to a model and to call them. */

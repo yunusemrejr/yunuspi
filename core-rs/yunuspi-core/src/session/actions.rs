@@ -204,20 +204,37 @@ impl Session {
                     .await?;
                 Ok(json!({}))
             }),
-            "set_active_tools" => {
-                let changed = self.apply_active_tools(&strings(&params["names"]));
+            "set_active_tools" | "tools_changed" => {
+                let registered = method == "tools_changed";
+                if registered {
+                    self.add_host_tools(params["tools"].as_array().map_or(&[][..], Vec::as_slice));
+                }
+                let names = strings(&params["names"]);
+                let selected = !registered || params["names"].is_array();
+                let changed = selected && self.apply_active_tools(&names);
+                // Registration may replace guidelines without changing names.
+                // A filtered selection needs a rebuild, as do legacy hosts.
+                if (changed || registered)
+                    && selected
+                    && let Some(base) = params["basePrompt"].as_str()
+                {
+                    let active = lock(&self.state.active_tools);
+                    if active.len() == names.len() && active.iter().all(|name| names.contains(name))
+                    {
+                        drop(active);
+                        self.next_prompt_generation();
+                        *lock(&self.state.base_prompt) = base.to_owned();
+                        self.agent.set_system_prompt(self.state.effective_prompt());
+                        return done(json!({}));
+                    }
+                }
                 Box::pin(async move {
-                    if changed {
+                    if changed || registered {
                         this.refresh_prompt("tools").await?;
                     }
                     Ok(json!({}))
                 })
             }
-            "tools_changed" => Box::pin(async move {
-                this.add_host_tools(params["tools"].as_array().map_or(&[][..], Vec::as_slice));
-                this.refresh_prompt("tools").await?;
-                Ok(json!({}))
-            }),
             "abort" => {
                 self.abort();
                 Box::pin(async move {

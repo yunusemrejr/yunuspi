@@ -501,3 +501,23 @@ test('a forked child keeps the launch level and a task context block does not de
     } finally { f.cleanup(); }
   });
 });
+
+test('DeepSeek cannot reuse an old effort mark after a rewrite or a reported eviction', async () => {
+  for (const provider of ['deepseek', 'openrouter']) for (const cause of ['compact', 'eviction']) {
+    mockJev();
+    const model = { ...fakeCtx().model, provider, id: 'deepseek-v4-flash' };
+    const f = await start({ ctx: { model } });
+    try {
+      await f.turn('what does the json flag mean');
+      assert.equal(f.thinking(), 'minimal');
+      f.usage(60000);
+      if (cause === 'compact') f.hooks.get('session_compact')[0]({}, f.ctx);
+      await f.turn('debug the parser race condition');
+      assert.equal(f.thinking(), 'high');
+      f.hooks.get('message_end')[0]({ message: { role: 'assistant', model: model.id, provider, stopReason: 'stop',
+        usage: { input: 61000, cacheRead: 0, cacheReadReported: true } } }, f.ctx);
+      await f.turn('what does the json flag mean');
+      assert.equal(f.thinking(), 'high', provider + ' ' + cause);
+    } finally { f.cleanup(); }
+  }
+});

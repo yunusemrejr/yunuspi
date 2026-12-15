@@ -100,7 +100,7 @@ Attach one deterministic workflow reminder to the first matching tool result (in
 
 #### cost-governor
 
-Keep long sessions affordable: DeepSeek routes stay cache-first and fold only near the window, other routes fold at a stable budget; batch independent file reads, cap oversized bash/search output with a full-output spill, tighten tool caps and routine thinking at a soft USD budget, name the cause of every prompt-cache miss, and route one thinking-level decision per human turn through the configured Jev judge when the request is clearly simple. No work skipped.
+Keep long sessions affordable with stable prompt prefixes, batched file reads and recoverable tool output. DeepSeek keeps history near the model window. Other routes can keep more history after measured cache hits. A soft spending budget tightens tool output and routine thinking.
 
 **Entrypoints:** `cost-governor`, `/budget`, `read_many`
 
@@ -114,7 +114,7 @@ Keep long sessions affordable: DeepSeek routes stay cache-first and fold only ne
 - `/budget`: Report session spend, cache hit rate, current context budget, fold count, tool caps and adaptive effort state.
 - `/budget <usd|off|reset>`: Set the soft budget for this session; economy mode lowers caps and routine effort, it does not stop the task.
 - `PI_CONTEXT_GOVERNOR`: Set to off to disable folding, tool caps and the budget.
-- `PI_CONTEXT_BUDGET|PI_CONTEXT_KEEP`: Explicit fold threshold and verbatim recent-tail tokens. Unset, DeepSeek routes fold near 80% of the model window and other routes at 100000; the tail defaults to 20000.
+- `PI_CONTEXT_BUDGET|PI_CONTEXT_KEEP`: Set the fold threshold and recent tail. Defaults are 80% of the window for DeepSeek and 100,000 tokens elsewhere, subject to window limits and measured reuse. The tail defaults to 20,000 tokens.
 - `PI_TOOL_RESULT_MAX`: Bash/search result cap in characters; default 24000.
 - `PI_COST_BUDGET_USD`: Soft USD budget that turns on economy mode when spend passes it; unset by default (economy off). Goals are watched by course checks and run.hardUsd instead.
 - `PI_ADAPTIVE_EFFORT`: Set to off to keep the configured thinking level in economy mode.
@@ -122,7 +122,7 @@ Keep long sessions affordable: DeepSeek routes stay cache-first and fold only ne
 
 **Related records:** `quick-commands`, `context-diagnostics`, `micro-intelligence`
 
-**Source:** [`agent/extensions/cost-governor.ts`](../agent/extensions/cost-governor.ts), [`agent/extensions/lib/context-governor.ts`](../agent/extensions/lib/context-governor.ts), [`agent/extensions/lib/effort-policy.mjs`](../agent/extensions/lib/effort-policy.mjs)
+**Source:** [`agent/extensions/cost-governor.ts`](../agent/extensions/cost-governor.ts), [`agent/extensions/lib/context-governor.ts`](../agent/extensions/lib/context-governor.ts), [`agent/extensions/lib/prefix-reuse.ts`](../agent/extensions/lib/prefix-reuse.ts), [`agent/extensions/lib/effort-policy.mjs`](../agent/extensions/lib/effort-policy.mjs)
 
 **Documentation:** [`docs/GUIDANCE-AND-DIAGNOSTICS.md`](GUIDANCE-AND-DIAGNOSTICS.md)
 
@@ -1156,7 +1156,7 @@ Tool names come from literal registrations and source-owned factory definitions,
 - `project_intel` — [`agent/extensions/lib/project-intelligence-impl.ts`](../agent/extensions/lib/project-intelligence-impl.ts) (line 688; literal)
 - `project_tests` — [`agent/extensions/lib/project-tests.ts`](../agent/extensions/lib/project-tests.ts) (line 986; literal)
 - `quality_review` — [`agent/extensions/lib/quality-review.ts`](../agent/extensions/lib/quality-review.ts) (line 867; literal)
-- `read_many` — [`agent/extensions/cost-governor.ts`](../agent/extensions/cost-governor.ts) (line 301; literal)
+- `read_many` — [`agent/extensions/cost-governor.ts`](../agent/extensions/cost-governor.ts) (line 302; literal)
 - `render_see` — [`agent/extensions/render-and-wait.ts`](../agent/extensions/render-and-wait.ts) (line 258; literal)
 - `sandbox_run` — [`agent/extensions/sandbox.ts`](../agent/extensions/sandbox.ts) (line 58; literal)
 - `scratchpad` — [`agent/extensions/pi-memory/tools-write.ts`](../agent/extensions/pi-memory/tools-write.ts) (line 112; literal)
@@ -1219,7 +1219,7 @@ Tool names come from literal registrations and source-owned factory definitions,
 - /antisabotage — [`agent/extensions/antisabotage-flags.ts`](../agent/extensions/antisabotage-flags.ts) (line 233)
 - /bg — [`agent/extensions/pi-background-tasks/src/extension.ts`](../agent/extensions/pi-background-tasks/src/extension.ts) (line 645)
 - /bg-clear — [`agent/extensions/pi-background-tasks/src/extension.ts`](../agent/extensions/pi-background-tasks/src/extension.ts) (line 679)
-- /budget — [`agent/extensions/cost-governor.ts`](../agent/extensions/cost-governor.ts) (line 1147)
+- /budget — [`agent/extensions/cost-governor.ts`](../agent/extensions/cost-governor.ts) (line 1176)
 - /catalog-status — [`agent/extensions/live-models.ts`](../agent/extensions/live-models.ts) (line 1911)
 - /commands — [`agent/extensions/session-signals.ts`](../agent/extensions/session-signals.ts) (line 1191)
 - /cost — [`agent/extensions/session-signals.ts`](../agent/extensions/session-signals.ts) (line 1077)

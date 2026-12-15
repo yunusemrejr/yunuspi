@@ -94,3 +94,17 @@ test("a hidden message is delivered once per branch", () => {
  assert.equal(branchHasMessage(ctxOf([msg]), "other"), false);
  assert.equal(branchHasMessage(undefined, "art-direction"), false);
 });
+
+test("measured cache reuse protects small discounted prefixes until a fold or compaction", () => {
+ for (const model of [deepseek, { ...deepseek, provider: "openrouter", id: "deepseek/deepseek-flash" },
+   { provider: "openai-codex", id: "gpt", cost: { input: 0, cacheRead: 0 } }]) {
+  const row = turn(500, NOW - 1000, { cacheRead: 6500, cacheReadReported: true });
+  Object.assign(row.message, { provider: model.provider, model: model.id, stopReason: "toolUse" });
+  const warm = (...extra) => wireWarmth(ctxOf([row, ...extra], model), NOW).warm;
+  assert.equal(warm(), true);
+  assert.equal(warm({ type: "compaction" }), false);
+  assert.equal(warm({ type: "custom", customType: "context-fold-v1" }), false);
+  row.message.usage.cacheReadReported = false;
+  assert.equal(warm(), false);
+ }
+});

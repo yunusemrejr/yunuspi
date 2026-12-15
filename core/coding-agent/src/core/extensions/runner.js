@@ -1,6 +1,7 @@
 /**
  * Extension runner - executes extensions and manages their lifecycle.
  */
+import { createHash } from "node:crypto";
 import { basename } from "node:path";
 import { theme } from "../../modes/interactive/theme/theme.js";
 import { sessionObservability, withSessionObservability } from "../session-observability.js";
@@ -1000,9 +1001,23 @@ export class ExtensionRunner {
         }
         return headers;
     }
-    async completeAuxiliaryProviderRequest(purpose, selectedModel, options, complete) {
+    async completeAuxiliaryProviderRequest(purpose, selectedModel, options, complete, systemPrompt) {
         const eventType = "before_auxiliary_provider_request";
         this.assertActive();
+        // Helpers have independent prompts. Keep their routing hint separate from
+        // the main conversation and never include a question, credential or raw id.
+        if (purpose === "extension" && options?.sessionId === undefined && options?.cacheRetention !== "none") {
+            try {
+                const { origin } = new URL(selectedModel.baseUrl);
+                const parent = this.sessionManager.getSessionId();
+                if (parent && ["https://chatgpt.com", "https://openrouter.ai", "https://api.openai.com",
+                    "https://us.api.openai.com", "https://eu.api.openai.com"].includes(origin)) {
+                    const family = [parent, origin, selectedModel.provider, selectedModel.id, selectedModel.api, systemPrompt ?? ""];
+                    const key = createHash("sha256").update(JSON.stringify(family)).digest("hex").slice(0, 40);
+                    options = { ...options, sessionId: `yp-aux-${key}` };
+                }
+            } catch { /* Custom endpoints and sessionless hosts need no affinity hint. */ }
+        }
         if (!this.hasHandlers(eventType)) return complete(options);
         let latestObservers = [];
         let dispatchSequence = 0;

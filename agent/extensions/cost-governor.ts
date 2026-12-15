@@ -64,6 +64,7 @@ import { jevEnabled } from "./lib/jev-client.ts";
 import { askEffortJudge } from "./lib/effort-judge.ts";
 import type { DecisionTier } from "./lib/team.ts";
 import { askTypedDecision } from "./lib/micro-intelligence/jev-decisions.ts";
+import { warmPrefix, warmHistoryLimit, type WarmPrefix } from "./lib/prefix-reuse.ts";
 import { foldOnColdResume } from "./lib/cold-resume.ts";
 import { isReasoningOverrun, lowerThinking, MAX_OVERRUN_RECOVERIES, OVERRUN_FOLLOW_UP, overrunNotice } from "./lib/output-overrun.ts";
 import { ownBrief } from "./pi-subagents/src/runs/shared/session-siblings.ts";
@@ -389,7 +390,7 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 	let economy = false;
 	let noticeLevel = 0;
 	let resumed = false;
-	let warmResumeRoute: string | undefined;
+	let warm: WarmPrefix | undefined;
 	let initialized = false;
 	let effortCeiling: string | undefined;
 	let effort: ReturnType<typeof createEffortController> | undefined;
@@ -406,6 +407,18 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 	 * at each level (the prefix that level's cache already carries). */
 	let effortLevelUsed: string | undefined;
 	const effortMarks = new Map<string, number>();
+	const markExpiry = new Map<string, number>();
+	const invalidatePrefix = () => {
+		warm = undefined;
+		effortMarks.clear();
+		markExpiry.clear();
+	};
+	const lifetime = (model: any) => Math.min(WARM_RESUME_LIMIT_MS,
+		cacheProfileFor(String(model?.provider ?? ""), String(model?.id ?? "")).ttlSeconds * 1000);
+	const markLevel = (level: string, tokens: number, expires: number) => {
+		effortMarks.set(level, tokens);
+		markExpiry.set(level, expires);
+	};
 	/** No provider cache exists yet for this session/route/prefix (start, a
 	 * compaction, or a route switch), so a level change re-reads nothing that was
 	 * already paid for; the cache gate only applies to a warm prefix. */
@@ -424,24 +437,30 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 		const window = num(model?.contextWindow);
 		const cacheFirst = cacheFirstRoute(model);
 		const explicit = configuredContextBudget();
+		let warmLimit = economy || cacheFirst || explicit !== undefined ? 0 : warmHistoryLimit(model, warm, keepRecent(), Date.now());
 		let configured = explicit
 			?? (cacheFirst && window > 0 ? Math.floor(window * DEEPSEEK_WINDOW_FRACTION) : DEFAULT_CONTEXT_BUDGET);
 		// Economy mode keeps rewriting the prefix cheap on other routes; on a
 		// cache-first route a rewrite costs more than it saves, so only the
 		// tool cap and effort policy change there.
 		if (economy && !cacheFirst) configured = Math.min(configured, ECONOMY_CONTEXT_BUDGET);
-		// A resumed prefix is already cold, so its first call can still trim, but only when
-		// reading the whole history once costs enough to matter; otherwise the model keeps
-		// what it did instead of re-reading a digest and redoing the work.
-		if (resumed && historyTokens && (!cacheFirst || warmResumeRoute !== `${model?.provider}/${model?.id}`) && foldOnColdResume(historyTokens(), model)) {
-			configured = Math.min(configured, RESUME_CONTEXT_BUDGET);
+		// Reuse a recent receipt only for the history it could cover.
+		// A cheap cold resume still keeps the full context.
+		if (resumed && historyTokens) {
+			const history = historyTokens();
+			const covered = cacheFirst && warm && warm.expires > Date.now() && warm.route === JSON.stringify([model.provider, model.id])
+				? warm.tokens + 16_000 : warmLimit;
+			if (history > covered && foldOnColdResume(history, model)) {
+				configured = Math.min(configured, RESUME_CONTEXT_BUDGET);
+				warmLimit = 0;
+			}
 		}
 		if (window <= 0) return configured;
 		// Never fold a small window down to something that cannot hold the
-		// recent turn plus a digest. DeepSeek keeps its automatic prefix cache
-		// valid up to 80% of the window; other routes stay at the safer 50%.
+		// recent turn plus a digest. The measured limit can extend the
+		// ordinary half-window budget while preserving generation space.
 		const cap = Math.max(12_000, Math.floor(window * (cacheFirst ? DEEPSEEK_WINDOW_FRACTION : OTHER_WINDOW_FRACTION)));
-		return Math.min(configured, cap);
+		return Math.max(warmLimit, Math.min(configured, cap));
 	};
 
 	const effectiveKeep = (budget: number): number => Math.max(4_000, Math.min(keepRecent(), Math.floor(budget / 2)));
@@ -479,7 +498,6 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 		economy = false;
 		noticeLevel = 0;
 		resumed = false;
-		warmResumeRoute = undefined;
 		initialized = false;
 		effortCeiling = undefined;
 		effort = undefined;
@@ -490,7 +508,7 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 		effortNoticeSent = false;
 		lastUserText = "";
 		effortLevelUsed = undefined;
-		effortMarks.clear();
+		invalidatePrefix();
 		effortCacheCold = true;
 		effortTurnErrors = 0;
 		routineSteppedDown = false;
@@ -561,7 +579,7 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 			pi.setThinkingLevel(level as any, { automatic: true });
 			effortAuto = level === effortCeiling ? undefined : level;
 			effortAutoSource = effortAuto ? source : undefined;
-			effortLevelUsed = level;
+			effortLevelUsed = forced;
 			const detail = reason ?? (level === effortCeiling ? "economy mode restored" : "economy mode");
 			try { sessionObservability()[Symbol.for("yunus-pi.health.v1")]?.("effort.change", { from: current, to: level, reason: detail }); } catch { /* visibility only */ }
 			persistEffort();
@@ -611,18 +629,11 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 		// A quick same-route reopen need not re-bill a known warm prefix. Never
 		// assume warmth after a fork, a tree/compaction rewrite, or a route switch.
 		const route = ctx?.model;
-		const usage = lastResponse?.usage;
-		const age = Date.now() - Number(lastResponse?.timestamp);
-		const cached = num(usage?.cacheRead);
-		const prompt = cached + num(usage?.input) + num(usage?.cacheWrite);
-		if (permitWarmResume && process.env.PI_SUBAGENT_CHILD !== "1" && cacheFirstRoute(route) && route?.provider === lastResponse?.provider &&
-			route?.id === lastResponse?.model && age >= 0 && age < WARM_RESUME_LIMIT_MS &&
-			usage?.cacheReadReported === true && prompt >= 4_000 && cached >= prompt * 0.7 &&
-			(lastResponse?.stopReason === "stop" || lastResponse?.stopReason === "toolUse")) {
-			warmResumeRoute = `${route.provider}/${route.id}`;
-			effortCacheCold = false;
-			if (prompt > 0) {
-				try { effortMarks.set(String(pi.getThinkingLevel()), prompt); } catch {}
+		if (permitWarmResume && process.env.PI_SUBAGENT_CHILD !== "1") {
+			warm = warmPrefix(route, lastResponse, Date.now(), lifetime(route));
+			if (warm) {
+				effortCacheCold = false;
+				try { markLevel(String(pi.getThinkingLevel()), warm.tokens, warm.expires); } catch {}
 			}
 		}
 		initialized = true;
@@ -642,7 +653,7 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 			effortAuto = !effortManual && savedAuto && current === savedAuto ? savedAuto : undefined;
 			effortAutoSource = effortAuto ? "jev" : undefined;
 			if (effortAuto && effortCeiling) {
-				warmResumeRoute = undefined; // Reapplying the chosen effort can change provider wire state.
+				invalidatePrefix(); // Reapplying the chosen effort can change provider wire state.
 				effortCacheCold = true;
 				applyEffort(effortCeiling, ctx, "session restored at the configured level", "restore");
 			}
@@ -659,6 +670,7 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 		foldCount = 0;
 		foldedTotalTokens = 0;
 		// The rewritten prefix has no provider cache: a level change is free.
+		invalidatePrefix();
 		effortCacheCold = true;
 	});
 	pi.on("session_shutdown", () => {
@@ -668,7 +680,7 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 	pi.on("model_select", (_event: any, ctx: any) => {
 		// A smaller window can make the cached view illegal; re-evaluate the
 		// fold against the new effective budget on the next request.
-		effortMarks.clear();
+		invalidatePrefix();
 		effortCacheCold = true;
 		effortTurnErrors = 0;
 		routineSteppedDown = false;
@@ -756,7 +768,8 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 		const promptTokens = Math.ceil((prompt.length + systemChars) / 3.5);
 		const contextTokens = Math.max(totals.lastPromptTokens, promptTokens);
 		const cacheBreaking = !effortCacheCold && thinkingChangeBreaksPromptCache(model);
-		const missTokens = (target: string) => effortMissTokens(target, effortMarks, contextTokens);
+		const missTokens = (target: string) => (markExpiry.get(target) ?? 0) > Date.now()
+			? effortMissTokens(target, effortMarks, contextTokens) : contextTokens;
 		const gateFor = (target: string) => cacheBreaking ? gateEffortSwitch(target, current, missTokens(target)) : { level: target };
 		const targets = [targetFor("easy"), targetFor("moderate")];
 		return {
@@ -1000,16 +1013,26 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 		try {
 			const cost = message.usage.cost?.rates ?? ctx?.model?.cost;
 			const premium = Math.max(0, num(cost?.input) - num(cost?.cacheRead));
-			const miss = sentinel.response(message.usage, premium, Date.now(), message.usage.cacheReadReported !== false);
+			const miss = sentinel.response(message.usage, premium, Date.now(), message.usage.cacheReadReported === true);
 			if (miss && miss.rebilledTokens >= 20_000) pi.appendEntry?.("cache-miss-v1", { ...miss, route: `${message.provider ?? ""}/${message.model ?? ""}` });
 		} catch {
 			/* diagnostics never break a turn */
 		}
+		const previousPrompt = totals.lastPromptTokens;
 		addUsage(totals, message.usage, message.provider);
-		// The request just sent at `effortLevelUsed` cached this prefix at that
-		// level; a later step back to it only re-reads what grew since.
-		if (effortLevelUsed && totals.lastPromptTokens > 0) effortMarks.set(effortLevelUsed, totals.lastPromptTokens);
-		effortCacheCold = false;
+		const now = Date.now();
+		const model = ctx?.model;
+		const ttl = lifetime(model);
+		// An eviction or a shortened prefix invalidates alternate effort
+		// baselines. An error cannot establish a new one.
+		if (message.stopReason !== "error" && message.stopReason !== "aborted" && totals.lastPromptTokens > 0 &&
+			(!message.provider || message.provider === model?.provider) && (!message.model || message.model === model?.id)) {
+			if (totals.lastPromptTokens < previousPrompt || (message.usage.cacheReadReported === true &&
+				num(message.usage.cacheRead) < previousPrompt / 2)) invalidatePrefix();
+			warm = warmPrefix(model, message, now, ttl, now);
+			if (effortLevelUsed) markLevel(effortLevelUsed, totals.lastPromptTokens, now + ttl);
+			effortCacheCold = false;
+		}
 		const modelKey = `${message.provider ?? ""}/${message.model ?? ""}`;
 		if (modelKey !== lastModelKey) lastModelKey = modelKey;
 		if (isReasoningOverrun(message) && overrunRecoveries < MAX_OVERRUN_RECOVERIES) recoverOverrun(ctx);
@@ -1034,40 +1057,46 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 	pi.on("context", (event: any, ctx: any) => {
 		if (!initialized) restore(ctx);
 		const messages = event.messages as GovernedMessage[];
-		const budget = effectiveContextBudget(ctx?.model, () => estimateMessagesTokens(messages));
+		// A resumed receipt describes the projected request, not the much larger
+		// original transcript behind a persisted fold.
+		const view = fold && applyFold(messages, fold);
+		if (fold && !view) {
+			invalidatePrefix();
+			fold = undefined;
+		}
+		let estimated: number | undefined;
+		const historyTokens = () => estimated ??= estimateMessagesTokens(view ?? messages);
+		const budget = effectiveContextBudget(ctx?.model, historyTokens);
 		resumed = false;
 		const keep = effectiveKeep(budget);
 		const digestTokens = budget < 40_000 ? 500 : DEFAULT_DIGEST_TOKENS;
 
-		if (fold) {
-			const view = applyFold(messages, fold);
-			if (view) {
-				const viewTokens = estimateMessagesTokens(view);
-				const tailGrew = viewTokens > budget + HYSTERESIS;
-				if (!tailGrew) {
-					const result = withNotice(view);
-					return { messages: result };
-				}
-				const next = createFold(messages, { budgetTokens: budget, keepRecentTokens: keep, digestTokens });
-				if (next && next.fold.foldedTokens >= fold.foldedTokens + Math.min(MIN_FOLD_GROWTH, Math.max(1, Math.floor(budget / 4)))) {
-					fold = next.fold;
-					foldCount += 1;
-					foldedTotalTokens += next.fold.foldedTokens;
-					try {
-						pi.appendEntry(FOLD_ENTRY, { ...next.fold, at: Date.now() });
-					} catch {
-						/* persistence is useful, not required for this turn */
-					}
-					const result = withNotice(next.messages);
-					return { messages: result };
-				}
+		if (fold && view) {
+			const viewTokens = historyTokens();
+			const tailGrew = viewTokens > budget + HYSTERESIS;
+			if (!tailGrew) {
 				const result = withNotice(view);
 				return { messages: result };
 			}
-			fold = undefined;
+			const next = createFold(messages, { budgetTokens: budget, keepRecentTokens: keep, digestTokens });
+			if (next && next.fold.foldedTokens >= fold.foldedTokens + Math.min(MIN_FOLD_GROWTH, Math.max(1, Math.floor(budget / 4)))) {
+				invalidatePrefix();
+				fold = next.fold;
+				foldCount += 1;
+				foldedTotalTokens += next.fold.foldedTokens;
+				try {
+					pi.appendEntry(FOLD_ENTRY, { ...next.fold, at: Date.now() });
+				} catch {
+					/* persistence is useful, not required for this turn */
+				}
+				const result = withNotice(next.messages);
+				return { messages: result };
+			}
+			const result = withNotice(view);
+			return { messages: result };
 		}
 
-		const total = estimateMessagesTokens(messages);
+		const total = historyTokens();
 		if (total <= budget) {
 			return undefined;
 		}
@@ -1075,6 +1104,7 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 		if (!result) {
 			return undefined;
 		}
+		invalidatePrefix();
 		fold = result.fold;
 		foldCount += 1;
 		foldedTotalTokens += result.fold.foldedTokens;
@@ -1083,8 +1113,7 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 		} catch {
 			/* persistence is useful, not required for this turn */
 		}
-		const view = withNotice(result.messages);
-		return { messages: view };
+		return { messages: withNotice(result.messages) };
 	});
 
 	pi.on("tool_result", async (event: any, ctx: any) => {
@@ -1189,6 +1218,9 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 			const liveRun = typeof runState === "function" ? runState(ctx) : undefined;
 			const runCaps: string = liveRun?.budget ?? "";
 			const runLine = liveRun ? `Run: ${liveRun.minutes} min, ${liveRun.usd === undefined ? "$?" : `$${liveRun.usd.toFixed(3)}`}${runCaps ? ` of ${runCaps}` : ""}` : undefined;
+			const contextBudget = effectiveContextBudget(ctx?.model);
+			const policy = cacheFirstRoute(ctx?.model) ? "cache-first, fold only near the window"
+				: contextBudget > DEFAULT_CONTEXT_BUDGET && !configuredContextBudget() ? "warm prefix retained" : "fold at budget";
 			const lines = [
 				`Cost governor · ${status}${economy ? " · economy mode" : ""}`,
 				...(runLine ? [runLine] : []),
@@ -1196,11 +1228,11 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 				`Turns: ${totals.turns} · input ${fmtTokens(totals.input)} · output ${fmtTokens(totals.output)} · cache read ${fmtTokens(totals.cacheRead)} (${hit.toFixed(1)}% hit) · reasoning ${fmtTokens(totals.reasoning)}`,
 				describeCacheMisses(sentinel.summary(), fmtTokens, fmtUsd),
 				`Cost split: input ${fmtUsd(totals.inputCost)} · output ${fmtUsd(totals.outputCost)} · cache ${fmtUsd(totals.cacheCost)} · total ${fmtUsd(totals.cost)}`,
-				`Context: budget ${fmtTokens(effectiveContextBudget(ctx?.model))} · ${cacheFirstRoute(ctx?.model) ? "cache-first, fold only near the window" : "fold at budget"} · keep ${fmtTokens(effectiveKeep(effectiveContextBudget(ctx?.model)))} · folds ${foldCount} (${fmtTokens(foldedTotalTokens)} folded)`,
+				`Context: budget ${fmtTokens(contextBudget)} · ${policy} · keep ${fmtTokens(effectiveKeep(contextBudget))} · folds ${foldCount} (${fmtTokens(foldedTotalTokens)} folded)`,
 				`Tool caps: ${toolCaps} result(s), ${fmtTokens(Math.round(toolCharsSaved / 4))} estimated tokens kept out of the request`,
 				`Adaptive effort: ${adaptiveEffortEnabled ? "economy-only" : "off"}${effortAuto ? ` · auto ${effortAuto}${effortAutoSource ? ` (${effortAutoSource})` : ""}` : ""}${effortManual ? " · manual override" : ""} · ceiling ${effortCeiling ?? "?"}`,
 				`Jev effort: ${jevEffortEnabled() ? "on · up to one decision per eligible request" : "off"}${effortLevelUsed ? ` · current turn ${effortLevelUsed}` : ""}${effortMarks.size ? ` · levels seen ${[...effortMarks.keys()].join(", ")}` : ""}`,
-				"Policy: DeepSeek routes (any provider) are cache-first and fold only near the window so the automatic prefix cache stays warm; other routes fold at the budget. Folding is deterministic at a stable boundary; bash/search output is capped with a full-output spill; an optional budget (off by default) tightens caps and, in economy mode only, lowers routine tool-continuation thinking while deep/error/large-change turns keep the configured ceiling. Outside economy mode Jev may lower the level once per human turn only when both typed scores say the request is simple and the cache miss fits the switch budget; ambiguous answers, goal rounds and tool-error bursts keep the configured ceiling. /budget off restores the configured level, PI_CONTEXT_GOVERNOR=off disables the governor, PI_ADAPTIVE_EFFORT=off disables economy thinking, PIJEV_EFFORT=off disables Jev effort routing.",
+				"Policy: DeepSeek routes (any provider) are cache-first and fold only near the window so the automatic prefix cache stays warm; other routes can retain a recently cached prefix within the effective budget. Folding is deterministic at a stable boundary; bash/search output is capped with a full-output spill; an optional budget (off by default) tightens caps and, in economy mode only, lowers routine tool-continuation thinking while deep/error/large-change turns keep the configured ceiling. Outside economy mode Jev may lower the level once per human turn only when both typed scores say the request is simple and the cache miss fits the switch budget; ambiguous answers, goal rounds and tool-error bursts keep the configured ceiling. /budget off restores the configured level, PI_CONTEXT_GOVERNOR=off disables the governor, PI_ADAPTIVE_EFFORT=off disables economy thinking, PIJEV_EFFORT=off disables Jev effort routing.",
 			];
 			notify(ctx, lines.join("\n"));
 		},

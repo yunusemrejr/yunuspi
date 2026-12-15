@@ -17,6 +17,7 @@
  *   node agent/scripts/cache-probe.mjs                      # probe the installed harness
  *   node agent/scripts/cache-probe.mjs --repo <checkout>    # probe a checkout: its core, extensions and skills
  *   node agent/scripts/cache-probe.mjs --scenario ui        # core-tier / UI work instead
+ *   node agent/scripts/cache-probe.mjs --scenario long      # multi-turn history over 100k estimated tokens
  *   node agent/scripts/cache-probe.mjs --keep               # keep the work directory
  *
  * Exit status 1 means the wire shrank, a head change followed an unchanged prompt,
@@ -76,7 +77,13 @@ const turns = {
     { name: "bash", args: { command: "cat styles.css" } },
   ],
 };
+// Distinct files avoid repeat-read guards. Each group is an authored turn.
+const longTasks = [5, 6, 7, 8];
+for (const task of longTasks) {
+  turns[task] = Array.from({ length: 12 }, (_, i) => ({ name: "read", args: { path: P(`docs/batch-${task}-${i}.md`) } }));
+}
 const scenarios = {
+  long: longTasks.map(task => `TASK${task}: Inspect the twelve documents in batch ${task} for discrepancies and report the evidence.`),
   // A small direct-tier fix, a follow-up feature, then a request that names the web.
   basic: [
     "TASK1: The add function in src/math.js is wrong and the tests fail. Fix it and verify with the tests.",
@@ -95,6 +102,7 @@ if (!scenarios[scenarioName]) throw new Error(`Unknown scenario ${scenarioName};
 fs.mkdirSync(capture, { recursive: true });
 let requestCount = 0;
 let previousRendered = "";
+let simulatedInput = 0, simulatedHits = 0;
 const server = http.createServer((req, res) => {
   let raw = "";
   req.on("data", (chunk) => (raw += chunk));
@@ -108,9 +116,11 @@ const server = http.createServer((req, res) => {
     let task = 0, taskIndex = -1;
     messages.forEach((m, i) => {
       if (m.role !== "user") return;
-      const text = typeof m.content === "string" ? m.content : JSON.stringify(m.content);
-      const hit = text.match(/TASK(\d)/);
-      if (hit && Number(hit[1]) > task) { task = Number(hit[1]); taskIndex = i; }
+      // A requirement ledger can quote an earlier task. Only an authored
+      // scenario marker at the start of a message advances the script.
+      const text = typeof m.content === "string" ? m.content : m.content?.[0]?.text;
+      const hit = text?.match(/^TASK(\d):/);
+      if (hit) { task = Number(hit[1]); taskIndex = i; }
     });
     const done = messages.slice(taskIndex + 1).filter((m) => m.role === "tool").length;
     const call = id < 120 && hasTools && turns[task]?.[done];
@@ -134,6 +144,7 @@ const server = http.createServer((req, res) => {
     while (shared < limit && previousRendered[shared] === rendered[shared]) shared++;
     previousRendered = rendered;
     const prompt = Math.ceil(rendered.length / 4), hit = Math.floor(shared / 4 / 64) * 64;
+    simulatedInput += prompt; simulatedHits += hit;
     send({ ...base, choices: [], usage: { prompt_tokens: prompt, completion_tokens: 40, total_tokens: prompt + 40, prompt_cache_hit_tokens: hit, prompt_cache_miss_tokens: prompt - hit } });
     res.write("data: [DONE]\n\n");
     res.end();
@@ -197,6 +208,12 @@ function makeProject() {
   let seed = 7;
   const next = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff);
   fs.writeFileSync(path.join(project, "docs/notes.md"), Array.from({ length: 900 }, () => Array.from({ length: 14 }, () => words[next() % words.length]).join(" ")).join("\n"));
+  if (scenarioName === "long") for (const task of longTasks) {
+    for (const { args } of turns[task]) {
+      const rows = Array.from({ length: 155 }, (_, i) => `${task}.${i} ${Array.from({ length: 14 }, () => words[next() % words.length]).join(" ")}`);
+      fs.writeFileSync(args.path, rows.join("\n"));
+    }
+  }
   const git = (...a) => execFileSync("git", ["-c", "user.email=probe@example.invalid", "-c", "user.name=probe", ...a], { cwd: project, stdio: "ignore" });
   git("init", "-q", "."); git("add", "-A"); git("commit", "-qm", "init");
 }
@@ -261,6 +278,32 @@ function analyze() {
   // A run that never reached the provider proves nothing; refuse to call it a pass.
   if (requests.length < 2) throw new Error(`only ${requests.length} provider request(s) were captured; the harness did not run the scenario`);
   const findings = [];
+  const history = requests.at(-1).body.messages ?? [];
+  const calls = history.flatMap(message => message.tool_calls ?? []);
+  const scripted = scenarios[scenarioName].flatMap(line => turns[Number(line.match(/^TASK(\d):/)[1])]);
+  if (calls.length !== scripted.length || calls.some((call, i) => call.function?.name !== scripted[i]?.name)) {
+    findings.push(`scripted tool sequence diverged: expected ${scripted.length} calls, received ${calls.length}`);
+  }
+  if (scenarioName === "long") {
+    // The harness may add a self-review call after each batch. Verify the
+    // actual reads and returned evidence independently of those extra calls.
+    const results = new Map(history.filter(message => message.role === "tool").map(message => [message.tool_call_id, message.content]));
+    const expected = longTasks.flatMap(task => turns[task]);
+    if (calls.length !== expected.length || results.size !== expected.length) findings.push("incomplete long-run tool history");
+    let verified = 0;
+    for (const [i, step] of expected.entries()) {
+      const call = calls[i];
+      const text = results.get(call?.id);
+      const rows = fs.readFileSync(step.args.path, "utf8").trimEnd().split("\n");
+      // Existing token economy can distill lines and add notices. Check
+      // evidence from both ends of each unique file, even after projection.
+      if (call?.function?.name === step.name && JSON.parse(call.function.arguments).path === step.args.path &&
+          typeof text === "string" && rows.slice(0, 5).some(row => text.includes(row)) && rows.slice(-5).some(row => text.includes(row))) verified++;
+      else findings.push(`read ${i + 1} missing or mismatched`);
+    }
+    console.log(`verified reads: ${verified}/${expected.length}; final simulated prompt: ${Math.ceil(previousRendered.length / 4)} tokens`);
+    if (previousRendered.length / 4 < 100_000) findings.push("the final simulated prompt did not reach 100,000 tokens");
+  }
   let unstableChars = 0, totalChars = 0;
   console.log(`requests captured: ${requests.length}; scenario: ${scenarioName}; first wire: ${toolNames(requests[0]?.body ?? {}).length} tools`);
   for (let i = 1; i < requests.length; i++) {
@@ -291,6 +334,7 @@ function analyze() {
     const phantom = listed.filter((name) => !toolNames(first).includes(name));
     if (phantom.length) findings.push(`first request lists tools that are not on the wire: ${phantom.join(", ")}`);
   }
+  console.log(`simulated prompt tokens (4 characters/token, 64-token blocks): ${simulatedInput} total, ${simulatedInput - simulatedHits} uncached, ${simulatedHits} cached (${(100 * simulatedHits / Math.max(1, simulatedInput)).toFixed(2)}% hit)`);
   console.log(`unstable share of previously sent text: ${(100 * unstableChars / Math.max(totalChars, 1)).toFixed(2)}%`);
   if (findings.length) { console.log("\nFINDINGS"); for (const f of findings) console.log(`  - ${f}`); }
   else console.log("\nNo wire shrink, no head change without a tool change, no rewritten history.");

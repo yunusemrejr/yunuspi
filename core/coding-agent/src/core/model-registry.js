@@ -67,12 +67,12 @@ export class ModelRegistry {
     complete(model, context, options) {
         const dispatch = (requestOptions) => this.runtime.complete(model, context, requestOptions);
         const runner = this.extensionRunner?.();
-        return runner ? runner.completeAuxiliaryProviderRequest("extension", model, options, dispatch) : dispatch(options);
+        return runner ? runner.completeAuxiliaryProviderRequest("extension", model, options, dispatch, context?.systemPrompt) : dispatch(options);
     }
     completeSimple(model, context, options) {
         const dispatch = (requestOptions) => this.runtime.completeSimple(model, context, requestOptions);
         const runner = this.extensionRunner?.();
-        return runner ? runner.completeAuxiliaryProviderRequest("extension", model, options, dispatch) : dispatch(options);
+        return runner ? runner.completeAuxiliaryProviderRequest("extension", model, options, dispatch, context?.systemPrompt) : dispatch(options);
     }
     getProviderDisplayName(provider) {
         return this.runtime.getProvider(provider)?.name ?? provider;

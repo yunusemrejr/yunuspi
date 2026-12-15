@@ -15,6 +15,7 @@
  * (cold cache) can still change freely, and a route switch starts cold.
  * Dollar-weighted: a free route is never warm.
  */
+import { reportedWarmTokens } from "./prefix-reuse.ts";
 import { cacheProfileFor } from "./lean-policy.ts";
 
 /** Prefix rebuild cost (USD, fresh minus cached rate) above which a head change is worth deferring. */
@@ -35,6 +36,7 @@ export interface WireWarmth {
 const COLD: WireWarmth = { warm: false, prefixTokens: 0, ageMs: Infinity, bustUsd: 0 };
 
 interface LastRequest {
+	observed: boolean;
 	tokens: number;
 	at: number;
 	provider?: string;
@@ -46,6 +48,7 @@ export function lastRequestPrefix(entries: readonly any[] | undefined): LastRequ
 	if (!Array.isArray(entries)) return undefined;
 	for (let index = entries.length - 1; index >= 0; index--) {
 		const entry = entries[index];
+		if (entry?.type === "compaction" || (entry?.type === "custom" && entry.customType === "context-fold-v1")) return undefined;
 		const message = entry?.type === "message" ? entry.message : undefined;
 		if (message?.role !== "assistant") continue;
 		const usage = message.usage;
@@ -55,6 +58,7 @@ export function lastRequestPrefix(entries: readonly any[] | undefined): LastRequ
 		const stamped = Number(message.timestamp);
 		const at = Number.isFinite(stamped) && stamped > 0 ? stamped : Date.parse(String(entry.timestamp ?? ""));
 		return {
+			observed: reportedWarmTokens(usage) > 0 && ["stop", "toolUse"].includes(message.stopReason),
 			tokens,
 			at: Number.isFinite(at) ? at : 0,
 			provider: typeof message.provider === "string" ? message.provider : undefined,
@@ -90,10 +94,14 @@ export function wireWarmth(ctx: any, now = Date.now()): WireWarmth {
 	if (last.provider && model?.provider && last.provider !== model.provider) return COLD;
 	if (last.model && model?.id && last.model !== model.id) return COLD;
 	const ttlMs = cacheProfileFor(String(model?.provider ?? ""), String(model?.id ?? "")).ttlSeconds * 1000;
-	const ageMs = last.at > 0 ? Math.max(0, now - last.at) : Infinity;
+	const ageMs = last.at > 0 && last.at <= now ? now - last.at : Infinity;
 	const premium = freshPremiumPerMillion(model);
 	const bustUsd = premium === undefined ? 0 : (last.tokens * premium) / 1e6;
-	const worth = premium === undefined ? last.tokens >= WIRE_BUST_FALLBACK_TOKENS : bustUsd >= WIRE_BUST_BUDGET_USD;
+	// A confirmed hit on an inexpensive route still pays across many tool
+	// continuations. A free endpoint with no discount needs no such hold.
+	const proven = last.observed && last.provider === model?.provider && last.model === model?.id &&
+		(premium === undefined || premium > 0 || model?.provider === "openai-codex");
+	const worth = proven || (premium === undefined ? last.tokens >= WIRE_BUST_FALLBACK_TOKENS : bustUsd >= WIRE_BUST_BUDGET_USD);
 	return { warm: ageMs < ttlMs && worth, prefixTokens: last.tokens, ageMs, bustUsd };
 }
 

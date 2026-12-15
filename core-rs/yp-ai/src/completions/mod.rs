@@ -33,7 +33,12 @@ pub(crate) fn prepare(
         && compat.send_session_affinity_headers
     {
         if compat.session_affinity_format == "openrouter" {
-            headers.set("x-session-id", session);
+            if session.len() <= 256
+                && session.bytes().all(|byte| byte.is_ascii_graphic())
+                && !headers.has("x-session-id")
+            {
+                headers.set("x-session-id", session);
+            }
         } else {
             if compat.session_affinity_format == "openai" {
                 headers.set("session_id", session);

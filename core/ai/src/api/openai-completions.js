@@ -658,7 +658,10 @@ function createClient(model, context, apiKey, optionsHeaders, fetch, sessionId, 
     }
     if (sessionId && compat.sendSessionAffinityHeaders) {
         if (compat.sessionAffinityFormat === "openrouter") {
-            headers["x-session-id"] = sessionId;
+            // Invalid optional hints must never fail an otherwise valid call.
+            if (/^[!-~]{1,256}$/.test(sessionId) && !Object.keys(headers).some(name => name.toLowerCase() === "x-session-id")) {
+                headers["x-session-id"] = sessionId;
+            }
         }
         else {
             if (compat.sessionAffinityFormat === "openai") {
@@ -725,7 +728,7 @@ if (cacheRetention !== 'none' && model.provider === 'cerebras' && options?.sessi
     if (activeTools && activeTools.length > 0) {
         // The same tool set must serialize identically even when extensions
         // register it in a different order. This touches neither schemas nor history.
-        if (isDirectDeepSeek(model)) {
+        if (isDirectDeepSeek(model) || (compat.sessionAffinityFormat === "openrouter" && /deepseek/i.test(model.id))) {
             activeTools.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
         }
         params.tools = convertTools(activeTools, compat);
@@ -1426,8 +1429,8 @@ function mapStopReason(reason) {
 function detectCompat(model) {
     const provider = model.provider;
     const baseUrl = model.baseUrl;
-    let host = "";
-    try { host = new URL(baseUrl).hostname; } catch {}
+    let host = "", origin = "";
+    try { const url = new URL(baseUrl); host = url.hostname; origin = url.origin; } catch {}
     const isZai = provider === "zai" ||
         provider === "zai-coding-cn" ||
         host === "api.z.ai" ||
@@ -1499,7 +1502,7 @@ function detectCompat(model) {
         supportsStrictMode: !isMoonshot && !isTogether && !isCloudflareAiGateway && !isNvidia,
         supportsOpenAIGrammarTools: false,
         cacheControlFormat,
-        sendSessionAffinityHeaders: false,
+        sendSessionAffinityHeaders: origin === "https://openrouter.ai",
         deferredToolsMode: undefined,
         sessionAffinityFormat: isOpenRouter ? "openrouter" : "openai",
         supportsLongCacheRetention: isOpenAIEndpoint(baseUrl),

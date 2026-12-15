@@ -369,3 +369,27 @@ test("codex: abort, stall and a dropped connection", async () => {
 	await compare({ model: codex, context: simple, options: { ...codexKey, timeoutMs: 600 } }, [{ body: open, hang: true }], "error");
 	await compare({ model: codex, context: simple, options: codexKey }, [{ body: open, cut: true }], "error");
 });
+
+test("OpenRouter DeepSeek affinity survives a changing first message and honors opt-outs", async () => {
+	const route = { ...openrouter, id: "deepseek/deepseek-v4-flash" };
+	const ok = [{ body: sse(chunk({ content: "done" }), finish("stop"), "[DONE]") }];
+	for (const [model, options, expected] of [
+		[route, {}, "worker-1"],
+		[route, { cacheRetention: "none" }, undefined],
+		[route, { sessionId: "x".repeat(257) }, undefined],
+		[{ ...route, headers: { "X-Session-Id": "configured" } }, {}, "configured"],
+		[{ ...route, compat: { sendSessionAffinityHeaders: false } }, {}, undefined],
+		[{ ...route, baseUrl: "https://openrouter.ai.example/api/v1" }, {}, undefined],
+		[deepseek, {}, undefined],
+		[route, { headers: { "x-session-id": "override" } }, "override"],
+	]) {
+		for (const content of ["original", "compacted"]) {
+			const { requests: [request] } = await compare({ model, context: { ...simple, tools: content === "original" ? tools : [...tools].reverse(), messages: [{ role: "user", content, timestamp: 1 }] },
+				options: { ...key, sessionId: "worker-1", ...options } }, ok, "stop");
+			assert.equal(request.headers["x-session-id"], expected);
+			assert.deepEqual(request.body.tools.map(tool => tool.function.name), ["read", "write"]);
+			assert.equal(request.body.prompt_cache_key, undefined);
+			assert.equal(request.body.provider, undefined);
+		}
+	}
+});

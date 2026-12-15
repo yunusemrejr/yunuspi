@@ -807,7 +807,7 @@
     {
       "id": "cost-governor",
       "group": "commands",
-      "summary": "Keep long sessions affordable: DeepSeek routes stay cache-first and fold only near the window, other routes fold at a stable budget; batch independent file reads, cap oversized bash/search output with a full-output spill, tighten tool caps and routine thinking at a soft USD budget, name the cause of every prompt-cache miss, and route one thinking-level decision per human turn through the configured Jev judge when the request is clearly simple. No work skipped.",
+      "summary": "Keep long sessions affordable with stable prompt prefixes, batched file reads and recoverable tool output. DeepSeek keeps history near the model window. Other routes can keep more history after measured cache hits. A soft spending budget tightens tool output and routine thinking.",
       "entrypoints": [
         "cost-governor",
         "/budget",
@@ -838,7 +838,7 @@
         },
         {
           "name": "PI_CONTEXT_BUDGET|PI_CONTEXT_KEEP",
-          "summary": "Explicit fold threshold and verbatim recent-tail tokens. Unset, DeepSeek routes fold near 80% of the model window and other routes at 100000; the tail defaults to 20000."
+          "summary": "Set the fold threshold and recent tail. Defaults are 80% of the window for DeepSeek and 100,000 tokens elsewhere, subject to window limits and measured reuse. The tail defaults to 20,000 tokens."
         },
         {
           "name": "PI_TOOL_RESULT_MAX",
@@ -865,6 +865,7 @@
       "sourceFiles": [
         "agent/extensions/cost-governor.ts",
         "agent/extensions/lib/context-governor.ts",
+        "agent/extensions/lib/prefix-reuse.ts",
         "agent/extensions/lib/effort-policy.mjs"
       ],
       "doc": "docs/GUIDANCE-AND-DIAGNOSTICS.md"
@@ -2869,7 +2870,7 @@
       {
         "name": "budget",
         "source": "agent/extensions/cost-governor.ts",
-        "line": 1147
+        "line": 1176
       },
       {
         "name": "catalog-status",
@@ -3509,7 +3510,7 @@
       {
         "name": "read_many",
         "source": "agent/extensions/cost-governor.ts",
-        "line": 301,
+        "line": 302,
         "kind": "literal"
       },
       {
@@ -3915,7 +3916,7 @@
       {
         "name": "read_many",
         "source": "agent/extensions/cost-governor.ts",
-        "line": 301,
+        "line": 302,
         "kind": "literal"
       },
       {
@@ -4269,7 +4270,7 @@
       }
     ],
     "coverage": {
-      "sourceFiles": 775,
+      "sourceFiles": 776,
       "registrationSites": 72,
       "indirectRegistrationSites": 21,
       "stableRegistrationRows": 88,

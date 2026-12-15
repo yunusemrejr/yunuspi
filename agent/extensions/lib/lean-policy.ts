@@ -86,7 +86,7 @@ export function planModelSwitch(prev: ModelRef, next: ModelRef, currentThinking?
 		thinking: clampThinking(currentThinking, next),
 		invalidate: sameProvider ? ["endpoint-health"] : ["endpoint-health", "provider-session", "compaction-summary-model"],
 		costNote: sameProvider
-			? "Same provider: history and prompt-prefix cache stay warm; only new turns bill at the new model."
+			? "History is kept. The new model may need to cache the conversation again."
 			: "Provider changed: history is kept, the new provider builds its own prefix cache on the next turn.",
 	};
 }
@@ -110,7 +110,7 @@ export function cacheProfileFor(provider: string, modelId = ""): CacheProfile {
 	if (p.includes("anthropic") || m.includes("claude")) return { ...base, strategy: "anthropic-breakpoints", ttlSeconds: 300, breakpoints: 4, note: "Explicit cache breakpoints on system, tools and the last stable history block; 5-minute TTL, refresh on write." };
 	if (p.includes("deepseek") || m.includes("deepseek")) return { ...base, strategy: "deepseek-automatic", ttlSeconds: 3600, breakpoints: 0, note: "Automatic on-disk prefix cache: keep the prefix identical and avoid mid-history edits so hits survive." };
 	if (p.includes("google") || p.includes("gemini") || m.includes("gemini")) return { ...base, strategy: "gemini-context", ttlSeconds: 3600, breakpoints: 0, note: "Implicit context cache on the stable prefix; pin large stable context explicitly only when it repeats." };
-	if (p.includes("openrouter")) return { ...base, strategy: "openrouter-upstream", ttlSeconds: 300, breakpoints: 2, note: "Upstream-dependent: keep provider order pinned and the prefix stable so the upstream cache can hit." };
+	if (p.includes("openrouter")) return { ...base, strategy: "openrouter-upstream", ttlSeconds: 300, breakpoints: 2, note: "Keep the prefix stable. OpenRouter can reuse the session’s upstream when routing permits." };
 	if (p.includes("openai") || m.startsWith("gpt-") || m.startsWith("o1") || m.startsWith("o3") || m.startsWith("o4")) return { ...base, strategy: "openai-prefix", ttlSeconds: 1800, breakpoints: 0, note: "Automatic prefix cache (128-token blocks): longest stable prefix first, no per-request cache keys needed." };
 	return { ...base, strategy: "stable-prefix", ttlSeconds: 600, breakpoints: 0, note: "Unknown cache: still keep system+tools byte-stable and append-only; most providers reward an unchanged prefix." };
 }
