@@ -300,6 +300,18 @@ const work = [
 const reply = (value, extra) => ({ role: "assistant", content: [text(value)], stopReason: "stop", usage: { ...usage(100, 20), reasoning: 3, cost: { input: 0.1, output: 0.2, cacheRead: 0, cacheWrite: 0, total: 0.3 } }, ...extra });
 const model = { provider: "openai", id: "m", maxTokens: 4000, contextWindow: 20_000, reasoning: true };
 
+const longLog = "x".repeat(1399) + "😀" + "middle".repeat(2000) + "🚀" + "y".repeat(555) + "FAIL";
+test("summary retains the final status without breaking either UTF-16 boundary", () => {
+  const message = result("log", longLog);
+  const output = utils.serializeConversation([message]).slice("[Tool result]: ".length);
+  assert.ok(output.length <= 2000 && output.isWellFormed());
+  assert.equal(output, "x".repeat(1399) + "\n[… 12004 UTF-16 units omitted …]\n" + "y".repeat(555) + "FAIL");
+  assert.equal(message.content[0].text, longLog);
+  const exact = "x".repeat(2000);
+  assert.equal(utils.serializeConversation([result("short", exact)]), "[Tool result]: " + exact);
+  assert.match(utils.serializeConversation([result("over", exact + "!")]), /41 UTF-16 units omitted …\]\nx{559}!$/);
+});
+
 test("compaction", async () => {
   const compacted = (details, extra) => session([...work.slice(0, 12), { type: "compaction", summary: "## Goal\nparser", firstKeptEntryId: "e5", tokensBefore: 9000, details, ...extra }, ...work.slice(12)]);
   const histories = [
@@ -313,6 +325,7 @@ test("compaction", async () => {
     session([]),
     // A crash left calls without results.
     session(work.slice(0, 3)),
+    session([user("Run tests"), say([call("log", "read", { path: "test.log" })]), result("log", longLog)]),
     // The cut falls on the start of a turn.
     session([user(filler), say([text(filler)]), user(filler), say([text("end")])]),
   ];

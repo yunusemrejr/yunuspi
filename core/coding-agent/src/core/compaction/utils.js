@@ -73,15 +73,14 @@ export function formatFileOperations(readFiles, modifiedFiles) {
 // ============================================================================
 /** Maximum characters for a tool result in serialized summaries. */
 const TOOL_RESULT_MAX_CHARS = 2000;
-/**
- * Truncate text to a maximum character length for summarization.
- * Keeps the beginning and appends a truncation marker.
- */
-function truncateForSummary(text, maxChars) {
-    if (text.length <= maxChars)
+// Keep the command context and the final diagnostic. Reserve space for the
+// marker inside the limit and never split an astral character at either cut.
+function truncateForSummary(text) {
+    if (text.length <= TOOL_RESULT_MAX_CHARS)
         return text;
-    const truncatedChars = text.length - maxChars;
-    return `${text.slice(0, maxChars)}\n\n[... ${truncatedChars} more characters truncated]`;
+    const head = text.slice(0, 1400).replace(/[\uD800-\uDBFF]$/, "");
+    const tail = text.slice(-560).replace(/^[\uDC00-\uDFFF]/, "");
+    return `${head}\n[… ${text.length - head.length - tail.length} UTF-16 units omitted …]\n${tail}`;
 }
 /**
  * Serialize LLM messages to text for summarization.
@@ -127,7 +126,7 @@ export function serializeConversation(messages) {
         else if (msg.role === "toolResult") {
             const content = contentText(msg.content, "");
             if (content) {
-                parts.push(`[Tool result]: ${truncateForSummary(content, TOOL_RESULT_MAX_CHARS)}`);
+                parts.push(`[Tool result]: ${truncateForSummary(content)}`);
             }
         }
     }

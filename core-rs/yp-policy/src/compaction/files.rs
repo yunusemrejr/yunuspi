@@ -97,17 +97,30 @@ pub(super) fn content_text(message: &Message<'_>, separator: &str) -> String {
 }
 
 fn truncate(text: String) -> String {
-    let units: Vec<u16> = text.encode_utf16().collect();
-    if units.len() <= TOOL_RESULT_MAX_CHARS {
+    let units = js::length(&text);
+    if units <= TOOL_RESULT_MAX_CHARS {
         return text;
     }
-    // A character cut in half is dropped, as the providers' surrogate cleanup would.
-    let split = (0xD800..0xDC00).contains(&units[TOOL_RESULT_MAX_CHARS - 1]);
-    let end = TOOL_RESULT_MAX_CHARS - usize::from(split);
+    // Match compaction/utils.js without allocating a UTF-16 copy of a long log.
+    fn edge(chars: impl Iterator<Item = char>, budget: usize) -> (usize, usize) {
+        let mut bytes = 0;
+        let mut used = 0;
+        for ch in chars {
+            if used + ch.len_utf16() > budget {
+                break;
+            }
+            bytes += ch.len_utf8();
+            used += ch.len_utf16();
+        }
+        (bytes, used)
+    }
+    let (head, first) = edge(text.chars(), 1400);
+    let (tail, last) = edge(text.chars().rev(), 560);
     format!(
-        "{}\n\n[... {} more characters truncated]",
-        String::from_utf16_lossy(&units[..end]),
-        units.len() - TOOL_RESULT_MAX_CHARS
+        "{}\n[… {} UTF-16 units omitted …]\n{}",
+        &text[..head],
+        units - first - last,
+        &text[text.len() - tail..]
     )
 }
 
