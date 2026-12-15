@@ -129,6 +129,8 @@ export const startLocalServer = async () => (starts++ >= 2 ? { ok: true, message
 `);
 fs.mkdirSync(dataDir, { recursive: true });
 fs.writeFileSync(path.join(dataDir, 'openrouter-upstreams.json'), JSON.stringify({ 'qwen/qwen3.8-flash': { at: Date.now(), speedChecked: true, upstreams: ['fixture-one', 'fixture-two'], upstreamDetails: { 'fixture-one': { name: 'Fixture One', promptPrice: 0.1, completionPrice: 0.2, context: 100000, quantization: 'FP8' }, 'fixture-two': { name: 'Fixture Two', promptPrice: 0.3, completionPrice: 0.4, context: 100000, quantization: 'FP16' } } } }));
+fs.writeFileSync(path.join(agentDir, 'extensions/session-turns.ts'),
+  `export { default } from ${JSON.stringify(pathToFileURL(path.join(repo, 'agent/extensions/session-turns.ts')).href)};`);
 fs.writeFileSync(path.join(agentDir, 'extensions/desktop-fixture.ts'), `import {spawn} from 'node:child_process';
 import fs from 'node:fs';
 export default function(pi) {
@@ -526,6 +528,22 @@ try {
   check('subagent lanes show distinct colors and accessible live and final states at desktop and narrow widths');
   const commandList = await page.evaluate(id => window.yunuspi.commands(id), first.id);
   assert.ok(commandList.commands.some(command => command.name === 'desktop-confirm'), 'fixture extension command must load');
+  const beforeOutline = requests.length;
+  await send('/turns');
+  await page.waitForSelector('#dialog[open] .dialog-list button');
+  assert.match(await page.locator('#dialog-title').innerText(), /Turns ·/);
+  const previousTurn = page.locator('#dialog-content button').filter({ hasText: 'STEPS over the fixture' });
+  assert.match(await previousTurn.innerText(), /3 tools.*1 failed/);
+  await laneShot('desktop-turns.png');
+  await resizeViewport(560, 640);
+  assert.ok(await previousTurn.evaluate(node => node.getBoundingClientRect().right <= innerWidth && node.scrollWidth <= node.clientWidth + 1));
+  await laneShot('desktop-turns-560.png');
+  await previousTurn.click();
+  await page.waitForFunction(() => /Turn \d+.*3 tools.*1 failed[\s\S]*STEPS over the fixture[\s\S]*Desktop verified/.test(document.getElementById('messages').innerText));
+  await laneShot('desktop-turn-detail.png');
+  await resizeViewport(...laneViewport);
+  assert.equal(requests.length, beforeOutline, 'browsing the outline must stay local');
+  check('turns opens an earlier reply with tool outcomes without a provider request');
   await send('/desktop-confirm');
   await page.waitForSelector('#dialog[open]');
   assert.equal(await page.locator('#dialog-title').innerText(), 'Desktop confirmation', await page.locator('#dialog').innerText());

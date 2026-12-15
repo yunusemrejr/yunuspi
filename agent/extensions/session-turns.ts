@@ -66,12 +66,12 @@ function activity(t: Turn) {
 }
 
 function summary(t: Turn) {
-  return `#${t.number}${activity(t)}  ${clip(plain(t.prompt), 78)}`;
+  return `#${t.number}  ${clip(plain(t.prompt), 78)}${activity(t)}`;
 }
 
 export default function sessionTurns(pi: ExtensionAPI) {
   pi.registerCommand("turns", {
-    description: "Browse this branch or search prompts and final replies with /turns <text>",
+    description: "Browse earlier prompts and replies, or search with /turns <text>",
     handler: async (args, ctx) => {
       const paging = /^--page ([1-9]\d*)(?:\s+|$)/.exec(args.trim());
       const query = args.trim().slice(paging?.[0].length ?? 0);
