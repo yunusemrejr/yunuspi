@@ -74,6 +74,32 @@ fn part(part: &Value, role: &str, remaining: usize) -> Value {
     }
 }
 
+// Match the renderer’s UTF-16 budget without splitting a scalar or exposing other tool details.
+fn project_diff(details: &Value, remaining: usize, preview: &mut Map<String, Value>) {
+    let Some(diff) = details["diff"].as_str().filter(|text| !text.is_empty()) else {
+        return;
+    };
+    const NOTICE: &str = "\n[Diff truncated; full diff is retained in session history.]";
+    if remaining < 1024 {
+        return;
+    }
+    // Even a control character takes at most six bytes once escaped in JSON.
+    let limit = 16_000.min((remaining - 512 - NOTICE.len()) / 6);
+    let mut units = 0;
+    let end = diff.char_indices().find(|(_, ch)| {
+        units += ch.len_utf16();
+        units > limit
+    });
+    let text = match end {
+        Some((at, _)) => format!("{}{NOTICE}", &diff[..at]),
+        None => diff.to_owned(),
+    };
+    preview.insert("diff".into(), text.into());
+    if let Some(line) = details["firstChangedLine"].as_u64().filter(|n| *n > 0) {
+        preview.insert("firstChangedLine".into(), line.into());
+    }
+}
+
 pub fn message(message: &Value) -> Value {
     let mut preview = Map::new();
     for key in FIELDS {
@@ -85,11 +111,11 @@ pub fn message(message: &Value) -> Value {
         }
     }
     let role = message["role"].as_str().unwrap_or_default();
+    let mut remaining = MESSAGE_BYTES;
     let content = match &message["content"] {
         Value::String(text) => clip(text, 32_000).into(),
         content => {
             let held = content.as_array().map_or(&[][..], Vec::as_slice);
-            let mut remaining = MESSAGE_BYTES;
             let mut parts = Vec::new();
             for source in held.iter().take(PARTS) {
                 let projected = part(source, role, remaining);
@@ -108,6 +134,9 @@ pub fn message(message: &Value) -> Value {
             Value::Array(parts)
         }
     };
+    if role == "toolResult" {
+        project_diff(&message["details"], remaining, &mut preview);
+    }
     preview.insert("content".to_owned(), content);
     Value::Object(preview)
 }
@@ -140,7 +169,15 @@ pub fn event(mut record: Value) -> Option<Value> {
         "tool_execution_end" => {
             let mut result = record["result"].clone();
             result["role"] = "toolResult".into();
-            record["result"] = message(&result);
+            let mut projected = message(&result);
+            if let Some(fields) = projected.as_object_mut() {
+                for key in ["diff", "firstChangedLine"] {
+                    if let Some(value) = fields.remove(key) {
+                        record[key] = value;
+                    }
+                }
+            }
+            record["result"] = projected;
         }
         _ => {}
     }
@@ -223,5 +260,29 @@ fn entry_message(entry: &Map<String, Value>) -> Value {
             "role": "custom", "customType": field("customType"), "content": field("content"),
             "display": field("display"), "timestamp": field("timestamp"),
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn edit_preview_is_bounded_and_only_for_tool_results() {
+        let details = json!({"diff": "x".repeat(15999) + "😀end", "firstChangedLine": -1, "private": "omitted"});
+        let preview = message(&json!({"role":"toolResult", "details":details}));
+        let diff = preview["diff"].as_str().unwrap();
+        assert_eq!(diff.lines().next().unwrap().len(), 15999);
+        assert!(diff.ends_with("session history.]"));
+        assert!(preview.get("firstChangedLine").is_none());
+        assert!(preview.get("details").is_none());
+        assert!(
+            message(&json!({"role":"user","details":details}))
+                .get("diff")
+                .is_none()
+        );
+        let mut limited = Map::new();
+        project_diff(&details, 900, &mut limited);
+        assert!(limited.is_empty());
     }
 }

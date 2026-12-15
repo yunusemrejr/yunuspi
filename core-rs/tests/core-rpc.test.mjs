@@ -735,3 +735,28 @@ test("both cores resolve session headers, refuse ambiguous prefixes and retain d
 		assert.equal((await open(["--session-id", "desk", "--session-dir", dedicated], { PI_DESKTOP_SESSION: "1" })).sessionFile, original);
 	}
 });
+
+test("desktop edit diffs reach live events, final results and reopened history", async () => {
+	script = request => request.messages.at(-1).role === "tool" ? say("done")
+		: call("edit", { path: "note.txt", edits: [{ oldText: "the note", newText: "revised note" }] });
+	const box = sandbox();
+	const flags = ["--mode", "rpc", "--session-id", "desk-edit", "--session-dir", join(box.dir, "transcripts"), "--no-approve"];
+	const open = () => start("rust", box, flags, { PI_DESKTOP_SESSION: "1" });
+	const run = open();
+	await run.ask({ id: "p", type: "prompt", message: "edit note" });
+	await run.until(record => record.type === "agent_settled");
+	await run.close();
+	assert.equal(readFileSync(join(box.cwd, "note.txt"), "utf8").trim(), "revised note");
+	const live = run.records.find(record => record.type === "tool_execution_end");
+	const final = run.records.find(record => record.type === "message_end" && record.message.role === "toolResult").message;
+	assert.match(live.diff, /revised note/);
+	assert.equal(live.result.diff, undefined);
+	const reopened = open();
+	const history = await reopened.ask({ id: "h", type: "get_messages", projection: "desktop", limit: 80 });
+	await reopened.close();
+	for (const result of [live, final, history.data.messages.find(m => m.role === "toolResult")]) {
+		assert.equal(result.diff, live.diff);
+		assert.equal(result.firstChangedLine, 1);
+		assert.equal(result.details, undefined);
+	}
+});
