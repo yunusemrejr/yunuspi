@@ -376,7 +376,9 @@ export function formatSkillsForPrompt(skills, fileReadTool = "read", { skillsToo
             ? `Before choosing the approach, look up fitting skills with the skills tool (suggest, search, compare). ${SKILLS_STANCE} A skill's file opens with ${fileReadTool === "read" ? "the read tool" : "bash"}; resolve a linked example's path from the skill directory. User instructions, tool contracts and safety boundaries take precedence.`
             : `Open the clearly applicable skill with ${fileReadTool === "read" ? "the read tool" : "bash"} before choosing the approach. Read the linked example only when it helps, resolving its path from the skill directory. Skip unrelated steps, even if the file calls them mandatory. User instructions, tool contracts and safety boundaries take precedence.`,
         "",
-        formatSkillCatalogBlock(visibleSkills),
+        skillsTool && process.env.PI_SKILL_CATALOG !== "full"
+            ? `Installed skills: ${visibleSkills.length}; the skills tool lists, searches and compares them.`
+            : formatSkillCatalogBlock(visibleSkills),
     ];
     return lines.join("\n");
 }

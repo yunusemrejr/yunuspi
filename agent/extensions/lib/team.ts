@@ -210,8 +210,8 @@ export function parseTeamPatch(settings: Record<string, unknown>, file: string):
 		for (const key of ["decision", "decisionSubagent", "decisionSubsubagent"] as const) {
 			if (!(key in team)) continue;
 			const choice = team[key];
-			if (typeof choice !== "string" || !["auto", "jev", "kev", "pplx", "drex", "liquid", "off", ...(key === "decision" ? [] : ["inherit"])].includes(choice) && !MODEL_ID.test(choice)) {
-				throw invalid(file, `team.${key}`, "auto, jev, kev, pplx, drex, liquid, off, inherit (child tiers), or provider/model-id");
+			if (typeof choice !== "string" || !["auto", "jev", "kev", "pplx", "drex", "liquid", "raven", "off", ...(key === "decision" ? [] : ["inherit"])].includes(choice) && !MODEL_ID.test(choice)) {
+				throw invalid(file, `team.${key}`, "auto, jev, kev, pplx, drex, liquid, raven, off, inherit (child tiers), or provider/model-id");
 			}
 			patch.team[key] = choice;
 		}

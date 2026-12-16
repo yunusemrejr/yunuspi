@@ -125,7 +125,7 @@ Codex discovery uses the official authenticated account catalog rather than a ge
 ## Decision model and Claude-harness equivalents
 
 Use **Settings → Team → Decision model** or `/team` to select Auto (the typed
-Jev/Kev cascade), Jev only, Kev only, Off, an exact registry route, or a
+available route), Jev only, Kev only, Raven 1, Off, an exact registry route, or a
 `provider/latest-<tier>` selector. This role handles advisory effort for
 prompts, worker assignments and advisor questions. A small main model such as
 DeepSeek Flash stays selected. The deterministic difficulty and prompt-cache
@@ -136,7 +136,7 @@ blocked routes. OpenRouter selections require its OpenAI Chat Completions path
 with data collection denied; standard paid-vendor and subscription guards
 still apply. Set Off to keep the deterministic policy without these advisory
 calls. Security and permission decisions, and other unrelated typed judges,
-are not switched by this setting.
+are not switched by this setting. Auto uses Raven for compatible course checkpoints when paid vendors are allowed and the privacy gate permits it; an unavailable or uncertain Raven falls back to the existing Auto route. Raven costs $0.00075 per request plus input, so other automatic decisions retain their usual route. Explicit Raven selection accepts compatible yes/no, choice (up to 16 options), and score questions (up to 10 levels); unsupported questions fall back to Auto.
 
 For YunusClaude users, Pi already has cache-aware effort, team role pickers,
 bounded worker runs and waits, a question tool, a separate advisor, and

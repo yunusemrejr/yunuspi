@@ -3,7 +3,7 @@ import { selectAutoModel } from "@yunuspi/coding-agent";
  * intentionally do not use this configurable role. */
 import { createHash, randomUUID } from "node:crypto";
 import { raceWithAbortSignal } from "@yunuspi/ai/utils/abort";
-import { askJev, FIRST_MODEL, DREX_MODEL, LIQUID_MODEL, jevEnabled, type JevAskOpts, type JevAskResult } from "./jev-client.ts";
+import { askJev, FIRST_MODEL, DREX_MODEL, LIQUID_MODEL, RAVEN_MODEL, ravenCompatible, jevEnabled, type JevAskOpts, type JevAskResult } from "./jev-client.ts";
 import { loadTeamConfig, resolveDecisionSetting, resolveModelSetting, type DecisionTier } from "./team.ts";
 import { redactSecrets } from "./memory-redaction.ts";
 import { forbiddenPaidRoute, paidRouteRefusal } from "./vendor-policy.ts";
@@ -47,11 +47,16 @@ export async function askEffortJudge(ctx: any, site: string, state: unknown, que
   if (choice === "jev" || choice === "kev") {
     return askJev(site, state, questions, { ...options, family: choice, first: undefined });
   }
-  if (choice === "drex" || choice === "liquid") {
+  if (choice === "drex" || choice === "liquid" || choice === "raven" || (choice === "auto" && site === "course-check" && ravenCompatible(questions))) {
     if (process.env.PI_DECISIONS_SENSITIVE === "1") return skip("decision-unavailable");
     let evidence: string;
     try { evidence = JSON.stringify({ state, questions }); } catch { return skip("decision-private-or-large"); }
     if (evidence.length > 6500 || sensitivity.test(evidence) || redactSecrets(evidence) !== evidence) return skip("decision-private-or-large");
+  }
+  if (team.paidVendors === "allow" && (choice === "raven" || choice === "auto" && site === "course-check") && ravenCompatible(questions)) {
+    const raven = await askJev(site, state, questions, { ...options, first: RAVEN_MODEL, firstOnly: true, family: undefined });
+    if (raven.ok || options.signal?.aborted) return raven;
+    // Continue through the existing auto route when Raven is unavailable.
   }
   if (choice === "pplx" || choice === "drex" || choice === "liquid") return askJev(site, state, questions, { ...options, first: choice === "drex" ? DREX_MODEL : choice === "liquid" ? LIQUID_MODEL : FIRST_MODEL, family: undefined });
   const registry = ctx?.modelRegistry;
@@ -66,10 +71,10 @@ export async function askEffortJudge(ctx: any, site: string, state: unknown, que
   const holds = holdsDir ? readHolds(holdsDir) : new Map();
   const unheld = (candidate: any) => !isHeld(holds, routeOf(candidate), Date.now());
   const pick = (pool: any[]) => selectAutoModel(pool, { role: "decision", paidVendors: team.paidVendors });
-  const selected = choice === "auto" ? pick(available.filter(unheld)) : null;
+  const selected = choice === "auto" || choice === "raven" ? pick(available.filter(unheld)) : null;
   const route = selected ? routeOf(selected.model) : resolveModelSetting(choice, available);
   let model = available.find((candidate: any) => routeOf(candidate) === route);
-  if (!model) return skip(choice === "auto" && pick(available) ? "decision-unavailable" : "decision-route-blocked");
+  if (!model) return skip((choice === "auto" || choice === "raven") && pick(available) ? "decision-unavailable" : "decision-route-blocked");
   if (!unheld(model)) return skip("decision-unavailable");
   if (team.paidVendors === "block" && (forbiddenPaidRoute(routeOf(model)) || paidRouteRefusal(model, registry))) return skip("decision-route-blocked");
   const configKey = ctx.sessionManager?.getSessionId?.() ?? "";

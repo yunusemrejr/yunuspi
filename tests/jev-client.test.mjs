@@ -1223,3 +1223,37 @@ test('new typed routes reject mismatched served models and accept dated revision
     }
   }
 });
+
+test('Raven uses trajectory wire format, caches successful judgments, and cools down on failure', async () => {
+  let calls = 0, fail = false, body;
+  harness(async (_url, opts) => { calls++; body = JSON.parse(opts.body); return fail ? httpFail(429, '{"error":{"message":"busy"}}') : decisionsOk(); });
+  const questions = { ping: { type: 'noul', instructions: 'Working?' } };
+  const options = { first: jev.RAVEN_MODEL, firstOnly: true };
+  const result = await jev.askJev('course-check', { request: 'fix', recentCalls: ['read'] }, questions, options);
+  assert.equal(result.ok, true);
+  assert.equal(body.model, jev.RAVEN_MODEL);
+  assert.deepEqual(body.state, [{ role: 'user', content: 'fix' }, { role: 'assistant', content: JSON.stringify({ recentCalls: ['read'] }) }]);
+  assert.deepEqual(body.provider.max_price, { prompt: 0.0025, completion: 0, request: 0.00075 });
+  assert.equal(result.usage.costUsd >= 0.00075, true);
+  fail = true;
+  assert.equal((await jev.askJev('course-check', { request: 'another' }, questions, options)).ok, false);
+  assert.equal((await jev.askJev('course-check', { request: 'fix', recentCalls: ['read'] }, questions, options)).usage.cached, true);
+  assert.equal((await jev.askJev('course-check', { request: 'third' }, questions, options)).ok, false);
+  assert.equal(calls, 2);
+  assert.equal(jev.ravenCompatible({ q: { type: 'score', criteria: ['low', 'high'] } }), true);
+  assert.equal(jev.ravenCompatible({ q: { type: 'score', criteria: Array(11).fill('level') } }), false);
+  assert.equal(jev.ravenCompatible({ q: { type: 'choice', criteria: Object.fromEntries(Array.from({length: 17}, (_, i) => [i, null])) } }), false);
+});
+
+
+test('Raven accepts its dated serving model, rejects unrelated models and abstains on uncertain output', async () => {
+  let model = 'langchain/raven-1-20261208', probability = 0.9;
+  harness(async () => jsonOk({ model, answers: { ping: { type: 'noul', noul: probability } } }));
+  const q = { ping: { type: 'noul' } }, opts = { first: jev.RAVEN_MODEL, firstOnly: true };
+  assert.equal((await jev.askJev('course-check', { request: 'one' }, q, opts)).ok, true);
+  model = 'other/model';
+  assert.equal((await jev.askJev('course-check', { request: 'two' }, q, opts)).ok, false);
+  jev.resetJevClient();
+  model = 'langchain/raven-1-20261208'; probability = 0.5;
+  assert.equal((await jev.askJev('course-check', { request: 'three' }, q, opts)).ok, false);
+});

@@ -82,7 +82,7 @@ test('the core catalogue line points at the skills tool only when the session ha
   const on = core.formatSkillsForPrompt(skills, 'read', { skillsTool: true });
   assert.match(on, /look up fitting skills with the skills tool \(suggest, search, compare\)\. Skills are ideas to weigh, not orders/);
   assert.doesNotMatch(on, /Open the clearly applicable skill/);
-  assert.match(on, /<available_skills>/);
+  assert.match(on, /Installed skills: 1;/);
   assert.match(core.formatSkillsForPrompt(skills), /Open the clearly applicable skill with the read tool/);
 });
 

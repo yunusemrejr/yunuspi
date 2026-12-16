@@ -36,3 +36,18 @@ test('a foreign catalogue block is reported, never rewritten', () => {
   assert.equal(compactSkillCatalog(event, ['skill_review']), undefined);
   assert.equal(skillCatalogProjectionMiss(event, ['skill_review']), 'block-not-exact');
 });
+
+test('the core prompt starts compact when skills tool is available and respects full override', () => {
+  const skills = [{ name: 'one', description: 'One skill', filePath: '/one/SKILL.md' }];
+  const previous = process.env.PI_SKILL_CATALOG;
+  try {
+    delete process.env.PI_SKILL_CATALOG;
+    const compact = formatSkillsForPrompt(skills, 'read', { skillsTool: true });
+    assert.match(compact, /Installed skills: 1;/);
+    assert.doesNotMatch(compact, /<available_skills>/);
+    process.env.PI_SKILL_CATALOG = 'full';
+    assert.match(formatSkillsForPrompt(skills, 'read', { skillsTool: true }), /<available_skills>/);
+  } finally {
+    if (previous === undefined) delete process.env.PI_SKILL_CATALOG; else process.env.PI_SKILL_CATALOG = previous;
+  }
+});

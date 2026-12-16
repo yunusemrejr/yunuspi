@@ -76,7 +76,10 @@ export const FIRST_MODEL = "perplexity/pplx-decider-v1.2";
 export const FIRST_PRICE_PER_M_INPUT = 0.02;
 export const DREX_MODEL = "nace-ai/drex-max-v2";
 export const LIQUID_MODEL = "liquid/d1.3-ultra";
+export const RAVEN_MODEL = "langchain/raven-1";
+let ravenRetryAt = 0;
 const FIRST_ROUTES: Record<string, { price: number; provider: Record<string, unknown> }> = {
+  [RAVEN_MODEL]: { price: 0.0025, provider: { only: ["langchain"], allow_fallbacks: false, data_collection: "deny", max_price: { prompt: 0.0025, completion: 0, request: 0.00075 } } },
   [FIRST_MODEL]: { price: FIRST_PRICE_PER_M_INPUT, provider: { only: ["perplexity"], allow_fallbacks: false, data_collection: "deny" } },
   [DREX_MODEL]: { price: 0.06, provider: { only: ["deepinfra/fp4"], allow_fallbacks: false, data_collection: "deny", max_price: { prompt: 0.06, completion: 0 } } },
   [LIQUID_MODEL]: { price: 0.042, provider: { only: ["liquid"], allow_fallbacks: false, data_collection: "deny", max_price: { prompt: 0.042, completion: 0 } } },
@@ -317,6 +320,7 @@ const inflight = new Map<string, InflightEntry>();
 function resetJevClientLocal(): void {
   generation++;
   nextFamily = "jev";
+  ravenRetryAt = 0;
   for (const route of Object.values(routeHealth)) Object.assign(route, { retryAt: 0, active: 0, failures: 0 });
   stickySlug = undefined;
   resolvedSlug = undefined;
@@ -531,9 +535,16 @@ async function postDecisions(
   // State and question text are masked before serialization: a secret that
   // reached a caller's evidence must not leave the machine with the judgment.
   const masked = maskDecisionInputs(state, questions);
+  const ravenState = (() => {
+    if (!masked.state || typeof masked.state !== "object" || Array.isArray(masked.state))
+      return [{ role: "user", content: typeof masked.state === "string" ? masked.state : JSON.stringify(masked.state) }];
+    const { request, ...trajectory } = masked.state as Record<string, unknown>;
+    if (typeof request !== "string") return [{ role: "user", content: JSON.stringify(masked.state) }];
+    return [{ role: "user", content: request }, { role: "assistant", content: JSON.stringify(trajectory) }];
+  })();
   const payload = JSON.stringify({
     model: slug,
-    state: masked.state,
+    state: slug === RAVEN_MODEL ? ravenState : masked.state,
     questions: masked.questions,
     // No judge call may reach a provider that trains on its input. Per-call
     // routing keys (only/allow_fallbacks) are kept; deny always wins.
@@ -603,7 +614,7 @@ async function postDecisions(
     }
     const body = await boundedJson(response) as { answers?: Record<string, JevAnswer>; model?: string };
     readUsage(body);
-    if ((slug === DREX_MODEL || slug === LIQUID_MODEL) && typeof body?.model === "string"
+    if ((slug === DREX_MODEL || slug === LIQUID_MODEL || slug === RAVEN_MODEL) && typeof body?.model === "string"
       && body.model !== slug && !new RegExp(`^${slug.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}-[0-9]{8}$`).test(body.model)) {
       throw Error("decisions: unexpected serving model");
     }
@@ -626,9 +637,9 @@ async function postDecisions(
     }
     const model = settledModel;
     const inputTokens = bill.inputTokens ?? estimatedInputTokens;
-    const rate = resolveJevInputPricePerM(model ?? slug);
+    const rate = slug === RAVEN_MODEL ? 0.0025 : resolveJevInputPricePerM(model ?? slug);
     if (bill.costUsd === undefined && inputTokens !== undefined && rate !== undefined) {
-      bill.costUsd = inputTokens / 1_000_000 * rate;
+      bill.costUsd = inputTokens / 1_000_000 * rate + (slug === RAVEN_MODEL ? 0.00075 : 0);
       bill.costSource = 'estimate';
     }
     const billingReceiptId = record('completed') ? id : undefined;
@@ -682,6 +693,8 @@ export type JevAskOpts = {
   /** Ask an allowed typed model first, then let the Jev cascade take over
    * within the same deadline. Unsupported model slugs throw. */
   first?: string;
+  /** Use only the selected first route; caller owns fallback. */
+  firstOnly?: boolean;
 };
 type JevCallerOpts = JevAskOpts & { deadlineAt: number; signal: AbortSignal };
 
@@ -770,6 +783,7 @@ async function askFirstLocal(
   onFailed?: (call: FailedDecision) => void,
   slug: string = FIRST_MODEL,
 ): Promise<JevAskResult> {
+  if (slug === RAVEN_MODEL && !ravenCompatible(questions)) return { ok: false, skipped: "unavailable" };
   if (slug === DREX_MODEL && Object.keys(questions).length > 16) return { ok: false, skipped: "question-budget" };
   const key = openRouterKey();
   if (!key) return { ok: false, skipped: "no-key" };
@@ -781,12 +795,13 @@ async function askFirstLocal(
   const hit = cacheGet(id);
   if (hit) return { ok: true, answers: hit.answers,
     usage: { model: slug, inputTokens: 0, costUsd: 0, ms: 0, cached: true } };
+  if (slug === RAVEN_MODEL && deps.now() < ravenRetryAt) return { ok: false, skipped: "unavailable" };
   const started = deps.now();
   try {
     const response = await postDecisions(slug, state, questions, key, deadline.signal,
       deadline, accounting, estimateJevTokens(chars), { provider: FIRST_ROUTES[slug].provider, onFailed });
     const inputTokens = response.inputTokens ?? estimateJevTokens(chars);
-    const costUsd = response.costUsd ?? (inputTokens / 1_000_000) * FIRST_ROUTES[slug].price;
+    const costUsd = response.costUsd ?? (inputTokens / 1_000_000) * FIRST_ROUTES[slug].price + (slug === RAVEN_MODEL ? 0.00075 : 0);
     const result: JevAskResult = { ok: true, answers: response.answers, usage: {
       model: slug,
       inputTokens,
@@ -802,8 +817,22 @@ async function askFirstLocal(
     }
     return result;
   } catch {
+    if (slug === RAVEN_MODEL && !deadline.signal.aborted) ravenRetryAt = deps.now() + 60_000;
     return { ok: false, skipped: "unavailable" };
   }
+}
+
+/** Reject unsupported questions before any Raven request. */
+export function ravenCompatible(questions: Record<string, unknown>): boolean {
+  return Object.keys(questions).length > 0 && Object.values(questions).every((value) => {
+    if (!value || typeof value !== "object") return false;
+    const q = value as { type?: string; criteria?: unknown };
+    if (q.type === "noul") return true;
+    if (q.type === "score") return Array.isArray(q.criteria) && q.criteria.length >= 2 && q.criteria.length <= 10;
+    if (q.type !== "choice" || !q.criteria || typeof q.criteria !== "object" || Array.isArray(q.criteria)) return false;
+    const count = Object.keys(q.criteria).length;
+    return count >= 2 && count <= 16;
+  });
 }
 
 async function askJevLocal(
@@ -835,7 +864,9 @@ async function askJevLocal(
       }, true);
       if (firstResult.ok) first = { result: firstResult, sure: firstAnswerSure(firstResult.answers) };
     }
-    if (first?.sure) {
+    if (opts.firstOnly) {
+      result = first?.sure ? first.result : { ok: false, skipped: first ? "uncertain" : "unavailable" };
+    } else if (first?.sure) {
       // A decisive first answer stands alone: no Jev call, no second opinion.
       result = first.result;
     } else {

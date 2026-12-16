@@ -48,7 +48,7 @@ test('offline catalog uses only eligible registry models and supplies controls',
   globalThis.fetch = async () => { throw Error('offline'); };
   try {
     const options = await loadLiveDecisionModelOptions({registry:{getAvailable:()=>[{provider:'openrouter',id:'qwen/qwen-32b',contextWindow:65536,cost:{input:0.1,output:0.2}}, {provider:'other',id:'qwen/qwen-32b',contextWindow:65536,cost:{input:0,output:0}}]}});
-    assert.deepEqual(options.map(x=>x.value), ['auto','jev','kev','drex','liquid','pplx','other/qwen/qwen-32b','openrouter/qwen/qwen-32b','off']);
+    assert.deepEqual(options.map(x=>x.value), ['auto','jev','kev','raven','drex','liquid','pplx','other/qwen/qwen-32b','openrouter/qwen/qwen-32b','off']);
   } finally { globalThis.fetch = original; }
 });
 
@@ -115,4 +115,19 @@ test('explicit typed selectors respect offline and sensitive privacy controls', 
       assert.equal((await askEffortJudge({cwd:dir},'private', {request:'confidential task'}, q, {})).skipped,'decision-private-or-large');
     } finally { delete process.env.PI_OFFLINE; delete process.env.PI_DECISIONS_SENSITIVE; }
   }
+});
+
+test('automatic course checks and explicit Raven respect blocked paid vendors', async () => {
+  let fetches = 0;
+  const original = globalThis.fetch, key = process.env.OPENROUTER_API_KEY;
+  process.env.OPENROUTER_API_KEY = 'sk-or-test';
+  globalThis.fetch = async () => { fetches++; throw Error('must not contact provider'); };
+  try {
+    for (const decision of ['auto', 'raven']) {
+      fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ team: { decision, paidVendors: 'block' } }));
+      const result = await askEffortJudge({ cwd: dir }, 'course-check', { request: 'do the task', recentCalls: ['read'] }, { check: { type: 'noul' } }, {});
+      assert.equal(result.ok, false);
+    }
+    assert.equal(fetches, 0);
+  } finally { globalThis.fetch = original; if (key === undefined) delete process.env.OPENROUTER_API_KEY; else process.env.OPENROUTER_API_KEY = key; }
 });
