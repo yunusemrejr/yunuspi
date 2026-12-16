@@ -1193,7 +1193,7 @@ Tool names come from literal registrations and source-owned factory definitions,
 - `workspace_search` — [`agent/extensions/lib/utility-mcp/catalog.mjs`](../agent/extensions/lib/utility-mcp/catalog.mjs) (line 11; catalog)
 - `yuncontext` — [`agent/extensions/yuncontext.ts`](../agent/extensions/yuncontext.ts) (line 147; literal)
 - `yuncontext_record` — [`agent/extensions/yuncontext.ts`](../agent/extensions/yuncontext.ts) (line 165; literal)
-- `yunpowers` — [`agent/extensions/yunpowers.ts`](../agent/extensions/yunpowers.ts) (line 11; literal)
+- `yunpowers` — [`agent/extensions/yunpowers.ts`](../agent/extensions/yunpowers.ts) (line 34; literal)
 
 ### Dynamic tool owners
 
@@ -1558,6 +1558,7 @@ The manifest is the source of truth for the shipped extension, library, fork, su
 - [`agent/extensions/lib/path-safety.ts`](../agent/extensions/lib/path-safety.ts)
 - [`agent/extensions/lib/popup-theme.ts`](../agent/extensions/lib/popup-theme.ts)
 - [`agent/extensions/lib/pptx-build.ts`](../agent/extensions/lib/pptx-build.ts)
+- [`agent/extensions/lib/prefix-reuse.ts`](../agent/extensions/lib/prefix-reuse.ts)
 - [`agent/extensions/lib/presets.ts`](../agent/extensions/lib/presets.ts)
 - [`agent/extensions/lib/prior-art.ts`](../agent/extensions/lib/prior-art.ts)
 - [`agent/extensions/lib/process-owner.ts`](../agent/extensions/lib/process-owner.ts)

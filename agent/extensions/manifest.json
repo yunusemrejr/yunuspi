@@ -180,6 +180,7 @@
     "pptx-build.ts",
     "presets.ts",
     "prior-art.ts",
+    "prefix-reuse.ts",
     "process-owner.ts",
     "project-identity.ts",
     "project-memory-context.ts",
