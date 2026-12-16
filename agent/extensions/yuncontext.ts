@@ -71,6 +71,7 @@ async function callYuncontext(name: string, args: Record<string, unknown>, signa
 // One constant line at the end of the system prompt (stable, so the prompt cache keeps it); it names the
 // tool and when to use it, and carries no history itself.
 const NUDGE =
+  "Track session disk use including workers. Prefer sparse checkouts. Before finishing, remove only idle, disposable temp files, build caches and redundant backups created by this session. Remove temporary checkouts only if session-created, clean, merged, idle and free of ignored user files. Preserve shared, uncertain and rollback data and deliverables. Verify reclaimed space and flag large leftovers. " +
   "Use the Yuncontext brief once per project (ask without q if missing). Before substantial work, on topic changes " +
   "or failures, search one subject or exact error. Verify clues against current evidence and the request. " +
   "Immediately record each verified fix, cause, costly trap or user correction (their words and scope), with files.";

@@ -19,6 +19,17 @@ const fakePi = () => {
   return { pi, handlers, brief: () => handlers.before_agent_start[0] };
 };
 
+test('session cleanup is included once even without a brief', () => {
+  const { pi, handlers } = fakePi();
+  registerYuncontext(pi, { fetchBrief: async () => undefined });
+  const inject = handlers.before_agent_start[1];
+  const result = inject({ systemPrompt: 'base' });
+  assert.match(result.systemPrompt, /temp files, build caches and redundant backups created by this session/);
+  assert.match(result.systemPrompt, /clean, merged, idle/);
+  assert.match(result.systemPrompt, /Preserve shared, uncertain and rollback data/);
+  assert.equal(inject(result), undefined);
+});
+
 test('the brief comes from the same tool call, for the working directory', async () => {
   const calls = [];
   const text = await fetchYuncontextBrief('/work/p', async (name, args) => {
