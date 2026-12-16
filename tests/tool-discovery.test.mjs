@@ -1035,3 +1035,14 @@ test('plain-language browser and desktop actions stage the right tool without ac
  for (const task of ['Do not use Chrome to log in','Review the browser extension source code','Explain how computer use works'])
    assert.ok(!intentBundleTools(task).some(name=>['chrome','browser_session','computer_use'].includes(name)),task);
 });
+
+test('document requests keep Yunpowers on the first turn within the host tool list', () => {
+ const text = 'technical document layout typography print report exchange log palette';
+ for (const enabled of [true, false]) {
+  const f = fixture([{name:'yunpowers',description:'Search guides',parameters:{type:'object'}}]);
+  if (!enabled) f.api.setActiveTools(['read','tool_search']);
+  f.hooks.input({source:'interactive',text,requestId:'document'}, f.ctx);
+  f.hooks.before_agent_start({prompt:text}, f.ctx);
+  assert.equal(f.active().includes('yunpowers'), enabled);
+ }
+});

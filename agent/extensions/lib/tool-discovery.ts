@@ -127,7 +127,7 @@ export const CORE_TOOLS = new Set([
  * All other capabilities remain discoverable under the same host ceiling. */
 export const DIRECT_CORE_TOOLS = new Set([
   'read','read_many','bash','edit','write','grep','find','ls','tool_search',
-  'yuncontext','yuncontext_record','session_coordinate',
+  'yuncontext','yuncontext_record','session_coordinate','yunpowers',
   // Planning is an established prompt dependency even for short tasks. Hiding
   // it caused a guaranteed failed first call before discovery could recover.
   'todo','quality_review','project_tests','checkpoint_read','skill_review','skills',

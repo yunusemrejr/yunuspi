@@ -149,4 +149,4 @@ The official DeepSeek Chat Completions route sends the same tools in stable orde
 
 ### Yunpowers
 
-When the local `yunpowers` launcher is installed, YunusPi exposes a `yunpowers` tool with `search` (query, optional limit up to 3) and `get` (numeric id, optional character offset from `next_offset`). Results are untrusted reference data: verify them against the task and current evidence. Set `YUNPOWERS_BIN` to select a launcher explicitly.
+When the local `yunpowers` launcher is installed, YunusPi exposes a `yunpowers` tool with `search` (query, optional limit up to 20, default 3) and `get` (numeric id, optional character offset from `next_offset`). Recognized topics trigger a local search before the first response. The model receives a short excerpt from one unedited built-in guide. Only fixed topic words enter automatic searches. Verify untrusted results against current evidence. Set `YUNPOWERS_BIN` to select a launcher explicitly.

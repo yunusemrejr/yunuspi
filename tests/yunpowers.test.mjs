@@ -9,14 +9,31 @@ test('native yunpowers tool uses bounded arguments and reminds the session', asy
  const dir = mkdtempSync(join(tmpdir(), 'pi-powers-')); const old = process.env.YUNPOWERS_BIN;
  try {
   const bin = join(dir, 'yunpowers'); writeFileSync(bin, '#!/usr/bin/env node\nconsole.log(JSON.stringify(process.argv.slice(2)))\n', { mode: 0o755 }); process.env.YUNPOWERS_BIN = bin;
-  let tool, hook; extension({registerTool: t => tool = t, on: (name, fn) => { if (name === 'before_agent_start') hook = fn; }});
-  assert.match(hook({systemPrompt:'base'}).systemPrompt, /yunpowers/); assert.equal(hook({systemPrompt:YUNPOWERS_REMINDER}), undefined);
+  let tool, hook, active = []; extension({getActiveTools: () => active, registerTool: t => tool = t, on: (name, fn) => { if (name === 'before_agent_start') hook = fn; }});
+  assert.equal(await hook({prompt:'print report'}), undefined);
+  active = ['yunpowers'];
+  assert.match((await hook({systemPrompt:'base'})).systemPrompt, /yunpowers/); assert.equal(await hook({systemPrompt:YUNPOWERS_REMINDER}), undefined);
   const ok = await tool.execute('id', {action:'search',query:'factory animation'}); assert.match(ok.content[0].text, /Untrusted reference data/); assert.match(ok.content[0].text, /--limit/);
   const page = await tool.execute('id', {action:'get',id:6,offset:4500}); assert.match(page.content[0].text, /\[\"get\",\"6\",\"--offset\",\"4500\"\]/);
   assert.equal((await tool.execute('id', {action:'get',id:1.5})).isError, true);
   assert.equal((await tool.execute('id', {action:'search',query:'x',offset:1})).isError, true);
   assert.equal((await tool.execute('id', {action:'get',id:' --help'})).isError, true);
   assert.equal((await tool.execute('id', {action:'search',query:' --help'})).isError, true);
+  const search = params => tool.execute('id', params);
+  const query = "technical document layout typography print report exchange log palette";
+  assert.equal(tool.parameters.properties.limit.maximum, 20);
+  for (const limit of [1, 5, 20]) {
+   const answer = await search({action:"search", query, limit});
+   assert.deepEqual(JSON.parse(answer.content[0].text.split("\n")[1]), ["search",query,"--limit",String(limit)]);
+  }
+  for (const limit of [0, 1.5, 21]) assert.equal((await search({action:'search',query:'x',limit})).isError,true);
+  writeFileSync(bin, '#!/usr/bin/env node\nconsole.log(JSON.stringify({results:[{id:8,title:process.argv.slice(2).join(" "),excerpt:"Print preview"}]}))\n', {mode:0o755});
+  const start = prompt => hook({prompt, systemPrompt:'base'}, {});
+  assert.equal((await start("hello"))?.message, undefined);
+  const preview = (await start(query + " PRIVATE_SENTINEL")).message;
+  assert.match(preview.content, /untrusted #8 search .*document.*--limit 1.*Print preview/);
+  assert.doesNotMatch(preview.content, /PRIVATE_SENTINEL/);
+  assert.equal((await start(query))?.message, undefined);
   writeFileSync(bin, `#!/usr/bin/env node
 const a=process.argv.slice(2); console.log(JSON.stringify(a[0]==='search'?{results:[{id:7}]}:a.includes('--offset')?{body:'second'}:{body:'first',next_offset:4500}));
 `, {mode:0o755});
@@ -28,6 +45,6 @@ const a=process.argv.slice(2); console.log(JSON.stringify(a[0]==='search'?{resul
   writeFileSync(bin, '#!/bin/sh\necho SECRET_SENTINEL >&2\nexit 1\n', {mode: 0o755});
   const failure = await tool.execute('id', {action:'search',query:'PRIVATE_QUERY_SENTINEL'});
   assert.equal(failure.isError, true); assert.doesNotMatch(JSON.stringify(failure), /SECRET_SENTINEL|PRIVATE_QUERY_SENTINEL/);
-  assert.equal((await tool.execute('id', {action:'search',query:'x',limit:4})).isError, true);
+
  } finally { if (old === undefined) delete process.env.YUNPOWERS_BIN; else process.env.YUNPOWERS_BIN = old; rmSync(dir,{recursive:true,force:true}); }
 });
