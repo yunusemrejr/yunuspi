@@ -150,3 +150,9 @@ The official DeepSeek Chat Completions route sends the same tools in stable orde
 ### Yunpowers
 
 When the local `yunpowers` launcher is installed, YunusPi exposes a `yunpowers` tool with `search` (query, optional limit up to 20, default 3) and `get` (numeric id, optional character offset from `next_offset`). For visual design requests the local Yunpowers integration can also select a bundled creative exercise by fixed topic. It covers concept development, art direction, case studies, industry-specific design, comparison and experiments. The automatic lookup receives no free-form prompt text. Other recognized topics trigger a local search before the first response. The model receives a short excerpt from one unedited built-in guide. Only fixed topic words enter automatic searches. Verify untrusted results against current evidence. Set `YUNPOWERS_BIN` to select a launcher explicitly.
+
+## Local references and browser retries
+
+When Yunpowers is available, specific requests such as slow SQL queries, schema migrations, prompt caching and PDF reports select one bundled guide by title. Automatic searches use fixed vocabulary and exclude personal entries. Use the returned number to read further. Check the guidance against the actual project.
+
+Use one task tab per destination. Keep its ID across steps and retries. Inspect it before reopening, including after a timeout or tool switch. Reuse it for verification, reload only when needed, and open a second copy only for intentional comparison. Use isolated headless checks for local previews and disable server auto-open. Preserve unrelated and unsaved tabs.

@@ -228,6 +228,15 @@ test('the default extension registers the chrome tool with the launcher and sess
   const ctx = { sessionManager: { getSessionId: () => 'sess-123' }, model: { input: ['text', 'image'] } };
   const result = await tool.execute('call-1', { action: 'status' }, undefined, undefined, ctx);
   assert.match(result.content[0].text, /"session":"pi-sess-123"/);
+  const open = { action: 'open', url: 'https://example.org' };
+  const run = input => tool.execute('c', input, undefined, undefined, ctx);
+  assert.equal((await tool.execute('id',open,AbortSignal.abort(),undefined,ctx)).isError,true);
+  assert.equal((await run({...open,url:'localhost:3000'})).isError, undefined);
+  assert.equal((await run({...open,url:'http://localhost:3000/'})).isError, true);
+  assert.equal(JSON.parse((await run({steps:[open]})).content[0].text).steps[0].terminal_fallback, false);
+  assert.equal((await run({...open,url:open.url+'/'})).isError, true);
+  assert.equal((await run(open)).isError, undefined);
+  assert.equal((await run({...open,action:'go'})).isError, undefined);
 });
 
 test('the extension clamps a long session id to what the launcher accepts', { skip }, async t => {

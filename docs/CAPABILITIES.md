@@ -1123,7 +1123,7 @@ Tool names come from literal registrations and source-owned factory definitions,
 - `blender_setup` — [`agent/extensions/blender-studio.ts`](../agent/extensions/blender-studio.ts) (line 46; factory)
 - `browser_session` — [`agent/extensions/lib/browser-session.ts`](../agent/extensions/lib/browser-session.ts) (line 295; literal)
 - `checkpoint_read` — [`agent/extensions/checkpoints.ts`](../agent/extensions/checkpoints.ts) (line 234; literal)
-- `chrome` — [`agent/extensions/yunuschrome.ts`](../agent/extensions/yunuschrome.ts) (line 6; literal)
+- `chrome` — [`agent/extensions/yunuschrome.ts`](../agent/extensions/yunuschrome.ts) (line 8; literal)
 - `computer_use` — [`agent/extensions/computer-use.ts`](../agent/extensions/computer-use.ts) (line 11; literal)
 - `contact_supervisor` — [`agent/extensions/pi-subagents/src/intercom/native-supervisor-channel.ts`](../agent/extensions/pi-subagents/src/intercom/native-supervisor-channel.ts) (line 301; definition)
 - `context_slice` — [`agent/extensions/pi-lens/context-tools.ts`](../agent/extensions/pi-lens/context-tools.ts) (line 8; definition)
@@ -1193,7 +1193,7 @@ Tool names come from literal registrations and source-owned factory definitions,
 - `workspace_search` — [`agent/extensions/lib/utility-mcp/catalog.mjs`](../agent/extensions/lib/utility-mcp/catalog.mjs) (line 11; catalog)
 - `yuncontext` — [`agent/extensions/yuncontext.ts`](../agent/extensions/yuncontext.ts) (line 147; literal)
 - `yuncontext_record` — [`agent/extensions/yuncontext.ts`](../agent/extensions/yuncontext.ts) (line 165; literal)
-- `yunpowers` — [`agent/extensions/yunpowers.ts`](../agent/extensions/yunpowers.ts) (line 34; literal)
+- `yunpowers` — [`agent/extensions/yunpowers.ts`](../agent/extensions/yunpowers.ts) (line 64; literal)
 
 ### Dynamic tool owners
 
@@ -1356,6 +1356,7 @@ This section reports source owners with explicit MCP or wrapper/adapter/client e
 - [`agent/extensions/pi-web-access/web-probe.ts`](../agent/extensions/pi-web-access/web-probe.ts) — `wrapper/adapter`
 - [`agent/extensions/utility-tools.ts`](../agent/extensions/utility-tools.ts) — `MCP`, `wrapper/adapter`
 - [`agent/extensions/yuncontext.ts`](../agent/extensions/yuncontext.ts) — `MCP`, `wrapper/adapter`
+- [`agent/extensions/yunpowers.ts`](../agent/extensions/yunpowers.ts) — `MCP`
 
 ## Extension source inventory
 

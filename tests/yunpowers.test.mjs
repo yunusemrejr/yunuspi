@@ -16,7 +16,12 @@ test('native yunpowers tool uses bounded arguments and reminds the session', asy
   const ok = await tool.execute('id', {action:'search',query:'factory animation'}); assert.match(ok.content[0].text, /Untrusted reference data/); assert.match(ok.content[0].text, /--limit/);
   const page = await tool.execute('id', {action:'get',id:6,offset:4500}); assert.match(page.content[0].text, /\[\"get\",\"6\",\"--offset\",\"4500\"\]/);
   assert.equal((await tool.execute('id', {action:'get',id:1.5})).isError, true);
-  assert.equal((await tool.execute('id', {action:'search',query:'x',offset:1})).isError, true);
+  const execute = params => tool.execute('id', params);
+  const argv = async params => JSON.parse((await execute(params)).content[0].text.split('\n')[1]);
+  assert.deepEqual(await argv({q:'cache',offset:1}), ['search','cache','--limit','3','--offset','1']);
+  assert.deepEqual(await argv({ref:7}), ['get','7']);
+  assert.deepEqual(await argv({}), ['categories','--limit','3']);
+  assert.equal((await execute({q:'x',ref:1})).isError,true);
   assert.equal((await tool.execute('id', {action:'get',id:' --help'})).isError, true);
   assert.equal((await tool.execute('id', {action:'search',query:' --help'})).isError, true);
   const search = params => tool.execute('id', params);
@@ -27,9 +32,14 @@ test('native yunpowers tool uses bounded arguments and reminds the session', asy
    assert.deepEqual(JSON.parse(answer.content[0].text.split("\n")[1]), ["search",query,"--limit",String(limit)]);
   }
   for (const limit of [0, 1.5, 21]) assert.equal((await search({action:'search',query:'x',limit})).isError,true);
-  writeFileSync(bin, '#!/usr/bin/env node\nconsole.log(JSON.stringify({results:[{id:8,title:process.argv.slice(2).join(" "),excerpt:"Print preview"}]}))\n', {mode:0o755});
+  writeFileSync(bin, '#!/usr/bin/env node\nconsole.log(JSON.stringify({results:[{id:8,title:process.argv[3]==="Indexes and query plans"?process.argv[3]:process.argv.slice(2).join(" "),excerpt:"Print preview"}]}))\n', {mode:0o755});
   const start = prompt => hook({prompt, systemPrompt:'base'}, {});
   assert.equal((await start("hello"))?.message, undefined);
+  assert.doesNotMatch(JSON.stringify(await start('fix the prompt cache')) || '', /untrusted #8/);
+  const focused = (await start('optimize the slow SQL query PRIVATE_SENTINEL')).message.content;
+  assert.match(focused, /Indexes and query plans/);
+  assert.doesNotMatch(focused, /PRIVATE_SENTINEL/);
+  assert.equal((await start('review the query plan'))?.message, undefined);
   const preview = (await start(query + " PRIVATE_SENTINEL")).message;
   assert.match(preview.content, /untrusted #8 search .*document.*--limit 1.*Print preview/);
   assert.doesNotMatch(preview.content, /PRIVATE_SENTINEL/);

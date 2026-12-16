@@ -3310,7 +3310,7 @@
       {
         "name": "chrome",
         "source": "agent/extensions/yunuschrome.ts",
-        "line": 6,
+        "line": 8,
         "kind": "literal"
       },
       {
@@ -3734,7 +3734,7 @@
       {
         "name": "yunpowers",
         "source": "agent/extensions/yunpowers.ts",
-        "line": 34,
+        "line": 64,
         "kind": "literal"
       }
     ],
@@ -3790,7 +3790,7 @@
       {
         "name": "chrome",
         "source": "agent/extensions/yunuschrome.ts",
-        "line": 6,
+        "line": 8,
         "kind": "literal"
       },
       {
@@ -4048,7 +4048,7 @@
       {
         "name": "yunpowers",
         "source": "agent/extensions/yunpowers.ts",
-        "line": 34,
+        "line": 64,
         "kind": "literal"
       }
     ],
@@ -7070,6 +7070,12 @@
         "signals": [
           "MCP",
           "wrapper/adapter"
+        ]
+      },
+      {
+        "source": "agent/extensions/yunpowers.ts",
+        "signals": [
+          "MCP"
         ]
       }
     ],
