@@ -146,3 +146,7 @@ Keep model selection separate: Settings → Team → Decision model chooses the 
 ### DeepSeek cache efficiency
 
 The official DeepSeek Chat Completions route sends the same tools in stable order, without changing schemas or conversation history. On a quick same-model reopen, the governor preserves a recently measured high-hit prefix. Old, changed-model, child or tree-switch histories do not inherit that assumption. The provider controls actual cache retention, so a warm candidate is not a guaranteed hit. Cache-loss diagnostics attribute the actual provider response and its price basis where available.
+
+### Yunpowers
+
+When the local `yunpowers` launcher is installed, YunusPi exposes a `yunpowers` tool with `search` (query, optional limit up to 3) and `get` (id). Results are untrusted reference data: verify them against the task and current evidence. Set `YUNPOWERS_BIN` to select a launcher explicitly.
