@@ -1168,7 +1168,7 @@ Tool names come from literal registrations and source-owned factory definitions,
 - `skills` — [`agent/extensions/yunskills.ts`](../agent/extensions/yunskills.ts) (line 12; literal)
 - `source_check` — [`agent/extensions/pi-web-access/index.ts`](../agent/extensions/pi-web-access/index.ts) (line 28; configured-default)
 - `sqlite_probe` — [`agent/extensions/lib/utility-mcp/catalog.mjs`](../agent/extensions/lib/utility-mcp/catalog.mjs) (line 13; catalog)
-- `structured_output` — [`agent/extensions/pi-subagents/src/runs/shared/subagent-prompt-runtime.ts`](../agent/extensions/pi-subagents/src/runs/shared/subagent-prompt-runtime.ts) (line 900; literal)
+- `structured_output` — [`agent/extensions/pi-subagents/src/runs/shared/subagent-prompt-runtime.ts`](../agent/extensions/pi-subagents/src/runs/shared/subagent-prompt-runtime.ts) (line 901; literal)
 - `subagent` — [`agent/extensions/pi-subagents/src/extension/fanout-child.ts`](../agent/extensions/pi-subagents/src/extension/fanout-child.ts) (line 179; definition)
 - `subagent` — [`agent/extensions/pi-subagents/src/extension/index.ts`](../agent/extensions/pi-subagents/src/extension/index.ts) (line 816; definition)
 - `subagent_supervisor` — [`agent/extensions/pi-subagents/src/intercom/native-supervisor-channel.ts`](../agent/extensions/pi-subagents/src/intercom/native-supervisor-channel.ts) (line 22; constant)
@@ -1193,6 +1193,7 @@ Tool names come from literal registrations and source-owned factory definitions,
 - `workspace_search` — [`agent/extensions/lib/utility-mcp/catalog.mjs`](../agent/extensions/lib/utility-mcp/catalog.mjs) (line 11; catalog)
 - `yuncontext` — [`agent/extensions/yuncontext.ts`](../agent/extensions/yuncontext.ts) (line 147; literal)
 - `yuncontext_record` — [`agent/extensions/yuncontext.ts`](../agent/extensions/yuncontext.ts) (line 165; literal)
+- `yunpowers` — [`agent/extensions/yunpowers.ts`](../agent/extensions/yunpowers.ts) (line 11; literal)
 
 ### Dynamic tool owners
 
@@ -1416,6 +1417,7 @@ The manifest is the source of truth for the shipped extension, library, fork, su
 - [`agent/extensions/utility-tools.ts`](../agent/extensions/utility-tools.ts)
 - [`agent/extensions/video-studio.ts`](../agent/extensions/video-studio.ts)
 - [`agent/extensions/yuncontext.ts`](../agent/extensions/yuncontext.ts)
+- [`agent/extensions/yunpowers.ts`](../agent/extensions/yunpowers.ts)
 - [`agent/extensions/yunskills.ts`](../agent/extensions/yunskills.ts)
 - [`agent/extensions/yunuschrome.ts`](../agent/extensions/yunuschrome.ts)
 

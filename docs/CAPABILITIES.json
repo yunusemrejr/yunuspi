@@ -3583,7 +3583,7 @@
       {
         "name": "structured_output",
         "source": "agent/extensions/pi-subagents/src/runs/shared/subagent-prompt-runtime.ts",
-        "line": 900,
+        "line": 901,
         "kind": "literal"
       },
       {
@@ -3729,6 +3729,12 @@
         "name": "yuncontext_record",
         "source": "agent/extensions/yuncontext.ts",
         "line": 165,
+        "kind": "literal"
+      },
+      {
+        "name": "yunpowers",
+        "source": "agent/extensions/yunpowers.ts",
+        "line": 11,
         "kind": "literal"
       }
     ],
@@ -3976,7 +3982,7 @@
       {
         "name": "structured_output",
         "source": "agent/extensions/pi-subagents/src/runs/shared/subagent-prompt-runtime.ts",
-        "line": 900,
+        "line": 901,
         "kind": "literal"
       },
       {
@@ -4037,6 +4043,12 @@
         "name": "yuncontext_record",
         "source": "agent/extensions/yuncontext.ts",
         "line": 165,
+        "kind": "literal"
+      },
+      {
+        "name": "yunpowers",
+        "source": "agent/extensions/yunpowers.ts",
+        "line": 11,
         "kind": "literal"
       }
     ],
@@ -4270,11 +4282,11 @@
       }
     ],
     "coverage": {
-      "sourceFiles": 776,
-      "registrationSites": 72,
+      "sourceFiles": 777,
+      "registrationSites": 73,
       "indirectRegistrationSites": 21,
-      "stableRegistrationRows": 88,
-      "uniqueStableTools": 87,
+      "stableRegistrationRows": 89,
+      "uniqueStableTools": 88,
       "dynamicOwnerCount": 17,
       "excludedGeneratedDirectories": [
         "dist",
@@ -4499,6 +4511,10 @@
       },
       {
         "path": "agent/extensions/yuncontext.ts",
+        "exists": true
+      },
+      {
+        "path": "agent/extensions/yunpowers.ts",
         "exists": true
       },
       {
