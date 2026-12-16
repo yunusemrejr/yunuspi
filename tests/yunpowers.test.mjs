@@ -34,6 +34,14 @@ test('native yunpowers tool uses bounded arguments and reminds the session', asy
   assert.match(preview.content, /untrusted #8 search .*document.*--limit 1.*Print preview/);
   assert.doesNotMatch(preview.content, /PRIVATE_SENTINEL/);
   assert.equal((await start(query))?.message, undefined);
+  assert.doesNotMatch(JSON.stringify(await start('design a memory layout')) || '', /brief[: ]/);
+  writeFileSync(bin, '#!/bin/sh\necho "$@"\n', {mode:0o755});
+  for (const [prompt, topic] of [['remake the logo', 'identity'], ['brand case studies', 'cases'], ['redesign a SCADA dashboard', 'industrial'],
+    ['compare logo design concepts', 'comparison'], ['design a luxury website', 'luxury'], ['art direction for a poster', 'art']]) {
+    const brief = (await start(prompt + ' PRIVATE_SENTINEL')).message.content;
+    assert.ok(brief.includes('untrusted — brief ' + topic), brief);
+    assert.doesNotMatch(brief, /PRIVATE_SENTINEL/);
+  }
   writeFileSync(bin, `#!/usr/bin/env node
 const a=process.argv.slice(2); console.log(JSON.stringify(a[0]==='search'?{results:[{id:7}]}:a.includes('--offset')?{body:'second'}:{body:'first',next_offset:4500}));
 `, {mode:0o755});
