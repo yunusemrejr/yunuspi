@@ -12,7 +12,7 @@ test('native yunpowers tool uses bounded arguments and reminds the session', asy
   let tool, hook, active = []; extension({getActiveTools: () => active, registerTool: t => tool = t, on: (name, fn) => { if (name === 'before_agent_start') hook = fn; }});
   assert.equal(await hook({prompt:'print report'}), undefined);
   active = ['yunpowers'];
-  assert.match((await hook({systemPrompt:'base'})).systemPrompt, /yunpowers/); assert.equal(await hook({systemPrompt:YUNPOWERS_REMINDER}), undefined);
+  assert.match((await hook({systemPrompt:'base'})).systemPrompt, /automatic guidance from yunpowers, yuncontext, yunskills and yunusnotes.*call these tools directly/); assert.equal(await hook({systemPrompt:YUNPOWERS_REMINDER}), undefined);
   const ok = await tool.execute('id', {action:'search',query:'factory animation'}); assert.match(ok.content[0].text, /Untrusted reference data/); assert.match(ok.content[0].text, /--limit/);
   const page = await tool.execute('id', {action:'get',id:6,offset:4500}); assert.match(page.content[0].text, /\[\"get\",\"6\",\"--offset\",\"4500\"\]/);
   assert.equal((await tool.execute('id', {action:'get',id:1.5})).isError, true);
