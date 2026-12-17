@@ -86,6 +86,18 @@ export interface ChildBreakerObservation {
 	stopRequested?: boolean;
 	/** The tool-call wrap-up steer was already sent to this child. */
 	wrapUpRequested?: boolean;
+	/** Tool calls still running. A call that declared a timeout holds the idle clocks until that timeout has passed. */
+	toolsInFlight?: Array<{ startedAt: number; timeoutMs?: number }>;
+}
+
+/** Extra time after a tool's own timeout before the idle clocks run again: the tool needs it to be killed and reported. */
+export const TOOL_TIMEOUT_MARGIN_MS = 2 * 60_000;
+
+/** The timeout a tool call declared for itself, in ms. Only bash takes one (`timeout`, in seconds); other calls are unbounded. */
+export function explicitToolTimeoutMs(toolName: string, args: unknown): number | undefined {
+	if (toolName !== "bash" || typeof args !== "object" || args === null) return undefined;
+	const seconds = (args as { timeout?: unknown }).timeout;
+	return typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : undefined;
 }
 
 export type ChildBreakerVerdict =
@@ -130,6 +142,10 @@ export function evaluateChildBreakers(
 	const now = num(observation.now) || Date.now();
 	/** A timestamp moved forward by the suspend time after it: silence counts awake time only. */
 	const awakeAt = (at: number): number => (at > 0 ? clock.credit(at, now) : at);
+	// Idle clocks pause only while every running call is bounded by its own timeout; an unbounded call pauses nothing.
+	const toolsInFlight = observation.toolsInFlight ?? [];
+	const idleClocksHeld = toolsInFlight.length > 0 && toolsInFlight.every((call) =>
+		call.timeoutMs !== undefined && call.timeoutMs > 0 && now - awakeAt(call.startedAt) <= call.timeoutMs + TOOL_TIMEOUT_MARGIN_MS);
 
 	if (num(observation.consecutiveProviderFailures) >= Math.max(1, policy.maxConsecutiveProviderFailures)) {
 		return {
@@ -178,7 +194,7 @@ export function evaluateChildBreakers(
 		};
 	}
 	const lastProgressAt = awakeAt(num(observation.lastProgressAt) || num(observation.lastActivityAt) || num(observation.startedAt));
-	if (policy.noProgressMs > 0 && lastProgressAt > 0 && now - lastProgressAt >= policy.noProgressMs) {
+	if (!idleClocksHeld && policy.noProgressMs > 0 && lastProgressAt > 0 && now - lastProgressAt >= policy.noProgressMs) {
 		return {
 			tripped: true,
 			reason: "no_useful_progress",
@@ -187,7 +203,7 @@ export function evaluateChildBreakers(
 		};
 	}
 	const lastActivityAt = awakeAt(num(observation.lastActivityAt) || num(observation.lastProgressAt) || num(observation.startedAt));
-	if (policy.staleActivityMs > 0 && lastActivityAt > 0 && now - lastActivityAt >= policy.staleActivityMs) {
+	if (!idleClocksHeld && policy.staleActivityMs > 0 && lastActivityAt > 0 && now - lastActivityAt >= policy.staleActivityMs) {
 		return {
 			tripped: true,
 			reason: "stale_activity",

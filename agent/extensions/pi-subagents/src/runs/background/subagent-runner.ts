@@ -152,13 +152,13 @@ import { normalizeExtensionBindings } from "../shared/extension-bindings.ts";
 import { appendRunnerStepsToStatus, consumeChainAppendRequests, countPendingChainAppendRequests, statusStepDescription } from "./chain-append.ts";
 import { asyncStatusChildIdentity } from "../shared/child-identity.ts";
 import { initialToolBudgetState, toolBudgetState } from "../shared/tool-budget.ts";
-import { effectiveToolTimeoutMs, formatToolTimeoutMessage, toolTimeoutCallKey } from "../shared/tool-timeout.ts";
+import { createOpenToolCalls, effectiveToolTimeoutMs, formatToolTimeoutMessage, toolTimeoutCallKey } from "../shared/tool-timeout.ts";
 import { usageBudgetExceededMessage, usageBudgetState } from "../shared/usage-budget.ts";
 import { childTerminalCause, classifyChildTerminal, groupCounters, groupTelemetry, isProviderFailureText, isToolFailureText, type ChildTerminalFacts, type ChildTelemetrySource } from "../shared/group-reliability.ts";
 import { CHILD_BREAKER_EVAL_INTERVAL_MS } from "../shared/child-circuit-breakers.ts";
 import { assembleRunnerSpawnPreflight, buildChildRouteProvenance, formatSpawnPreflightBlocked } from "../shared/child-spawn-preflight.ts";
 import { evaluateRoute, readHealth } from "../shared/provider-health.ts";
-import { evaluateChildBreakers, resolveChildBreakerPolicy, type ChildBreakerReason } from "../shared/child-circuit-breakers.ts";
+import { evaluateChildBreakers, explicitToolTimeoutMs, resolveChildBreakerPolicy, type ChildBreakerReason } from "../shared/child-circuit-breakers.ts";
 import { writeGuardedStatus, type RevisionedStatus } from "../shared/status-revision.ts";
 import { formatParallelHandoffError, formatParallelHandoffReference, parallelHandoffPath, writeParallelHandoffGroup, writePendingParallelHandoff } from "../shared/parallel-handoff.ts";
 import { resolveWatchdogConfig } from "../../watchdog/settings.ts";
@@ -3534,6 +3534,7 @@ async function runSubagent(
 		costUsd: number;
 		tripped?: ChildBreakerReason;
 		wrapUpRequested?: boolean;
+		toolsInFlight: ReturnType<typeof createOpenToolCalls<{ startedAt: number; timeoutMs?: number }>>;
 	}>();
 	// Why a child was stopped when it was not the user: shown instead of the
 	// generic user-stop text so the parent never misreads a breaker as a human.
@@ -3543,7 +3544,7 @@ async function runSubagent(
 	const breakerStateFor = (index: number, now: number) => {
 		let state = childBreakerStates.get(index);
 		if (!state) {
-			state = { consecutiveProviderFailures: 0, consecutiveToolFailures: 0, lastProgressAt: now, costUsd: 0 };
+			state = { consecutiveProviderFailures: 0, consecutiveToolFailures: 0, lastProgressAt: now, costUsd: 0, toolsInFlight: createOpenToolCalls() };
 			childBreakerStates.set(index, state);
 		}
 		return state;
@@ -3592,7 +3593,10 @@ async function runSubagent(
 		if (statusPayload.state !== "running") return;
 		for (let index = 0; index < statusPayload.steps.length; index++) {
 			const step = statusPayload.steps[index]!;
-			if (step.status !== "running") continue;
+			if (step.status !== "running") {
+				childBreakerStates.get(index)?.toolsInFlight.clear();
+				continue;
+			}
 			const state = breakerStateFor(index, now);
 			const verdict = evaluateChildBreakers({
 				now,
@@ -3606,6 +3610,7 @@ async function runSubagent(
 				costUsd: state.costUsd,
 				stopRequested: step.stopRequested === true,
 				wrapUpRequested: state.wrapUpRequested === true,
+				toolsInFlight: state.toolsInFlight.values(),
 			}, childBreakerPolicy);
 			if (verdict.tripped) tripChildBreaker(index, verdict.reason, verdict.detail, now);
 			else if (verdict.wrapUp && !state.wrapUpRequested) {
@@ -3977,6 +3982,8 @@ async function runSubagent(
 				statusPayload.toolBudget = step.toolBudget;
 			}
 			recordActiveToolCall(flatIndex, { toolCallId: (event as { toolCallId?: unknown }).toolCallId, toolName: event.toolName }, { argsPreview, currentPath, blocksSupervisor, now });
+			const timeoutMs = explicitToolTimeoutMs(event.toolName, event.args);
+			breakerStateFor(flatIndex, now).toolsInFlight.add({ toolCallId: (event as { toolCallId?: unknown }).toolCallId, toolName: event.toolName }, { startedAt: now, ...(timeoutMs !== undefined ? { timeoutMs } : {}) });
 			pendingToolResults[flatIndex] = omitUndefinedProperties({ tool: event.toolName, path: currentPath, mutates, startedAt: now });
 			statusPayload.toolCount = (statusPayload.toolCount ?? 0) + 1;
 			syncTopLevelCurrentTool();
@@ -4006,6 +4013,7 @@ async function runSubagent(
 			}
 		} else if (event.type === "tool_execution_end") {
 			const endedTool = removeActiveToolCall(flatIndex, event);
+			breakerStateFor(flatIndex, now).toolsInFlight.takeFor(event);
 			if (endedTool) {
 				step.recentTools ??= [];
 				step.recentTools.push({ tool: endedTool.tool, args: endedTool.args, endMs: now });
