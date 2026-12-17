@@ -1,5 +1,9 @@
 ## Unreleased
 
+- Test suites, builds, renders, installs and local models take turns across every harness on the machine. A heavy command waits up to 20 seconds while others run or the machine is loaded, then starts with a note saying what is busy. Workers of all harnesses count toward one limit (`PI_HEAVY_MACHINE`, `PI_WORKERS_MACHINE`, `PI_HEAVY_WAIT_S`).
+- The terminal footer shows tokens per second, spend per provider when more than one was paid, and the models that ran this session's agents with their counts.
+- Opening a page in Chrome that already has a tab goes back to that tab and refreshes it. The second request is no longer refused.
+- A long goal keeps up to 1,600 characters in the reminder each turn.
 - Use `/turns` to find earlier requests and reopen their replies, even after compaction. Search with `/turns query` or jump to a specific reply with `/turns #3`. Browsing uses no model calls.
 - Compaction keeps the end of long tool results so the final diagnostic survives. The Rust core suggests similar tools for misspelled names and runs up to ten independent calls at once.
 - The Rust core checks for outside changes before replacing tracked files. When a change fits, the refusal shows a diff to merge.

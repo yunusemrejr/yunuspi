@@ -31,6 +31,7 @@ import { sampleSystemPressure, waitForSystemCapacity, formatPressureSummary, mem
 import { guardedCommand } from "./lib/self-mutation-guard.ts";
 import { createMountedReadyParser } from "./lib/guard-readiness.ts";
 import { ownProcessGroup } from "./lib/process-owner.ts";
+import { heavyTurn } from "./lib/heavy-work.ts";
 import { observableBackgroundExit } from "./lib/bash-routing.ts";
 import { fileSizeLimitPrefix, getDiskLimits, watchDisk } from "./lib/disk-guard.ts";
 import { randomBytes } from "node:crypto";
@@ -339,7 +340,7 @@ function resolveTimeoutMs(timeout: number | undefined): number | undefined {
  * a short foreground period before it detaches; `Infinity` preserves the
  * builtin bash tool's ordinary blocking semantics.
  */
-function createManagedBashOperations(graceMs = GRACE_MS, cancelGraceMs = 0) {
+function createManagedBashOperations(graceMs = GRACE_MS, cancelGraceMs = 0, showHeavyNote = false) {
 	return {
 		async exec(command, cwd, { onData, onOutputCancelled, signal, timeout, env }) {
 			const timeoutMs = resolveTimeoutMs(timeout);
@@ -363,7 +364,11 @@ function createManagedBashOperations(graceMs = GRACE_MS, cancelGraceMs = 0) {
 			const invocation = getShellCommandInvocation(shellConfig, shellCommand);
 			const commandFromStdin = invocation.input !== undefined;
 			const guarded = guardedCommand(shellConfig.shell, commandFromStdin ? [...invocation.args, invocation.input!] : invocation.args, { mountedReady: true, cwd });
-			const child = spawn(
+			// Heavy work of every harness on this machine takes turns; the wait is bounded and the command then runs.
+			const heavy = await heavyTurn(command, { signal, cores: cpus().length });
+			if (signal?.aborted) { heavy.handle?.release(); throw new Error("aborted"); }
+			if (heavy.note && showHeavyNote) onData(Buffer.from(`${heavy.note}\n`), "stderr");
+			const start = () => spawn(
 				guarded.command,
 				commandFromStdin ? guarded.args.slice(0, -1) : guarded.args,
 				{
@@ -374,6 +379,8 @@ function createManagedBashOperations(graceMs = GRACE_MS, cancelGraceMs = 0) {
 					windowsHide: true,
 				},
 			);
+			let child: ReturnType<typeof start>;
+			try { child = start(); } catch (error) { heavy.handle?.release(); throw error; }
 			if (commandFromStdin) {
 				child.stdin?.on("error", () => {});
 				child.stdin?.end(invocation.input);
@@ -408,6 +415,7 @@ function createManagedBashOperations(graceMs = GRACE_MS, cancelGraceMs = 0) {
 				};
 			}
 			jobs.set(job.id, job);
+			heavy.handle?.child(child.pid);
 			forgetOldestFinished(); // WHY: insertion order doubles as recency; keeps the store bounded
 			// Internal captures remain foreground longer; record them for the crash backstop now.
 			if (graceMs > GRACE_MS) ownProcessGroup(job.pid);
@@ -517,6 +525,7 @@ function createManagedBashOperations(graceMs = GRACE_MS, cancelGraceMs = 0) {
 			return await new Promise<{ exitCode: number | null }>((resolve, reject) => {
 				let settled = false;
 				const cleanup = () => {
+					heavy.handle?.release();
 					job.cancelOutput = undefined;
 					stopDiskWatch();
 					if (admissionTimer) clearTimeout(admissionTimer);
@@ -795,7 +804,7 @@ const positiveSeconds = (value: unknown): number | undefined => {
 export default function (pi: ExtensionAPI) {
 	// Keep the user-facing builtin bash sequential. Internal bounded helpers
 	// call runManagedCommand and intentionally opt into the supervised registry.
-	const operations = createManagedBashOperations(Number.POSITIVE_INFINITY);
+	const operations = createManagedBashOperations(Number.POSITIVE_INFINITY, 0, true);
 	/** Load sampled when a heavy command started, by tool call id; cleared at its result. */
 	const pendingLoad = new Map<string, { load: number; cores: number }>();
 	const register = (cwd: string) => {

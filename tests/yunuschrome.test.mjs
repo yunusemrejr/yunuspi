@@ -232,9 +232,8 @@ test('the default extension registers the chrome tool with the launcher and sess
   const run = input => tool.execute('c', input, undefined, undefined, ctx);
   assert.equal((await tool.execute('id',open,AbortSignal.abort(),undefined,ctx)).isError,true);
   assert.equal((await run({...open,url:'localhost:3000'})).isError, undefined);
-  assert.equal((await run({...open,url:'http://localhost:3000/'})).isError, true);
+  assert.equal((await run({...open,url:'http://localhost:3000/'})).isError, undefined, 'a second open of the page reaches yunuschrome, which refreshes the tab it has');
   assert.equal(JSON.parse((await run({steps:[open]})).content[0].text).steps[0].terminal_fallback, false);
-  assert.equal((await run({...open,url:open.url+'/'})).isError, true);
   assert.equal((await run(open)).isError, undefined);
   assert.equal((await run({...open,action:'go'})).isError, undefined);
 });

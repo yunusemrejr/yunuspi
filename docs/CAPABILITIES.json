@@ -3237,7 +3237,7 @@
       {
         "name": "bash",
         "source": "agent/extensions/managed-bash.ts",
-        "line": 802,
+        "line": 811,
         "kind": "sdk-factory",
         "evidence": "createBashToolDefinition() supplies the builtin bash definition"
       },
@@ -3310,7 +3310,7 @@
       {
         "name": "chrome",
         "source": "agent/extensions/yunuschrome.ts",
-        "line": 8,
+        "line": 6,
         "kind": "literal"
       },
       {
@@ -3486,7 +3486,7 @@
       {
         "name": "process",
         "source": "agent/extensions/managed-bash.ts",
-        "line": 922,
+        "line": 931,
         "kind": "literal"
       },
       {
@@ -3790,7 +3790,7 @@
       {
         "name": "chrome",
         "source": "agent/extensions/yunuschrome.ts",
-        "line": 8,
+        "line": 6,
         "kind": "literal"
       },
       {
@@ -3898,7 +3898,7 @@
       {
         "name": "process",
         "source": "agent/extensions/managed-bash.ts",
-        "line": 922,
+        "line": 931,
         "kind": "literal"
       },
       {
@@ -4113,7 +4113,7 @@
           "registration receives the SDK createBashToolDefinition() for the active cwd"
         ],
         "lines": [
-          805
+          814
         ],
         "knownNames": [
           "bash",
@@ -4282,7 +4282,7 @@
       }
     ],
     "coverage": {
-      "sourceFiles": 777,
+      "sourceFiles": 778,
       "registrationSites": 73,
       "indirectRegistrationSites": 21,
       "stableRegistrationRows": 89,
@@ -4833,6 +4833,10 @@
       },
       {
         "path": "agent/extensions/lib/health-log.ts",
+        "exists": true
+      },
+      {
+        "path": "agent/extensions/lib/heavy-work.ts",
         "exists": true
       },
       {

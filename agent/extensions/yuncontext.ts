@@ -171,8 +171,8 @@ export default function registerYuncontext(pi: any, deps: { fetchBrief?: typeof 
       "Append-only, deduplicated. Use supersedes to correct a prior ref.",
     parameters: Type.Object({
       cwd: Type.Optional(Type.String({ description: "Absolute path of your current working directory. Defaults to this session's." })),
-      what: Type.String({ minLength: 10, maxLength: 1000, description: "The lesson or fact, self-contained; the first ~400 chars are the lesson, the rest is moved to how." }),
-      how: Type.Optional(Type.String({ maxLength: 1200, description: "What worked / how to apply it." })),
+      what: Type.String({ minLength: 10, maxLength: 1600, description: "The lesson or fact, self-contained; the first ~400 chars are the lesson, the rest is moved to how." }),
+      how: Type.Optional(Type.String({ maxLength: 2000, description: "What worked / how to apply it." })),
       outcome: choices(["worked", "failed", "partial", "info"]),
       error: Type.Optional(Type.String({ maxLength: 300, description: "Exact error text, if any." })),
       files: Type.Optional(Type.Array(Type.String(), { maxItems: 10 })),

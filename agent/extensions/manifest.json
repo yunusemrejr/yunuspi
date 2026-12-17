@@ -128,6 +128,7 @@
     "harness-capabilities.ts",
     "harness-notice.ts",
     "health-log.ts",
+    "heavy-work.ts",
     "helper-usage.ts",
     "hook-ledger.ts",
     "host-operation-safety.ts",

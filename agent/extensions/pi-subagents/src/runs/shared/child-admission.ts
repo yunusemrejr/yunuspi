@@ -4,6 +4,7 @@ import { homedir, hostname } from "node:os";
 import * as path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { processIdentity } from "../../../../lib/process-owner.ts";
+import { machineWorkers, registerHeavy, type HeavyHandle } from "../../../../lib/heavy-work.ts";
 
 import { effectiveConcurrency, formatPressureSummary, sampleSystemPressure, waitForSystemCapacity, type SystemPressureSnapshot } from "../../../../lib/system-pressure.ts";
 
@@ -100,6 +101,7 @@ function claim(directory: string, index: number): ChildAdmissionLease | undefine
 		fs.rmSync(candidate, { recursive: true, force: true });
 	}
 	let released = false;
+	let work: HeavyHandle | undefined;
 	const update = (next: Owner): void => {
 		if (released || readOwner(slot)?.token !== owner.token) throw new Error("Child admission ownership changed.");
 		const candidateOwner = path.join(slot, `.owner-${owner.token}`);
@@ -112,10 +114,12 @@ function claim(directory: string, index: number): ChildAdmissionLease | undefine
 		markSpawning: () => update({ ...owner, state: "spawning" }),
 		markChild(pid) {
 			if (!positivePid(pid)) return;
+			work ??= registerHeavy("worker", "model", { pid });
 			try { update({ ...owner, state: "running", childPid: pid, childIdentity: processIdentity(pid) }); }
 			catch { /* Keep the spawning claim if the writer identity cannot be published. */ }
 		},
 		release() {
+			work?.release();
 			if (released) return;
 			if (readOwner(slot)?.token !== owner.token) return;
 			const retired = path.join(metadataDir, `released-${owner.token}`);
@@ -176,7 +180,10 @@ export async function acquireChildAdmission(options: {
 	const waitUntil = Date.now() + (options.waitMs ?? DEFAULT_WAIT_MS);
 	const cancelled = { kind: "cancelled", error: "Subagent stopped while waiting for a child slot." } as const;
 	const timedOut = { kind: "timed_out", error: "Subagent timed out waiting for a child slot." } as const;
-	const full = { kind: "capacity", error: `Subagent child admission is full (${capacity} configured slots).` } as const;
+	const full = (): ChildAdmissionResult => {
+		const crowd = machineWorkers();
+		return { kind: "capacity", error: `Subagent child admission is full (${capacity} configured slots; ${crowd.machine} workers on this machine, limit ${crowd.limit}).` };
+	};
 	try {
 		if (signal?.aborted) return cancelled;
 		if (deadlineAt !== undefined && Date.now() >= deadlineAt) return timedOut;
@@ -196,7 +203,9 @@ export async function acquireChildAdmission(options: {
 				pressure = result.snapshot;
 			}
 			const effectiveCap = ignorePressure || !pressure ? capacity : Math.max(1, effectiveConcurrency(capacity, pressure.level));
-			const available = availableSlots(directory, effectiveCap);
+			// Workers of the other harnesses on this machine count too.
+			const crowd = machineWorkers();
+			const available = Math.min(availableSlots(directory, effectiveCap), Math.max(0, crowd.limit - crowd.machine));
 			for (let slot = 0; slot < available; slot++) {
 				const lease = claim(directory, slot);
 				if (lease) {
@@ -206,11 +215,11 @@ export async function acquireChildAdmission(options: {
 				}
 			}
 			const remaining = Math.min(waitUntil, deadlineAt ?? Infinity) - Date.now();
-			if (remaining <= 0) return deadlineAt !== undefined && deadlineAt <= waitUntil ? timedOut : full;
+			if (remaining <= 0) return deadlineAt !== undefined && deadlineAt <= waitUntil ? timedOut : full();
 			await delay(Math.min(remaining, 55 + Math.random() * 35), undefined, { signal });
 			if (signal?.aborted) return cancelled;
 			if (deadlineAt !== undefined && Date.now() >= deadlineAt && deadlineAt <= waitUntil) return timedOut;
-			if (Date.now() >= waitUntil) return full;
+			if (Date.now() >= waitUntil) return full();
 		}
 	} catch (error) {
 		if (signal?.aborted) return cancelled;

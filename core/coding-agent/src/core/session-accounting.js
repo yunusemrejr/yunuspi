@@ -563,7 +563,7 @@ export function collectSessionStats(entries) {
 export function collectSessionMetrics(entries, live) {
  const auxiliaryRequests=collectAuxiliaryModelUsage(entries);
  entries=Array.isArray(entries)?entries.filter(e=>e&&typeof e==='object'):[];
- const m={responses:0,toolCalls:0,toolResults:0,errors:0,modelErrors:0,blocked:0,compactions:0,agents:0,agentFailures:0,agentsActive:0,agentsCompleted:0,agentsStopped:0,agentsPaused:0,agentOutcomeUnknown:0,workflows:0,workflowFailures:0,workflowsActive:0,workflowOutcomeUnknown:0,swarms:0,fusions:0,legacySwarms:0,legacyFusions:0,recoveries:0,tools:Object.create(null),skillsRead:[],skillsPartial:[],skillsRouted:[],input:0,output:0,cacheRead:0,cacheWrite:0,reasoning:0,childTokens:0,childRows:0,childRowsWithUsage:0,hooks:Object.create(null),hookCalls:0,hookExcluded:0,hookChanged:0,hookErrors:0,confirmDialogs:0,confirmWaitMs:0,trimmedChars:0,addedChars:0,telemetry:false,rawReturnedChars:0,uncachedInput:0,cachedReuse:0,noCacheTurns:0,noCacheInput:0,invalidationTurns:0,invalidationExcessTokens:0,abortedTelemetry:0,assistantTurns:0,perModel:Object.create(null),jev:{hits:0,cached:0,tokens:0,costUsd:0,bySite:Object.create(null)},span:{hits:0,cached:0,tokens:0,costUsd:0,shadow:0,present:0}};
+ const m={responses:0,toolCalls:0,toolResults:0,errors:0,modelErrors:0,blocked:0,compactions:0,agents:0,agentFailures:0,agentsActive:0,agentModels:{},agentsCompleted:0,agentsStopped:0,agentsPaused:0,agentOutcomeUnknown:0,workflows:0,workflowFailures:0,workflowsActive:0,workflowOutcomeUnknown:0,swarms:0,fusions:0,legacySwarms:0,legacyFusions:0,recoveries:0,tools:Object.create(null),skillsRead:[],skillsPartial:[],skillsRouted:[],input:0,output:0,cacheRead:0,cacheWrite:0,reasoning:0,childTokens:0,childRows:0,childRowsWithUsage:0,hooks:Object.create(null),hookCalls:0,hookExcluded:0,hookChanged:0,hookErrors:0,confirmDialogs:0,confirmWaitMs:0,trimmedChars:0,addedChars:0,telemetry:false,rawReturnedChars:0,uncachedInput:0,cachedReuse:0,noCacheTurns:0,noCacheInput:0,invalidationTurns:0,invalidationExcessTokens:0,abortedTelemetry:0,assistantTurns:0,perModel:Object.create(null),jev:{hits:0,cached:0,tokens:0,costUsd:0,bySite:Object.create(null)},span:{hits:0,cached:0,tokens:0,costUsd:0,shadow:0,present:0}};
  const calls=new Set(), results=new Set(), agents=new Map(), workflows=new Map(), segments=new Map(), activities=new Map(), read=new Set(), partial=new Set(), routed=new Set(), callInputs=new Map(), aliases=createAliasIndex(), groups=[],nativeGroups=new Set(),legacyFusions=[];
  const number=v=>Number.isFinite(v)&&v>=0?v:0;
  const addJevUsage=(site,hits,tokens,costUsd)=>{
@@ -687,7 +687,8 @@ export function collectSessionMetrics(entries, live) {
    // completed child. Unknown old metadata remains visibly unknown.
    if(status==='unknown'&&(r.usage||r.sessionFile)&&['queued','running','detached'].includes(old.status))status='finished-unknown';
    else if(status==='unknown'||terminal.has(old.status)&&!terminal.has(status))status=old.status??status;
-   agents.set(key,{tokens:Math.max(old.tokens||0,tokens),status});
+   const ran=[r.model,r.usage?.cost?.model,old.model].find(v=>typeof v==='string'&&v.length>0&&v.length<=256);
+   agents.set(key,{tokens:Math.max(old.tokens||0,tokens),status,...(ran?{model:ran}:{})});
   }
  };
 
@@ -819,7 +820,7 @@ export function collectSessionMetrics(entries, live) {
   if(String(k.slice(0,cut).split('/').pop())!=='filesystem-safety.ts'||k.slice(cut+1)!=='tool_call')continue;
   h.confirmWaitMs=Math.min(m.confirmWaitMs,h.ms);h.activeMs=Math.max(0,h.ms-h.confirmWaitMs);h.confirmDialogs=m.confirmDialogs;
  }
- for(const a of agents.values()){m.agents++;m.childTokens+=a.tokens;if(a.status==='failed')m.agentFailures++;else if(a.status==='completed')m.agentsCompleted++;else if(a.status==='stopped')m.agentsStopped++;else if(a.status==='paused')m.agentsPaused++;else if(['queued','running','detached'].includes(a.status))m.agentsActive++;else m.agentOutcomeUnknown++;}
+ for(const a of agents.values()){m.agents++;if(a.model)m.agentModels[a.model]=(m.agentModels[a.model]??0)+1;m.childTokens+=a.tokens;if(a.status==='failed')m.agentFailures++;else if(a.status==='completed')m.agentsCompleted++;else if(a.status==='stopped')m.agentsStopped++;else if(a.status==='paused')m.agentsPaused++;else if(['queued','running','detached'].includes(a.status))m.agentsActive++;else m.agentOutcomeUnknown++;}
  // Diagnostics consume the same identity resolution and final outcomes.
  m.agentAliases=Object.fromEntries(aliases);
  m.agentStates=Object.fromEntries([...agents].map(([key,a])=>[key,a.status]));

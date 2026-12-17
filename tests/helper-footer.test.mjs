@@ -213,3 +213,19 @@ test('owned next-turn snapshot includes a discovered tool without another user p
  const next=await session.agent.prepareNextTurnWithContext({context:{messages:[],tools:[]}},new AbortController().signal);
  assert.ok(next.context.tools.some(tool=>tool.name==='browser_session'));
 });
+
+test('footer shows reply speed, spend per provider and the models that ran agents',()=>{
+ const at=Date.parse('2026-12-17T10:00:10.000Z');
+ const reply=(provider,output,seconds,total)=>({type:'message',timestamp:new Date(at).toISOString(),message:{role:'assistant',provider,model:'m',content:[],timestamp:at-seconds*1000,usage:{input:100,output,cacheRead:0,cacheWrite:0,cost:{total,source:'provider-reported'}}}});
+ const agent=(runId,model)=>({type:'custom',customType:'subagent-lifecycle-v1',data:{runId,mode:'single',state:'completed',results:[{index:0,status:'completed',model}]}});
+ const render=entries=>{
+  const session={state:{model:{id:'m',provider:'deepseek',contextWindow:128000}},getContextUsage:()=>({contextWindow:128000}),modelRuntime:{isUsingSubscription:()=>false},sessionManager:{getEntries:()=>entries,getBranch:()=>entries,getCwd:()=>'/workspace',getSessionName:()=>undefined}};
+  return plainFooter(new FooterComponent(session,{getGitBranch:()=>undefined,getAvailableProviderCount:()=>1,getExtensionStatuses:()=>new Map()}).render(160));
+ };
+ const text=render([reply('deepseek',400,10,.3),reply('openrouter',200,10,.12),agent('a1','deepseek/flash'),agent('a2','deepseek/flash'),agent('a3','other/sonnet')]);
+ assert.match(text,/deepseek \$0\.30 \+ openrouter \$0\.12/);
+ assert.match(text,/30 tokens\/s/);
+ assert.match(text,/Agents flash ×2, sonnet ×1/);
+ const quiet=render([reply('deepseek',20,10,.3)]);
+ assert.doesNotMatch(quiet,/tokens\/s|Agents|deepseek \$/,'one provider, short replies and no agents add nothing');
+});

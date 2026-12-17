@@ -4,6 +4,7 @@ import { guardedCommand } from "../../../lib/self-mutation-guard.ts";
 import { createMountedReadyParser } from "../../../lib/guard-readiness.ts";
 import { fileSizeLimitPrefix, getDiskLimits, watchDisk } from "../../../lib/disk-guard.ts";
 import { ownProcessGroup } from "../../../lib/process-owner.ts";
+import { heavyWhat, registerHeavy } from "../../../lib/heavy-work.ts";
 import { excludeFromGitStatus } from "../../../lib/project-identity.ts";
 import { repoRoot } from "../../../lib/bearings.ts";
 import { loadSlowStore, recordDuration, saveSlowStore, slowResultNote, slowStoreFile } from "../../../lib/slow-commands.ts";
@@ -1072,6 +1073,8 @@ export class BackgroundTaskRegistry {
       task.pid = child.pid;
       if (task.pid && task.isAgent) this.publishBilling(task, false);
       if (this.platform !== "win32") ownProcessGroup(child.pid);
+      const heavy = heavyWhat(normalizedCommand);
+      if (heavy && child.pid) task.heavyWork = registerHeavy("shell", heavy, { pid: child.pid });
       task.stopDiskWatch = watchDisk(ctx.cwd, diskLimits, (reason) => {
         if (task.status !== "running") return;
         task.killKind = "disk_guard";
@@ -2246,6 +2249,7 @@ export class BackgroundTaskRegistry {
   ): Promise<void> {
     if (task.finalized) return;
     task.finalized = true;
+    task.heavyWork?.release();
     if (task.timeoutHandle) clearTimeout(task.timeoutHandle);
     task.stopDiskWatch?.();
     task.stopStallWatch?.();

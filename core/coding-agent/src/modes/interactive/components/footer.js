@@ -82,6 +82,39 @@ function cacheHit(entries, model) {
     return total > 0 ? `${(100 * read / total).toFixed(1)}%` : "?";
 }
 
+/** Mean output speed of the last five replies long enough to measure. */
+function outputSpeed(entries) {
+    const rates = [];
+    for (let i = entries.length - 1; i >= 0 && rates.length < 5; i--) {
+        const entry = entries[i], message = entry?.type === "message" ? entry.message : undefined;
+        if (message?.role !== "assistant" || !(message.usage?.output > 50)) continue;
+        const seconds = (Date.parse(entry.timestamp) - message.timestamp) / 1000;
+        if (seconds >= 0.2 && seconds <= 1800) rates.push(message.usage.output / seconds);
+    }
+    return rates.length ? Math.round(rates.reduce((sum, rate) => sum + rate, 0) / rates.length) : undefined;
+}
+
+/** Spend per provider, largest first; undefined unless more than one provider was paid. */
+function providerSpend(rows) {
+    const totals = new Map();
+    for (const row of rows ?? []) {
+        const spent = (row.reported ?? 0) + (row.estimated ?? 0);
+        const route = String(row.route ?? "");
+        if (!(spent > 0)) continue;
+        const name = route.includes("/") ? route.slice(0, route.indexOf("/")) : "other";
+        totals.set(name, (totals.get(name) ?? 0) + spent);
+    }
+    if (totals.size < 2) return undefined;
+    return [...totals].sort((a, b) => b[1] - a[1]).slice(0, 4)
+        .map(([name, spent]) => `${sanitizeStatusText(name)} $${spent < 0.01 ? spent.toFixed(4) : spent.toFixed(2)}`).join(" + ");
+}
+
+/** "deepseek-flash ×5, sonnet ×1": models that ran this session's agents, most used first. */
+function agentModelLabel(models) {
+    return Object.entries(models ?? {}).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 3)
+        .map(([name, count]) => `${sanitizeStatusText(name.split("/").at(-1))} ×${count}`).join(", ");
+}
+
 /** Expanded totals retain pre-compaction history and side requests. */
 function expandedUsage(entries) {
     const totals = {input: 0, output: 0, cacheRead: 0, cacheWrite: 0};
@@ -172,7 +205,10 @@ export class FooterComponent {
             this.measurements = canCache ? snapshot : undefined;
         }
         if (snapshot.costLabel === undefined) {
-            snapshot.costLabel = manager.isAccountingIncomplete?.() ? "$?" : collectSessionCost(snapshot.entries).formatted;
+            const cost = manager.isAccountingIncomplete?.() ? undefined : collectSessionCost(snapshot.entries);
+            snapshot.costLabel = cost ? cost.formatted : "$?";
+            snapshot.spend = providerSpend(cost?.rows);
+            snapshot.speed = outputSpeed(snapshot.entries);
         }
         if (this.expanded && !snapshot.usageTotals) snapshot.usageTotals = expandedUsage(snapshot.entries);
         const live = globalThis[metricsView];
@@ -181,9 +217,9 @@ export class FooterComponent {
         const mark = versionedLive ? live.revision(sessionId) : undefined;
         // Older telemetry views return mutable snapshots with no version.
         if (!snapshot.metrics || snapshot.live !== live || snapshot.liveRevision !== mark || (live && !versionedLive)) {
-            const { toolCalls, toolResults, agentsActive, workflowsActive, errors, modelErrors, agentFailures, workflowFailures, hookErrors, footer } =
+            const { toolCalls, toolResults, agentModels, agentsActive, workflowsActive, errors, modelErrors, agentFailures, workflowFailures, hookErrors, footer } =
                 collectSessionMetrics(snapshot.entries, live?.(sessionId));
-            snapshot.metrics = { toolCalls, toolResults, agentsActive, workflowsActive, errors, modelErrors, agentFailures, workflowFailures, hookErrors, footer };
+            snapshot.metrics = { toolCalls, toolResults, agentModels, agentsActive, workflowsActive, errors, modelErrors, agentFailures, workflowFailures, hookErrors, footer };
             snapshot.live = live;
             snapshot.liveRevision = mark;
         }
@@ -231,6 +267,8 @@ export class FooterComponent {
         const contextLabel = `Context ${contextPercent}${contextPercent === "?" ? "" : "%"}${width >= 60 || this.expanded ? `/${formatTokens(contextWindow)}` : ""}`;
         const contextTone = contextPercentValue > 90 ? "error" : contextPercentValue > 70 ? "warning" : "dim";
         const stats = [theme.fg(contextTone, contextLabel), dim(`Cache ${snapshot.branch.cache}`), dim(`${costLabel} total`)];
+        if (snapshot.spend) stats.push(dim(snapshot.spend));
+        if (snapshot.speed) stats.push(dim(`${snapshot.speed} tokens/s`));
         if (areExperimentalFeaturesEnabled()) stats.push(theme.fg("warning", "xp"));
         lines.push(...metricLines(stats, width));
 
@@ -246,7 +284,8 @@ export class FooterComponent {
             if (sessionId && !metrics.footer.some(part => part.startsWith("session "))) lines.push(dim(truncateToWidth(`Session ${sessionId.slice(0, 8)}`, width, "…")));
         } else {
             const activity = [`Tools ${metrics.toolCalls || metrics.toolResults}`];
-            if (metrics.agentsActive) activity.push(`Agents ${metrics.agentsActive} active`);
+            const ran = agentModelLabel(metrics.agentModels);
+            if (metrics.agentsActive || ran) activity.push(`Agents ${[metrics.agentsActive ? `${metrics.agentsActive} active` : "", ran].filter(Boolean).join(", ")}`);
             if (metrics.workflowsActive) activity.push(`Jobs ${metrics.workflowsActive} active`);
             const failures = metrics.errors + metrics.modelErrors + metrics.agentFailures + metrics.workflowFailures + metrics.hookErrors;
             if (failures) activity.push(theme.fg("warning", `Failures ${failures}`));

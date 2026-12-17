@@ -1,0 +1,162 @@
+/**
+ * Heavy work on this machine, shared by every harness through the bridge directory
+ * (`heavy/`, one small file per running job). A test suite, build, render, install or
+ * local model waits a few seconds for its turn and then runs with a note. Load alone
+ * never refuses a command, and light commands never wait.
+ */
+import fs from "node:fs";
+import path from "node:path";
+import { randomBytes } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
+import { bridgeRoot, procStartOf } from "./yunusbridge.ts";
+import { sampleSystemPressure, type SystemPressureSnapshot } from "./system-pressure.ts";
+
+export type HeavyWhat = "tests" | "build" | "render" | "install" | "model";
+export interface HeavyRecord {
+	v: 1; harness: string; session: string; pid: number; procStart: string;
+	kind: "shell" | "worker"; what: HeavyWhat; label: string; started: number;
+}
+export interface HeavyHandle {
+	/** Name the job's own process once it runs, so the record outlives or ends with it. */
+	child(pid: number | undefined): void;
+	release(): void;
+}
+
+const STALE_MS = 2 * 60 * 60_000;
+const SESSION_STALE_MS = 30 * 60_000;
+const MAX_FILES = 512;
+const MAX_BYTES = 4096;
+const FILE = /^[a-z]{2,24}-\d{1,10}-[0-9a-f]{8}\.json$/;
+const HEREDOC = /<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n\s*\2(?=\n|$)/g;
+/** Words in front of the program itself: assignments, `nice -n 10`, `timeout 60`, `env`, `uv run`. */
+const PREFIX = /^(?:(?:[A-Za-z_]\w*=\S*|sudo|command|exec|time|nohup|setsid|env|nice(?:\s+-n\s*-?\d+|\s+-\d+)?|ionice(?:\s+-\S+(?:\s+\d)?)*|timeout(?:\s+-\S+)*\s+\S+|npx(?:\s+-\S+)*|bunx|uv\s+run|poetry\s+run)\s+)+/;
+const PROGRAMS: ReadonlyArray<readonly [HeavyWhat, RegExp]> = [
+	["tests", /^(?:\S*\/)?(?:pytest|jest|vitest|mocha|ctest|tox|phpunit|playwright\s+test|python[\d.]*\s+(?:-\S+\s+)*-m\s+(?:pytest|unittest)|node\s+(?:\S+\s+)*--test|(?:cargo|go|dotnet|swift|flutter|bun|deno)\s+test|(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?test\S*|(?:gradle|gradlew|mvn)\s+(?:\S+\s+)*test|run-tests\S*)(?=\s|$)/],
+	["build", /^(?:\S*\/)?(?:make|ninja|tsc|webpack|rollup|cmake\s+--build|(?:cargo|go|docker|podman|dotnet|flutter|swift)\s+build|(?:npm|pnpm|yarn|bun)\s+run\s+build\S*|vite\s+build|next\s+build|gradlew?|mvn|wasm-pack)(?=\s|$)/],
+	["render", /^(?:\S*\/)?(?:ffmpeg|blender|remotion\s+render|hyperframes\s+render|soffice|libreoffice)(?=\s|$)/],
+	["install", /^(?:\S*\/)?(?:(?:npm|pnpm|yarn|bun)\s+(?:ci|install|i|add)|pip[\d.]*\s+install|uv\s+(?:sync|pip\s+install)|cargo\s+install|apt(?:-get)?\s+(?:\S+\s+)*(?:install|upgrade))(?=\s|$)/],
+	["model", /^(?:\S*\/)?(?:ollama\s+run|whisper\S*|llama-\S+|vllm)(?=\s|$)/],
+];
+const ASKS = /\s(?:--version|--help|-V|--dry-run)(?=\s|$)/;
+
+/** The heavy work a command starts, judged by the programs it runs and not by words in its arguments. */
+export function heavyWhat(command: string): HeavyWhat | undefined {
+	const bare = command.slice(0, 20_000).replace(HEREDOC, " ").replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, " _ ").replace(/(^|\s)#[^\n]*/g, "$1");
+	for (const part of bare.split(/\|\||&&|[;\n|&(){}]+/)) {
+		const program = part.trim().replace(/^(?:if|then|do|else|while|until|!)\s+/, "").replace(PREFIX, "");
+		if (!program || ASKS.test(` ${program}`)) continue;
+		for (const [what, pattern] of PROGRAMS) if (pattern.test(program)) return what;
+	}
+	return undefined;
+}
+
+const setting = (raw: string | undefined, fallback: number, min: number, max: number): number => {
+	const value = raw?.trim() ? Number(raw) : Number.NaN;
+	return Number.isFinite(value) && value >= min && value <= max ? value : fallback;
+};
+export function heavyLimits(cores: number, env: NodeJS.ProcessEnv = process.env) {
+	return {
+		heavy: Math.floor(setting(env.PI_HEAVY_MACHINE, Math.max(1, Math.floor(cores / 4)), 1, 64)),
+		workers: Math.floor(setting(env.PI_WORKERS_MACHINE, 12, 1, 64)),
+		loadPerCore: setting(env.PI_LOAD_PER_CORE, 1.25, 0.25, 16),
+		minFreePct: setting(env.PI_MIN_FREE_MEMORY_PCT, 12, 1, 80),
+		waitMs: setting(env.PI_HEAVY_WAIT_S, 20, 0, 300) * 1000,
+	};
+}
+
+const heavyDir = (env: NodeJS.ProcessEnv = process.env): string => path.join(bridgeRoot(env), "heavy");
+function ready(dir: string): boolean {
+	try {
+		fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+		const info = fs.lstatSync(dir);
+		return info.isDirectory() && !info.isSymbolicLink() && (process.getuid === undefined || info.uid === process.getuid());
+	} catch { return false; }
+}
+const alive = (pid: number): boolean => {
+	try { process.kill(pid, 0); return true; }
+	catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; }
+};
+
+/** Everything registered and still running; a record whose process is gone or which is too old is removed. */
+export function liveHeavy(dir = heavyDir(), now = Date.now()): HeavyRecord[] {
+	let names: string[];
+	try { names = ready(dir) ? fs.readdirSync(dir).filter((name) => FILE.test(name)).slice(0, MAX_FILES) : []; } catch { return []; }
+	const out: HeavyRecord[] = [];
+	for (const name of names) {
+		const file = path.join(dir, name);
+		const drop = () => { try { fs.unlinkSync(file); } catch { /* gone already */ } };
+		try {
+			const info = fs.lstatSync(file);
+			if (!info.isFile() || info.size > MAX_BYTES) { drop(); continue; }
+			const record = JSON.parse(fs.readFileSync(file, "utf8")) as HeavyRecord;
+			const valid = record?.v === 1 && typeof record.harness === "string" && Number.isSafeInteger(record.pid) && record.pid > 0
+				&& Number.isFinite(record.started) && (record.kind === "shell" || record.kind === "worker");
+			if (!valid || !alive(record.pid)) { drop(); continue; }
+			const start = procStartOf(record.pid);
+			const replaced = Boolean(start && record.procStart && start !== record.procStart);
+			// A worker's file may name only its session's process: renewed while it runs, so an old one is left over.
+			const limit = record.kind === "worker" && record.harness !== "yunuspi" ? SESSION_STALE_MS : STALE_MS;
+			if (replaced || now - record.started > limit) { drop(); continue; }
+			out.push({ ...record, label: String(record.label ?? "").replace(/[^\x20-\x7e]/g, " ").slice(0, 80) });
+		} catch (error) { if (error instanceof SyntaxError) drop(); }
+	}
+	return out;
+}
+
+/** Note one running job. The label never carries the command's arguments. */
+export function registerHeavy(kind: "shell" | "worker", what: HeavyWhat, options: { session?: string; pid?: number; dir?: string } = {}): HeavyHandle {
+	const dir = options.dir ?? heavyDir();
+	const name = `yunuspi-${process.pid}-${randomBytes(4).toString("hex")}.json`;
+	const started = Date.now();
+	let released = false;
+	const write = (pid: number) => {
+		if (released || !ready(dir)) return;
+		const temporary = path.join(dir, `.${name}.tmp`);
+		const record: HeavyRecord = { v: 1, harness: "yunuspi", session: options.session ?? "", pid, procStart: procStartOf(pid), kind, what, label: kind === "worker" ? "worker" : what, started };
+		try { fs.writeFileSync(temporary, JSON.stringify(record), { mode: 0o600 }); fs.renameSync(temporary, path.join(dir, name)); }
+		catch { try { fs.unlinkSync(temporary); } catch { /* never written */ } }
+	};
+	write(options.pid ?? process.pid);
+	return {
+		child(pid) { if (pid && Number.isSafeInteger(pid)) write(pid); },
+		release() { if (released) return; released = true; try { fs.unlinkSync(path.join(dir, name)); } catch { /* gone already */ } },
+	};
+}
+
+/** Workers of every harness on this machine, against the machine's limit. */
+export function machineWorkers(dir = heavyDir(), env: NodeJS.ProcessEnv = process.env): { machine: number; limit: number } {
+	return { machine: liveHeavy(dir).filter((record) => record.kind === "worker").length, limit: heavyLimits(1, env).workers };
+}
+
+export interface HeavyTurn { handle?: HeavyHandle; note?: string }
+/** Waits for a turn when the command is heavy, then registers it. The note says what the machine was busy with. */
+export async function heavyTurn(command: string, options: {
+	signal?: AbortSignal; dir?: string; cores: number; env?: NodeJS.ProcessEnv;
+	sampler?: () => SystemPressureSnapshot; sleep?: (ms: number) => Promise<unknown>; now?: () => number;
+}): Promise<HeavyTurn> {
+	const env = options.env ?? process.env;
+	const what = env.PI_SYSTEM_PRESSURE === "off" ? undefined : heavyWhat(command);
+	if (!what) return {};
+	const now = options.now ?? Date.now, began = now();
+	const limits = heavyLimits(options.cores, env);
+	const sampler = options.sampler ?? (() => sampleSystemPressure());
+	const sleep = options.sleep ?? ((ms: number) => delay(ms, undefined, { signal: options.signal }).catch(() => undefined));
+	let blocked = "";
+	for (;;) {
+		const { metrics } = sampler();
+		const others = liveHeavy(options.dir, now()).filter((record) => record.kind === "shell");
+		blocked = [
+			others.length >= limits.heavy ? `${others.length} heavy ${others.length === 1 ? "job runs" : "jobs run"} already (${others.slice(0, 3).map((record) => `${record.harness} ${record.what} ${Math.max(0, Math.round((now() - record.started) / 60_000))} min`).join(", ")})` : "",
+			metrics.cpuLoadRatio >= limits.loadPerCore ? `load ${metrics.cpuLoadRatio.toFixed(1)} per core` : "",
+			100 - metrics.memUsedPct < limits.minFreePct ? `${Math.round(100 - metrics.memUsedPct)}% memory free` : "",
+		].filter(Boolean).join(", ");
+		const left = limits.waitMs - (now() - began);
+		if (!blocked || left <= 0 || options.signal?.aborted) break;
+		await sleep(Math.min(left, 600 + Math.floor(Math.random() * 300)));
+	}
+	if (options.signal?.aborted) return {};
+	const handle = registerHeavy("shell", what, { dir: options.dir });
+	return blocked
+		? { handle, note: `[machine busy: ${blocked}. This command started after a ${Math.round((now() - began) / 1000)} s wait; use fewer parallel processes or a smaller piece, and start no second heavy job beside it.]` }
+		: { handle };
+}

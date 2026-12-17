@@ -82,6 +82,8 @@ export interface BgTask extends Omit<BgTaskSnapshot, "name"> {
   stream?: WriteStream | undefined;
   timeoutHandle?: NodeJS.Timeout | undefined;
   stopDiskWatch?: (() => void) | undefined;
+  /** This task's entry in the machine-wide register of heavy work. */
+  heavyWork?: { release(): void } | undefined;
   /** Wall-clock time of the last child output; the stall watch reads it. */
   lastOutputAt?: number | undefined;
   stopStallWatch?: (() => void) | undefined;
