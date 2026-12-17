@@ -1,5 +1,6 @@
 ## Unreleased
 
+- After a compaction the user's own messages are put back under the summary, word for word and within a fixed size. Numbered demands are kept whole before prose is shortened, and machine-written messages (goal prompts, reminders, background notices) are left out. The text comes from the session alone, so every request and a restarted session carry the same prefix.
 - A worker whose own bash command is still running is no longer stopped as making no progress. The idle clocks wait while every running call is within its own timeout plus two minutes; a call without a timeout, or one past it, is still caught.
 - An update that is killed or loses power half way no longer splits private state between the old backup and the new tree: the installer journals the move and, at its next start, finishes or undoes it before anything else. Old automatic backups that still hold a non-empty private folder are never pruned.
 - Test suites, builds, renders, installs and local models take turns across every harness on the machine. A heavy command waits up to 20 seconds while others run or the machine is loaded, then starts with a note saying what is busy. Workers of all harnesses count toward one limit (`PI_HEAVY_MACHINE`, `PI_WORKERS_MACHINE`, `PI_HEAVY_WAIT_S`).

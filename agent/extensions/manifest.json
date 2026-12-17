@@ -22,6 +22,7 @@
     "render-and-wait.ts",
     "provider-gate.ts",
     "health-log.ts",
+    "compaction-user-words.ts",
     "continuation-notice.ts",
     "cost-governor.ts",
     "git-tools.ts",
@@ -62,6 +63,7 @@
   "lib": [
     "basics.ts",
     "antisabotage-flags.ts",
+    "user-words.ts",
     "yunusbridge.ts",
     "awake-clock.ts",
     "bearings.ts",
