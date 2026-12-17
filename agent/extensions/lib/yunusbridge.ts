@@ -250,12 +250,13 @@ function unread(root: string, id: string): string[] {
 /**
  * Moves the unread messages of ended sessions of the same harness and workspace into the inbox of
  * `heir`, readdressed to it (docs/BRIDGE.md of yunusclaude, "Unread messages of a session that died").
- * A quiet conversation whose process still runs reads its own mail.
+ * OGPI signs as `yunuspi` too, so the id prefix must match as well. A quiet conversation whose process still runs reads its own mail.
  */
 function inherit(root: string, heir: { id: string; harness: string; workspace: string }, now: number): void {
 	const target = path.join(root, "inbox", heir.id);
+	const kind = (id: string): string => id.slice(0, id.indexOf("-") + 1);
 	for (const { record } of readSessions(root)) {
-		if (record.id === heir.id || record.harness !== heir.harness || record.workspace !== heir.workspace || processRuns(record)) continue;
+		if (record.id === heir.id || record.harness !== heir.harness || record.workspace !== heir.workspace || kind(record.id) !== kind(heir.id) || processRuns(record)) continue;
 		for (const file of unread(root, record.id)) {
 			if (safeList(target).filter((name) => MESSAGE_FILE.test(name)).length >= INBOX_LIMIT) return;
 			// Claimed first, under a name no reader takes: of two sessions that start together one hands it on.

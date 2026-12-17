@@ -91,8 +91,8 @@ test("peers are the live sessions of the same workspace; dead ones are swept wit
 test("unread mail of a killed session waits a day and goes to the next one of its harness, once", async () => {
 	const root = freshRoot();
 	const me = open(root, "yunuspi", "aaaa");
-	for (const [id, harness] of [["yp-dead", "yunuspi"], ["yc-dead", "yunusclaude"]]) {
-		open(root, harness, "dead");
+	for (const [id, harness] of [["yp-dead", "yunuspi"], ["yc-dead", "yunusclaude"], ["ogpi-dead", "yunuspi"]]) {
+		open(root, harness, "dead", { id, name: id });
 		const live = { id };
 		assert.equal(me.send(live.id, `for ${id}`).ok, true);
 		writeRecord(root, { ...recordOf(root, live.id), pid: await deadPid() });
