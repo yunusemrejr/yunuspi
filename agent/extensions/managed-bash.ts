@@ -417,8 +417,8 @@ function createManagedBashOperations(graceMs = GRACE_MS, cancelGraceMs = 0, show
 			jobs.set(job.id, job);
 			heavy.handle?.child(child.pid);
 			forgetOldestFinished(); // WHY: insertion order doubles as recency; keeps the store bounded
-			// Internal captures remain foreground longer; record them for the crash backstop now.
-			if (graceMs > GRACE_MS) ownProcessGroup(job.pid);
+			// Every group is recorded at spawn, so a SIGKILL during the foreground grace window still leaves the reaper a record.
+			ownProcessGroup(job.pid);
 
 			let detached = false;
 			const readAdmission = guarded.readyStdoutPrefix ? createMountedReadyParser(guarded.readyStdoutPrefix) : undefined;
@@ -502,7 +502,6 @@ function createManagedBashOperations(graceMs = GRACE_MS, cancelGraceMs = 0, show
 				detached = true;
 				job.cancelOutput = undefined;
 				signal?.removeEventListener("abort", handleAbort);
-				if (graceMs <= GRACE_MS) ownProcessGroup(job.pid);
 				const tail = (t: Tail, name: string) => {
 					const text = t.text(2048);
 					return `${name} (${t.bytes}B kept): ${text ? `\n${text}` : "(none yet)"}`;

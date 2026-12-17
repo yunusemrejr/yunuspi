@@ -5,6 +5,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { finished } from "node:stream/promises";
 import type { ExternalProcessStatus } from "../../shared/types.ts";
+import { ownProcessGroup } from "../../../../lib/process-owner.ts";
 import { createOwnedProcessTreeController, type OwnedProcessTreeController } from "../background/owned-process-tree.ts";
 import { omitExtensionBindingsEnv } from "./extension-bindings.ts";
 import { externalCliSpawners,
@@ -331,6 +332,8 @@ export function runExternalCli(input: {
 		if (typeof child.pid === "number") {
 			processPid = child.pid;
 			processTree = createOwnedProcessTreeController(child.pid, { termGraceMs: 2_000 });
+			// The owner record is the crash backstop: a SIGKILLed session would otherwise leave this group running.
+			ownProcessGroup(child.pid);
 		}
 		const initialProcess: ExternalProcessStatus = {
 			...(typeof child.pid === "number" ? { pid: child.pid } : {}),
