@@ -3237,7 +3237,7 @@
       {
         "name": "bash",
         "source": "agent/extensions/managed-bash.ts",
-        "line": 811,
+        "line": 810,
         "kind": "sdk-factory",
         "evidence": "createBashToolDefinition() supplies the builtin bash definition"
       },
@@ -3486,7 +3486,7 @@
       {
         "name": "process",
         "source": "agent/extensions/managed-bash.ts",
-        "line": 931,
+        "line": 930,
         "kind": "literal"
       },
       {
@@ -3898,7 +3898,7 @@
       {
         "name": "process",
         "source": "agent/extensions/managed-bash.ts",
-        "line": 931,
+        "line": 930,
         "kind": "literal"
       },
       {
@@ -4113,7 +4113,7 @@
           "registration receives the SDK createBashToolDefinition() for the active cwd"
         ],
         "lines": [
-          814
+          813
         ],
         "knownNames": [
           "bash",
@@ -4282,7 +4282,7 @@
       }
     ],
     "coverage": {
-      "sourceFiles": 778,
+      "sourceFiles": 780,
       "registrationSites": 73,
       "indirectRegistrationSites": 21,
       "stableRegistrationRows": 89,
@@ -4335,6 +4335,10 @@
       },
       {
         "path": "agent/extensions/checkpoints.ts",
+        "exists": true
+      },
+      {
+        "path": "agent/extensions/compaction-user-words.ts",
         "exists": true
       },
       {
@@ -5401,6 +5405,10 @@
       },
       {
         "path": "agent/extensions/lib/ui-doctrine.ts",
+        "exists": true
+      },
+      {
+        "path": "agent/extensions/lib/user-words.ts",
         "exists": true
       },
       {
