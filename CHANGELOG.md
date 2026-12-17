@@ -1,5 +1,6 @@
 ## Unreleased
 
+- An update that is killed or loses power half way no longer splits private state between the old backup and the new tree: the installer journals the move and, at its next start, finishes or undoes it before anything else. Old automatic backups that still hold a non-empty private folder are never pruned.
 - Test suites, builds, renders, installs and local models take turns across every harness on the machine. A heavy command waits up to 20 seconds while others run or the machine is loaded, then starts with a note saying what is busy. Workers of all harnesses count toward one limit (`PI_HEAVY_MACHINE`, `PI_WORKERS_MACHINE`, `PI_HEAVY_WAIT_S`).
 - The terminal footer shows tokens per second, spend per provider when more than one was paid, and the models that ran this session's agents with their counts.
 - Opening a page in Chrome that already has a tab goes back to that tab and refreshes it. The second request is no longer refused.

@@ -132,6 +132,104 @@ export async function renameForInstall(from, to, { platform = process.platform, 
   }
 }
 
+// A killed or powered-off installer cannot run its catch block, so the move of private state out of the renamed
+// backup is described on disk first. The journal sits beside the target, is fsynced before the first rename and
+// removed once the target is active again; recoverInstall() reads it at the next start and finishes or undoes
+// the work from whatever the file system shows, so every step is safe to repeat.
+const journalFile = target => `${target}.install-journal`;
+const entryId = info => ({ dev: String(info.dev), ino: String(info.ino) });
+const sameInode = (info, id) => !!info && !!id && String(info.dev) === id.dev && String(info.ino) === id.ino;
+const lstatOrNull = file => { try { return fs.lstatSync(file, { bigint: true }); } catch (error) { if (error.code === 'ENOENT') return null; throw error; } };
+function syncDirectory(directory) {
+  if (process.platform === 'win32') return;
+  const fd = fs.openSync(directory, 'r');
+  try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+}
+export function writeInstallJournal(target, { backup, stage, entries }) {
+  const file = journalFile(target), temporary = `${file}.tmp`;
+  const record = { version: 1, pid: process.pid, startedAt: new Date().toISOString(), target, backup, stage, stageId: entryId(fs.lstatSync(stage, { bigint: true })), entries };
+  const fd = fs.openSync(temporary, 'w', 0o600);
+  try { fs.writeSync(fd, `${JSON.stringify(record)}\n`); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+  fs.renameSync(temporary, file);
+  syncDirectory(path.dirname(file));
+}
+export function removeInstallJournal(target) {
+  const file = journalFile(target);
+  fs.rmSync(file, { force: true });
+  syncDirectory(path.dirname(file));
+}
+function readInstallJournal(target) {
+  let text;
+  try { text = fs.readFileSync(journalFile(target), 'utf8'); } catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+  const fail = why => Error(`Unfinished-install journal ${journalFile(target)} is not usable (${why}); nothing was changed. Inspect ${target}.backup-* and ${target} by hand, then remove the journal.`);
+  let record;
+  try { record = JSON.parse(text); } catch { throw fail('not valid JSON'); }
+  const parent = path.dirname(target), name = path.basename(target);
+  const sibling = (value, prefix) => typeof value === 'string' && path.dirname(value) === parent && path.basename(value).startsWith(prefix);
+  const plain = entry => typeof entry === 'string' && entry && !path.isAbsolute(entry) && !entry.split(/[\\/]/).some(part => !part || part === '.' || part === '..');
+  if (record?.version !== 1 || record.target !== target || !sibling(record.backup, `${name}.backup-`) || !sibling(record.stage, '.yunuspi-install-')
+    || !Array.isArray(record.entries) || !record.entries.every(plain) || !/^\d+$/.test(record.stageId?.dev ?? '') || !/^\d+$/.test(record.stageId?.ino ?? '')) throw fail('unexpected content');
+  return record;
+}
+// Unknown is never dead: only a process that is gone, or a recycled id that no longer runs an installer, frees the journal.
+function installerAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) return false;
+  try { process.kill(pid, 0); } catch (error) { return error.code === 'EPERM'; }
+  try { return fs.readFileSync(`/proc/${pid}/cmdline`, 'latin1').includes('install'); } catch { return true; }
+}
+async function moveIfAbsent(from, to, rename) {
+  if (!lstatOrNull(from)) return 'missing';
+  if (lstatOrNull(to)) return 'conflict';
+  fs.mkdirSync(path.dirname(to), { recursive: true, mode: 0o700 });
+  await rename(from, to);
+  return 'moved';
+}
+/** Finish or undo an interrupted installation. Returns null without a journal, else { action, conflicts, parked }. */
+export async function recoverInstall(target, { rename = renameForInstall, alive = installerAlive } = {}) {
+  const record = readInstallJournal(target);
+  if (!record) return null;
+  if (alive(record.pid)) throw Error(`Another installer (process ${record.pid}) is still working on ${target}.`);
+  const { backup, stage, stageId, entries } = record;
+  const conflicts = [];
+  const moveAll = async (from, to) => {
+    for (const relative of entries) if (await moveIfAbsent(path.join(from, relative), path.join(to, relative), rename) === 'conflict') conflicts.push(relative);
+  };
+  const stageHoldsEntries = () => entries.some(relative => lstatOrNull(path.join(stage, relative)));
+  const targetInfo = lstatOrNull(target);
+  const finish = async (action, parked) => {
+    removeInstallJournal(target);
+    return { action, conflicts, parked };
+  };
+  // The staged tree is already the target: only the journal was left behind.
+  if (sameInode(targetInfo, stageId)) return finish('activated');
+  if (!lstatOrNull(backup)) {
+    // The old tree was never renamed, so no private state moved; the staging copy is only the installer's own temporary.
+    if (!targetInfo) throw Error(`Cannot recover ${target}: neither the installation nor ${backup} exists. The journal was kept.`);
+    if (lstatOrNull(stage) && !stageHoldsEntries()) fs.rmSync(stage, { recursive: true, force: true });
+    return finish('not-started');
+  }
+  const stageComplete = !!lstatOrNull(stage) && !!lstatOrNull(path.join(stage, 'installation.json'));
+  if (stageComplete) {
+    await moveAll(backup, stage);
+    let parked;
+    if (targetInfo) {
+      // Something else (a session that started in the gap) took the place; keep it, never delete it.
+      parked = `${target}.interrupted-${Date.now()}`;
+      await rename(target, parked);
+    }
+    await rename(stage, target);
+    return finish('completed', parked);
+  }
+  await moveAll(stage, backup);
+  if (!targetInfo) await rename(backup, target);
+  if (lstatOrNull(stage) && !stageHoldsEntries()) fs.rmSync(stage, { recursive: true, force: true });
+  return finish('restored');
+}
+// Test hook: stop the installer without any clean-up, the way a kill or a power cut does.
+function crashPoint(name) {
+  if (process.env.NODE_ENV === 'test' && process.env.YUNUSPI_TEST_KILL_AT === name) process.kill(process.pid, 'SIGKILL');
+}
+
 function environmentReader(source, platform) {
   return platform === 'win32'
     ? name => source[Object.keys(source).find(key => key.toLowerCase() === name.toLowerCase())]
@@ -236,6 +334,18 @@ const PRIVATE_STATE_DIRECTORIES = new Set([
   '.pi', 'cache', 'agent', 'public-template',
 ]);
 const hasLstat = file => { try { fs.lstatSync(file); return true; } catch (error) { if (error.code === 'ENOENT') return false; throw error; } };
+// A backup that still holds a non-empty private folder (an update that carried no state, or one that was
+// interrupted) is the only copy of that data: pruning leaves it alone.
+const REGENERABLE_STATE = new Set(['cache', 'public-template']);
+export function privateStateIn(directory) {
+  return [...PRIVATE_STATE_DIRECTORIES].filter(name => {
+    if (REGENERABLE_STATE.has(name)) return false;
+    const info = lstatOrNull(path.join(directory, name));
+    if (!info) return false;
+    if (!info.isDirectory()) return true;
+    try { return fs.readdirSync(path.join(directory, name)).length > 0; } catch { return true; }
+  });
+}
 function sourceInventory(directory, core = false) {
   const files = Object.create(null);
   const visit = current => {
@@ -395,6 +505,17 @@ if (coreManifest.name !== '@yunuspi/coding-agent') throw Error('Expected the Yun
 assertAncestors(target);
 if (inside(target, repo) || inside(repo, target)) throw Error('Destination must not overlap this repository.');
 if (target === path.parse(target).root || target === os.homedir()) throw Error('Destination must be a dedicated agent directory.');
+// An installer killed between the backup rename and the activation leaves the private state split across the
+// backup and the staged tree. Settle that before looking at the target.
+if (apply) {
+  const recovered = await recoverInstall(target);
+  if (recovered) {
+    const where = recovered.action === 'completed' ? `finished: the update is active at ${target}` : recovered.action === 'restored' ? `undone: the previous installation is back${fs.existsSync(target) ? ` at ${target}` : ''}` : recovered.action === 'activated' ? 'already complete' : 'nothing had been moved';
+    console.log(`Recovered an interrupted installation (${where}).`);
+    if (recovered.parked) console.log(`A tree that appeared at ${target} in the meantime was kept at ${recovered.parked}.`);
+    for (const relative of recovered.conflicts) console.warn(`Kept both copies of ${relative}: it exists in the backup and in the new tree. Compare them before removing the backup.`);
+  }
+} else if (fs.existsSync(journalFile(target))) console.warn(`An unfinished installation was found (${journalFile(target)}); --apply will finish or undo it before anything else.`);
 const existing = fs.existsSync(target);
 const initialDestination = existing ? fs.lstatSync(target) : null;
 if (initialDestination && !initialDestination.isDirectory()) throw Error('Existing destination is not a directory.');
@@ -425,6 +546,8 @@ function pruneAutomaticBackups(target, current) {
   const keep = new Set([...automatic.slice(0, retain).map(entry => entry.name), path.basename(current)]);
   for (const { name } of automatic) {
     if (keep.has(name)) continue;
+    const holds = privateStateIn(path.join(parent, name));
+    if (holds.length) { console.log(`Kept old automatic backup ${path.join(parent, name)}: it still holds private state (${holds.slice(0, 4).join(', ')}${holds.length > 4 ? ', …' : ''}).`); continue; }
     try { fs.rmSync(path.join(parent, name), { recursive: true, force: true }); console.log(`Removed old automatic backup ${path.join(parent, name)}`); }
     catch (error) { console.warn(`Could not remove old backup ${name}: ${error.message}`); }
   }
@@ -584,7 +707,10 @@ exec /bin/bash "$AGENT/scripts/pi-launch.sh" ${quote(process.execPath)} "$YUNUSP
     backup = `${target}.backup-${Date.now()}-${process.pid}`;
     if (fs.existsSync(backup)) throw Error('Backup destination already exists.');
     if (!fs.lstatSync(target).isDirectory()) throw Error('Existing destination is not a directory.');
+    writeInstallJournal(target, { backup, stage, entries: deferredState });
+    crashPoint('after-journal');
     await renameForInstall(target, backup);
+    crashPoint('after-backup');
   }
   let activated = false;
   try {
@@ -599,12 +725,16 @@ exec /bin/bash "$AGENT/scripts/pi-launch.sh" ${quote(process.execPath)} "$YUNUSP
       fs.mkdirSync(path.dirname(destination), { recursive: true, mode: 0o700 });
       await renameForInstall(sourceState, destination);
       movedState.push({ sourceState, destination });
+      crashPoint(`after-move-${movedState.length}`);
     }
     if (process.env.NODE_ENV === 'test' && process.env.YUNUSPI_TEST_FAIL_AFTER_STATE_MOVE === '1')
       throw Error('Injected activation failure after private-state moves');
+    crashPoint('before-activate');
     await renameForInstall(stage, target);
+    crashPoint('after-activate');
     activated = true;
     if (win32) { installModuleLinks(target); repairWorkspaceLinks(target); }
+    if (backup) removeInstallJournal(target);
   }
   catch (error) {
     let recoveryError;
@@ -629,7 +759,7 @@ exec /bin/bash "$AGENT/scripts/pi-launch.sh" ${quote(process.execPath)} "$YUNUSP
     if (recoveryError) {
       retainStage = true;
       error.message += `; private-state rollback failed: ${recoveryError.message}; staged data retained at ${stage}`;
-    }
+    } else if (backup) removeInstallJournal(target);
     throw error;
   }
   if (backup) pruneAutomaticBackups(target, backup);

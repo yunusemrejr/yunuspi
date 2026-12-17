@@ -96,9 +96,14 @@ await new Promise((resolve,reject)=>{lease.stdout.once('data',resolve);lease.onc
 try { const busy=run('--apply','--backup-existing');assert.equal(busy.status,75,busy.stderr);assert(fs.existsSync(path.join(target,'runtime/core/coding-agent/dist/cli.js'))); }
 finally { lease.stdin.end('done\n'); }
 const manual=path.join(root,'target.backup-manual');fs.mkdirSync(manual);
-for(let i=0;i<3;i++){const updated=run('--apply','--backup-existing','--offline');assert.equal(updated.status,0,updated.stderr);}
+// A fresh-defaults update leaves its private folders in the backup, and pruning never removes such a backup;
+// updates that carry state forward leave nothing private behind, so only those age out.
+assert(fs.readdirSync(root).filter(name=>/^target\.backup-\d+-\d+$/.test(name)).every(name=>fs.existsSync(path.join(root,name,'logs'))));
+const keptBefore=fs.readdirSync(root).filter(name=>/^target\.backup-\d+-\d+$/.test(name));
+for(let i=0;i<3;i++){const updated=run('--apply','--backup-existing','--preserve-state','--offline');assert.equal(updated.status,0,updated.stderr);}
 const automatic=fs.readdirSync(root).filter(name=>/^target\.backup-\d+-\d+$/.test(name));
-assert.equal(automatic.length,2,'only the newest two automatic backups are retained');
+assert(keptBefore.every(name=>automatic.includes(name)),'a backup that holds private folders is not pruned');
+assert.equal(automatic.length,keptBefore.length+2,'of the backups that hold no private state, only the newest two are retained');
 assert(fs.existsSync(manual),'manually named backups are never pruned');
 console.log('installer checks passed: owned-source preview/build/launcher, offline npm, backups, active-session refusal, and path safety');
 }finally{fs.rmSync(root,{recursive:true,force:true});}
