@@ -61,12 +61,10 @@ export const JEV_MODELS_URL = "https://openrouter.ai/api/v1/models";
 /** The alias OpenRouter serves as the newest Jev; resolved decisions report the
  * dated model they actually served (e.g. typesafe/jev-1.14-20261014). */
 export const JEV_LATEST_ALIAS = "~typesafe/jev-latest";
-/** Newest dated model seen on the decisions route (2026-10-18). The alias is
- * always tried first, so a newer release is used without a code change; this
- * pinned slug keeps a working fallback if the alias is rejected. */
-export const JEV_LATEST_VERSIONED = "typesafe/jev-1.14-20261014";
-/** Alias first, then the pinned current family, then the previous stable model. */
-export const JEV_PREFERRED_SLUGS = [JEV_LATEST_ALIAS, JEV_LATEST_VERSIONED, "typesafe/jev-1.13"];
+/** Preferred Jev version; the latest alias and older releases provide fallbacks. */
+export const JEV_LATEST_VERSIONED = "typesafe/jev-1.16";
+/** Use the requested version first, then the latest alias and previous releases. */
+export const JEV_PREFERRED_SLUGS = [JEV_LATEST_VERSIONED, JEV_LATEST_ALIAS, "typesafe/jev-1.14-20261014", "typesafe/jev-1.13"];
 export const KEV_SLUG = "jaredpalmer/kev-4b";
 export const JEV_PRICE_PER_M_INPUT = 0.042;
 /** The cheap decider a plain subagent asks before the Jev cascade. It is an
@@ -424,7 +422,7 @@ async function discoverSlugs(): Promise<string[]> {
 /** Full cascade order: preferred slugs, then discovered variations. */
 async function jevCascadeSlugsLocal(): Promise<string[]> {
   const found = await discoverSlugs();
-  return [...new Set([JEV_LATEST_ALIAS, ...(resolvedSlug ? [resolvedSlug] : []), ...JEV_PREFERRED_SLUGS, ...found])];
+  return [...new Set([JEV_LATEST_VERSIONED, ...(resolvedSlug ? [resolvedSlug] : []), ...JEV_PREFERRED_SLUGS, ...found])];
 }
 
 /** A decision request that left the machine but gave no judgment. */
@@ -708,7 +706,7 @@ function cascadeDeadline(opts: JevAskOpts): number {
 function knownSlugs(): string[] {
   return [...new Set([
     ...(stickySlug ? [stickySlug] : []),
-    JEV_LATEST_ALIAS,
+    JEV_LATEST_VERSIONED,
     ...(resolvedSlug ? [resolvedSlug] : []),
     ...JEV_PREFERRED_SLUGS,
     ...discovered.slugs,

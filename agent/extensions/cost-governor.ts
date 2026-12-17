@@ -253,6 +253,19 @@ function spillDir(ctx: any): string {
 	return path.join(agentDir, "context-spill", id);
 }
 
+/** Exact line delta for repeated complete command output. */
+export function repeatedOutputDelta(previous: string, current: string): string | undefined {
+ if (previous.length < 1800 || current.length < 1800) return;
+ const old = previous.split("\n"), next = current.split("\n");
+ let start = 0, end = 0;
+ while (start < Math.min(old.length, next.length) && old[start] === next[start]) start++;
+ while (end < Math.min(old.length, next.length) - start && old[old.length - 1 - end] === next[next.length - 1 - end]) end++;
+ const body = next.slice(Math.max(0, start - 2), Math.min(next.length, next.length - end + 2)).join("\n");
+ const summary = previous === current ? "Identical output." : `After ${start} unchanged lines, replaced ${old.length - start - end} lines with ${next.length - start - end}. ${end} trailing lines unchanged.`;
+ const result = `[Context governor] Same command. ${summary}\n${body}`;
+ return result.length + 800 < current.length ? result : undefined;
+}
+
 function writeSpill(text: string, ctx: any): string | undefined {
 	try {
 		const dir = spillDir(ctx);
@@ -384,6 +397,7 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 	let toolCaps = 0;
 	let toolCharsSaved = 0;
 	let turnToolResultChars = 0;
+	const outputBaselines = new Map<string, string>();
 	let lastModelKey = "";
 	let budgetUsd = defaultBudgetUsd();
 	let budgetOverride: number | undefined;
@@ -661,11 +675,12 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 	};
 
 	pi.on("session_start", (_event, ctx) => restore(ctx, true));
-	pi.on("session_switch", () => { turnToolResultChars = 0; });
+	pi.on("session_switch", () => { turnToolResultChars = 0; outputBaselines.clear(); });
 	pi.on("agent_start", () => { turnToolResultChars = 0; });
 	pi.on("turn_start", () => { turnToolResultChars = 0; });
-	pi.on("session_tree", (_event, ctx) => restore(ctx));
+	pi.on("session_tree", (_event, ctx) => { outputBaselines.clear(); restore(ctx); });
 	pi.on("session_compact", () => {
+		outputBaselines.clear();
 		fold = undefined;
 		foldCount = 0;
 		foldedTotalTokens = 0;
@@ -1060,6 +1075,7 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 		// A resumed receipt describes the projected request, not the much larger
 		// original transcript behind a persisted fold.
 		const view = fold && applyFold(messages, fold);
+		if (view) outputBaselines.clear();
 		if (fold && !view) {
 			invalidatePrefix();
 			fold = undefined;
@@ -1105,6 +1121,7 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 			return undefined;
 		}
 		invalidatePrefix();
+		outputBaselines.clear();
 		fold = result.fold;
 		foldCount += 1;
 		foldedTotalTokens += result.fold.foldedTokens;
@@ -1141,6 +1158,30 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 		const textBlocks = content.filter((part: any) => part?.type === "text" && typeof part.text === "string");
 		if (!textBlocks.length) return undefined;
 		const fullText = textBlocks.map((part: any) => part.text).join("\n\n");
+		// A baseline is usable only when the complete preceding output was shown.
+		const command = event?.input?.command;
+		const eligible = event?.toolName === "bash" && !event.isError && typeof command === "string" &&
+			!/^\s*(?:cat|bat|nl|head|tail|sed\s+-n|git\s+(?:diff|show|log)|diff|jq)\b/.test(command) &&
+			content.length === 1 && textBlocks.length === 1 && fullText.length >= 1800 && fullText.length <= Math.min(cap, 64000) && !fullText.includes("Full output:");
+		if (eligible) {
+			const key = JSON.stringify([ctx?.cwd, event.input]);
+			const previous = outputBaselines.get(key);
+			const delta = previous && repeatedOutputDelta(previous, fullText);
+			if (delta) {
+				const file = writeSpill(fullText, ctx);
+				if (file) {
+					const brief = `${delta}\n[Full output: ${file}]`;
+					if (brief.length + 800 < fullText.length) {
+						outputBaselines.set(key, fullText);
+						toolCharsSaved += fullText.length - brief.length;
+						turnToolResultChars += brief.length;
+						return { content: [{ type: "text", text: brief }], details: event.details };
+					}
+				}
+			}
+			if (outputBaselines.size >= 16) outputBaselines.delete(outputBaselines.keys().next().value!);
+			outputBaselines.set(key, fullText);
+		} else if (event?.toolName === "bash") outputBaselines.clear();
 		// Leave image/structured Read results and any provider metadata alone.
 		if ((["read", "read_many"].includes(String(event?.toolName ?? "")) && textBlocks.length !== content.length) || fullText.length <= cap) {
 			turnToolResultChars += fullText.length;

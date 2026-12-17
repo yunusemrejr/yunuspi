@@ -74,7 +74,7 @@ test('a valid cached judgment remains usable while both network routes cool down
   assert.equal(cached.ok,true);assert.equal(cached.usage.cached,true);assert.equal(calls,before);
 });
 
-test("cascade tries tilde latest, then the current dated release, then the previous one, then discovered variations", async () => {
+test("cascade tries the requested version, then alias and previous releases, then discovered variations", async () => {
   const seen = [];
   const { pi } = harness(async (url, opts) => {
     if (String(url).includes("/api/v1/models")) return jsonOk({ data: [{ id: "typesafe/jev-9.9" }, { id: "other/jev-x" }, { id: "openai/gpt" }, { id: "typesafe/jev-router" }] });
@@ -85,7 +85,7 @@ test("cascade tries tilde latest, then the current dated release, then the previ
   });
   const first = await jev.askJev("probe", "hello world", { ping: { type: "noul", instructions: "Affirmative?" } }, { pi });
   assert.equal(first.ok, true);
-  assert.deepEqual(seen, ["~typesafe/jev-latest", "typesafe/jev-1.14-20261014", "typesafe/jev-1.13", "typesafe/jev-9.9"]);
+  assert.deepEqual(seen, ["typesafe/jev-1.16", "~typesafe/jev-latest", "typesafe/jev-1.14-20261014", "typesafe/jev-1.13", "typesafe/jev-9.9"]);
   assert.equal(first.usage.model, "typesafe/jev-9.9");
   assert.ok(!seen.includes("typesafe/jev-router"), "the chat-only router never joins the decisions cascade");
   // Sticky slug serves the next call without re-walking the cascade.
@@ -105,7 +105,7 @@ test("the served dated release is reported as the model and kept as the next Jev
     calls += 1;
     // The first call proves the alias; a later call has the alias rejected and
     // must fall back to the concrete dated model the route reported.
-    if (calls > 1 && slug === "~typesafe/jev-latest") return httpFail(404, "model not found");
+    if (calls > 1 && slug === "typesafe/jev-1.16") return httpFail(404, "model not found");
     return jsonOk({ model: "typesafe/jev-1.14-20261014", answers: ANSWERS, usage: { input_tokens: 10, cost: 0.000001 } });
   });
   const q = { ping: { type: "noul", instructions: "Affirmative?" } };
@@ -116,7 +116,7 @@ test("the served dated release is reported as the model and kept as the next Jev
   seen.length = 0;
   const second = await jev.askJev("latest", "second decision", q, { pi, family: "jev" });
   assert.equal(second.ok, true);
-  assert.deepEqual(seen, ["~typesafe/jev-latest", "typesafe/jev-1.14-20261014"], "a rejected alias falls back to the known dated release");
+  assert.deepEqual(seen, ["typesafe/jev-1.16", "typesafe/jev-1.14-20261014"], "a rejected version falls back to the known dated release");
 });
 
 test("a caller-selected deadline bounds the whole advisory call", async () => {
@@ -142,11 +142,11 @@ test('the first judge can win after the hedge starts and the loser is cancelled'
     await tick();
     t.mock.timers.tick(180);
     await tick();
-    assert.deepEqual(requests.map(request => request.model), [jev.JEV_LATEST_ALIAS, jev.KEV_SLUG]);
+    assert.deepEqual(requests.map(request => request.model), [jev.JEV_LATEST_VERSIONED, jev.KEV_SLUG]);
     assert.equal(requests[0].signal.aborted, false);
     t.mock.timers.tick(70);
     primary.resolve(decisionsOk());
-    assert.equal((await work).usage.model, jev.JEV_LATEST_ALIAS);
+    assert.equal((await work).usage.model, jev.JEV_LATEST_VERSIONED);
     assert.equal(requests[1].signal.aborted, true);
     await tick();
     assert.ok(jev.jevHealth().routes.every(route => route.active === 0 && route.state === 'ready'));
@@ -391,8 +391,8 @@ for (const elapsed of [18, 40]) {
       assert.equal(follower.skipped, 'busy');
       assert.deepEqual(owner.receipts.map(row => row.data.status), ['pending', 'timeout']);
     } else {
-      assert.equal(first.usage.model, jev.JEV_LATEST_ALIAS);
-      assert.equal(follower.usage.model, jev.JEV_LATEST_ALIAS);
+      assert.equal(first.usage.model, jev.JEV_LATEST_VERSIONED);
+      assert.equal(follower.usage.model, jev.JEV_LATEST_VERSIONED);
       assert.equal(follower.usage.cached, true);
       assert.deepEqual(owner.receipts.map(row => row.data.status), ['pending', 'pending', 'completed', 'cancelled']);
     }
@@ -771,12 +771,12 @@ test("cancellation during fallback discovery returns promptly without another pa
   abort.abort();
   try {
     assert.equal((await work).skipped, 'aborted');
-    assert.equal(judgments, 3, 'only the three preferred aliases were attempted');
+    assert.equal(judgments, 4, 'only the four preferred aliases were attempted');
   } finally {
     releaseCatalog(jsonOk({ data: [{ id: 'typesafe/jev-9.8-20261001' }] }));
     await new Promise(resolve => setImmediate(resolve));
   }
-  assert.equal(judgments, 3);
+  assert.equal(judgments, 4);
   assert.equal(jev.jevHealth().state, 'closed', 'cancellation is not a provider outage');
 });
 
@@ -1001,7 +1001,7 @@ test('healthy Jev and Kev split uncached decisions and retain cache attribution'
     const result = await jev.askJev('balanced', `unique task ${i}`, questions);
     assert.equal(result.ok, true); assert.equal(result.usage.inputTokens, 37); assert.equal(result.usage.costUsd, 0.000001554);
   }
-  assert.deepEqual(models, Array.from({ length: 6 }, (_, i) => i % 2 ? jev.KEV_SLUG : '~typesafe/jev-latest'));
+  assert.deepEqual(models, Array.from({ length: 6 }, (_, i) => i % 2 ? jev.KEV_SLUG : 'typesafe/jev-1.16'));
   const cached = await jev.askJev('balanced', 'unique task 1', questions);
   assert.equal(cached.usage.model, jev.KEV_SLUG); assert.equal(cached.usage.cached, true); assert.equal(models.length, 6);
 });
@@ -1029,7 +1029,7 @@ for (const failure of ['rate-limit', 'outage', 'network', 'malformed']) test(`${
   const q = { ping: { type: 'noul', instructions: 'Relevant?' } };
   assert.equal((await jev.askJev('failover', 'first task here', q)).usage.model, jev.KEV_SLUG);
   assert.equal((await jev.askJev('failover', 'next task here', q)).usage.model, jev.KEV_SLUG);
-  assert.deepEqual(models, ['~typesafe/jev-latest', jev.KEV_SLUG, jev.KEV_SLUG]);
+  assert.deepEqual(models, ['typesafe/jev-1.16', jev.KEV_SLUG, jev.KEV_SLUG]);
   assert.equal(jev.jevHealth().state, 'closed');
 });
 
@@ -1038,8 +1038,8 @@ test('Jev takes over a failed Kev turn without changing the main model route', a
   harness(async (_url, { body }) => { const model = JSON.parse(body).model; models.push(model); return model === jev.KEV_SLUG ? httpFail(503, 'outage') : decisionsOk(); });
   const q = { ping: { type: 'noul', instructions: 'Relevant?' } };
   await jev.askJev('reverse', 'first task warm', q);
-  assert.equal((await jev.askJev('reverse', 'second task fallthrough', q)).usage.model, '~typesafe/jev-latest');
-  assert.deepEqual(models, ['~typesafe/jev-latest', jev.KEV_SLUG, '~typesafe/jev-latest']);
+  assert.equal((await jev.askJev('reverse', 'second task fallthrough', q)).usage.model, 'typesafe/jev-1.16');
+  assert.deepEqual(models, ['typesafe/jev-1.16', jev.KEV_SLUG, 'typesafe/jev-1.16']);
 });
 
 test('a slow Jev route leaves deadline budget for Kev; caller cancellation poisons neither', async () => {
@@ -1058,7 +1058,7 @@ test('a slow Jev route leaves deadline budget for Kev; caller cancellation poiso
 });
 
 test('unpriced routes report unknown cost instead of borrowing Jev’s price', async () => {
-  assert.equal(jev.resolveJevInputPricePerM('~typesafe/jev-latest'), 0.042);
+  assert.equal(jev.resolveJevInputPricePerM('typesafe/jev-1.16'), 0.042);
   assert.equal(jev.resolveJevInputPricePerM('typesafe/jev-1.14-20261014'), 0.042, 'the dated current release is the same Jev family');
   assert.equal(jev.resolveJevInputPricePerM('typesafe/jev-1.13'), 0.042);
   assert.equal(jev.resolveJevInputPricePerM('typesafe/jev-router'), undefined, 'the chat-only router is not a decisions judge');

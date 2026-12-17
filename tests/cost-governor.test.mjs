@@ -933,3 +933,26 @@ test('warm history follows measured reuse and pricing, capped by route, window a
 	process.env.PI_CONTEXT_BUDGET = '90000';
 	assert.equal(run(gpt), 'context-fold');
 });
+
+
+test('repeated shell output keeps changed evidence and spills its full current result', async () => {
+ const oldEnv = process.env.PI_CODING_AGENT_DIR;
+ const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-output-delta-'));
+ process.env.PI_CODING_AGENT_DIR = temp;
+ try {
+  const { default: register } = await import(extensionUrl);
+  const { pi, hooks } = fakePi(); register(pi);
+  const ctx = fakeCtx(); hooks.get('session_start')[0]({}, ctx);
+  const lines = Array.from({length: 200}, (_, i) => `line ${i}: ${'x'.repeat(30)}`);
+  const run = async text => hooks.get('tool_result')[0]({toolName:'bash', input:{command:'some-status'}, content:[{type:'text',text}], isError:false, details:{}},ctx);
+  assert.equal(await run(lines.join('\n')), undefined);
+  lines[100] = 'line 100: changed evidence';
+  const changed = await run(lines.join('\n'));
+  assert.match(changed.content[0].text, /changed evidence/);
+  const file = changed.content[0].text.match(/Full output: ([^\]]+)/)[1];
+  assert.equal(fs.readFileSync(file,'utf8'), lines.join('\n'));
+  assert.ok(changed.content[0].text.length < lines.join('\n').length);
+  hooks.get('session_compact')[0]();
+  assert.equal(await run(lines.join('\n')), undefined);
+ } finally { if (oldEnv === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = oldEnv; fs.rmSync(temp,{recursive:true,force:true}); }
+});
