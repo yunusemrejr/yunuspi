@@ -88,6 +88,24 @@ test("peers are the live sessions of the same workspace; dead ones are swept wit
 	assert.deepEqual(me.peers(), []);
 });
 
+test("unread mail of a killed session waits a day and goes to the next one of its harness, once", async () => {
+	const root = freshRoot();
+	const me = open(root, "yunuspi", "aaaa");
+	for (const [id, harness] of [["yp-dead", "yunuspi"], ["yc-dead", "yunusclaude"]]) {
+		open(root, harness, "dead");
+		const live = { id };
+		assert.equal(me.send(live.id, `for ${id}`).ok, true);
+		writeRecord(root, { ...recordOf(root, live.id), pid: await deadPid() });
+		me.heartbeat();
+		assert.equal(fs.existsSync(path.join(root, "inbox", live.id)), true, "kept while it holds a message");
+	}
+	assert.deepEqual(open(root, "yunuspi", "other", { workspace: "/work/other" }).receive(), []);
+	assert.deepEqual(open(root, "yunuspi", "next").receive().map((item) => item.message.text), ["for yp-dead"]);
+	assert.deepEqual(open(root, "yunuspi", "later").receive(), []);
+	bridge.sweep(root, Date.now() + bridge.UNREAD_KEEP_MS + 1000);
+	assert.equal(fs.readdirSync(path.join(root, "inbox")).some((name) => name.includes("dead")), false, "a day later it is gone");
+});
+
 test("a recycled pid is not the session: the start time must match", { skip: process.platform !== "linux" }, () => {
 	const root = freshRoot();
 	const me = open(root, "yunuspi", "aaaa");

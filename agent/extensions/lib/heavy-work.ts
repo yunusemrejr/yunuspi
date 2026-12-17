@@ -37,7 +37,7 @@ const PROGRAMS: ReadonlyArray<readonly [HeavyWhat, RegExp]> = [
 	["install", /^(?:\S*\/)?(?:(?:npm|pnpm|yarn|bun)\s+(?:ci|install|i|add)|pip[\d.]*\s+install|uv\s+(?:sync|pip\s+install)|cargo\s+install|apt(?:-get)?\s+(?:\S+\s+)*(?:install|upgrade))(?=\s|$)/],
 	["model", /^(?:\S*\/)?(?:ollama\s+run|whisper\S*|llama-\S+|vllm)(?=\s|$)/],
 ];
-const ASKS = /\s(?:--version|--help|-V|--dry-run)(?=\s|$)/;
+const ASKS = /\s(?:--version|--help|-V|--dry-run|--collect-only|--list-tests)(?=\s|$)|^\s*(?:make|ninja)\s(?:\S+\s+)*-n(?=\s|$)/;
 
 /** The heavy work a command starts, judged by the programs it runs and not by words in its arguments. */
 export function heavyWhat(command: string): HeavyWhat | undefined {

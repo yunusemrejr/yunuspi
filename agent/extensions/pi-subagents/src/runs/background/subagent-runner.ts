@@ -1,4 +1,5 @@
 import { addUsageCost, addAuxiliaryUsage, finalizeChildUsage } from "../../shared/cost-accounting.ts";
+import { ownProcessGroup } from "../../../../lib/process-owner.ts";
 import { captureFileVerification, hasFailedFileVerification } from "../shared/file-verification.ts";
 import { shadowAssistanceLaunch } from "../shared/assistance-shadow.ts";
 import { createProgressEvidence, observeProgressEvidence } from "../../shared/progress-evidence.ts";
@@ -679,6 +680,7 @@ function runPiStreaming(
 		let stopReason: string | undefined;
 		let writerRegistrationError: string | undefined;
 		if (typeof child.pid === "number") {
+			ownProcessGroup(child.pid); // a killed runner takes its child with it
 			admission.markChild(child.pid);
 			onDispatched();
 			processTreeController = createOwnedProcessTreeController(child.pid);

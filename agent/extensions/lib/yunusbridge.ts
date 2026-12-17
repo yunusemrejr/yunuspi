@@ -55,6 +55,8 @@ export const ORPHAN_INBOX_MS = 60_000;
 /** A shared process counts as live while its heartbeat is this recent (awake time). */
 export const SHARED_LIVE_MS = 2 * 3600_000;
 const INBOX_LIMIT = 128;
+/** Unread messages of a session that died wait this long for the next session of its harness and workspace. */
+export const UNREAD_KEEP_MS = 24 * 60 * 60_000;
 const RECORD_MAX_BYTES = 16 * 1024;
 const MESSAGE_MAX_BYTES = 128 * 1024;
 const DELIVERED_MEMORY = 1024;
@@ -205,9 +207,12 @@ function pidExists(pid: number): boolean {
 }
 
 /** The process exists and, where /proc exists, is still the one that wrote the record. */
+const processRuns = (record: BridgeRecord): boolean =>
+	pidExists(record.pid) && !(hasProc && record.procStart && procStartOf(record.pid) !== record.procStart);
+
+/** Its process runs; one of several conversations in a shared process was also heard from lately. */
 export function isLive(record: BridgeRecord, now = Date.now()): boolean {
-	if (!pidExists(record.pid)) return false;
-	if (hasProc && record.procStart && procStartOf(record.pid) !== record.procStart) return false;
+	if (!processRuns(record)) return false;
 	if (!record.shared) return true;
 	// A shared process outlives the conversation, so its record also needs a recent heartbeat.
 	return heartbeatIsRecent(record, now, awakeNow());
@@ -233,8 +238,46 @@ export function readSessions(root: string): SessionEntry[] {
 
 const removeInbox = (root: string, id: string): void => fs.rmSync(path.join(root, "inbox", id), { recursive: true, force: true });
 
+/** The unread message files of a session, claimed ones included, oldest first. */
+function unread(root: string, id: string): string[] {
+	const inbox = path.join(root, "inbox", id);
+	try { checkDirectory(inbox); } catch { return []; }
+	return [inbox, path.join(inbox, ".taken")]
+		.flatMap((directory) => safeList(directory).filter((name) => MESSAGE_FILE.test(name)).map((name) => path.join(directory, name)))
+		.sort((a, b) => path.basename(a).localeCompare(path.basename(b)));
+}
+
 /**
- * Deletes the record and inbox of every session that is not live, stale temporary files, and
+ * Moves the unread messages of ended sessions of the same harness and workspace into the inbox of
+ * `heir`, readdressed to it (docs/BRIDGE.md of yunusclaude, "Unread messages of a session that died").
+ * A quiet conversation whose process still runs reads its own mail.
+ */
+function inherit(root: string, heir: { id: string; harness: string; workspace: string }, now: number): void {
+	const target = path.join(root, "inbox", heir.id);
+	for (const { record } of readSessions(root)) {
+		if (record.id === heir.id || record.harness !== heir.harness || record.workspace !== heir.workspace || processRuns(record)) continue;
+		for (const file of unread(root, record.id)) {
+			if (safeList(target).filter((name) => MESSAGE_FILE.test(name)).length >= INBOX_LIMIT) return;
+			// Claimed first, under a name no reader takes: of two sessions that start together one hands it on.
+			const held = path.join(target, `.${path.basename(file)}.moving`);
+			try {
+				if (now - fs.lstatSync(file).mtimeMs > UNREAD_KEEP_MS) continue;
+				fs.renameSync(file, held);
+			} catch { continue; }
+			try {
+				const message = JSON.parse(fs.readFileSync(held, "utf8")) as Record<string, unknown>;
+				writeAtomic(path.join(target, path.basename(file)), JSON.stringify({ ...message, to: heir.id }));
+				fs.unlinkSync(held);
+			} catch {
+				try { fs.renameSync(held, file); } catch { /* the dead session's inbox is gone */ }
+			}
+		}
+	}
+}
+
+/**
+ * Deletes the record and inbox of every session that is not live (kept for a day while unread
+ * messages wait in it for the next session of that harness), stale temporary files, and
  * inboxes that no record claims (after a grace period: a starting session makes its inbox
  * first and writes its record right after).
  */
@@ -242,6 +285,7 @@ export function sweep(root: string, now = Date.now()): void {
 	const known = new Set<string>();
 	for (const { record, file } of readSessions(root)) {
 		if (isLive(record, now)) { known.add(record.id); continue; }
+		if (now - record.heartbeat < UNREAD_KEEP_MS && unread(root, record.id).length) { known.add(record.id); continue; }
 		try { fs.unlinkSync(file); } catch { /* another participant swept it */ }
 		try { removeInbox(root, record.id); } catch { /* removed under us */ }
 	}
@@ -352,6 +396,7 @@ export function openSession(options: OpenOptions): BridgeSession {
 	privateDir(inbox);
 	privateDir(taken);
 	write();
+	inherit(root, { ...self, harness: options.harness }, started);
 	sweep(root);
 
 	const remember = (id: string): void => {
