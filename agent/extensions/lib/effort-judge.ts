@@ -66,11 +66,16 @@ export async function askEffortJudge(ctx: any, site: string, state: unknown, que
     // Continue through the existing auto route when Raven is unavailable.
   }
   if (choice === "pplx" || choice === "drex" || choice === "liquid") return askJev(site, state, questions, { ...options, first: choice === "drex" ? DREX_MODEL : choice === "liquid" ? LIQUID_MODEL : FIRST_MODEL, family: undefined });
-  const registry = ctx?.modelRegistry;
-  if (!registry?.completeSimple || process.env.PI_OFFLINE === "1" || process.env.PI_DECISIONS_SENSITIVE === "1") return skip("decision-unavailable");
+  if (process.env.PI_OFFLINE === "1" || process.env.PI_DECISIONS_SENSITIVE === "1") return skip("decision-unavailable");
   let serialized: string;
   try { serialized = JSON.stringify({ state, questions }); } catch { return skip("decision-private-or-large"); }
   if (serialized.length > 6500 || sensitivity.test(serialized) || redactSecrets(serialized) !== serialized) return skip("decision-private-or-large");
+  if (choice === "auto") {
+    const primary = await askJev(site, state, questions, { ...options, family: "jev", first: undefined });
+    if (primary.ok || options.signal?.aborted) return primary;
+  }
+  const registry = ctx?.modelRegistry;
+  if (!registry?.completeSimple) return skip("decision-unavailable");
   let available;
   try { available = registry.getAvailable(); } catch { return skip("decision-unavailable"); }
   let holdsDir = "";

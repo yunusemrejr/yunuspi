@@ -147,10 +147,11 @@ test('automatic specialists run only for their bounded sites and respect privacy
     const q={check:{type:'noul',instructions:'Relevant?'}};
     assert.equal((await askEffortJudge({cwd:dir},'command-request',{request:'inspect status'},q,{})).ok,true);
     assert.equal((await askEffortJudge({cwd:dir},'evidence-declined',{request:'skip screenshot'},q,{})).ok,true);
-    assert.deepEqual(seen,['nace-ai/drex-max-v2','liquid/d1.3-ultra']);
+    assert.equal((await askEffortJudge({cwd:dir},'ordinary',{request:'inspect output'},q,{})).ok,true);
+    assert.deepEqual(seen,['nace-ai/drex-max-v2','liquid/d1.3-ultra','typesafe/jev-1.16']);
     assert.equal((await askEffortJudge({cwd:dir},'command-request',{request:'private key'},q,{})).skipped,'decision-private-or-large');
     fs.writeFileSync(path.join(dir,'settings.json'),JSON.stringify({team:{decision:'off',paidVendors:'allow'}}));
     assert.equal((await askEffortJudge({cwd:dir},'command-request',{request:'inspect'},q,{})).skipped,'disabled');
-    assert.equal(seen.length,2);
+    assert.equal(seen.length,3);
   } finally { jev.resetJevClient(); if(oldKey===undefined) delete process.env.OPENROUTER_API_KEY; else process.env.OPENROUTER_API_KEY=oldKey; }
 });

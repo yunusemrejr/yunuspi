@@ -20,7 +20,7 @@ export interface DecisionCatalogOptions {
 
 const BUILTINS: DecisionModelOption[] = [
   { value: "auto", label: "Auto", description: "Choose an available low-cost model", category: "builtin" },
-  { value: "jev", label: "Jev (typesafe/jev-latest)", description: "Typed judge · ~$0.042/M", category: "builtin" },
+  { value: "jev", label: "Jev (typesafe/jev-1.16)", description: "Typed judge · ~$0.042/M", category: "builtin" },
   { value: "kev", label: "Kev (jaredpalmer/kev-4b)", description: "Typed judge · fast", category: "builtin" },
   { value: "raven", label: "Raven 1", description: "Trajectory judge · $0.00075/request plus input", category: "builtin" },
   { value: "drex", label: "Drex Max v2", description: "Typed judge · $0.06/M · 262k context", category: "builtin" },
