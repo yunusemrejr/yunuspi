@@ -131,3 +131,26 @@ test('automatic course checks and explicit Raven respect blocked paid vendors', 
     assert.equal(fetches, 0);
   } finally { globalThis.fetch = original; if (key === undefined) delete process.env.OPENROUTER_API_KEY; else process.env.OPENROUTER_API_KEY = key; }
 });
+
+test('automatic specialists run only for their bounded sites and respect privacy and explicit pins', async () => {
+  const jev = await jiti.import('../agent/extensions/lib/jev-client.ts');
+  const oldKey = process.env.OPENROUTER_API_KEY;
+  process.env.OPENROUTER_API_KEY = 'sk-or-test';
+  const seen = [];
+  jev.resetJevClient();
+  jev.configureJevClient({fetchImpl: async (_url, opts) => {
+    const model = JSON.parse(opts.body).model; seen.push(model);
+    return {ok:true,status:200,json:async()=>({model,answers:{check:{type:'noul',noul:0.8}},usage:{input_tokens:10,cost:0}})};
+  }});
+  try {
+    fs.writeFileSync(path.join(dir,'settings.json'),JSON.stringify({team:{decision:'auto',paidVendors:'allow'}}));
+    const q={check:{type:'noul',instructions:'Relevant?'}};
+    assert.equal((await askEffortJudge({cwd:dir},'command-request',{request:'inspect status'},q,{})).ok,true);
+    assert.equal((await askEffortJudge({cwd:dir},'evidence-declined',{request:'skip screenshot'},q,{})).ok,true);
+    assert.deepEqual(seen,['nace-ai/drex-max-v2','liquid/d1.3-ultra']);
+    assert.equal((await askEffortJudge({cwd:dir},'command-request',{request:'private key'},q,{})).skipped,'decision-private-or-large');
+    fs.writeFileSync(path.join(dir,'settings.json'),JSON.stringify({team:{decision:'off',paidVendors:'allow'}}));
+    assert.equal((await askEffortJudge({cwd:dir},'command-request',{request:'inspect'},q,{})).skipped,'disabled');
+    assert.equal(seen.length,2);
+  } finally { jev.resetJevClient(); if(oldKey===undefined) delete process.env.OPENROUTER_API_KEY; else process.env.OPENROUTER_API_KEY=oldKey; }
+});
