@@ -47,7 +47,7 @@ export async function askEffortJudge(ctx: any, site: string, state: unknown, que
   if (choice === "jev" || choice === "kev") {
     return askJev(site, state, questions, { ...options, family: choice, first: undefined });
   }
-  const autoSpecialist = choice === "auto" && team.paidVendors === "allow"
+  const autoSpecialist = choice === "auto"
     ? site === "command-request" ? DREX_MODEL : site === "evidence-declined" ? LIQUID_MODEL : undefined
     : undefined;
   if (choice === "drex" || choice === "liquid" || choice === "raven" || autoSpecialist || (choice === "auto" && site === "course-check" && ravenCompatible(questions))) {
@@ -60,7 +60,7 @@ export async function askEffortJudge(ctx: any, site: string, state: unknown, que
     const specialized = await askJev(site, state, questions, { ...options, first: autoSpecialist, firstOnly: true, family: undefined });
     if (specialized.ok || options.signal?.aborted) return specialized;
   }
-  if (team.paidVendors === "allow" && (choice === "raven" || choice === "auto" && site === "course-check") && ravenCompatible(questions)) {
+  if ((choice === "raven" || choice === "auto" && site === "course-check") && ravenCompatible(questions)) {
     const raven = await askJev(site, state, questions, { ...options, first: RAVEN_MODEL, firstOnly: true, family: undefined });
     if (raven.ok || options.signal?.aborted) return raven;
     // Continue through the existing auto route when Raven is unavailable.

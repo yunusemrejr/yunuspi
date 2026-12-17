@@ -117,7 +117,7 @@ test('explicit typed selectors respect offline and sensitive privacy controls', 
   }
 });
 
-test('automatic course checks and explicit Raven respect blocked paid vendors', async () => {
+test('automatic course checks and explicit Raven can use cheap routes when flagship vendors are blocked', async () => {
   let fetches = 0;
   const original = globalThis.fetch, key = process.env.OPENROUTER_API_KEY;
   process.env.OPENROUTER_API_KEY = 'sk-or-test';
@@ -128,7 +128,7 @@ test('automatic course checks and explicit Raven respect blocked paid vendors', 
       const result = await askEffortJudge({ cwd: dir }, 'course-check', { request: 'do the task', recentCalls: ['read'] }, { check: { type: 'noul' } }, {});
       assert.equal(result.ok, false);
     }
-    assert.equal(fetches, 0);
+    assert.ok(fetches > 0);
   } finally { globalThis.fetch = original; if (key === undefined) delete process.env.OPENROUTER_API_KEY; else process.env.OPENROUTER_API_KEY = key; }
 });
 
@@ -143,7 +143,7 @@ test('automatic specialists run only for their bounded sites and respect privacy
     return {ok:true,status:200,json:async()=>({model,answers:{check:{type:'noul',noul:0.8}},usage:{input_tokens:10,cost:0}})};
   }});
   try {
-    fs.writeFileSync(path.join(dir,'settings.json'),JSON.stringify({team:{decision:'auto',paidVendors:'allow'}}));
+    fs.writeFileSync(path.join(dir,'settings.json'),JSON.stringify({team:{decision:'auto',paidVendors:'block'}}));
     const q={check:{type:'noul',instructions:'Relevant?'}};
     assert.equal((await askEffortJudge({cwd:dir},'command-request',{request:'inspect status'},q,{})).ok,true);
     assert.equal((await askEffortJudge({cwd:dir},'evidence-declined',{request:'skip screenshot'},q,{})).ok,true);
