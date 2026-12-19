@@ -59,6 +59,7 @@
     "yunskills.ts",
     "yunpowers.ts",
     "yunwiki.ts",
+    "monid.ts",
     "ml-engine.ts"
   ],
   "lib": [

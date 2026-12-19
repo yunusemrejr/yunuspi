@@ -3517,6 +3517,12 @@
         "kind": "literal"
       },
       {
+        "name": "monid",
+        "source": "agent/extensions/monid.ts",
+        "line": 132,
+        "kind": "literal"
+      },
+      {
         "name": "music_compose",
         "source": "agent/extensions/media-tools.ts",
         "line": 166,
@@ -3941,6 +3947,12 @@
         "kind": "literal"
       },
       {
+        "name": "monid",
+        "source": "agent/extensions/monid.ts",
+        "line": 132,
+        "kind": "literal"
+      },
+      {
         "name": "obs_read",
         "source": "agent/extensions/pi-observations.ts",
         "line": 650,
@@ -4339,11 +4351,11 @@
       }
     ],
     "coverage": {
-      "sourceFiles": 781,
-      "registrationSites": 73,
+      "sourceFiles": 782,
+      "registrationSites": 74,
       "indirectRegistrationSites": 21,
-      "stableRegistrationRows": 89,
-      "uniqueStableTools": 88,
+      "stableRegistrationRows": 90,
+      "uniqueStableTools": 89,
       "dynamicOwnerCount": 17,
       "excludedGeneratedDirectories": [
         "dist",
@@ -4476,6 +4488,10 @@
       },
       {
         "path": "agent/extensions/model-routing-config.ts",
+        "exists": true
+      },
+      {
+        "path": "agent/extensions/monid.ts",
         "exists": true
       },
       {
@@ -6885,6 +6901,12 @@
         "source": "agent/extensions/model-routing-config.ts",
         "signals": [
           "wrapper/adapter"
+        ]
+      },
+      {
+        "source": "agent/extensions/monid.ts",
+        "signals": [
+          "MCP"
         ]
       },
       {

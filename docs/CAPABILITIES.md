@@ -1172,6 +1172,7 @@ Tool names come from literal registrations and source-owned factory definitions,
 - `memory_status` — [`agent/extensions/pi-memory/tools-search.ts`](../agent/extensions/pi-memory/tools-search.ts) (line 153; literal)
 - `memory_write` — [`agent/extensions/pi-memory/tools-write.ts`](../agent/extensions/pi-memory/tools-write.ts) (line 34; literal)
 - `micro_status` — [`agent/extensions/micro-intelligence.ts`](../agent/extensions/micro-intelligence.ts) (line 430; literal)
+- `monid` — [`agent/extensions/monid.ts`](../agent/extensions/monid.ts) (line 132; literal)
 - `music_compose` — [`agent/extensions/media-tools.ts`](../agent/extensions/media-tools.ts) (line 166; factory)
 - `narration_tts` — [`agent/extensions/video-studio.ts`](../agent/extensions/video-studio.ts) (line 101; factory)
 - `obs_read` — [`agent/extensions/pi-observations.ts`](../agent/extensions/pi-observations.ts) (line 650; literal)
@@ -1338,6 +1339,7 @@ This section reports source owners with explicit MCP or wrapper/adapter/client e
 - [`agent/extensions/live-models.ts`](../agent/extensions/live-models.ts) — `wrapper/adapter`
 - [`agent/extensions/micro-intelligence.ts`](../agent/extensions/micro-intelligence.ts) — `wrapper/adapter`
 - [`agent/extensions/model-routing-config.ts`](../agent/extensions/model-routing-config.ts) — `wrapper/adapter`
+- [`agent/extensions/monid.ts`](../agent/extensions/monid.ts) — `MCP`
 - [`agent/extensions/pi-background-tasks/src/core/registry.ts`](../agent/extensions/pi-background-tasks/src/core/registry.ts) — `wrapper/adapter`
 - [`agent/extensions/pi-lens/dist/index.js`](../agent/extensions/pi-lens/dist/index.js) — `MCP`, `wrapper/adapter`
 - [`agent/extensions/pi-subagents/src/agents/agent-management.ts`](../agent/extensions/pi-subagents/src/agents/agent-management.ts) — `MCP`
@@ -1420,6 +1422,7 @@ The manifest is the source of truth for the shipped extension, library, fork, su
 - [`agent/extensions/ml-engine.ts`](../agent/extensions/ml-engine.ts)
 - [`agent/extensions/model-config.ts`](../agent/extensions/model-config.ts)
 - [`agent/extensions/model-routing-config.ts`](../agent/extensions/model-routing-config.ts)
+- [`agent/extensions/monid.ts`](../agent/extensions/monid.ts)
 - [`agent/extensions/needed-check.ts`](../agent/extensions/needed-check.ts)
 - [`agent/extensions/pi-observations.ts`](../agent/extensions/pi-observations.ts)
 - [`agent/extensions/pi-vector-memory.ts`](../agent/extensions/pi-vector-memory.ts)
