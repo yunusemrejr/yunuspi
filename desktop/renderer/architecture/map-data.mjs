@@ -256,6 +256,8 @@ export const extensions = [
     'Finds and compares locally installed skills.', ['agent/extensions/lib/yunskills.ts', 'agent/extensions/lib/local-cli.ts']),
   standalone('yunpowers', 'Yunpowers', 'yunpowers.ts', 'runtime', 'tool-run',
     'Searches the local how-to library.', ['agent/extensions/lib/local-cli.ts']),
+  standalone('yunwiki', 'Yunwiki', 'yunwiki.ts', 'runtime', 'tool-run',
+    'Reads the offline reference wiki.', ['agent/extensions/lib/local-cli.ts']),
   standalone('session-export-json', 'Session export', 'session-export-json.ts', 'session', 'result',
     '/export-json writes an unredacted local record of the session for debugging.'),
   standalone('model-config', 'Model config', 'model-config.ts', 'models', 'model',

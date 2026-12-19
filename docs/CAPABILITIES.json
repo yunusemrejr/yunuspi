@@ -3736,6 +3736,12 @@
         "source": "agent/extensions/yunpowers.ts",
         "line": 64,
         "kind": "literal"
+      },
+      {
+        "name": "yunwiki",
+        "source": "agent/extensions/yunwiki.ts",
+        "line": 80,
+        "kind": "literal"
       }
     ],
     "literalRegistrations": [
@@ -4050,6 +4056,12 @@
         "source": "agent/extensions/yunpowers.ts",
         "line": 64,
         "kind": "literal"
+      },
+      {
+        "name": "yunwiki",
+        "source": "agent/extensions/yunwiki.ts",
+        "line": 80,
+        "kind": "literal"
       }
     ],
     "dynamicOwners": [
@@ -4282,11 +4294,11 @@
       }
     ],
     "coverage": {
-      "sourceFiles": 780,
-      "registrationSites": 73,
+      "sourceFiles": 781,
+      "registrationSites": 74,
       "indirectRegistrationSites": 21,
-      "stableRegistrationRows": 89,
-      "uniqueStableTools": 88,
+      "stableRegistrationRows": 90,
+      "uniqueStableTools": 89,
       "dynamicOwnerCount": 17,
       "excludedGeneratedDirectories": [
         "dist",
@@ -4527,6 +4539,10 @@
       },
       {
         "path": "agent/extensions/yunuschrome.ts",
+        "exists": true
+      },
+      {
+        "path": "agent/extensions/yunwiki.ts",
         "exists": true
       }
     ],

@@ -109,7 +109,7 @@ export const CORE_TOOLS = new Set([
   'yuncontext','yuncontext_record','session_coordinate',
   'session_self','subagent','bg_wait','quality_review','skill_review',
   // Registered only where yunskills is installed; the prompt's skill reminders name it, so it is never discovered late.
-  'skills', 'yunpowers',
+  'skills', 'yunpowers', 'yunwiki',
   // Registered only when the user set team.advisor; then it is meant to be asked, not discovered.
   'ask_advisor',
   // The one way to put a question with options to the person; the working notes name it, so it is never discovered late.
@@ -127,7 +127,7 @@ export const CORE_TOOLS = new Set([
  * All other capabilities remain discoverable under the same host ceiling. */
 export const DIRECT_CORE_TOOLS = new Set([
   'read','read_many','bash','edit','write','grep','find','ls','tool_search',
-  'yuncontext','yuncontext_record','session_coordinate','yunpowers',
+  'yuncontext','yuncontext_record','session_coordinate','yunpowers','yunwiki',
   // Planning is an established prompt dependency even for short tasks. Hiding
   // it caused a guaranteed failed first call before discovery could recover.
   'todo','quality_review','project_tests','checkpoint_read','skill_review','skills',

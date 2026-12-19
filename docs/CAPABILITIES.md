@@ -1194,6 +1194,7 @@ Tool names come from literal registrations and source-owned factory definitions,
 - `yuncontext` — [`agent/extensions/yuncontext.ts`](../agent/extensions/yuncontext.ts) (line 148; literal)
 - `yuncontext_record` — [`agent/extensions/yuncontext.ts`](../agent/extensions/yuncontext.ts) (line 166; literal)
 - `yunpowers` — [`agent/extensions/yunpowers.ts`](../agent/extensions/yunpowers.ts) (line 64; literal)
+- `yunwiki` — [`agent/extensions/yunwiki.ts`](../agent/extensions/yunwiki.ts) (line 80; literal)
 
 ### Dynamic tool owners
 
@@ -1422,6 +1423,7 @@ The manifest is the source of truth for the shipped extension, library, fork, su
 - [`agent/extensions/yunpowers.ts`](../agent/extensions/yunpowers.ts)
 - [`agent/extensions/yunskills.ts`](../agent/extensions/yunskills.ts)
 - [`agent/extensions/yunuschrome.ts`](../agent/extensions/yunuschrome.ts)
+- [`agent/extensions/yunwiki.ts`](../agent/extensions/yunwiki.ts)
 
 ### Libraries
 

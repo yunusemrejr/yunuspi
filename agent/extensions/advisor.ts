@@ -60,7 +60,7 @@ const SYSTEM =
 	`You advise another model that is in the middle of a task. Answer in at most 120 words: the recommendation first, then the reason, then the one risk to watch. On how something looks, sounds or reads, give considerations, not a verdict: the session's taste agent decides taste.\n\n${OWNER_RULE}`;
 const ASK_WHEN =
 	"Ask when its judgment can change the outcome: before committing to an approach on a hard or costly task, after two failed attempts at the same problem, before reporting a large piece of work as done. Never for a fact a lookup answers.";
-const BRIEF = "Before substantive decisions, search yunpowers and check yuncontext, yunskills and yunusnotes where available; do not send private reference data to advisors. It sees only the question: state the goal, what is known, the options and the one thing to decide.";
+const BRIEF = "Before substantive decisions, search yunpowers and yunwiki and check yuncontext, yunskills and yunusnotes where available; do not send private reference data to advisors. It sees only the question: state the goal, what is known, the options and the one thing to decide.";
 
 /** The tool description for the targets set at registration. */
 function descriptionFor(advisor: boolean, consultant: boolean): string {

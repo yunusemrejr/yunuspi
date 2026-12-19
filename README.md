@@ -151,6 +151,10 @@ The official DeepSeek Chat Completions route sends the same tools in stable orde
 
 When the local `yunpowers` launcher is installed, YunusPi exposes a `yunpowers` tool with `search` (query, optional limit up to 20, default 3) and `get` (numeric id, optional character offset from `next_offset`). For visual design requests the local Yunpowers integration can also select a bundled creative exercise by fixed topic. It covers concept development, art direction, case studies, industry-specific design, comparison and experiments. The automatic lookup receives no free-form prompt text. Other recognized topics trigger a local search before the first response. The model receives a short excerpt from one unedited built-in guide. Only fixed topic words enter automatic searches. Verify untrusted results against current evidence. Set `YUNPOWERS_BIN` to select a launcher explicitly.
 
+### Yunwiki
+
+The `yunwiki` tool reads the offline reference wiki installed at `~/.local/bin/yunwiki`. It is read-only and returns JSON for practical entries on software engineering, computer science, AI/ML, harness engineering, AI slop, mathematics, physics, design, hardware, networking, security, data centers, cloud and IT operations. Search with `q` (optional `category`, `sort` of `relevance`, `title`, `updated` or `size`, `limit` 1 to 20 default 5, and `offset`), read with `ref` (`slug` for summary and outline, `slug#section` for one section, `slug#*` for the whole entry), browse with `list` (`"categories"` or a category id), or call it with no arguments for a short brief from `stats` and `categories`. Set `YUNWIKI_BIN` to select a launcher explicitly.
+
 ## Local references and browser retries
 
 When Yunpowers is available, specific requests such as slow SQL queries, schema migrations, prompt caching and PDF reports select one bundled guide by title. Automatic searches use fixed vocabulary and exclude personal entries. Use the returned number to read further. Check the guidance against the actual project.
