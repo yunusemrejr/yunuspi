@@ -156,6 +156,28 @@ export const HARNESS_CAPABILITIES: readonly HarnessCapability[] = Object.freeze(
 		doc: "agent/public-template/docs/SKILLS-AND-CHECKS.md",
 	}),
 	capability({
+		id: "yunwiki",
+		group: "discovery",
+		summary: "Search and read the offline semantic reference wiki (yunwiki) with live pack brief, curated prompt auto-surfacing, and selective section reads (slug#section, slug#a,b, slug#*).",
+		entrypoints: ["yunwiki"],
+		tools: ["yunwiki"],
+		options: [
+			option("q", "Natural-language or keyword search query (typos ok)."),
+			option("ref", "Entry or section reference: slug, slug#section, slug#a,b, or slug#*."),
+			option("list", "Browse \"categories\" or a category id."),
+			option("category", "Limit search hits to one category id."),
+			option("sort", "Result ordering.", ["relevance", "title", "updated", "size"]),
+			option("limit", "Hits or entries per call, 1–20."),
+			option("offset", "Pagination offset."),
+		],
+		related: ["skill-catalog", "tool-catalog"],
+		sourceFiles: [
+			"agent/extensions/yunwiki.ts",
+			"agent/extensions/lib/local-cli.ts",
+		],
+		doc: "README.md",
+	}),
+	capability({
 		id: "tool-catalog",
 		group: "discovery",
 		summary: "Preview active tool schemas by group or query, then explicitly enable selected names while preserving the host's original authority.",

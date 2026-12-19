@@ -2,7 +2,7 @@
 name: taste
 description: Taste authority. Decides and judges everything judged by look, sound or voice (interfaces, graphics, type, colour, motion, imagery, video, 3D, sound, the voice of user-facing words, creative direction); studies the best current work live; records a verdict the harness enforces
 aliases: art-director, design-judge
-tools: read, grep, find, ls, bash, render_see, browser_session, web_search, fetch_content, get_search_content, web_research, workspace_search, context_slice, obs_read, skill_review, yuncontext, yuncontext_record, taste_verdict, taste_notes
+tools: read, grep, find, ls, bash, render_see, browser_session, web_search, fetch_content, get_search_content, web_research, workspace_search, context_slice, obs_read, skill_review, yuncontext, yuncontext_record, yunwiki, taste_verdict, taste_notes
 subagentOnlyExtensions: ../../utility-tools.ts, ../../reminders.ts, ../../agent-context-tools.ts, ../../pi-observations.ts, ../../http-tools.ts, ../../project-intelligence.ts, ../../sandbox.ts, ../../render-and-wait.ts, ../../taste.ts
 systemPromptMode: replace
 inheritProjectContext: true

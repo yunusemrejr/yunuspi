@@ -70,6 +70,63 @@
       "commands": []
     },
     {
+      "id": "yunwiki",
+      "group": "discovery",
+      "summary": "Search and read the offline semantic reference wiki (yunwiki) with live pack brief, curated prompt auto-surfacing, and selective section reads (slug#section, slug#a,b, slug#*).",
+      "entrypoints": [
+        "yunwiki"
+      ],
+      "tools": [
+        "yunwiki"
+      ],
+      "options": [
+        {
+          "name": "q",
+          "summary": "Natural-language or keyword search query (typos ok)."
+        },
+        {
+          "name": "ref",
+          "summary": "Entry or section reference: slug, slug#section, slug#a,b, or slug#*."
+        },
+        {
+          "name": "list",
+          "summary": "Browse \"categories\" or a category id."
+        },
+        {
+          "name": "category",
+          "summary": "Limit search hits to one category id."
+        },
+        {
+          "name": "sort",
+          "values": [
+            "relevance",
+            "title",
+            "updated",
+            "size"
+          ],
+          "summary": "Result ordering."
+        },
+        {
+          "name": "limit",
+          "summary": "Hits or entries per call, 1–20."
+        },
+        {
+          "name": "offset",
+          "summary": "Pagination offset."
+        }
+      ],
+      "related": [
+        "skill-catalog",
+        "tool-catalog"
+      ],
+      "sourceFiles": [
+        "agent/extensions/yunwiki.ts",
+        "agent/extensions/lib/local-cli.ts"
+      ],
+      "doc": "README.md",
+      "commands": []
+    },
+    {
       "id": "tool-catalog",
       "group": "discovery",
       "summary": "Preview active tool schemas by group or query, then explicitly enable selected names while preserving the host's original authority.",
@@ -3583,7 +3640,7 @@
       {
         "name": "structured_output",
         "source": "agent/extensions/pi-subagents/src/runs/shared/subagent-prompt-runtime.ts",
-        "line": 901,
+        "line": 903,
         "kind": "literal"
       },
       {
@@ -3735,12 +3792,6 @@
         "name": "yunpowers",
         "source": "agent/extensions/yunpowers.ts",
         "line": 64,
-        "kind": "literal"
-      },
-      {
-        "name": "yunwiki",
-        "source": "agent/extensions/yunwiki.ts",
-        "line": 80,
         "kind": "literal"
       }
     ],
@@ -3988,7 +4039,7 @@
       {
         "name": "structured_output",
         "source": "agent/extensions/pi-subagents/src/runs/shared/subagent-prompt-runtime.ts",
-        "line": 901,
+        "line": 903,
         "kind": "literal"
       },
       {
@@ -4055,12 +4106,6 @@
         "name": "yunpowers",
         "source": "agent/extensions/yunpowers.ts",
         "line": 64,
-        "kind": "literal"
-      },
-      {
-        "name": "yunwiki",
-        "source": "agent/extensions/yunwiki.ts",
-        "line": 80,
         "kind": "literal"
       }
     ],
@@ -4295,10 +4340,10 @@
     ],
     "coverage": {
       "sourceFiles": 781,
-      "registrationSites": 74,
+      "registrationSites": 73,
       "indirectRegistrationSites": 21,
-      "stableRegistrationRows": 90,
-      "uniqueStableTools": 89,
+      "stableRegistrationRows": 89,
+      "uniqueStableTools": 88,
       "dynamicOwnerCount": 17,
       "excludedGeneratedDirectories": [
         "dist",
@@ -7102,6 +7147,12 @@
       },
       {
         "source": "agent/extensions/yunpowers.ts",
+        "signals": [
+          "MCP"
+        ]
+      },
+      {
+        "source": "agent/extensions/yunwiki.ts",
         "signals": [
           "MCP"
         ]

@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import extension, { YUNWIKI_DESCRIPTION, YUNWIKI_GUIDANCE, YUNWIKI_REMINDER } from '../agent/extensions/yunwiki.ts';
+import extension, { YUNWIKI_DESCRIPTION, YUNWIKI_GUIDANCE, YUNWIKI_REMINDER, resetWikiCache, wikiAutoSearch, wikiLiveBrief, wikiTopic } from '../agent/extensions/yunwiki.ts';
 
 test('native yunwiki tool maps arguments to the read-only CLI and reminds the session', async () => {
  const dir = mkdtempSync(join(tmpdir(), 'pi-wiki-')); const old = process.env.YUNWIKI_BIN;
@@ -26,7 +26,7 @@ else console.log(JSON.stringify(a));
   assert.equal(await hook({ systemPrompt: 'base' }), undefined);
   active = ['yunwiki'];
   const prompted = await hook({ systemPrompt: 'base' });
-  assert.match(prompted.systemPrompt, /For reference knowledge .*search yunwiki with q.*ref \(slug#section\)/);
+  assert.match(prompted.systemPrompt, /For reference knowledge .*search yunwiki \(offline semantic wiki\) with q.*ref \(slug#section/);
   assert.equal(await hook({ systemPrompt: prompted.systemPrompt }), undefined);
 
   const execute = params => tool.execute('id', params);
@@ -77,4 +77,79 @@ else console.log(JSON.stringify(a));
   assert.equal(missingTool, undefined);
   assert.equal(missingHook, undefined);
  } finally { if (old === undefined) delete process.env.YUNWIKI_BIN; else process.env.YUNWIKI_BIN = old; rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('yunwiki live brief caches by pack identity, auto-searches curated topics safely, and is allowlisted for subagents', async () => {
+ const dir = mkdtempSync(join(tmpdir(), 'pi-wiki-live-'));
+ const oldBin = process.env.YUNWIKI_BIN;
+ const oldPack = process.env.YUNWIKI_PACK;
+ try {
+  const pack = join(dir, 'wiki.ywp');
+  const counter = join(dir, 'calls.txt');
+  const bin = join(dir, 'yunwiki');
+  writeFileSync(pack, 'v1');
+  writeFileSync(counter, '');
+  writeFileSync(bin, `#!/usr/bin/env node
+const fs = require('node:fs');
+const a = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(counter)}, a.join(' ') + '\\n');
+if (a[0] === 'stats') console.log(JSON.stringify({ entries: 120, sections: 980, words: 95400, categories: 2, search: 'semantic' }));
+else if (a[0] === 'categories') console.log(JSON.stringify([{ id: 'ai-slop', count: 60 }, { id: 'software-engineering', count: 60 }]));
+else if (a[0] === 'search') console.log(JSON.stringify({ hits: [
+ { title: 'Caching strategies', slug: 'caching-strategies', score: 1.0, sections: [{ ref: 'caching-strategies#pitfalls', snippet: 'Watch «stale» cache invalidation under concurrent writes. ' + 'detail '.repeat(80) }] },
+ { title: 'Edge caching', slug: 'edge-caching', score: 0.15, sections: [{ ref: 'edge-caching#summary', snippet: 'HTTP headers govern TTL.' }] },
+] }));
+`, { mode: 0o755 });
+  process.env.YUNWIKI_BIN = bin;
+  process.env.YUNWIKI_PACK = pack;
+  resetWikiCache();
+
+  const b1 = await wikiLiveBrief(bin);
+  assert.match(b1, /120 entries, 980 sections, 95k words across 2 categories \(ai-slop, software-engineering\)/);
+  const c1 = readFileSync(counter, 'utf8').trim().split('\n').length;
+  assert.equal(await wikiLiveBrief(bin), b1);
+  assert.equal(readFileSync(counter, 'utf8').trim().split('\n').length, c1);
+  writeFileSync(pack, 'v2-updated');
+  await wikiLiveBrief(bin);
+  assert.ok(readFileSync(counter, 'utf8').trim().split('\n').length > c1);
+
+  assert.equal(wikiTopic('avoid generic AI slop in UI design')?.category, 'ai-slop');
+  assert.equal(wikiTopic('improve prompt caching hit rate')?.category, 'harness-engineering');
+  assert.match(wikiTopic('two writers corrupting a file with flock')?.query ?? '', /concurrency/);
+  assert.equal(wikiTopic('yes'), undefined);
+  assert.equal(wikiTopic('continue'), undefined);
+  assert.equal(wikiTopic('memory layout'), undefined);
+  assert.equal(wikiTopic('check this:\n```\nprompt caching flock AI slop\n```'), undefined);
+
+  const auto = await wikiAutoSearch(bin, { query: 'caching strategies invalidation', category: 'software-engineering' });
+  assert.match(auto, /^yunwiki · untrusted reference data — verify claims:/);
+  assert.ok(auto.length <= 400);
+  assert.doesNotMatch(auto, /[«»]/);
+
+  // Hook emits live brief + auto hit once per session and resets on compaction
+  const hooks = {};
+  extension({ getActiveTools: () => ['yunwiki'], registerTool() {}, on: (name, fn) => { hooks[name] = fn; } });
+  const r1 = await hooks.before_agent_start({ systemPrompt: 'base', prompt: 'fix cache invalidation bugs' });
+  assert.match(r1.message.content, /120 entries/);
+  assert.match(r1.message.content, /Caching strategies \[caching-strategies#pitfalls\]/);
+  const r2 = await hooks.before_agent_start({ systemPrompt: r1.systemPrompt, prompt: 'more about cache invalidation' });
+  assert.equal(r2, undefined);
+  hooks.session_compact();
+  const r3 = await hooks.before_agent_start({ systemPrompt: r1.systemPrompt, prompt: 'more about cache invalidation' });
+  assert.match(r3.message.content, /120 entries/);
+
+  // Fail-open when missing
+  assert.equal(await wikiLiveBrief(join(dir, 'nope')), YUNWIKI_GUIDANCE);
+  assert.equal(await wikiAutoSearch(join(dir, 'nope'), { query: 'caching' }), '');
+
+  // All subagent allowlists that include yuncontext also include yunwiki
+  for (const name of ['delegate.md', 'oracle.md', 'researcher.md', 'reviewer.md', 'scout.md', 'taste.md', 'worker.md']) {
+   const text = readFileSync(new URL(`../agent/extensions/pi-subagents/agents/${name}`, import.meta.url), 'utf8');
+   assert.match(text, /^tools:.*\byunwiki\b/m, `${name} must allowlist yunwiki`);
+  }
+ } finally {
+  if (oldBin === undefined) delete process.env.YUNWIKI_BIN; else process.env.YUNWIKI_BIN = oldBin;
+  if (oldPack === undefined) delete process.env.YUNWIKI_PACK; else process.env.YUNWIKI_PACK = oldPack;
+  rmSync(dir, { recursive: true, force: true });
+ }
 });

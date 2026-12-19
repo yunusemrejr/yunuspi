@@ -259,6 +259,30 @@ Browse and search installed SKILL.md workflows with bounded group and query page
 
 **Documentation:** [`docs/SKILLS-AND-CHECKS.md`](SKILLS-AND-CHECKS.md)
 
+#### yunwiki
+
+Search and read the offline semantic reference wiki (yunwiki) with live pack brief, curated prompt auto-surfacing, and selective section reads (slug#section, slug#a,b, slug#*).
+
+**Entrypoints:** `yunwiki`
+
+**Catalog tool pointers:** `yunwiki`
+
+**Options:**
+
+- `q`: Natural-language or keyword search query (typos ok).
+- `ref`: Entry or section reference: slug, slug#section, slug#a,b, or slug#*.
+- `list`: Browse "categories" or a category id.
+- `category`: Limit search hits to one category id.
+- `sort`: Result ordering. Values: `relevance`, `title`, `updated`, `size`.
+- `limit`: Hits or entries per call, 1–20.
+- `offset`: Pagination offset.
+
+**Related records:** `skill-catalog`, `tool-catalog`
+
+**Source:** [`agent/extensions/yunwiki.ts`](../agent/extensions/yunwiki.ts), [`agent/extensions/lib/local-cli.ts`](../agent/extensions/lib/local-cli.ts)
+
+**Documentation:** [`README.md`](../README.md)
+
 #### tool-catalog
 
 Preview active tool schemas by group or query, then explicitly enable selected names while preserving the host's original authority.
@@ -1168,7 +1192,7 @@ Tool names come from literal registrations and source-owned factory definitions,
 - `skills` — [`agent/extensions/yunskills.ts`](../agent/extensions/yunskills.ts) (line 12; literal)
 - `source_check` — [`agent/extensions/pi-web-access/index.ts`](../agent/extensions/pi-web-access/index.ts) (line 28; configured-default)
 - `sqlite_probe` — [`agent/extensions/lib/utility-mcp/catalog.mjs`](../agent/extensions/lib/utility-mcp/catalog.mjs) (line 13; catalog)
-- `structured_output` — [`agent/extensions/pi-subagents/src/runs/shared/subagent-prompt-runtime.ts`](../agent/extensions/pi-subagents/src/runs/shared/subagent-prompt-runtime.ts) (line 901; literal)
+- `structured_output` — [`agent/extensions/pi-subagents/src/runs/shared/subagent-prompt-runtime.ts`](../agent/extensions/pi-subagents/src/runs/shared/subagent-prompt-runtime.ts) (line 903; literal)
 - `subagent` — [`agent/extensions/pi-subagents/src/extension/fanout-child.ts`](../agent/extensions/pi-subagents/src/extension/fanout-child.ts) (line 179; definition)
 - `subagent` — [`agent/extensions/pi-subagents/src/extension/index.ts`](../agent/extensions/pi-subagents/src/extension/index.ts) (line 816; definition)
 - `subagent_supervisor` — [`agent/extensions/pi-subagents/src/intercom/native-supervisor-channel.ts`](../agent/extensions/pi-subagents/src/intercom/native-supervisor-channel.ts) (line 22; constant)
@@ -1194,7 +1218,6 @@ Tool names come from literal registrations and source-owned factory definitions,
 - `yuncontext` — [`agent/extensions/yuncontext.ts`](../agent/extensions/yuncontext.ts) (line 148; literal)
 - `yuncontext_record` — [`agent/extensions/yuncontext.ts`](../agent/extensions/yuncontext.ts) (line 166; literal)
 - `yunpowers` — [`agent/extensions/yunpowers.ts`](../agent/extensions/yunpowers.ts) (line 64; literal)
-- `yunwiki` — [`agent/extensions/yunwiki.ts`](../agent/extensions/yunwiki.ts) (line 80; literal)
 
 ### Dynamic tool owners
 
@@ -1358,6 +1381,7 @@ This section reports source owners with explicit MCP or wrapper/adapter/client e
 - [`agent/extensions/utility-tools.ts`](../agent/extensions/utility-tools.ts) — `MCP`, `wrapper/adapter`
 - [`agent/extensions/yuncontext.ts`](../agent/extensions/yuncontext.ts) — `MCP`, `wrapper/adapter`
 - [`agent/extensions/yunpowers.ts`](../agent/extensions/yunpowers.ts) — `MCP`
+- [`agent/extensions/yunwiki.ts`](../agent/extensions/yunwiki.ts) — `MCP`
 
 ## Extension source inventory
 
