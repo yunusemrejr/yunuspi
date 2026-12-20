@@ -1,3 +1,4 @@
+import { validateString } from "../shared/input-validation.ts";
 export const EXTERNAL_JOB_PROVIDER_PROTOCOL_VERSION = 1;
 export const EXTERNAL_JOB_PROVIDER_REGISTRY_KEY = "pi-subagents.external-job-providers.v1";
 
@@ -93,15 +94,6 @@ function registry(): ExternalJobProviderRegistry {
 		throw new Error(`Unsupported external-job provider registry at Symbol.for("${EXTERNAL_JOB_PROVIDER_REGISTRY_KEY}").`);
 	}
 	return candidate as ExternalJobProviderRegistry;
-}
-
-function validateString(value: unknown, field: string, maxLength: number): string {
-	if (typeof value !== "string" || value.length === 0 || value.trim() !== value) {
-		throw new Error(`${field} must be a non-empty string without leading or trailing whitespace.`);
-	}
-	if (value.length > maxLength) throw new Error(`${field} must be at most ${maxLength} characters.`);
-	if (value.includes("\0")) throw new Error(`${field} must not contain NUL characters.`);
-	return value;
 }
 
 function validateOptionalString(value: unknown, field: string, maxLength: number): string | undefined {

@@ -160,7 +160,7 @@ test('the catalog drops routes the vendor policy refuses and lists one selector 
     assert.deepEqual(routes(blocked), ['openrouter/qwen/qwen3.8-flash', 'openai/gpt-6', 'openai-codex/gpt-6-terra', 'openai-codex/gpt-6.1-terra', 'openai-codex/gpt-6.1-terra-pro']);
     assert.deepEqual(blocked.selectors, [{ setting: 'openai-codex/latest-terra', label: 'latest terra → gpt-6.1-terra' }]);
     assert.ok(blocked.models.every(model => !('baseUrl' in model)));
-    assert.deepEqual(blocked.decisionModels.slice(0, 6).map(option => option.value), ['auto', 'jev', 'kev', 'drex', 'liquid', 'pplx']);
+    assert.deepEqual(blocked.decisionModels.slice(0, 7).map(option => option.value), ['auto', 'jev', 'kev', 'raven', 'drex', 'liquid', 'pplx']);
     assert.equal(blocked.decisionModels.at(-1).value, 'off');
     const oauth = await teamCatalog({ libDirs: [path.join(agentDir, 'extensions/lib')], models: available, paidVendors: 'block', oauthProviders: new Set(['anthropic']) });
     assert.ok(routes(oauth).includes('anthropic/claude-y') && !routes(oauth).includes('openrouter/anthropic/claude-x'));

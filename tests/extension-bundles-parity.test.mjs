@@ -15,12 +15,10 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { discoverExtensionEntries } from "./helpers/extension-registry-dump.mjs";
+import { declaredExtensionEntries, discoverExtensionEntries } from "./helpers/extension-registry-dump.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const helper = path.join(repoRoot, "tests/helpers/extension-registry-dump.mjs");
-// 56 standalone entries, six forks and two fork resource modules.
-const EXPECTED_EXTENSIONS = 64;
 const RUN_TIMEOUT_MS = 5 * 60 * 1000;
 
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), "pi-extension-parity-"));
@@ -107,11 +105,7 @@ test(
     () => {
         const entries = discoverExtensionEntries(path.join(repoRoot, "agent/extensions"));
         fs.writeFileSync(entriesFile, JSON.stringify(entries));
-        assert.equal(
-            entries.length,
-            EXPECTED_EXTENSIONS,
-            `discovery found ${entries.length} entries, expected ${EXPECTED_EXTENSIONS}`,
-        );
+        assert.deepEqual([...entries].sort(), declaredExtensionEntries());
         console.log(`extensions discovered: ${entries.length}`);
 
         // Cold bundle run: builds one bundle per entry into the temp agent dir.

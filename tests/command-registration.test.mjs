@@ -6,6 +6,8 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
+import { declaredExtensionEntries } from "./helpers/extension-registry-dump.mjs";
+
 const root = path.resolve(import.meta.dirname, "..");
 const expected = [
   "3d", "anatomy", "antisabotage", "bg", "bg-clear", "budget", "catalog-status", "commands", "cost", "curator",
@@ -46,7 +48,7 @@ process.env.PI_LEAN_GATES ??= 'on'; // these tests exercise the lean-gated layer
         for (const [key, child] of Object.entries(node)) walk(child, where + '.' + key);
       };
       for (const extension of result.extensions) for (const [name, tool] of extension.tools ?? []) walk(tool.definition?.parameters, name);
-      console.log(JSON.stringify({extensions: result.extensions.length, errors: result.errors, badEnums,
+      console.log(JSON.stringify({extensions: result.extensions.map(ext => ext.resolvedPath), errors: result.errors, badEnums,
         commands: commands.map(command => command.name).sort(), invalid: commands.filter(command => typeof command.handler !== 'function').map(command => command.name)}));
       process.exit(0);
     `;
@@ -60,7 +62,7 @@ process.env.PI_LEAN_GATES ??= 'on'; // these tests exercise the lean-gated layer
     assert.deepEqual(result.errors, []);
     assert.deepEqual(result.invalid, []);
     assert.deepEqual(result.badEnums, []);
-    assert.equal(result.extensions, 64);
+    assert.deepEqual(result.extensions.map(file => fs.realpathSync(file)).sort(), declaredExtensionEntries());
     assert.deepEqual(result.commands, expected);
     assert.equal(new Set(result.commands).size, expected.length, "no duplicate command registrations hide a plain command name");
   } finally {

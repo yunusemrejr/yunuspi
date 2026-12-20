@@ -281,7 +281,7 @@ Search and read the offline semantic reference wiki (yunwiki) with live pack bri
 
 **Source:** [`agent/extensions/yunwiki.ts`](../agent/extensions/yunwiki.ts), [`agent/extensions/lib/local-cli.ts`](../agent/extensions/lib/local-cli.ts)
 
-**Documentation:** [`README.md`](../README.md)
+**Documentation:** [`docs/SKILLS-AND-CHECKS.md`](SKILLS-AND-CHECKS.md)
 
 #### tool-catalog
 
@@ -1810,7 +1810,6 @@ The manifest is the source of truth for the shipped extension, library, fork, su
 - `p-limit`
 - `pidusage`
 - `playwright`
-- `promise.try`
 - `three`
 - `turndown`
 - `typebox`

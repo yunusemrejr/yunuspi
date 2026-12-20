@@ -1,3 +1,4 @@
+import { validateString } from "../shared/input-validation.ts";
 export const BACKGROUND_WORK_PROTOCOL_VERSION = 1;
 export const BACKGROUND_WORK_REGISTRY_KEY = "pi-subagents.background-work.v1";
 
@@ -82,15 +83,6 @@ function registry(): BackgroundWorkRegistry {
 		throw new Error(`Unsupported background-work registry at Symbol.for("${BACKGROUND_WORK_REGISTRY_KEY}").`);
 	}
 	return candidate as BackgroundWorkRegistry;
-}
-
-function validateString(value: unknown, field: string, maxLength: number): string {
-	if (typeof value !== "string" || value.length === 0 || value.trim() !== value) {
-		throw new Error(`${field} must be a non-empty string without leading or trailing whitespace.`);
-	}
-	if (value.length > maxLength) throw new Error(`${field} must be at most ${maxLength} characters.`);
-	if (value.includes("\0")) throw new Error(`${field} must not contain NUL characters.`);
-	return value;
 }
 
 function validateProvider(value: unknown): BackgroundWorkProvider {

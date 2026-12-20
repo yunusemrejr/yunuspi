@@ -4,6 +4,8 @@
  * Pure functions for compaction logic. The session manager handles I/O,
  * and after compaction the session is reloaded.
  */
+import { estimateTokens } from "@yunuspi/agent-core";
+export { estimateTokens };
 import { contentText, retryAssistantCall, uuidv7 } from "@yunuspi/ai";
 import { completeSimple } from "@yunuspi/ai/compat";
 import { convertToLlm } from "../messages.js";
@@ -188,77 +190,6 @@ export function shouldCompact(contextTokens, contextWindow, settings) {
 // ============================================================================
 // Cut point detection
 // ============================================================================
-const ESTIMATED_IMAGE_CHARS = 4800;
-function estimateTextAndImageContentChars(content) {
-    if (typeof content === "string") {
-        return content.length;
-    }
-    let chars = 0;
-    for (const block of content) {
-        if (block.type === "text" && block.text) {
-            chars += block.text.length;
-        }
-        else if (block.type === "image") {
-            chars += ESTIMATED_IMAGE_CHARS;
-        }
-    }
-    return chars;
-}
-/**
- * Estimate token count for a message using chars/4 heuristic.
- * This is conservative (overestimates tokens).
- */
-export function estimateTokens(message) {
-    if ((message.role === "bashExecution" || message.role === "custom") && message.excludeFromContext) {
-        return 0;
-    }
-    let chars = 0;
-    switch (message.role) {
-        case "user": {
-            chars = estimateTextAndImageContentChars(message.content);
-            return Math.ceil(chars / 4);
-        }
-        case "assistant": {
-            const assistant = message;
-            for (const block of assistant.content) {
-                if (block.type === "text") {
-                    chars += block.text.length;
-                }
-                else if (block.type === "thinking") {
-                    chars += block.thinking.length;
-                }
-                else if (block.type === "toolCall") {
-                    chars += block.name.length + safeJsonStringify(block.arguments).length;
-                }
-            }
-            return Math.ceil(chars / 4);
-        }
-        case "custom":
-        case "toolResult": {
-            chars = estimateTextAndImageContentChars(message.content);
-            return Math.ceil(chars / 4);
-        }
-        case "bashExecution": {
-            chars = message.command.length + message.output.length;
-            return Math.ceil(chars / 4);
-        }
-        case "branchSummary":
-        case "compactionSummary": {
-            chars = message.summary.length;
-            return Math.ceil(chars / 4);
-        }
-    }
-    return 0;
-}
-
-function safeJsonStringify(value) {
-    try {
-        return JSON.stringify(value) ?? "undefined";
-    }
-    catch {
-        return "[unserializable]";
-    }
-}
 function isCutPointMessage(message) {
     switch (message.role) {
         case "user":

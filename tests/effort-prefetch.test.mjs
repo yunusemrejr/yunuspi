@@ -227,7 +227,7 @@ test('a failing judge keeps the configured level whether the answer came early o
   try {
     await runTurn(f, EASY, { delayMs: 150 });
     assert.equal(f.thinking(), 'high', 'a failure never moves the level');
-    assert.deepEqual(mock.calls.map(call => call.model), [jev.JEV_LATEST_ALIAS], 'the failed prefetched Jev question was not asked again');
+    assert.deepEqual(mock.calls.map(call => call.model), [jev.JEV_LATEST_VERSIONED], 'the failed prefetched Jev question was not asked again');
   } finally { f.cleanup(); }
 });
 

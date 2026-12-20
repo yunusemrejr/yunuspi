@@ -1,3 +1,4 @@
+import { validateString, isJsonSerializable } from "../shared/input-validation.ts";
 import type { ExtensionAPI } from "@yunuspi/coding-agent";
 import type { AcceptanceInput, AcceptanceRole, AgentRunnerConfig, OutputMode, ToolBudgetConfig } from "../shared/types.ts";
 import { CODE_OWNED_EXTERNAL_CLI_ADAPTER_LABEL, isCodeOwnedExternalCliAdapterId, parseExternalCliCapabilityNarrowing, validateCodeOwnedProfileRunner } from "../runs/shared/external-cli-contract.ts";
@@ -110,15 +111,6 @@ function validatePi(value: unknown): ExtensionAPI {
 	return value as ExtensionAPI;
 }
 
-function validateString(value: unknown, field: string, maxLength: number): string {
-	if (typeof value !== "string" || value.length === 0 || value.trim() !== value) {
-		throw new Error(`${field} must be a non-empty string without leading or trailing whitespace.`);
-	}
-	if (value.length > maxLength) throw new Error(`${field} must be at most ${maxLength} characters.`);
-	if (value.includes("\0")) throw new Error(`${field} must not contain NUL characters.`);
-	return value;
-}
-
 function validateOptionalString(value: unknown, field: string, maxLength = MAX_FIELD_STRING_LENGTH): string | undefined {
 	if (value === undefined) return undefined;
 	return validateString(value, field, maxLength);
@@ -140,14 +132,6 @@ function validateBoolean(value: unknown, field: string): boolean | undefined {
 	if (value === undefined) return undefined;
 	if (typeof value !== "boolean") throw new Error(`${field} must be a boolean when provided.`);
 	return value;
-}
-
-function isJsonSerializable(value: unknown): boolean {
-	if (value === null || typeof value === "string" || typeof value === "boolean") return true;
-	if (typeof value === "number") return Number.isFinite(value);
-	if (Array.isArray(value)) return value.every(isJsonSerializable);
-	if (value && typeof value === "object") return Object.values(value).every(isJsonSerializable);
-	return false;
 }
 
 function validateRunner(value: unknown): AgentRunnerConfig | undefined {

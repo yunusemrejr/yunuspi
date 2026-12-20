@@ -175,7 +175,7 @@ export const HARNESS_CAPABILITIES: readonly HarnessCapability[] = Object.freeze(
 			"agent/extensions/yunwiki.ts",
 			"agent/extensions/lib/local-cli.ts",
 		],
-		doc: "README.md",
+		doc: "agent/public-template/docs/SKILLS-AND-CHECKS.md",
 	}),
 	capability({
 		id: "tool-catalog",

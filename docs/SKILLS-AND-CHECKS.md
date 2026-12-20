@@ -1,5 +1,7 @@
 # Skill routing and source checks
 
+For offline reference material, search Yunwiki with `q`, then pass a returned section ID as `ref` to read it. Use `list: "categories"` to browse the installed wiki.
+
 Default guidance offers a brief, optional workflow match with its installed path and a bounded description or discovery reason. The agent decides whether to read and apply it; the suggestion creates no review requirement. Grouped browsing and search remain available when the match is insufficient. Deterministic routing uses no model calls. The detailed routing below supplies local relevance signals and remains available through inspect. Explicit task and file
 routes take priority; catalog descriptions provide additional suggestions when
 at least two distinct discriminating terms match. Hyphenated skill names also

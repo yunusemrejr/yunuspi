@@ -139,14 +139,7 @@ export function loadPDFConfig(): PDFConfig {
 }
 
 async function getUnpdf() {
-	if (
-		typeof (Promise as PromiseConstructor & { try?: unknown }).try !==
-		"function"
-	) {
-		const { default: promiseTry } = await import("promise.try");
-		promiseTry.shim();
-	}
-
+	// The pinned unpdf/pdfjs bundle supplies Promise.try on Node 22.
 	const [unpdf, pdfjs] = await Promise.all([
 		import("unpdf"),
 		import("unpdf/pdfjs"),

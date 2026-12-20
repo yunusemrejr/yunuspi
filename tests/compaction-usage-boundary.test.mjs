@@ -87,13 +87,14 @@ try {
   });
  }
  for(const target of targets().filter(t=>t.name.includes('post-compaction usage'))) {
-  await test(target.name+' rejects malformed provider totals and survives unserializable tool arguments',()=>{
+  await test(target.name+' rejects malformed provider totals and survives unserializable tool arguments',async()=>{
    const source=fs.readFileSync(target.file,'utf8');
    const accounting=fn(source,'calculateContextTokens',{});
    assert.equal(accounting({totalTokens:NaN,input:120,output:4,cacheRead:0,cacheWrite:0}),124);
    assert.equal(accounting({totalTokens:-1,input:120,output:4,cacheRead:0,cacheWrite:0}),124);
    assert.equal(accounting({totalTokens:0,input:120,output:4,cacheRead:0,cacheWrite:0}),124,'a zero total falls back when components carry usage');
-   const estimator=fn(source,'estimateTokens',{safeJsonStringify:value=>{try{return JSON.stringify(value)??'undefined';}catch{return '[unserializable]';}}});
+   const { estimateTokens: estimator } = await import(pathToFileURL(target.file));
+   assert.equal(estimator({role:'user',content:[{type:'image',data:'abc'}]}),1200);
    const argumentsValue={};argumentsValue.self=argumentsValue;
    const tokens=estimator({role:'assistant',content:[{type:'toolCall',name:'inspect',arguments:argumentsValue}]});
    assert.ok(Number.isSafeInteger(tokens)&&tokens>0);

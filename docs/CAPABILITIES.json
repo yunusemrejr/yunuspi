@@ -123,7 +123,7 @@
         "agent/extensions/yunwiki.ts",
         "agent/extensions/lib/local-cli.ts"
       ],
-      "doc": "README.md",
+      "doc": "docs/SKILLS-AND-CHECKS.md",
       "commands": []
     },
     {
@@ -4351,7 +4351,7 @@
       }
     ],
     "coverage": {
-      "sourceFiles": 782,
+      "sourceFiles": 783,
       "registrationSites": 74,
       "indirectRegistrationSites": 21,
       "stableRegistrationRows": 90,
@@ -5964,7 +5964,6 @@
       "p-limit",
       "pidusage",
       "playwright",
-      "promise.try",
       "three",
       "turndown",
       "typebox",

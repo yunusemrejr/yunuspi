@@ -470,23 +470,25 @@ test("capability index pages are bounded, source-backed on detail, and expose li
    Array.isArray(capability.toolAvailability),
   ),
  );
- assert.equal(page.details.capabilities[1].id, "tool-catalog");
+ assert.equal(page.details.nextOffset, 2);
+ const next = await f.call({ kind: "capabilities", offset: page.details.nextOffset, limit: 2 });
+ const catalog = [...page.details.capabilities, ...next.details.capabilities].find(item => item.id === "tool-catalog");
+ assert.ok(catalog, "the tool catalog is reachable through bounded discovery pages");
  assert.equal(
-  page.details.capabilities[1].toolAvailability[0].name,
+  catalog.toolAvailability[0].name,
   "tool_search",
  );
- assert.equal(page.details.capabilities[1].toolAvailability[0].available, true);
- assert.equal(page.details.capabilities[1].toolAvailability[0].active, true);
- assert.deepEqual(page.details.capabilities[1].inspect, {
+ assert.equal(catalog.toolAvailability[0].available, true);
+ assert.equal(catalog.toolAvailability[0].active, true);
+ assert.deepEqual(catalog.inspect, {
   kind: "capabilities",
   id: "tool-catalog",
  });
  assert.equal(
-  page.details.capabilities[1].options,
+  catalog.options,
   undefined,
   "summary pages omit empty detail fields",
  );
- assert.equal(page.details.nextOffset, 2);
  const detail = await f.call({ kind: "capabilities", id: "tool-catalog" });
  assert.equal(detail.details.capability.id, "tool-catalog");
  assert.ok(
@@ -674,7 +676,7 @@ test("resume retains authorized activation receipts and bounds only inferred rec
 });
 
 test("jev rerank reorders ambiguous matches with a ledger mark", async () => {
- const { configureJevClient, resetJevClient } = await import(
+ const { configureJevClient, resetJevClient, JEV_LATEST_VERSIONED } = await import(
   pathToFileURL(path.join(agent, "extensions/lib/jev-client.ts"))
  );
  const seen = [];
@@ -709,7 +711,7 @@ test("jev rerank reorders ambiguous matches with a ledger mark", async () => {
   const names = page.details.tools.map((tool) => tool.name);
   assert.ok(names.includes("alpha_tool") && names.includes("bravo_tool"));
   assert.ok(names.indexOf("bravo_tool") < names.indexOf("alpha_tool"), "jev order wins");
-  assert.equal(seen[0], "~typesafe/jev-latest");
+  assert.equal(seen[0], JEV_LATEST_VERSIONED);
   assert.match(page.details.jev.mark, /successfully routed with Jev/);
   assert.equal(page.details.jev.top, "bravo_tool");
   assert.ok(f.entries.some((entry) => entry.customType === "jev-usage-v1"), "ledger entry appended");

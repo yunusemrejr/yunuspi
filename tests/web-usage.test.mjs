@@ -164,3 +164,27 @@ test('local-only PDF extraction keeps authenticated and background documents out
   assert.equal(providerFetch.mock.callCount(), 0);
   assert.deepEqual(usage.entries, []);
 });
+
+test('local PDF fallback extracts text on supported Node versions', async () => {
+  const { extractPDFToMarkdown } = await load('pdf-extract.ts');
+  const stream = 'BT /F1 12 Tf 20 40 Td (Local PDF fixture) Tj ET';
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
+  ];
+  let pdf = '%PDF-1.4\n';
+  const offsets = objects.map((object, i) => {
+    const offset = pdf.length;
+    pdf += `${i + 1} 0 obj\n${object}\nendobj\n`;
+    return String(offset).padStart(10, '0') + ' 00000 n \n';
+  });
+  const xref = pdf.length;
+  pdf += `xref\n0 6\n0000000000 65535 f \n${offsets.join('')}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  const result = await extractPDFToMarkdown(new TextEncoder().encode(pdf).buffer,
+    'https://example.invalid/local.pdf', { localOnly: true, outputDir: scratch });
+  assert.equal(result.pages, 1);
+  assert.match(fs.readFileSync(result.outputPath, 'utf8'), /Local PDF fixture/);
+});

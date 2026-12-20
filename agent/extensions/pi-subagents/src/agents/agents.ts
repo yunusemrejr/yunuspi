@@ -1,3 +1,4 @@
+import { isJsonSerializable } from "../shared/input-validation.ts";
 /**
  * Agent discovery and configuration
  */
@@ -1623,14 +1624,6 @@ function isLegacyAgentSkillPath(rootDir: string, filePath: string): boolean {
 		parts.unshift(".agents");
 	}
 	return parts.some((part, index) => part === ".agents" && parts[index + 1] === "skills");
-}
-
-function isJsonSerializable(value: unknown): boolean {
-	if (value === null || typeof value === "string" || typeof value === "boolean") return true;
-	if (typeof value === "number") return Number.isFinite(value);
-	if (Array.isArray(value)) return value.every(isJsonSerializable);
-	if (value && typeof value === "object") return Object.values(value).every(isJsonSerializable);
-	return false;
 }
 
 function parseAgentRunnerFrontmatter(raw: string | undefined, agentName: string): AgentRunnerConfig | undefined {

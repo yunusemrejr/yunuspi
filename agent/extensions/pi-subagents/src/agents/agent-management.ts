@@ -1,3 +1,4 @@
+import { isJsonSerializable } from "../shared/input-validation.ts";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { AgentToolResult } from "@yunuspi/agent-core";
@@ -94,14 +95,6 @@ function configObject(config: unknown): ConfigObjectResult {
 
 function hasKey(obj: Record<string, unknown>, key: string): boolean {
 	return Object.prototype.hasOwnProperty.call(obj, key);
-}
-
-function isJsonSerializable(value: unknown): boolean {
-	if (value === null || typeof value === "string" || typeof value === "boolean") return true;
-	if (typeof value === "number") return Number.isFinite(value);
-	if (Array.isArray(value)) return value.every(isJsonSerializable);
-	if (value && typeof value === "object") return Object.values(value).every(isJsonSerializable);
-	return false;
 }
 
 function asDisambiguationScope(scope: unknown): ManagementScope | undefined {

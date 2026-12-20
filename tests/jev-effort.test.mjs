@@ -171,7 +171,7 @@ test('a simple human turn steps down through Jev and the next complex turn resto
     await f.turn('what does the json flag mean');
     assert.equal(f.thinking(), 'minimal', 'a short judged-simple turn steps down from high');
     assert.equal(calls.length, 1);
-    assert.equal(calls[0].model, '~typesafe/jev-latest', 'the latest alias is requested');
+    assert.equal(calls[0].model, jev.JEV_LATEST_VERSIONED, 'the pinned Jev release is requested');
     assert.ok(f.health.some(event => event.kind === 'effort.change' && event.data.to === 'minimal'));
     assert.ok(f.entries.some(entry => entry.type === 'jev-effort-v1' && entry.data.autoLevel === 'minimal'));
 
@@ -222,7 +222,7 @@ test('an ambiguous answer, a failed judge or a goal round never changes the leve
   try {
     await f.turn('what does the json flag mean');
     assert.equal(f.thinking(), 'high', 'a failed judge keeps the configured ceiling');
-    assert.deepEqual(failed.map(call => call.model), [jev.JEV_LATEST_ALIAS], 'an explicit Jev route does not fall back to Kev');
+    assert.deepEqual(failed.map(call => call.model), [jev.JEV_LATEST_VERSIONED], 'an explicit Jev route does not fall back to Kev');
   } finally { f.cleanup(); }
 
   const goal = mockJev();
@@ -447,7 +447,7 @@ test('a child keeps its launch level when the decision model abstains or fails',
     try {
       await f.turn(LONG_CODE_BRIEF);
       assert.equal(f.thinking(), 'high');
-      assert.deepEqual(failed.map(call => call.model), [jev.JEV_LATEST_ALIAS], 'the child inherits the explicit Jev route');
+      assert.deepEqual(failed.map(call => call.model), [jev.JEV_LATEST_VERSIONED], 'the child inherits the explicit Jev route');
     } finally { f.cleanup(); }
   });
 });

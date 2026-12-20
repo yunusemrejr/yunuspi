@@ -27,6 +27,23 @@ function readJson(file) {
     }
 }
 
+/** Check discovery independently of the loader and the forks' package.json declarations. */
+export function declaredExtensionEntries() {
+    const root = path.join(repoRoot, "agent/extensions");
+    const manifest = readJson(path.join(root, "manifest.json"));
+    return [
+        ...manifest.extensions,
+        "pi-background-tasks/extensions/background-tasks.ts",
+        "pi-lens/dist/index.js",
+        "pi-lens/fork-resources.ts",
+        "pi-memory/index.ts",
+        "pi-subagents/index.ts",
+        "pi-subagents/fork-resources.ts",
+        "pi-web-access/index.ts",
+        "rpiv-todo/index.ts",
+    ].map(file => path.join(root, file)).sort();
+}
+
 function isExtensionFile(name) {
     return name.endsWith(".ts") || name.endsWith(".js");
 }
