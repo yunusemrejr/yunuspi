@@ -23,6 +23,6 @@
     "unpdf": "1.8.1",
     "vscode-jsonrpc": "9.0.1",
     "web-tree-sitter": "0.25.10",
-    "yaml": "2.8.3"
+    "yaml": "2.9.0"
   }
 }

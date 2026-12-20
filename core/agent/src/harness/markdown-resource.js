@@ -5,18 +5,7 @@ export async function resolveKind(env, info, diagnostics, context) {
     if (info.kind === "file" || info.kind === "directory")
         return info.kind;
     const canonicalPath = await env.canonicalPath(info.path, context);
-    if (!canonicalPath.ok) {
-        if (canonicalPath.error.code !== "not_found") {
-            diagnostics.push({
-                type: "warning",
-                code: "file_info_failed",
-                message: canonicalPath.error.message,
-                path: info.path,
-            });
-        }
-        return undefined;
-    }
-    const target = await env.fileInfo(canonicalPath.value, context);
+    const target = canonicalPath.ok ? await env.fileInfo(canonicalPath.value, context) : canonicalPath;
     if (!target.ok) {
         if (target.error.code !== "not_found") {
             diagnostics.push({

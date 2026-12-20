@@ -1,5 +1,13 @@
 import { redactExportEntry } from "../export-redaction.js";
-function piRedactExportData(data) {
+import { existsSync, readFileSync } from "node:fs";
+import { basename, join } from "path";
+import { APP_NAME, getExportTemplateDir } from "../../config.js";
+import { getResolvedThemeColors, getThemeExportColors } from "../../modes/interactive/theme/theme.js";
+import { resolvePath } from "../../utils/paths.js";
+import { writeSessionExport } from "../export-file.js";
+import { SessionManager, loadEntriesFromFile } from "../session-manager.js";
+
+function redactHtmlSession(data) {
   return {
     header: redactExportEntry({ ...data.header, type: "session" }),
     entries: (data.entries ?? []).map(entry => redactExportEntry(entry)),
@@ -8,13 +16,7 @@ function piRedactExportData(data) {
       "Conversation export: reasoning, harness instructions, tool data, images and internal metadata omitted. User/assistant text is retained and may contain sensitive information; review before sharing. This is not a resumable archive.",
   };
 }
-import { existsSync, readFileSync } from "node:fs";
-import { basename, join } from "path";
-import { APP_NAME, getExportTemplateDir } from "../../config.js";
-import { getResolvedThemeColors, getThemeExportColors } from "../../modes/interactive/theme/theme.js";
-import { resolvePath } from "../../utils/paths.js";
-import { writeSessionExport } from "../export-file.js";
-import { SessionManager, loadEntriesFromFile } from "../session-manager.js";
+
 /** Parse a color string to RGB values. Supports hex (#RRGGBB) and rgb(r,g,b) formats. */
 function parseColor(color) {
     const hexMatch = color.match(/^#([0-9a-fA-F]{2})([0-9a-fA-F]{2})([0-9a-fA-F]{2})$/);
@@ -98,7 +100,7 @@ function generateThemeVars(themeName) {
  * Core HTML generation logic shared by both export functions.
  */
 function generateHtml(sessionData, themeName) {
-    sessionData = piRedactExportData(sessionData);
+    sessionData = redactHtmlSession(sessionData);
     const templateDir = getExportTemplateDir();
     const template = readFileSync(join(templateDir, "template.html"), "utf-8");
     const templateCss = readFileSync(join(templateDir, "template.css"), "utf-8");

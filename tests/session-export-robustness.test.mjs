@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import { exportFromFile, exportSessionToHtml } from '../core/coding-agent/src/core/export-html/index.js';
+import { writeSessionExport } from '../core/coding-agent/src/core/export-file.js';
 import { exportSessionToJsonl } from '../core/coding-agent/src/core/session-export.js';
 import { SessionManager } from '../core/coding-agent/src/core/session-manager.js';
 import registerJsonExport from '../agent/extensions/session-export-json.ts';
@@ -179,4 +180,41 @@ test('export tree handles long sessions and cyclic parents without stack overflo
   assert.equal(cyclic.getPath('a').length, 2);
   assert.equal(cyclic.buildActivePathIds('a').size, 2);
   assert.equal(cyclic.flattenTree(cyclic.buildTree(), new Set()).length, 2);
+});
+
+test('JSONL batches preserve Unicode, parent links and the previous file on a late failure', () => {
+  const dir = temp();
+  try {
+    const output = path.join(dir, 'branch.jsonl');
+    const content = 'İstanbul 🙂\n'.repeat(8000);
+    const session = SessionManager.inMemory('/tmp', undefined,
+      [header, { ...user, message: { role: 'user', content } }, assistant]);
+    fs.writeFileSync(output, 'previous export');
+    assert.throws(() => exportSessionToJsonl(session, output, () => {
+      throw new Error('trailing entries unavailable');
+    }), /trailing entries unavailable/);
+    assert.equal(fs.readFileSync(output, 'utf8'), 'previous export');
+    assert.deepEqual(fs.readdirSync(dir), ['branch.jsonl']);
+
+    exportSessionToJsonl(session, output, (parentId, timestamp) => [
+      { type: 'custom', id: 'last', customType: 'private', data: 'PRIVATE_METADATA', parentId, timestamp },
+    ]);
+    const text = fs.readFileSync(output, 'utf8');
+    assert.ok(text.endsWith('\n'));
+    assert.doesNotMatch(text, /PRIVATE_METADATA|PRIVATE_TEST_THOUGHT/);
+    const rows = text.trimEnd().split('\n').map(line => JSON.parse(line));
+    assert.deepEqual(rows.slice(1).map(row => row.parentId), [null, user.id, assistant.id]);
+    assert.equal(rows[1].message.content[0].text, content);
+    assert.equal(rows.at(-1).customType, 'export-redacted');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('export chunks can split a Unicode character at the flush boundary', () => {
+  const dir = temp();
+  try {
+    const output = path.join(dir, 'unicode.txt');
+    const prefix = 'x'.repeat(65535);
+    writeSessionExport(output, [prefix + '\uD83D', '\uDE42']);
+    assert.ok(fs.readFileSync(output, 'utf8') === prefix + '🙂');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
