@@ -417,7 +417,13 @@ pub fn find(args: FindArgs, context: Context) -> Result<Job> {
             .filter(|p| !p.is_empty())
             .unwrap_or(".");
         let search = paths::resolve(requested, &context.cwd);
-        let limit = args.limit.unwrap_or(FIND_LIMIT);
+        let limit = match args.limit {
+            Some(value) if !value.is_finite() || value.fract() != 0.0 || value < 1.0 => {
+                return Err(ToolError::new("limit must be a positive integer"));
+            }
+            Some(value) => value.min(MAX_SAFE_INTEGER as f64) as u64,
+            None => FIND_LIMIT as u64,
+        };
         let Ok(meta) = std::fs::metadata(&search) else {
             let hint = paths::missing_hint(requested, &search, &context.cwd);
             let message = format!("Path not found: {}", search.display());
@@ -477,7 +483,7 @@ pub fn find(args: FindArgs, context: Context) -> Result<Job> {
             bytes += line.len() as u64;
             found.push(line);
             // The listing is held in memory; stop long before that could matter.
-            let enough = matcher.is_some() && limit > 0.0 && found.len() as f64 >= limit;
+            let enough = matcher.is_some() && found.len() as u64 >= limit;
             !enough && bytes < 32 * 1024 * 1024
         })?;
         if let Some(code) = status
@@ -501,12 +507,12 @@ pub fn find(args: FindArgs, context: Context) -> Result<Job> {
         }
         let mut notices = Vec::new();
         let mut details = Map::new();
-        if results.len() as f64 >= limit {
+        if results.len() as u64 >= limit {
             notices.push(format!(
                 "{limit} results limit reached. Use limit={} for more, or refine pattern",
-                limit * 2.0
+                limit.saturating_mul(2)
             ));
-            details.insert("resultLimitReached".into(), json!(limit as i64));
+            details.insert("resultLimitReached".into(), json!(limit));
         }
         listing("pi-find", results.join("\n"), notices, details, None)
     }))
@@ -530,4 +536,27 @@ fn relativize(search: &Path, line: &str) -> String {
     };
     let shown = shown.trim_end_matches('/');
     format!("{shown}{}", if directory { "/" } else { "" })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn find_rejects_non_positive_or_non_integer_limits() {
+        let context = Context::new(std::env::temp_dir(), std::env::temp_dir());
+        for bad in [0.0, -5.0, 1.5, f64::NAN, f64::INFINITY] {
+            let job = find(
+                FindArgs {
+                    pattern: "*".to_owned(),
+                    path: None,
+                    limit: Some(bad),
+                },
+                context.clone(),
+            )
+            .unwrap();
+            let err = job.run(&Abort::default(), &mut |_| {}).unwrap_err();
+            assert_eq!(err.message, "limit must be a positive integer");
+        }
+    }
 }

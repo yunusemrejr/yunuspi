@@ -4,31 +4,12 @@ use serde_json::Value;
 
 /// A number as JavaScript would write it: whole values carry no fraction.
 pub(crate) fn num(value: f64) -> Value {
-    const SAFE: f64 = 9_007_199_254_740_991.0;
-    if value.fract() == 0.0 && value.abs() <= SAFE {
-        Value::from(value as i64)
-    } else {
-        Value::from(value)
-    }
-}
-
-fn normalized(value: &Value) -> Value {
-    match value {
-        Value::Number(number) => number.as_f64().map_or_else(|| value.clone(), num),
-        Value::Array(items) => items.iter().map(normalized).collect(),
-        Value::Object(fields) => Value::Object(
-            fields
-                .iter()
-                .map(|(key, item)| (key.clone(), normalized(item)))
-                .collect(),
-        ),
-        other => other.clone(),
-    }
+    yp_protocol::js::num(value)
 }
 
 /// `JSON.stringify`.
 pub(crate) fn stringify(value: &Value) -> String {
-    normalized(value).to_string()
+    yp_protocol::js::js_stringify(value)
 }
 
 /// `JSON.parse`.
@@ -38,7 +19,7 @@ pub(crate) fn parse(text: &str) -> Option<Value> {
 
 /// `String.length`, in UTF-16 units.
 pub(crate) fn length(text: &str) -> usize {
-    text.encode_utf16().count()
+    yp_protocol::js::utf16_len(text)
 }
 
 pub(crate) fn text<'a>(value: &'a Value, key: &str) -> &'a str {

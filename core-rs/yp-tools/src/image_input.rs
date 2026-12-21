@@ -169,8 +169,10 @@ pub fn process(bytes: &[u8], mime: &'static str, resize: bool) -> Result<Process
     if h > MAX_SIDE {
         (w, h) = (scaled(w, h), MAX_SIDE);
     }
+    w = w.max(1);
+    h = h.max(1);
     loop {
-        let candidate = image.resize_exact(w.max(1), h.max(1), FilterType::Lanczos3);
+        let candidate = image.resize_exact(w, h, FilterType::Lanczos3);
         if let Some((data, mime)) = fitting(&candidate) {
             // A conversion hint names what is attached, which may now be JPEG.
             for hint in &mut hints {

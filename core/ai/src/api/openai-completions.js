@@ -4,10 +4,9 @@ import { applyDeepSeekPricing, isDirectDeepSeek, providerCreatedMs } from "../ut
 import { formatProviderError, normalizeProviderError } from "../utils/error-body.js";
 import { AssistantMessageEventStream } from "../utils/event-stream.js";
 import { shortHash } from "../utils/hash.js";
-import { headersToRecord } from "../utils/headers.js";
+import { getClientApiKey, headersToRecord, resolveCacheRetention } from "../utils/headers.js";
 import { parseStreamingJson } from "../utils/json-parse.js";
 import { getPiUserAgent } from "../utils/pi-user-agent.js";
-import { getProviderEnvValue } from "../utils/provider-env.js";
 import { captureProviderRetryAdvice, retryProviderRequest } from "../utils/provider-retry.js";
 import { sanitizeSurrogates } from "../utils/sanitize-unicode.js";
 import { iterateSseMessages, SseBodyReadError } from "../utils/sse.js";
@@ -23,23 +22,6 @@ import { applyXaiUsage, isXaiBillingEndpoint } from "./xai-usage.js";
  * This is needed because Anthropic (via proxy) requires the tools param
  * to be present when messages include tool_calls or tool role messages.
  */
-function hasHeader(headers, name) {
-    if (!headers)
-        return false;
-    const expected = name.toLowerCase();
-    for (const [key, value] of Object.entries(headers)) {
-        if (key.toLowerCase() === expected && value !== null && value.trim().length > 0)
-            return true;
-    }
-    return false;
-}
-function getClientApiKey(provider, apiKey, headers) {
-    if (apiKey)
-        return apiKey;
-    if (hasHeader(headers, "authorization") || hasHeader(headers, "cf-aig-authorization"))
-        return "unused";
-    throw new Error(`No API key for provider: ${provider}`);
-}
 function hasToolHistory(messages) {
     for (const msg of messages) {
         if (msg.role === "toolResult") {
@@ -159,15 +141,6 @@ function appendOpenAIReasoningDetail(details, detail) {
 const OPENAI_COMPLETIONS_REASONING_FIELDS = ["reasoning", "reasoning_content", "reasoning_text"];
 function isOpenAICompletionsReasoningField(field) {
     return OPENAI_COMPLETIONS_REASONING_FIELDS.includes(field);
-}
-function resolveCacheRetention(cacheRetention, env) {
-    if (cacheRetention) {
-        return cacheRetention;
-    }
-    if (getProviderEnvValue("PI_CACHE_RETENTION", env) === "long") {
-        return "long";
-    }
-    return "short";
 }
 const DEEPSEEK_FINISH_REASONS = new Set(["stop", "length", "tool_calls", "content_filter", "insufficient_system_resource", "aborted"]);
 

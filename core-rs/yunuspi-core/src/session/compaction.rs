@@ -117,6 +117,7 @@ impl Session {
         instructions: Option<&str>,
         stop: &Signal,
     ) -> Result<Value, String> {
+        let _compacting = self.busy.compacting();
         self.recorder
             .emit(&json!({ "type": "compaction_start", "reason": reason }));
         let outcome = self.summarize(reason, instructions, stop).await;
@@ -295,6 +296,7 @@ impl Session {
                 let mut host = Host {
                     stop,
                     recorder: None,
+                    agent_dir: &self.runtime.config.agent_dir,
                 };
                 let result = compact(
                     preparation,

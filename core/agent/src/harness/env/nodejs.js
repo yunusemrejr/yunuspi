@@ -220,7 +220,9 @@ function getShellEnv(baseEnv, extraEnv, inheritEnv = true) {
         ...extraEnv,
     };
 }
-function killProcessTree(pid) {
+export function killProcessTree(pid) {
+    if (!Number.isSafeInteger(pid) || pid <= 0)
+        return;
     if (process.platform === "win32") {
         try {
             const child = spawn(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe"), ["/F", "/T", "/PID", String(pid)], {

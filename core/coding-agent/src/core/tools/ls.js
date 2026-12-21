@@ -35,21 +35,30 @@ export function createLsToolDefinition(cwd, options) {
                     reject(new Error("Operation aborted"));
                     return;
                 }
-                const onAbort = () => reject(new Error("Operation aborted"));
+                let settled = false;
+                const onAbort = () => settle(() => reject(new Error("Operation aborted")));
+                const settle = (fn) => {
+                    if (settled)
+                        return;
+                    settled = true;
+                    signal?.removeEventListener("abort", onAbort);
+                    fn();
+                };
                 signal?.addEventListener("abort", onAbort, { once: true });
                 (async () => {
                     try {
                         const dirPath = resolveToCwd(path || ".", ctx?.cwd || cwd);
-                        const effectiveLimit = limit ?? DEFAULT_LIMIT;
+                        const parsedLimit = typeof limit === "number" && Number.isFinite(limit) ? Math.floor(limit) : DEFAULT_LIMIT;
+                        const effectiveLimit = Math.max(1, parsedLimit);
                         // Check if path exists.
                         if (!(await ops.exists(dirPath))) {
-                            reject(new Error(withHint(`Path not found: ${dirPath}`, options?.operations ? "" : missingPathHint(path || ".", dirPath, ctx?.cwd || cwd))));
+                            settle(() => reject(new Error(withHint(`Path not found: ${dirPath}`, options?.operations ? "" : missingPathHint(path || ".", dirPath, ctx?.cwd || cwd)))));
                             return;
                         }
                         // Check if path is a directory.
                         const stat = await ops.stat(dirPath);
                         if (!stat.isDirectory()) {
-                            reject(new Error(withHint(`Not a directory: ${dirPath}`, options?.operations ? "" : fileWhereDirectoryExpectedHint(dirPath))));
+                            settle(() => reject(new Error(withHint(`Not a directory: ${dirPath}`, options?.operations ? "" : fileWhereDirectoryExpectedHint(dirPath)))));
                             return;
                         }
                         // Read directory entries.
@@ -58,7 +67,7 @@ export function createLsToolDefinition(cwd, options) {
                             entries = await ops.readdir(dirPath);
                         }
                         catch (e) {
-                            reject(new Error(`Cannot read directory: ${e.message}`));
+                            settle(() => reject(new Error(`Cannot read directory: ${e.message}`)));
                             return;
                         }
                         // Sort alphabetically, case-insensitive.
@@ -67,6 +76,10 @@ export function createLsToolDefinition(cwd, options) {
                         const results = [];
                         let entryLimitReached = false;
                         for (const entry of entries) {
+                            if (signal?.aborted) {
+                                settle(() => reject(new Error("Operation aborted")));
+                                return;
+                            }
                             if (results.length >= effectiveLimit) {
                                 entryLimitReached = true;
                                 break;
@@ -84,9 +97,8 @@ export function createLsToolDefinition(cwd, options) {
                             }
                             results.push(entry + suffix);
                         }
-                        signal?.removeEventListener("abort", onAbort);
                         if (results.length === 0) {
-                            resolve({ content: [{ type: "text", text: "(empty directory)" }], details: undefined });
+                            settle(() => resolve({ content: [{ type: "text", text: "(empty directory)" }], details: undefined }));
                             return;
                         }
                         const rawOutput = results.join("\n");
@@ -110,14 +122,13 @@ export function createLsToolDefinition(cwd, options) {
                         if (notices.length > 0) {
                             output += `\n\n[${notices.join(". ")}]`;
                         }
-                        resolve({
+                        settle(() => resolve({
                             content: [{ type: "text", text: output }],
                             details: Object.keys(details).length > 0 ? details : undefined,
-                        });
+                        }));
                     }
                     catch (e) {
-                        signal?.removeEventListener("abort", onAbort);
-                        reject(e);
+                        settle(() => reject(e));
                     }
                 })();
             });

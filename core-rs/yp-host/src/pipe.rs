@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use serde_json::Value;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::{AbortHandle, JoinSet};
@@ -19,6 +19,9 @@ use crate::host::Inner;
 const DRAIN: Duration = Duration::from_millis(500);
 /// How long after the host closed its output we wait to learn how it ended.
 const EXIT_WAIT: Duration = Duration::from_millis(200);
+/// Upper bound on one JSON line from the host (64 MiB), preventing OOM on malformed endless lines
+/// while still allowing very large tool payloads.
+const MAX_LINE_BYTES: usize = 64 * 1024 * 1024;
 
 /// Reads lines until the host closes its output (`Ok`) or breaks the protocol (`Err`).
 pub(crate) async fn read(
@@ -29,6 +32,43 @@ pub(crate) async fn read(
     let _ = ended.send(read_lines(&inner, stdout).await);
 }
 
+async fn read_line_bounded<R: AsyncBufRead + Unpin>(
+    reader: &mut R,
+    buf: &mut Vec<u8>,
+    max_bytes: usize,
+) -> std::io::Result<usize> {
+    buf.clear();
+    loop {
+        let available = reader.fill_buf().await?;
+        if available.is_empty() {
+            return Ok(buf.len());
+        }
+        if let Some(pos) = available.iter().position(|&b| b == b'\n') {
+            let take = pos + 1;
+            if buf.len() + pos > max_bytes {
+                reader.consume(take);
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("host frame exceeded maximum size of {max_bytes} bytes"),
+                ));
+            }
+            buf.extend_from_slice(&available[..take]);
+            reader.consume(take);
+            return Ok(buf.len());
+        }
+        let len = available.len();
+        if buf.len() + len > max_bytes {
+            reader.consume(len);
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("host frame exceeded maximum size of {max_bytes} bytes"),
+            ));
+        }
+        buf.extend_from_slice(available);
+        reader.consume(len);
+    }
+}
+
 async fn read_lines(inner: &Rc<Inner>, stdout: ChildStdout) -> Result<(), String> {
     let mut reader = BufReader::new(stdout);
     let mut line = Vec::new();
@@ -36,9 +76,7 @@ async fn read_lines(inner: &Rc<Inner>, stdout: ChildStdout) -> Result<(), String
     let mut calls = JoinSet::new();
     loop {
         while calls.try_join_next().is_some() {}
-        line.clear();
-        let read = reader
-            .read_until(b'\n', &mut line)
+        let read = read_line_bounded(&mut reader, &mut line, MAX_LINE_BYTES)
             .await
             .map_err(|error| format!("reading from the host failed: {error}"))?;
         if read == 0 {
@@ -144,5 +182,21 @@ fn describe(status: std::io::Result<ExitStatus>) -> String {
     match status {
         Ok(status) => status.to_string(),
         Err(error) => format!("status unknown: {error}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn read_line_bounded_enforces_limit_and_reads_valid_lines() {
+        let data = b"hello\n12345678901\n";
+        let mut reader = BufReader::new(&data[..]);
+        let mut buf = Vec::new();
+        assert_eq!(read_line_bounded(&mut reader, &mut buf, 10).await.unwrap(), 6);
+        assert_eq!(&buf, b"hello\n");
+        let err = read_line_bounded(&mut reader, &mut buf, 10).await.unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
     }
 }

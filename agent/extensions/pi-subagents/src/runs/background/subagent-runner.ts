@@ -2374,6 +2374,7 @@ async function runSingleStepInner(
 	const timeoutRecovery = writerAttemptCount > 0 && (finalResult?.timedOut === true || ctx.timeoutSignal?.aborted === true || admissionFailure?.kind === "timed_out")
 		? buildTimeoutRecoverySummary({
 			termination: "timed-out",
+			cwd: step.cwd ?? ctx.cwd,
 			evidence: finalMutationEvidence,
 			requiredOutputMissing: finalRequiredOutputMissing,
 			currentTool: finalResult?.currentTool,

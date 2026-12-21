@@ -8,6 +8,7 @@ import { normalizeProviderError } from "../utils/error-body.js";
 import { captureProviderRetryAdvice } from "../utils/provider-retry.js";
 import { AssistantMessageEventStream } from "../utils/event-stream.js";
 import { providerHeadersToRecord } from "../utils/headers.js";
+import { resolveCacheRetention } from "../utils/headers.js";
 import { parseStreamingJson } from "../utils/json-parse.js";
 import { resolveHttpProxyUrlForTarget } from "../utils/node-http-proxy.js";
 import { getProviderEnvValue } from "../utils/provider-env.js";
@@ -613,19 +614,6 @@ function mapThinkingLevelToEffort(model, level) {
         default:
             return "high";
     }
-}
-/**
- * Resolve cache retention preference.
- * Defaults to "short" and uses PI_CACHE_RETENTION for backward compatibility.
- */
-function resolveCacheRetention(cacheRetention, env) {
-    if (cacheRetention) {
-        return cacheRetention;
-    }
-    if (getProviderEnvValue("PI_CACHE_RETENTION", env) === "long") {
-        return "long";
-    }
-    return "short";
 }
 /**
  * Check if the model is an Anthropic Claude model on Bedrock.

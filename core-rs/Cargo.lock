@@ -1764,6 +1764,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "yp-ai",
+ "yp-protocol",
  "yp-tools",
 ]
 
@@ -1787,17 +1788,18 @@ name = "yp-export"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
- "ryu",
  "serde",
  "serde_json",
  "thiserror",
  "uuid",
+ "yp-protocol",
 ]
 
 [[package]]
 name = "yp-host"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "serde_json",
  "thiserror",
  "tokio",
@@ -1819,6 +1821,7 @@ dependencies = [
 name = "yp-protocol"
 version = "0.1.0"
 dependencies = [
+ "ryu",
  "serde",
  "serde_json",
  "thiserror",

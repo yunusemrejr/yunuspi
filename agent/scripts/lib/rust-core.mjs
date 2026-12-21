@@ -21,8 +21,8 @@ function readDefaultCore(agentDir, platform) {
 
 /** Flags of the JavaScript command line that `yunuspi-core` does not have: it would drop them or the prompt after them. */
 const JS_ONLY = new Set([
-  '--api-key', '--continue', '-c', '--fork', '--list-models', '--models', '--name', '-n', '--no-builtin-tools', '-nbt',
-  '--prompt-template', '--resume', '-r', '--skill', '--theme', '--use-theme', '--tui-mode', '--verbose',
+  '--api-key', '--continue', '-c', '--fork', '--help', '-h', '--list-models', '--models', '--name', '-n', '--no-builtin-tools', '-nbt',
+  '--prompt-template', '--resume', '-r', '--skill', '--theme', '--use-theme', '--tui-mode', '--verbose', '--version', '-v',
 ]);
 
 /**
@@ -32,8 +32,13 @@ const JS_ONLY = new Set([
  */
 function rustServes(entry, args) {
   if (/^rpc-entry\.js$/.test(pathsFor('win32').basename(entry ?? ''))) return true;
-  if (args.some(arg => JS_ONLY.has(arg.split('=', 1)[0]))) return false;
-  return args.some(arg => arg === '-p' || arg === '--print' || arg === '--mode' || arg === '--export');
+  const optionArgs = [];
+  for (const arg of args) {
+    if (arg === '--') break;
+    optionArgs.push(arg.split('=', 1)[0]);
+  }
+  if (optionArgs.some(flag => JS_ONLY.has(flag))) return false;
+  return optionArgs.some(flag => flag === '-p' || flag === '--print' || flag === '--mode' || flag === '--export');
 }
 
 /**

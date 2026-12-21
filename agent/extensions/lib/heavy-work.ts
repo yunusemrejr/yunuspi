@@ -4,9 +4,11 @@
  * local model waits a few seconds for its turn and then runs with a note. Load alone
  * never refuses a command, and light commands never wait.
  */
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { randomBytes } from "node:crypto";
+import { writeJsonAtomicDurable } from "./durable-fs.ts";
+import { loadHarnessConfig } from "./harness-config.ts";
 import { setTimeout as delay } from "node:timers/promises";
 import { bridgeRoot, procStartOf } from "./yunusbridge.ts";
 import { sampleSystemPressure, type SystemPressureSnapshot } from "./system-pressure.ts";
@@ -55,12 +57,21 @@ const setting = (raw: string | undefined, fallback: number, min: number, max: nu
 	return Number.isFinite(value) && value >= min && value <= max ? value : fallback;
 };
 export function heavyLimits(cores: number, env: NodeJS.ProcessEnv = process.env) {
+	let fileEntries: Record<string, { value: unknown; source: string }> = {};
+	try {
+		const loaded = loadHarnessConfig({ env });
+		if (loaded.exists) fileEntries = loaded.entries;
+	} catch { /* fall back to env/defaults */ }
+	const fileNum = (key: string, allowZero = false): number | undefined => {
+		const e = fileEntries[key];
+		return e && e.source === "file" && typeof e.value === "number" && (allowZero ? e.value >= 0 : e.value > 0) ? e.value : undefined;
+	};
 	return {
-		heavy: Math.floor(setting(env.PI_HEAVY_MACHINE, Math.max(1, Math.floor(cores / 4)), 1, 64)),
-		workers: Math.floor(setting(env.PI_WORKERS_MACHINE, 12, 1, 64)),
-		loadPerCore: setting(env.PI_LOAD_PER_CORE, 1.25, 0.25, 16),
+		heavy: Math.floor(setting(env.PI_HEAVY_MACHINE, fileNum("machine.heavy_limit") ?? Math.max(1, Math.floor(cores / 4)), 1, 64)),
+		workers: Math.floor(setting(env.PI_WORKERS_MACHINE, fileNum("machine.worker_limit") ?? 12, 1, 64)),
+		loadPerCore: setting(env.PI_LOAD_PER_CORE, fileNum("machine.load_per_core") ?? 1.25, 0.25, 16),
 		minFreePct: setting(env.PI_MIN_FREE_MEMORY_PCT, 12, 1, 80),
-		waitMs: setting(env.PI_HEAVY_WAIT_S, 20, 0, 300) * 1000,
+		waitMs: setting(env.PI_HEAVY_WAIT_S, fileNum("machine.heavy_wait_seconds", true) ?? 20, 0, 300) * 1000,
 	};
 }
 
@@ -77,28 +88,65 @@ const alive = (pid: number): boolean => {
 	catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; }
 };
 
-/** Everything registered and still running; a record whose process is gone or which is too old is removed. */
+/** Everything registered and still running; stale/dead records are removed, while unknown-shape foreign records are preserved. */
 export function liveHeavy(dir = heavyDir(), now = Date.now()): HeavyRecord[] {
 	let names: string[];
 	try { names = ready(dir) ? fs.readdirSync(dir).filter((name) => FILE.test(name)).slice(0, MAX_FILES) : []; } catch { return []; }
 	const out: HeavyRecord[] = [];
+	const openFlags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0);
 	for (const name of names) {
 		const file = path.join(dir, name);
+		const ownFile = name.startsWith("yunuspi-");
 		const drop = () => { try { fs.unlinkSync(file); } catch { /* gone already */ } };
+		let fd: number | undefined;
 		try {
-			const info = fs.lstatSync(file);
-			if (!info.isFile() || info.size > MAX_BYTES) { drop(); continue; }
-			const record = JSON.parse(fs.readFileSync(file, "utf8")) as HeavyRecord;
-			const valid = record?.v === 1 && typeof record.harness === "string" && Number.isSafeInteger(record.pid) && record.pid > 0
-				&& Number.isFinite(record.started) && (record.kind === "shell" || record.kind === "worker");
-			if (!valid || !alive(record.pid)) { drop(); continue; }
-			const start = procStartOf(record.pid);
-			const replaced = Boolean(start && record.procStart && start !== record.procStart);
+			fd = fs.openSync(file, openFlags);
+			const info = fs.fstatSync(fd);
+			if (!info.isFile() || info.size > MAX_BYTES) {
+				if (ownFile) drop();
+				continue;
+			}
+			const raw = fs.readFileSync(fd, "utf8");
+			const parsed = JSON.parse(raw) as Partial<HeavyRecord> & { since?: unknown };
+			const started = Number.isFinite(parsed?.started)
+				? (parsed.started as number)
+				: Number.isFinite(parsed?.since)
+					? (parsed.since as number)
+					: NaN;
+			const hasPid = Number.isSafeInteger(parsed?.pid) && (parsed!.pid as number) > 0;
+			const knownKind = parsed?.kind === "shell" || parsed?.kind === "worker";
+			const knownVersion = parsed?.v === 1 || parsed?.v === undefined;
+			const valid = knownVersion && typeof parsed?.harness === "string" && hasPid && Number.isFinite(started) && knownKind;
+			if (!valid) {
+				// Preserve unknown-shape/newer-version records written by sibling harnesses instead of deleting them.
+				if (ownFile) drop();
+				continue;
+			}
+			const pid = parsed.pid as number;
+			if (!alive(pid)) { drop(); continue; }
+			const start = procStartOf(pid);
+			const replaced = Boolean(start && parsed.procStart && start !== parsed.procStart);
 			// A worker's file may name only its session's process: renewed while it runs, so an old one is left over.
-			const limit = record.kind === "worker" && record.harness !== "yunuspi" ? SESSION_STALE_MS : STALE_MS;
-			if (replaced || now - record.started > limit) { drop(); continue; }
-			out.push({ ...record, label: String(record.label ?? "").replace(/[^\x20-\x7e]/g, " ").slice(0, 80) });
-		} catch (error) { if (error instanceof SyntaxError) drop(); }
+			const limit = parsed.kind === "worker" && parsed.harness !== "yunuspi" ? SESSION_STALE_MS : STALE_MS;
+			if (replaced || now - started > limit) { drop(); continue; }
+			out.push({
+				v: 1,
+				harness: parsed.harness!,
+				session: typeof parsed.session === "string" ? parsed.session : "",
+				pid,
+				...(parsed.procStart ? { procStart: parsed.procStart } : {}),
+				kind: parsed.kind!,
+				what: (parsed.what ?? "heavy") as HeavyWhat,
+				label: String(parsed.label ?? "").replace(/[^\x20-\x7e]/g, " ").slice(0, 80),
+				started,
+			});
+		} catch (error) {
+			if (error instanceof SyntaxError) drop();
+		} finally {
+			if (fd !== undefined) {
+				try { fs.closeSync(fd); } catch { /* ignore */ }
+			}
+		}
 	}
 	return out;
 }
@@ -111,10 +159,9 @@ export function registerHeavy(kind: "shell" | "worker", what: HeavyWhat, options
 	let released = false;
 	const write = (pid: number) => {
 		if (released || !ready(dir)) return;
-		const temporary = path.join(dir, `.${name}.tmp`);
 		const record: HeavyRecord = { v: 1, harness: "yunuspi", session: options.session ?? "", pid, procStart: procStartOf(pid), kind, what, label: kind === "worker" ? "worker" : what, started };
-		try { fs.writeFileSync(temporary, JSON.stringify(record), { mode: 0o600 }); fs.renameSync(temporary, path.join(dir, name)); }
-		catch { try { fs.unlinkSync(temporary); } catch { /* never written */ } }
+		try { writeJsonAtomicDurable(path.join(dir, name), record, { mode: 0o600, dirMode: 0o700, indent: null, trailingNewline: false }); }
+		catch { /* advisory record */ }
 	};
 	write(options.pid ?? process.pid);
 	return {

@@ -37,3 +37,52 @@ export function processIsAlive(pid: number): boolean | undefined {
 export function agentDir(): string {
 	return process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), ".pi", "agent");
 }
+
+/** Extract concatenated plain text from a string, message object, or content-block array. */
+export function textOf(value: unknown, joiner = "\n"): string {
+	if (typeof value === "string") return value;
+	if (Array.isArray(value)) {
+		const parts: string[] = [];
+		for (const item of value) {
+			if (typeof item === "string") parts.push(item);
+			else if (isRecord(item) && item.type === "text" && typeof item.text === "string") parts.push(item.text);
+		}
+		return parts.join(joiner);
+	}
+	if (isRecord(value)) {
+		if (typeof value.text === "string") return value.text;
+		if ("content" in value) return textOf(value.content, joiner);
+	}
+	return "";
+}
+
+/** Bound text to `maxChars` characters, appending `suffix` when truncated. */
+export function clipText(text: string, maxChars: number, suffix = "…"): string {
+	if (maxChars <= 0) return "";
+	if (text.length <= maxChars) return text;
+	const cut = Math.max(0, maxChars - suffix.length);
+	return `${text.slice(0, cut)}${suffix}`;
+}
+
+/** Read the active session id from an extension context, falling back to `fallback`. */
+export function sessionIdOf(ctx: any, fallback = "default"): string {
+	try {
+		const id = ctx?.sessionManager?.getSessionId?.() ?? ctx?.sessionId;
+		if (typeof id === "string" && id.trim().length > 0) return id.trim();
+	} catch { /* fall through */ }
+	return fallback;
+}
+
+/** Compact human-readable elapsed time (e.g. `420ms`, `12s`, `3m 4s`, `1h 2m`). */
+export function formatDurationMs(ms: number): string {
+	if (!Number.isFinite(ms) || ms <= 0) return "0s";
+	if (ms < 1000) return `${Math.round(ms)}ms`;
+	const totalSec = Math.floor(ms / 1000);
+	if (totalSec < 60) return `${totalSec}s`;
+	const mins = Math.floor(totalSec / 60);
+	const secs = totalSec % 60;
+	if (mins < 60) return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
+	const hours = Math.floor(mins / 60);
+	const remMins = mins % 60;
+	return remMins > 0 ? `${hours}h ${remMins}m` : `${hours}h`;
+}

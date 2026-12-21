@@ -359,11 +359,14 @@ impl Runner<'_, '_> {
             )));
         };
         let validated = tool
-            .prepare_arguments(call.value["arguments"].clone())
+            .prepare_arguments(call.value["arguments"].clone(), &self.env.signal)
             .await
             .and_then(|args| {
                 validate_arguments(tool.definition(), &args, &call.value["arguments"])
             });
+        if self.env.signal.is_aborted() {
+            return immediate(Finished::aborted());
+        }
         let mut args = match validated {
             Ok(args) => args,
             Err(error) => return immediate(Finished::error(error)),

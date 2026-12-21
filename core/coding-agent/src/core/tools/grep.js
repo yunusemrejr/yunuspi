@@ -79,15 +79,30 @@ export function createGrepToolDefinition(cwd, options) {
                     return;
                 }
                 let settled = false;
+                let aborted = false;
+                let stopChild = () => {};
+                const onAbort = () => {
+                    aborted = true;
+                    stopChild();
+                };
+                const detachAbort = () => {
+                    signal?.removeEventListener("abort", onAbort);
+                };
                 const settle = (fn) => {
                     if (!settled) {
                         settled = true;
+                        detachAbort();
                         fn();
                     }
                 };
+                signal?.addEventListener("abort", onAbort, { once: true });
                 (async () => {
                     try {
                         const rgPath = await ensureTool("rg");
+                        if (aborted || signal?.aborted) {
+                            settle(() => reject(new Error("Operation aborted")));
+                            return;
+                        }
                         if (!rgPath) {
                             settle(() => reject(new Error("ripgrep (rg) is not available and could not be downloaded")));
                             return;
@@ -102,8 +117,13 @@ export function createGrepToolDefinition(cwd, options) {
                             settle(() => reject(new Error(withHint(`Path not found: ${searchPath}`, customOps ? "" : missingPathHint(searchDir || ".", searchPath, ctx?.cwd || cwd)))));
                             return;
                         }
+                        if (aborted || signal?.aborted) {
+                            settle(() => reject(new Error("Operation aborted")));
+                            return;
+                        }
                         const contextValue = context && context > 0 ? context : 0;
-                        const effectiveLimit = Math.max(1, limit ?? DEFAULT_LIMIT);
+                        const parsedLimit = typeof limit === "number" && Number.isFinite(limit) ? Math.floor(limit) : DEFAULT_LIMIT;
+                        const effectiveLimit = Math.max(1, parsedLimit);
                         const formatPath = (filePath) => {
                             if (isDirectory) {
                                 const relative = path.relative(searchPath, filePath);
@@ -113,16 +133,28 @@ export function createGrepToolDefinition(cwd, options) {
                             }
                             return path.basename(filePath);
                         };
+                        const MAX_CACHE_FILES = 64;
+                        const MAX_CONTEXT_FILE_BYTES = 16 * 1024 * 1024;
                         const fileCache = new Map();
                         const getFileLines = async (filePath) => {
                             let lines = fileCache.get(filePath);
                             if (!lines) {
                                 try {
-                                    const content = await ops.readFile(filePath);
-                                    lines = content.replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
+                                    if (!customOps && (await fsStat(filePath)).size > MAX_CONTEXT_FILE_BYTES) {
+                                        lines = [];
+                                    }
+                                    else {
+                                        const content = await ops.readFile(filePath);
+                                        lines = content.replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
+                                    }
                                 }
                                 catch {
                                     lines = [];
+                                }
+                                if (fileCache.size >= MAX_CACHE_FILES) {
+                                    const oldest = fileCache.keys().next().value;
+                                    if (oldest !== undefined)
+                                        fileCache.delete(oldest);
                                 }
                                 fileCache.set(filePath, lines);
                             }
@@ -144,24 +176,21 @@ export function createGrepToolDefinition(cwd, options) {
                         let matchCount = 0;
                         let matchLimitReached = false;
                         let linesTruncated = false;
-                        let aborted = false;
                         let killedDueToLimit = false;
                         const rows = [];
                         const cleanup = () => {
                             rl.close();
-                            signal?.removeEventListener("abort", onAbort);
+                            detachAbort();
                         };
-                        const stopChild = (dueToLimit = false) => {
+                        stopChild = (dueToLimit = false) => {
                             if (!child.killed) {
                                 killedDueToLimit = dueToLimit;
                                 child.kill();
                             }
                         };
-                        const onAbort = () => {
-                            aborted = true;
+                        if (aborted || signal?.aborted) {
                             stopChild();
-                        };
-                        signal?.addEventListener("abort", onAbort, { once: true });
+                        }
                         child.stderr?.on("data", (chunk) => {
                             stderr += chunk.toString();
                         });
@@ -216,68 +245,73 @@ export function createGrepToolDefinition(cwd, options) {
                         });
                         child.on("close", async (code) => {
                             cleanup();
-                            if (aborted) {
-                                settle(() => reject(new Error("Operation aborted")));
-                                return;
-                            }
-                            if (!killedDueToLimit && code !== 0 && code !== 1) {
-                                const errorMsg = stderr.trim() || `ripgrep exited with code ${code}`;
-                                settle(() => reject(new Error(errorMsg)));
-                                return;
-                            }
-                            if (matchCount === 0) {
-                                settle(() => resolve({ content: [{ type: "text", text: "No matches found" }], details: undefined }));
-                                return;
-                            }
-                            // Format matches after streaming finishes so custom readFile() backends can be async.
-                            for (const match of matches) {
-                                if (contextValue === 0 && match.lineText !== undefined) {
-                                    const relativePath = formatPath(match.filePath);
-                                    const sanitized = match.lineText
-                                        .replace(/\r\n/g, "\n")
-                                        .replace(/\r/g, "")
-                                        .replace(/\n$/, "");
-                                    const { text: truncatedText, wasTruncated } = truncateLine(sanitized);
-                                    if (wasTruncated)
-                                        linesTruncated = true;
-                                    rows.push({ file: relativePath, line: match.lineNumber, marker: ":", text: truncatedText });
+                            try {
+                                if (aborted) {
+                                    settle(() => reject(new Error("Operation aborted")));
+                                    return;
                                 }
-                                else {
-                                    const block = await formatBlock(match.filePath, match.lineNumber);
-                                    rows.push(...block);
+                                if (!killedDueToLimit && code !== 0 && code !== 1) {
+                                    const errorMsg = stderr.trim() || `ripgrep exited with code ${code}`;
+                                    settle(() => reject(new Error(errorMsg)));
+                                    return;
                                 }
+                                if (matchCount === 0) {
+                                    settle(() => resolve({ content: [{ type: "text", text: "No matches found" }], details: undefined }));
+                                    return;
+                                }
+                                // Format matches after streaming finishes so custom readFile() backends can be async.
+                                for (const match of matches) {
+                                    if (contextValue === 0 && match.lineText !== undefined) {
+                                        const relativePath = formatPath(match.filePath);
+                                        const sanitized = match.lineText
+                                            .replace(/\r\n/g, "\n")
+                                            .replace(/\r/g, "")
+                                            .replace(/\n$/, "");
+                                        const { text: truncatedText, wasTruncated } = truncateLine(sanitized);
+                                        if (wasTruncated)
+                                            linesTruncated = true;
+                                        rows.push({ file: relativePath, line: match.lineNumber, marker: ":", text: truncatedText });
+                                    }
+                                    else {
+                                        const block = await formatBlock(match.filePath, match.lineNumber);
+                                        rows.push(...block);
+                                    }
+                                }
+                                // ripgrep searches files in parallel and prints them in whatever order they finish.
+                                rows.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
+                                const outputLines = groupMatchRows(rows);
+                                const rawOutput = outputLines.join("\n");
+                                // Apply byte truncation. There is no line limit here because the match limit already capped rows.
+                                const truncation = truncateHead(rawOutput, { maxLines: Number.MAX_SAFE_INTEGER });
+                                let output = truncation.content;
+                                const details = {};
+                                // Build actionable notices for truncation and match limits.
+                                const notices = [];
+                                if (matchLimitReached) {
+                                    notices.push(`${effectiveLimit} matches limit reached. Use limit=${effectiveLimit * 2} for more, or refine pattern`);
+                                    details.matchLimitReached = effectiveLimit;
+                                }
+                                if (truncation.truncated) {
+                                    // Full raw output stays retrievable instead of vanishing at the byte cap.
+                                    const fullOutputPath = spillToolOutput("pi-grep", rawOutput);
+                                    details.truncation = truncation;
+                                    details.fullOutputPath = fullOutputPath;
+                                    notices.push(`${formatSize(DEFAULT_MAX_BYTES)} limit reached. Full output: ${fullOutputPath}`);
+                                }
+                                if (linesTruncated) {
+                                    notices.push(`Some lines truncated to ${GREP_MAX_LINE_LENGTH} chars. Use read tool to see full lines`);
+                                    details.linesTruncated = true;
+                                }
+                                if (notices.length > 0)
+                                    output += `\n\n[${notices.join(". ")}]`;
+                                settle(() => resolve({
+                                    content: [{ type: "text", text: output }],
+                                    details: Object.keys(details).length > 0 ? details : undefined,
+                                }));
                             }
-                            // ripgrep searches files in parallel and prints them in whatever order they finish.
-                            rows.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
-                            const outputLines = groupMatchRows(rows);
-                            const rawOutput = outputLines.join("\n");
-                            // Apply byte truncation. There is no line limit here because the match limit already capped rows.
-                            const truncation = truncateHead(rawOutput, { maxLines: Number.MAX_SAFE_INTEGER });
-                            let output = truncation.content;
-                            const details = {};
-                            // Build actionable notices for truncation and match limits.
-                            const notices = [];
-                            if (matchLimitReached) {
-                                notices.push(`${effectiveLimit} matches limit reached. Use limit=${effectiveLimit * 2} for more, or refine pattern`);
-                                details.matchLimitReached = effectiveLimit;
+                            catch (err) {
+                                settle(() => reject(err instanceof Error ? err : new Error(String(err))));
                             }
-                            if (truncation.truncated) {
-                                // Full raw output stays retrievable instead of vanishing at the byte cap.
-                                const fullOutputPath = spillToolOutput("pi-grep", rawOutput);
-                                details.truncation = truncation;
-                                details.fullOutputPath = fullOutputPath;
-                                notices.push(`${formatSize(DEFAULT_MAX_BYTES)} limit reached. Full output: ${fullOutputPath}`);
-                            }
-                            if (linesTruncated) {
-                                notices.push(`Some lines truncated to ${GREP_MAX_LINE_LENGTH} chars. Use read tool to see full lines`);
-                                details.linesTruncated = true;
-                            }
-                            if (notices.length > 0)
-                                output += `\n\n[${notices.join(". ")}]`;
-                            settle(() => resolve({
-                                content: [{ type: "text", text: output }],
-                                details: Object.keys(details).length > 0 ? details : undefined,
-                            }));
                         });
                     }
                     catch (err) {

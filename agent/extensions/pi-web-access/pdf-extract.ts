@@ -232,59 +232,63 @@ export async function extractPDFToMarkdown(
 	const pdf = await getDocumentProxy(new Uint8Array(buffer), {
 		verbosity: VerbosityLevel.ERRORS,
 	});
-	const metadata = await pdf.getMetadata();
-	const metadataInfo =
-		metadata.info && typeof metadata.info === "object"
-			? (metadata.info as Record<string, unknown>)
-			: null;
+	try {
+		const metadata = await pdf.getMetadata();
+		const metadataInfo =
+			metadata.info && typeof metadata.info === "object"
+				? (metadata.info as Record<string, unknown>)
+				: null;
 
-	const metaTitle =
-		typeof metadataInfo?.Title === "string" ? metadataInfo.Title : undefined;
-	const metaAuthor =
-		typeof metadataInfo?.Author === "string" ? metadataInfo.Author : undefined;
-	const title = metaTitle?.trim() || urlTitle;
-	const pagesToExtract = Math.min(pdf.numPages, safeMaxPages);
-	const truncated = pdf.numPages > safeMaxPages;
-	const pages: { pageNum: number; text: string }[] = [];
+		const metaTitle =
+			typeof metadataInfo?.Title === "string" ? metadataInfo.Title : undefined;
+		const metaAuthor =
+			typeof metadataInfo?.Author === "string" ? metadataInfo.Author : undefined;
+		const title = metaTitle?.trim() || urlTitle;
+		const pagesToExtract = Math.min(pdf.numPages, safeMaxPages);
+		const truncated = pdf.numPages > safeMaxPages;
+		const pages: { pageNum: number; text: string }[] = [];
 
-	for (let i = 1; i <= pagesToExtract; i++) {
-		const page = await pdf.getPage(i);
-		const textContent = await page.getTextContent();
-		const pageText = textContent.items
-			.map((item: unknown) => {
-				const textItem = item as { str?: string };
-				return textItem.str || "";
-			})
-			.join(" ")
-			.replace(/\s+/g, " ")
-			.trim();
+		for (let i = 1; i <= pagesToExtract; i++) {
+			const page = await pdf.getPage(i);
+			const textContent = await page.getTextContent();
+			const pageText = textContent.items
+				.map((item: unknown) => {
+					const textItem = item as { str?: string };
+					return textItem.str || "";
+				})
+				.join(" ")
+				.replace(/\s+/g, " ")
+				.trim();
 
-		if (pageText) {
-			pages.push({ pageNum: i, text: pageText });
+			if (pageText) {
+				pages.push({ pageNum: i, text: pageText });
+			}
 		}
-	}
 
-	const bodyLines: string[] = [];
-	for (let i = 0; i < pages.length; i++) {
-		if (i > 0) {
-			bodyLines.push("");
-			bodyLines.push(`<!-- Page ${pages[i].pageNum} -->`);
-			bodyLines.push("");
+		const bodyLines: string[] = [];
+		for (let i = 0; i < pages.length; i++) {
+			if (i > 0) {
+				bodyLines.push("");
+				bodyLines.push(`<!-- Page ${pages[i].pageNum} -->`);
+				bodyLines.push("");
+			}
+			bodyLines.push(pages[i].text);
 		}
-		bodyLines.push(pages[i].text);
-	}
 
-	return writeMarkdownResult({
-		markdownBody: bodyLines.join("\n"),
-		title,
-		pages: pdf.numPages,
-		outputDir,
-		filename,
-		url,
-		metaAuthor,
-		truncated,
-		pagesToExtract,
-	});
+		return await writeMarkdownResult({
+			markdownBody: bodyLines.join("\n"),
+			title,
+			pages: pdf.numPages,
+			outputDir,
+			filename,
+			url,
+			metaAuthor,
+			truncated,
+			pagesToExtract,
+		});
+	} finally {
+		await pdf.destroy?.().catch(() => {});
+	}
 }
 
 async function writeMarkdownResult(options: {
@@ -321,8 +325,9 @@ async function writeMarkdownResult(options: {
 	}
 
 	const content = lines.join("\n");
+	const uniqueTag = `${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 	const outputFilename =
-		options.filename || sanitizeFilename(options.title) + ".md";
+		options.filename || `${sanitizeFilename(options.title)}-${uniqueTag}.md`;
 	const outputPath = join(options.outputDir, outputFilename);
 
 	await mkdir(options.outputDir, { recursive: true });

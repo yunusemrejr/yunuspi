@@ -4,26 +4,11 @@ use serde_json::Value;
 
 /// A number as JavaScript holds it: whole values carry no fraction.
 pub(super) fn number(value: f64) -> Value {
-    const SAFE: f64 = 9_007_199_254_740_991.0;
-    if value.fract() == 0.0 && value.abs() <= SAFE {
-        Value::from(value as i64)
-    } else {
-        Value::from(value)
-    }
+    yp_protocol::js::js_number(value)
 }
 
 pub(super) fn normalized(value: &Value) -> Value {
-    match value {
-        Value::Number(n) => n.as_f64().map_or_else(|| value.clone(), number),
-        Value::Array(items) => items.iter().map(normalized).collect(),
-        Value::Object(fields) => Value::Object(
-            fields
-                .iter()
-                .map(|(key, item)| (key.clone(), normalized(item)))
-                .collect(),
-        ),
-        other => other.clone(),
-    }
+    yp_protocol::js::js_normalized(value)
 }
 
 /// `String(value)` for a scalar.
@@ -70,7 +55,7 @@ pub(super) fn head(text: &str, units: usize) -> &str {
 }
 
 pub(super) fn length(text: &str) -> usize {
-    text.encode_utf16().count()
+    yp_protocol::js::utf16_len(text)
 }
 
 /// TypeBox's string length: marks, selectors and joined sequences count with their base.

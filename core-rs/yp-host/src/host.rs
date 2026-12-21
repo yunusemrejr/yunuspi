@@ -8,6 +8,8 @@ use std::path::PathBuf;
 use std::pin::Pin;
 use std::process::Stdio;
 use std::rc::Rc;
+#[cfg(unix)]
+use std::sync::{Mutex, PoisonError};
 use std::task::{Context, Poll};
 
 use serde_json::{Value, json};
@@ -17,6 +19,50 @@ use tokio::task::AbortHandle;
 
 use crate::frame::{Frame, encode};
 use crate::pipe;
+
+#[cfg(unix)]
+static HOST_PGIDS: Mutex<Vec<libc::pid_t>> = Mutex::new(Vec::new());
+
+#[cfg(unix)]
+fn register_pgid(pgid: libc::pid_t) {
+    HOST_PGIDS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(pgid);
+}
+
+#[cfg(unix)]
+fn unregister_pgid(pgid: libc::pid_t) {
+    HOST_PGIDS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .retain(|&other| other != pgid);
+}
+
+#[cfg(unix)]
+fn kill_process_group(pgid: libc::pid_t) {
+    if pgid > 0 {
+        // SAFETY: sending SIGKILL to our child's dedicated process group (`-pgid`).
+        unsafe {
+            libc::kill(-pgid, libc::SIGKILL);
+        }
+    }
+}
+
+/// Kills every running extension host process group, for signal-exit cleanup.
+pub fn kill_running_hosts() {
+    #[cfg(unix)]
+    {
+        let pgids = std::mem::take(
+            &mut *HOST_PGIDS
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+        for pgid in pgids {
+            kill_process_group(pgid);
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum HostError {
@@ -132,10 +178,12 @@ impl Inner {
     }
 }
 
-/// The running host. Dropping it kills the process.
+/// The running host. Dropping it kills the process and its process group.
 pub struct Host {
     inner: Rc<Inner>,
     tasks: [AbortHandle; 3],
+    #[cfg(unix)]
+    pgid: Option<libc::pid_t>,
 }
 
 impl Host {
@@ -150,6 +198,17 @@ impl Host {
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
             .kill_on_drop(true);
+        #[cfg(unix)]
+        // SAFETY: `setsid` is async-signal-safe and puts the host and any grandchildren in their
+        // own process group so `Host::drop` and signal exit can reap the whole tree.
+        unsafe {
+            command.pre_exec(|| {
+                if libc::setsid() == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
         #[cfg(windows)]
         command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
         let mut child = command.spawn().map_err(|error| {
@@ -159,7 +218,21 @@ impl Host {
                 launch.script.display()
             ))
         })?;
+        #[cfg(unix)]
+        let pgid = child
+            .id()
+            .and_then(|id| libc::pid_t::try_from(id).ok())
+            .filter(|&id| id > 0);
+        #[cfg(unix)]
+        if let Some(pgid) = pgid {
+            register_pgid(pgid);
+        }
         let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+            #[cfg(unix)]
+            if let Some(pgid) = pgid {
+                unregister_pgid(pgid);
+                kill_process_group(pgid);
+            }
             return Err(HostError::Spawn("the host has no pipes".into()));
         };
         let (lines, queue) = mpsc::unbounded_channel();
@@ -188,6 +261,8 @@ impl Host {
                 writer.abort_handle(),
                 supervisor.abort_handle(),
             ],
+            #[cfg(unix)]
+            pgid,
         })
     }
 
@@ -249,6 +324,11 @@ impl Host {
 impl Drop for Host {
     fn drop(&mut self) {
         self.inner.fail("the host was closed".into(), false);
+        #[cfg(unix)]
+        if let Some(pgid) = self.pgid.take() {
+            unregister_pgid(pgid);
+            kill_process_group(pgid);
+        }
         for task in &self.tasks {
             task.abort();
         }

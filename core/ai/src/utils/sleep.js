@@ -1,14 +1,18 @@
-export function sleep(ms, signal) {
+export function sleep(ms, signal, makeAbortError) {
+    const abortError = () => (makeAbortError ? makeAbortError() : signal?.reason);
     return new Promise((resolve, reject) => {
-        signal.throwIfAborted();
+        if (signal?.aborted) {
+            reject(abortError());
+            return;
+        }
         const onAbort = () => {
             clearTimeout(timeout);
-            reject(signal.reason);
+            reject(abortError());
         };
         const timeout = setTimeout(() => {
-            signal.removeEventListener("abort", onAbort);
+            signal?.removeEventListener("abort", onAbort);
             resolve();
         }, ms);
-        signal.addEventListener("abort", onAbort, { once: true });
+        signal?.addEventListener("abort", onAbort, { once: true });
     });
 }

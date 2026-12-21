@@ -13,6 +13,7 @@
  * user must sign in again.
  */
 import { pollOAuthDeviceCodeFlow } from "./device-code.js";
+import { readJson, requestSignal, trustedHttpUrl } from "./shared.js";
 // Muse Code CLI client id.
 const CLIENT_ID = "1031625952748946";
 const AUTH_HOST = "https://auth.meta.com";
@@ -21,18 +22,6 @@ const DEVICE_TOKEN_URL = `${AUTH_HOST}/oidc/device/token/`;
 const API_KEY_MINT_URL = "https://api.meta.ai/muse-code/key";
 const API_KEY_LIFETIME_MS = 24 * 60 * 60 * 1000;
 const REQUEST_TIMEOUT_MS = 30 * 1000;
-function requestSignal(signal) {
-    return AbortSignal.any([AbortSignal.timeout(REQUEST_TIMEOUT_MS), signal]);
-}
-async function readJson(response) {
-    try {
-        const json = await response.json();
-        return json && typeof json === "object" ? json : null;
-    }
-    catch {
-        return null;
-    }
-}
 function errorDetail(json) {
     for (const key of ["error_description", "detail", "message", "error"]) {
         const value = json?.[key];
@@ -40,20 +29,6 @@ function errorDetail(json) {
             return `: ${value.trim()}`;
     }
     return "";
-}
-/** The verification URI is opened in the user's browser; only http(s) URLs are trusted. */
-function trustedHttpUrl(value) {
-    if (typeof value !== "string" || !value)
-        return null;
-    try {
-        const url = new URL(value);
-        if (url.protocol !== "https:" && url.protocol !== "http:")
-            return null;
-        return url.href;
-    }
-    catch {
-        return null;
-    }
 }
 function positiveNumber(value) {
     return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;

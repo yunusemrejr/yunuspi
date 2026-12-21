@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
+import { writeFileAtomicDurableAsync } from './lib/durable-fs.ts';
 import { MlEngine } from './lib/ml/engine.ts';
 import { ML_ALGORITHMS, ML_ALGORITHM_IDS, isMlAlgorithmId, normalizeMlSettings, resolveAgentDir, summarizeMlSettings } from './lib/ml/config.ts';
 
@@ -86,8 +86,8 @@ export default function mlEngineExtension(pi: any) {
   async function saveSettings(mutator: (settings: ReturnType<typeof normalizeMlSettings>) => void) {
     const task = settingsQueue.catch(() => {}).then(async () => {
       let root: Record<string, any>; try { const raw = JSON.parse(await fs.readFile(settingsPath, 'utf8')); if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Invalid settings file'); root = raw; } catch (e: any) { if (e?.code !== 'ENOENT') throw e; root = {}; }
-      const ml = normalizeMlSettings(root.ml); mutator(ml); root.ml = ml; await fs.mkdir(agentDir, { recursive: true }); const tmp = `${settingsPath}.${randomUUID()}.tmp`;
-      try { await fs.writeFile(tmp, `${JSON.stringify(root, null, 2)}\n`, { flag: 'wx', mode: 0o600 }); await fs.rename(tmp, settingsPath); } finally { await fs.unlink(tmp).catch(() => {}); }
+      const ml = normalizeMlSettings(root.ml); mutator(ml); root.ml = ml;
+      await writeFileAtomicDurableAsync(settingsPath, `${JSON.stringify(root, null, 2)}\n`, { mode: 0o600, dirMode: 0o700 });
       engine.updateSettings(ml);
     }); settingsQueue = task; return task;
   }

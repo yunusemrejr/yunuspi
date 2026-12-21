@@ -24,6 +24,7 @@
     "pretest:quick": "npm run build:core",
     "test:quick": "node scripts/test.mjs --quick",
     "check:public": "node scripts/check-public.mjs",
+    "cache:audit": "node agent/scripts/cache-audit.mjs",
     "prepare:hooks": "git config core.hooksPath .githooks",
     "build:core": "node scripts/build-core.mjs",
     "test:fork": "node --test tests/core-independence.test.mjs",

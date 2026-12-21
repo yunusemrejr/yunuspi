@@ -210,6 +210,7 @@ function shellTokensUncached(source: string): ShellToken[] {
 			flush();
 			let raw = c;
 			if (source[i + 1] === c && /[|&<>]/.test(c)) raw += source[++i];
+			else if ((c === ">" && source[i + 1] === "|") || (c === "<" && source[i + 1] === ">")) raw += source[++i];
 			tokens.push({ raw, operator: true });
 			continue;
 		}
@@ -227,32 +228,76 @@ function shellTokensUncached(source: string): ShellToken[] {
 const isPidLookup = (run: ParsedCommand): boolean =>
 	run.name === "pgrep" || run.name === "pidof" || run.name === "lsof" && run.values.some((value) => /^-[a-zA-Z]*t/.test(value ?? ""));
 
+/** Extract top-level `$(...)` (with balanced nested parentheses and quotes) and `` `...` `` bodies.
+ * Unbalanced `$(` slices through end-of-word so the inner command is still inspected rather than skipped. */
 function shellSubstitutions(word: string): string[] {
-	const mask = word.split("");
+	const results: string[] = [];
 	let quote = "";
 	for (let i = 0; i < word.length; i++) {
-		if (word[i] === "\\" && quote !== "'") {
-			mask[i] = " ";
-			if (i + 1 < mask.length) mask[++i] = " ";
+		const c = word[i];
+		if (c === "\\" && quote !== "'") {
+			i++;
 			continue;
 		}
-		if (word[i] === "'" && quote !== '"') {
+		if (c === "'" && quote !== '"') {
 			quote = quote ? "" : "'";
-			mask[i] = " ";
 			continue;
 		}
-		if (quote === "'") {
-			mask[i] = " ";
+		if (quote === "'") continue;
+		if (c === '"') {
+			quote = quote ? "" : '"';
 			continue;
 		}
-		if (word[i] === '"') quote = quote ? "" : '"';
+		if (c === "$" && word[i + 1] === "(") {
+			const start = i + 2;
+			let depth = 1;
+			let innerQuote = "";
+			let j = start;
+			for (; j < word.length && depth > 0; j++) {
+				const ch = word[j];
+				if (ch === "\\" && innerQuote !== "'") {
+					j++;
+					continue;
+				}
+				if (ch === "'" && innerQuote !== '"') {
+					innerQuote = innerQuote ? "" : "'";
+					continue;
+				}
+				if (innerQuote === "'") continue;
+				if (ch === '"') {
+					innerQuote = innerQuote ? "" : '"';
+					continue;
+				}
+				if (ch === "`") {
+					j++;
+					while (j < word.length) {
+						if (word[j] === "\\") { j += 2; continue; }
+						if (word[j] === "`") break;
+						j++;
+					}
+					continue;
+				}
+				if (ch === "(") depth++;
+				else if (ch === ")") depth--;
+			}
+			const end = depth === 0 ? j - 1 : word.length;
+			results.push(word.slice(start, end));
+			i = depth === 0 ? j - 1 : word.length - 1;
+			continue;
+		}
+		if (c === "`") {
+			const start = i + 1;
+			let j = start;
+			while (j < word.length) {
+				if (word[j] === "\\") { j += 2; continue; }
+				if (word[j] === "`") break;
+				j++;
+			}
+			results.push(word.slice(start, j));
+			i = j;
+		}
 	}
-	return [...mask.join("").matchAll(/\$\(([^()]*)\)|`([^`]*)`/g)].map((m) =>
-		word.slice(
-			m.index + (m[1] === undefined ? 1 : 2),
-			m.index + m[0].length - 1,
-		),
-	);
+	return results;
 }
 
 function shellValue(
@@ -996,7 +1041,7 @@ function assessShell(
 					operand = tokens[++i]?.raw;
 				if (op === "<<" && operand === "<") hereString = tokens[++i]?.raw;
 				else if (op === "<" && operand && !tokens[i].operator) stdinFile = operand;
-				if (operand && [">", ">>"].includes(op)) {
+				if (operand && [">", ">>", ">|", "<>"].includes(op)) {
 					if (args.length && /^\d+$/.test(args.at(-1)!)) args.pop();
 					if (operand !== "/dev/null" && !/^\d+$/.test(operand))
 						redirects.push(operand);
@@ -1518,12 +1563,16 @@ function assessShell(
 			].includes(name)
 		)
 			return;
-		const optionValues = values.slice(
-			0,
-			values.includes("--") ? values.indexOf("--") : values.length,
-		);
-		if (optionValues.includes("--help") || optionValues.includes("--version"))
-			return;
+		// Only short-circuit --help/--version when it appears before any non-option operand
+		// and not for perl (which uses -h and treats --help as a script argument after -e/-pe).
+		if (name !== "perl") {
+			let leadingHelp = false;
+			for (const val of values) {
+				if (val === "--" || !val?.startsWith("-")) break;
+				if (val === "--help" || val === "--version") { leadingHelp = true; break; }
+			}
+			if (leadingHelp) return;
+		}
 		const targets: string[] = [];
 		let afterOptions = false,
 			destination: string | undefined;

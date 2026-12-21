@@ -398,3 +398,125 @@ export function retryGoogleRequest(request, options) {
         signal: options?.signal,
     });
 }
+export function isGemma4Model(model) {
+    return /gemma-?4/.test(model.id.toLowerCase());
+}
+export function isGemini3ProModel(model) {
+    return /gemini-3(?:\.\d+)?-pro/.test(model.id.toLowerCase());
+}
+export function isGemini3FlashModel(model) {
+    const id = model.id.toLowerCase();
+    return /gemini-3(?:\.\d+)?-flash/.test(id) || id === "gemini-flash-latest" || id === "gemini-flash-lite-latest";
+}
+export function getGoogleDisabledThinkingConfig(model, mapLevel = (level) => level) {
+    // Google docs: Gemini 3.1 Pro cannot disable thinking, and Gemini 3 Flash / Flash-Lite
+    // do not support full thinking-off either. Use the lowest supported thinkingLevel
+    // without includeThoughts so hidden thinking remains invisible to pi.
+    if (isGemini3ProModel(model)) {
+        return { thinkingLevel: mapLevel("LOW") };
+    }
+    if (isGemini3FlashModel(model) || isGemma4Model(model)) {
+        return { thinkingLevel: mapLevel("MINIMAL") };
+    }
+    if (model.id.toLowerCase().includes("2.5-pro")) {
+        // Gemini 2.5 Pro cannot disable thinking (thinkingBudget = 0 returns HTTP 400);
+        // use its minimum budget (128) without includeThoughts.
+        return { thinkingBudget: 128 };
+    }
+    return { thinkingBudget: 0 };
+}
+export function getGoogleThinkingLevel(effort, model) {
+    if (isGemini3ProModel(model)) {
+        const isGemini31 = /gemini-3\.[1-9]/.test(model.id.toLowerCase());
+        switch (effort) {
+            case "minimal":
+            case "low":
+                return "LOW";
+            case "medium":
+                return isGemini31 ? "MEDIUM" : "HIGH";
+            case "high":
+                return "HIGH";
+        }
+    }
+    if (isGemma4Model(model)) {
+        switch (effort) {
+            case "minimal":
+            case "low":
+                return "MINIMAL";
+            case "medium":
+                return "HIGH";
+            case "high":
+                return "HIGH";
+        }
+    }
+    switch (effort) {
+        case "minimal":
+            return "MINIMAL";
+        case "low":
+            return "LOW";
+        case "medium":
+            return "MEDIUM";
+        case "high":
+            return "HIGH";
+    }
+}
+export function getGoogleBudget(model, level, customBudgets) {
+    if (customBudgets?.[level] !== undefined) {
+        return customBudgets[level];
+    }
+    if (model.id.includes("2.5-pro")) {
+        return { minimal: 128, low: 2048, medium: 8192, high: 32768 }[level];
+    }
+    if (model.id.includes("2.5-flash-lite")) {
+        return { minimal: 512, low: 2048, medium: 8192, high: 24576 }[level];
+    }
+    if (model.id.includes("2.5-flash")) {
+        return { minimal: 128, low: 2048, medium: 8192, high: 24576 }[level];
+    }
+    return -1;
+}
+export function buildGoogleParams(model, context, options = {}, mapLevel = (level) => level) {
+    const contents = convertMessages(model, context);
+    const generationConfig = {};
+    if (options.temperature !== undefined) {
+        generationConfig.temperature = options.temperature;
+    }
+    if (options.maxTokens !== undefined) {
+        generationConfig.maxOutputTokens = options.maxTokens;
+    }
+    const supportsStrictMode = supportsGoogleStrictToolSampling(model.id);
+    const functionCallingMode = context.tools?.length
+        ? resolveGoogleFunctionCallingMode(context.tools, options.toolChoice, supportsStrictMode)
+        : undefined;
+    const config = {
+        ...(Object.keys(generationConfig).length > 0 && generationConfig),
+        ...(context.systemPrompt && { systemInstruction: sanitizeSurrogates(context.systemPrompt) }),
+        ...(context.tools &&
+            context.tools.length > 0 && {
+            tools: convertTools(context.tools, false, supportsStrictMode),
+        }),
+        ...(functionCallingMode !== undefined && {
+            toolConfig: { functionCallingConfig: { mode: functionCallingMode } },
+        }),
+    };
+    if (options.thinking?.enabled && model.reasoning) {
+        const thinkingConfig = { includeThoughts: true };
+        if (options.thinking.level !== undefined) {
+            thinkingConfig.thinkingLevel = mapLevel(options.thinking.level);
+        }
+        else if (options.thinking.budgetTokens !== undefined) {
+            thinkingConfig.thinkingBudget = options.thinking.budgetTokens;
+        }
+        config.thinkingConfig = thinkingConfig;
+    }
+    else if (model.reasoning && options.thinking && !options.thinking.enabled) {
+        config.thinkingConfig = getGoogleDisabledThinkingConfig(model, mapLevel);
+    }
+    if (options.signal) {
+        if (options.signal.aborted) {
+            throw new Error("Request aborted");
+        }
+        config.abortSignal = options.signal;
+    }
+    return { model: model.id, contents, config };
+}

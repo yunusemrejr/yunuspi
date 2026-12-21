@@ -1,13 +1,15 @@
 //! The RPC protocol of `modes/rpc`: one JSON command per line in, responses and events out.
 
-use std::cell::Cell;
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::process::ExitCode;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, BufReader};
+use tokio::sync::Mutex as AsyncMutex;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, timeout_at};
@@ -20,6 +22,9 @@ use crate::session::{Origin, Refresh, Report, Routed, Session, user_message};
 
 /// How long the end of input waits for the extensions to answer a `new_session` check.
 const DRAIN: Duration = Duration::from_secs(5);
+/// Upper bound on one JSON-RPC input line (64 MiB), preventing OOM on malformed endless lines
+/// while still allowing very large prompt/image payloads.
+const MAX_RPC_LINE_BYTES: usize = 64 * 1024 * 1024;
 
 const SUPPORTED: &str = "prompt, steer, follow_up, abort, clear_queue, get_state, get_messages, \
     get_session_stats, get_commands, get_available_models, refresh_models, set_model, \
@@ -73,8 +78,13 @@ impl Numbering {
 struct Server {
     current: Rc<Current>,
     session: Rc<Session>,
-    work: Option<Work>,
-    compacting: Rc<Cell<bool>>,
+    work: Rc<RefCell<Option<Work>>>,
+    /// Pending prompt admission tasks (awaiting `prompt_gate` or `route_input`), so `abort`,
+    /// `finish` and `busy` track them cleanly.
+    admitting: Rc<RefCell<Vec<(Aborter, JoinHandle<()>)>>>,
+    /// Serializes host `route_input` + start/queue admission so concurrent prompts never race
+    /// into `AgentError::Busy` or spawn untracked run tasks.
+    prompt_gate: Arc<AsyncMutex<()>>,
     /// Where a `new_session` check by the extensions reports back.
     verdicts: UnboundedSender<Verdict>,
     /// The `new_session` commands in arrival order. The first is being checked by the
@@ -118,16 +128,37 @@ fn field<'a>(command: &'a Value, key: &str) -> Result<&'a str, String> {
 }
 
 impl Server {
+    fn prune_admitting(&self) {
+        self.admitting
+            .borrow_mut()
+            .retain(|(_, task)| !task.is_finished());
+    }
+
     fn busy(&self) -> bool {
+        self.prune_admitting();
         self.work
+            .borrow()
             .as_ref()
             .is_some_and(|work| !work.task.is_finished())
+            || !self.admitting.borrow().is_empty()
             || self.session.is_running()
     }
 
     /// Lets the run in progress end, as a quit does.
     async fn finish(&mut self) {
-        if let Some(work) = self.work.take()
+        loop {
+            let pending = std::mem::take(&mut *self.admitting.borrow_mut());
+            if pending.is_empty() {
+                break;
+            }
+            for (_, task) in pending {
+                if let Err(error) = task.await {
+                    eprintln!("The prompt admission ended abnormally: {error}");
+                }
+            }
+        }
+        let work = self.work.borrow_mut().take();
+        if let Some(work) = work
             && let Err(error) = work.task.await
         {
             eprintln!("The run ended abnormally: {error}");
@@ -135,22 +166,46 @@ impl Server {
         self.session.idle().await;
     }
 
-    async fn stop(&mut self) {
-        let Some(work) = self.work.take() else {
-            return;
-        };
-        if !work.task.is_finished() {
-            work.stop.abort();
-            self.session.abort();
+    /// Lets pending prompt admissions finish up to `deadline` (used on stdin EOF so piped
+    /// commands like `/hello` answer before teardown).
+    async fn drain_admitting(&mut self, deadline: Instant) {
+        let pending = std::mem::take(&mut *self.admitting.borrow_mut());
+        let mut leftover = Vec::new();
+        for (aborter, mut task) in pending {
+            if timeout_at(deadline, &mut task).await.is_err() {
+                leftover.push((aborter, task));
+            }
         }
-        if let Err(error) = work.task.await {
-            eprintln!("The run ended abnormally: {error}");
+        if !leftover.is_empty() {
+            self.admitting.borrow_mut().extend(leftover);
+        }
+    }
+
+    async fn stop(&mut self) {
+        let pending = std::mem::take(&mut *self.admitting.borrow_mut());
+        for (aborter, _) in &pending {
+            aborter.abort();
+        }
+        for (_, task) in pending {
+            if let Err(error) = task.await {
+                eprintln!("The prompt admission ended abnormally: {error}");
+            }
+        }
+        let work = self.work.borrow_mut().take();
+        if let Some(work) = work {
+            if !work.task.is_finished() {
+                work.stop.abort();
+                self.session.abort();
+            }
+            if let Err(error) = work.task.await {
+                eprintln!("The run ended abnormally: {error}");
+            }
         }
     }
 
     fn prompt(&mut self, id: Value, command: &Value) -> Result<(), String> {
         let prompt = user_message(field(command, "message")?, command.get("images"));
-        let numbering = self.numbering(command, &prompt)?;
+        let numbering = self.numbering(command)?;
         if let Some(Numbering::Saved(saved)) = &numbering {
             // A saved message that was sent or delivered already is not sent twice.
             if let Some(status) = self.session.reserve_input(saved)? {
@@ -173,7 +228,7 @@ impl Server {
 
     /// How the app numbered the message, if it did: the app's id for a message of its own, or the
     /// id of a saved one it sends again (which is also what `message_start` carries back).
-    fn numbering(&self, command: &Value, prompt: &Value) -> Result<Option<Numbering>, String> {
+    fn numbering(&self, command: &Value) -> Result<Option<Numbering>, String> {
         let valid = |key: &str, error: &str| -> Result<Option<String>, String> {
             let Some(id) = command.get(key).filter(|id| !id.is_null()) else {
                 return Ok(None);
@@ -190,7 +245,6 @@ impl Server {
             (None, Some(id)) => Numbering::Own(id),
             (None, None) => return Ok(None),
         };
-        self.session.expect_input(prompt, numbering.id());
         Ok(Some(numbering))
     }
 
@@ -205,13 +259,10 @@ impl Server {
             return self.prompt_through_host(id, command, numbering.cloned());
         }
         let answer = |what: &str| numbering.map(|numbering| numbering.answer(what));
-        if let Some(Numbering::Saved(saved)) = numbering {
-            self.session.resend(saved, &prompt);
+        if self.session.is_compacting() {
+            return Err("Cannot take a prompt while compacting".to_owned());
         }
         if self.busy() {
-            if self.compacting.get() {
-                return Err("Cannot take a prompt while compacting".to_owned());
-            }
             let follow_up = match command["streamingBehavior"].as_str() {
                 Some("steer") => false,
                 Some("followUp") => true,
@@ -221,36 +272,59 @@ impl Server {
             };
             let text = field(command, "message")?;
             let saved = numbering.and_then(Numbering::saved);
-            self.session
-                .queue_prompt(follow_up, prompt, (text, command.get("images")), saved)?;
+            if let Some(Numbering::Saved(saved_id)) = numbering {
+                self.session.resend(saved_id, &prompt);
+            }
+            if let Some(numbering) = numbering {
+                self.session.expect_input(&prompt, numbering.id());
+            }
+            if let Err(error) = self
+                .session
+                .queue_prompt(follow_up, prompt.clone(), (text, command.get("images")), saved)
+            {
+                if numbering.is_some() {
+                    self.session.unexpect_input(&prompt);
+                }
+                return Err(error);
+            }
             respond(&id, "prompt", Ok(answer("queued")));
             return Ok(());
         }
         self.session.check_credentials()?;
+        let Some(run) = self.session.try_begin_run() else {
+            return Err("Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message.".to_owned());
+        };
+        if let Some(Numbering::Saved(saved)) = numbering {
+            self.session.resend(saved, &prompt);
+        }
+        if let Some(numbering) = numbering {
+            self.session.expect_input(&prompt, numbering.id());
+        }
         respond(&id, "prompt", Ok(answer("started")));
         let (aborter, stop) = abort_pair();
         let session = self.session.clone();
         let task = tokio::task::spawn_local(async move {
-            if let Err(error) = session.prompt(prompt, &stop).await {
-                respond(&id, "prompt", Err(error));
+            if let Err(error) = session.run_begun_prompt(run, prompt, &stop).await {
+                session.notice("error", &error);
             }
         });
-        self.work = Some(Work {
+        *self.work.borrow_mut() = Some(Work {
             stop: aborter,
             task,
         });
         Ok(())
     }
 
-    /// A prompt with extensions: the text goes through the `input` pipeline first, beside the
-    /// command reader, so an extension command that waits does not hold up `abort`.
+    /// A prompt with extensions: admission is serialized through `prompt_gate` beside the
+    /// command reader so concurrent prompts queue cleanly behind the first without racing into
+    /// `AgentError::Busy`, while `abort` can still interrupt an extension command that waits.
     fn prompt_through_host(
         &mut self,
         id: Value,
         command: &Value,
         numbering: Option<Numbering>,
     ) -> Result<(), String> {
-        if self.busy() && self.compacting.get() {
+        if self.session.is_compacting() {
             return Err("Cannot take a prompt while compacting".to_owned());
         }
         let text = field(command, "message")?.to_owned();
@@ -267,19 +341,36 @@ impl Server {
             let numbering = numbering.clone();
             move |what: &str| numbering.as_ref().map(|numbering| numbering.answer(what))
         };
-        let idle = !self.busy();
-        let (aborter, stop) = abort_pair();
+        let (admit_aborter, admit_stop) = abort_pair();
         let session = self.session.clone();
+        let current = self.current.clone();
+        let work_slot = self.work.clone();
+        let gate = self.prompt_gate.clone();
         let task = tokio::task::spawn_local(async move {
-            // A saved message that does not start must be free to be sent again.
-            let refuse = |error: String| {
+            // A saved message that does not start must be free to be sent again, and an accepted
+            // host request that is refused or aborted must be cleared from `acceptedRequests`.
+            let refuse = |error: String, accepted_req_id: Option<&str>| {
+                session.cancel_request(accepted_req_id);
                 if let Some(Numbering::Saved(saved)) = &numbering {
                     session.release_input(saved);
                 }
                 respond(&id, "prompt", Err(error));
             };
-            let routed = session
-                .route_input(
+            let _permit = tokio::select! {
+                permit = gate.lock_owned() => permit,
+                () = admit_stop.aborted() => return refuse("Operation aborted".to_owned(), None),
+            };
+            if !Rc::ptr_eq(&session, &current.get()) {
+                return refuse(
+                    "The session changed while the prompt was waiting".to_owned(),
+                    None,
+                );
+            }
+            if session.is_compacting() {
+                return refuse("Cannot take a prompt while compacting".to_owned(), None);
+            }
+            let routed = tokio::select! {
+                routed = session.route_input(
                     &text,
                     images.as_ref(),
                     Origin {
@@ -288,10 +379,11 @@ impl Server {
                         request_id: request_id.as_deref(),
                         ..Origin::default()
                     },
-                )
-                .await;
-            let (routed_text, routed_images) = match routed {
-                Err(error) => return refuse(error),
+                ) => routed,
+                () = admit_stop.aborted() => return refuse("Operation aborted".to_owned(), None),
+            };
+            let (routed_text, routed_images, routed_request_id) = match routed {
+                Err(error) => return refuse(error, None),
                 Ok(Routed::Handled) => {
                     let mut outcome = "handled";
                     if let Some(Numbering::Saved(saved)) = &numbering
@@ -305,43 +397,85 @@ impl Server {
                     }
                     return respond(&id, "prompt", Ok(answer(outcome)));
                 }
-                Ok(Routed::Continue { text, images }) => (text, images),
+                Ok(Routed::Continue {
+                    text,
+                    images,
+                    request_id,
+                }) => (text, images, request_id),
             };
-            let prompt = user_message(&routed_text, routed_images.as_ref());
-            if let Some(Numbering::Saved(saved)) = &numbering {
-                // What the extensions made of it is what the model will be given.
-                session.resend(saved, &prompt);
+            if admit_stop.is_aborted() {
+                return refuse("Operation aborted".to_owned(), routed_request_id.as_deref());
             }
-            if session.takes_messages() {
+            let prompt = user_message(&routed_text, routed_images.as_ref());
+            let queue_current = |prompt: Message| -> Result<(), String> {
                 let follow_up = match behavior.as_deref() {
                     Some("steer") => false,
                     Some("followUp") => true,
                     _ => {
-                        return refuse("Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message.".to_owned());
+                        return Err("Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message.".to_owned());
                     }
                 };
                 let saved = numbering.as_ref().and_then(Numbering::saved);
+                if let Some(Numbering::Saved(saved_id)) = &numbering {
+                    session.resend(saved_id, &prompt);
+                }
+                if let Some(numbering) = &numbering {
+                    session.expect_input(&prompt, numbering.id());
+                }
+                session.expect_request(&prompt, routed_request_id.as_deref());
                 let sent = (text.as_str(), images.as_ref());
-                if let Err(error) = session.queue_prompt(follow_up, prompt, sent, saved) {
-                    return refuse(error);
+                if let Err(error) = session.queue_prompt(follow_up, prompt.clone(), sent, saved) {
+                    if numbering.is_some() {
+                        session.unexpect_input(&prompt);
+                    }
+                    return Err(error);
+                }
+                Ok(())
+            };
+            if session.takes_messages() {
+                if let Err(error) = queue_current(prompt) {
+                    return refuse(error, routed_request_id.as_deref());
                 }
                 return respond(&id, "prompt", Ok(answer("queued")));
             }
             if let Err(error) = session.check_credentials() {
-                return refuse(error);
+                return refuse(error, routed_request_id.as_deref());
             }
+            let Some(run) = session.try_begin_run() else {
+                if session.is_compacting() {
+                    return refuse(
+                        "Cannot take a prompt while compacting".to_owned(),
+                        routed_request_id.as_deref(),
+                    );
+                }
+                if let Err(error) = queue_current(prompt) {
+                    return refuse(error, routed_request_id.as_deref());
+                }
+                return respond(&id, "prompt", Ok(answer("queued")));
+            };
+            if let Some(Numbering::Saved(saved)) = &numbering {
+                // What the extensions made of it is what the model will be given.
+                session.resend(saved, &prompt);
+            }
+            if let Some(numbering) = &numbering {
+                session.expect_input(&prompt, numbering.id());
+            }
+            session.expect_request(&prompt, routed_request_id.as_deref());
             respond(&id, "prompt", Ok(answer("started")));
-            if let Err(error) = session.prompt(prompt, &stop).await {
-                respond(&id, "prompt", Err(error));
-            }
-        });
-        // A prompt that only queues is not the run, so `abort` leaves it to the one in progress.
-        if idle {
-            self.work = Some(Work {
-                stop: aborter,
-                task,
+            let (run_aborter, run_stop) = abort_pair();
+            let run_session = session.clone();
+            let run_task = tokio::task::spawn_local(async move {
+                if let Err(error) = run_session.run_begun_prompt(run, prompt, &run_stop).await {
+                    run_session.notice("error", &error);
+                }
             });
-        }
+            *work_slot.borrow_mut() = Some(Work {
+                stop: run_aborter,
+                task: run_task,
+            });
+        });
+        self.prune_admitting();
+        self.admitting.borrow_mut().push((admit_aborter, task));
         Ok(())
     }
 
@@ -372,8 +506,14 @@ impl Server {
             match routed {
                 Err(error) => respond(&id, &name, Err(error)),
                 Ok(Routed::Handled) => respond(&id, &name, Ok(None)),
-                Ok(Routed::Continue { text, images }) => {
-                    session.queue(name == "follow_up", user_message(&text, images.as_ref()));
+                Ok(Routed::Continue {
+                    text,
+                    images,
+                    request_id,
+                }) => {
+                    let prompt = user_message(&text, images.as_ref());
+                    session.expect_request(&prompt, request_id.as_deref());
+                    session.queue(name == "follow_up", prompt);
                     respond(&id, &name, Ok(None));
                 }
             }
@@ -398,18 +538,25 @@ impl Server {
     /// Runs beside the command reader, so `abort` can stop it.
     async fn compact(&mut self, id: Value, command: &Value) {
         self.stop().await;
+        let Some(compacting) = self.session.try_begin_manual_compaction() else {
+            respond(
+                &id,
+                "compact",
+                Err("Cannot compact while the agent is running or compacting".to_owned()),
+            );
+            return;
+        };
         let instructions = command["customInstructions"].as_str().map(str::to_owned);
         let (aborter, stop) = abort_pair();
-        let (session, compacting) = (self.session.clone(), self.compacting.clone());
-        compacting.set(true);
+        let session = self.session.clone();
         let task = tokio::task::spawn_local(async move {
+            let _compacting = compacting;
             let outcome = session
                 .compact("manual", instructions.as_deref(), &stop)
                 .await;
-            compacting.set(false);
             respond(&id, "compact", outcome.map(Some));
         });
-        self.work = Some(Work {
+        *self.work.borrow_mut() = Some(Work {
             stop: aborter,
             task,
         });
@@ -557,7 +704,7 @@ impl Server {
                 Ok(None)
             }
             "get_state" => {
-                let compacting = self.compacting.get();
+                let compacting = self.session.is_compacting();
                 let streaming = self.session.is_streaming();
                 Ok(Some(self.session.rpc_state(streaming, compacting)))
             }
@@ -624,6 +771,59 @@ impl Server {
     }
 }
 
+/// Cancel-safe bounded line reader (LF-delimited) for `tokio::select!`.
+/// Keeps buffered prefix and oversized-line drain state in the caller's buffers across
+/// cancellations so partial lines are never lost or mis-framed.
+async fn read_line_bounded<R: AsyncBufRead + Unpin>(
+    reader: &mut R,
+    buf: &mut Vec<u8>,
+    skipping: &mut bool,
+    max_bytes: usize,
+) -> std::io::Result<Option<bool>> {
+    loop {
+        let available = reader.fill_buf().await?;
+        if available.is_empty() {
+            if *skipping {
+                *skipping = false;
+                buf.clear();
+                return Ok(Some(false));
+            }
+            return Ok((!buf.is_empty()).then_some(true));
+        }
+        if *skipping {
+            if let Some(pos) = available.iter().position(|&b| b == b'\n') {
+                reader.consume(pos + 1);
+                *skipping = false;
+                buf.clear();
+                return Ok(Some(false));
+            }
+            let len = available.len();
+            reader.consume(len);
+            continue;
+        }
+        if let Some(pos) = available.iter().position(|&b| b == b'\n') {
+            let take = pos + 1;
+            if buf.len() + pos > max_bytes {
+                reader.consume(take);
+                buf.clear();
+                return Ok(Some(false));
+            }
+            buf.extend_from_slice(&available[..pos]);
+            reader.consume(take);
+            return Ok(Some(true));
+        }
+        let len = available.len();
+        if buf.len() + len > max_bytes {
+            buf.clear();
+            *skipping = true;
+            reader.consume(len);
+            continue;
+        }
+        buf.extend_from_slice(available);
+        reader.consume(len);
+    }
+}
+
 /// Needs a `LocalSet`: prompts run as local tasks.
 pub async fn serve(current: Rc<Current>) -> Result<ExitCode, String> {
     let session = current.get();
@@ -632,16 +832,21 @@ pub async fn serve(current: Rc<Current>) -> Result<ExitCode, String> {
     let mut server = Server {
         current: current.clone(),
         session,
-        work: None,
-        compacting: Rc::default(),
+        work: Rc::new(RefCell::new(None)),
+        admitting: Rc::new(RefCell::new(Vec::new())),
+        prompt_gate: Arc::new(AsyncMutex::new(())),
         verdicts,
         switches: VecDeque::new(),
     };
     // Records end at LF only; other line separators are part of the JSON.
-    let mut lines = BufReader::new(tokio::io::stdin()).split(b'\n');
+    let mut reader = BufReader::new(tokio::io::stdin());
+    let mut line_buf = Vec::new();
+    let mut skipping = false;
     loop {
-        let line = tokio::select! {
-            line = lines.next_segment() => line.map_err(|e| e.to_string())?,
+        let next = tokio::select! {
+            line = read_line_bounded(&mut reader, &mut line_buf, &mut skipping, MAX_RPC_LINE_BYTES) => {
+                line.map_err(|e| e.to_string())?
+            }
             Some(verdict) = switches.recv() => {
                 server.switch(verdict).await;
                 continue;
@@ -652,7 +857,18 @@ pub async fn serve(current: Rc<Current>) -> Result<ExitCode, String> {
                 return Ok(ExitCode::SUCCESS);
             }
         };
-        let Some(line) = line else { break };
+        let Some(within_limit) = next else { break };
+        if !within_limit {
+            respond(
+                &Value::Null,
+                "parse",
+                Err(format!(
+                    "Failed to parse command: line exceeded maximum size of {MAX_RPC_LINE_BYTES} bytes"
+                )),
+            );
+            continue;
+        }
+        let line = std::mem::take(&mut line_buf);
         let line = line.strip_suffix(b"\r").unwrap_or(&line);
         if !line.is_empty() {
             server.handle(line).await;
@@ -678,6 +894,52 @@ pub async fn serve(current: Rc<Current>) -> Result<ExitCode, String> {
             respond(&id, "new_session", Err(error.to_owned()));
         }
     }
+    server.drain_admitting(deadline).await;
     server.stop().await;
     Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn bounded_rpc_reader_recovers_after_oversized_line() {
+        let input = b"{\"a\":1}\n0123456789abcdef\n{\"b\":2}\n";
+        let mut reader = BufReader::new(&input[..]);
+        let mut buf = Vec::new();
+        let mut skipping = false;
+
+        assert_eq!(
+            read_line_bounded(&mut reader, &mut buf, &mut skipping, 10)
+                .await
+                .unwrap(),
+            Some(true)
+        );
+        assert_eq!(std::mem::take(&mut buf), b"{\"a\":1}");
+
+        // Second line exceeds 10 bytes: drained cleanly without failing the stream.
+        assert_eq!(
+            read_line_bounded(&mut reader, &mut buf, &mut skipping, 10)
+                .await
+                .unwrap(),
+            Some(false)
+        );
+        assert!(!skipping);
+
+        // Third line reads cleanly after recovery.
+        assert_eq!(
+            read_line_bounded(&mut reader, &mut buf, &mut skipping, 10)
+                .await
+                .unwrap(),
+            Some(true)
+        );
+        assert_eq!(std::mem::take(&mut buf), b"{\"b\":2}");
+        assert_eq!(
+            read_line_bounded(&mut reader, &mut buf, &mut skipping, 10)
+                .await
+                .unwrap(),
+            None
+        );
+    }
 }

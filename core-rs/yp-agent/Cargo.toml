@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 serde_json.workspace = true
 yp-ai.workspace = true
+yp-protocol.workspace = true
 yp-tools.workspace = true
 tokio.workspace = true
 # MIT or Apache-2.0; join_all and the boxed future type.

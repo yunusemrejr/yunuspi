@@ -55,7 +55,11 @@ pub struct Outgoing {
 pub trait Rewrite: Send + Sync {
     /// Gives back the body to send and header changes: a string sets a header, `null` removes
     /// it. An error ends the response with that message and sends nothing.
-    fn rewrite<'a>(&'a self, outgoing: Outgoing) -> BoxFuture<'a, Result<Outgoing, String>>;
+    fn rewrite<'a>(
+        &'a self,
+        outgoing: Outgoing,
+        signal: &'a Signal,
+    ) -> BoxFuture<'a, Result<Outgoing, String>>;
 }
 
 pub struct AiStream {
@@ -71,7 +75,7 @@ impl ModelStream for AiStream {
     fn stream(
         &self,
         request: StreamRequest,
-        _signal: Signal,
+        signal: Signal,
         events: mpsc::UnboundedSender<StreamEvent>,
     ) -> BoxFuture<'_, Result<Value, String>> {
         Box::pin(async move {
@@ -102,7 +106,7 @@ impl ModelStream for AiStream {
                     body: std::mem::take(&mut prepared.body),
                     headers: prepared.header_map(),
                 };
-                let changed = rewrite.rewrite(outgoing).await?;
+                let changed = rewrite.rewrite(outgoing, &signal).await?;
                 prepared.body = changed.body;
                 prepared.merge_headers(&changed.headers);
             }

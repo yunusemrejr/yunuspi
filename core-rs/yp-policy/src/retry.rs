@@ -363,14 +363,15 @@ pub fn assistant_retry_delay(
     max_retry_delay_ms: Option<f64>,
 ) -> Option<f64> {
     let max = max_retry_delay_ms.unwrap_or(DEFAULT_MAX_RETRY_DELAY_MS);
+    let backoff = backoff_ms.min(MAX_RETRY_TIMER_MS);
     let requested = advice(message, "retryAfterMs").and_then(Value::as_f64);
     let Some(requested) = requested.filter(|ms| *ms >= 0.0) else {
-        return Some(backoff_ms);
+        return Some(backoff);
     };
     if requested > MAX_RETRY_TIMER_MS || (max > 0.0 && requested > max) {
         return None;
     }
-    Some(backoff_ms.max(requested.ceil()))
+    Some(backoff.max(requested.ceil()))
 }
 
 /// A same-route retry timed by the shared cooldown deadline, if one is known.
@@ -586,5 +587,23 @@ pub async fn retry_assistant_call<H: RetryHost, E>(
             finished(host, false, attempt, error);
             return Ok(response);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn assistant_retry_delay_clamps_backoff_to_max_retry_timer_ms() {
+        let msg = Message::new(Map::new());
+        assert_eq!(
+            assistant_retry_delay(&msg, MAX_RETRY_TIMER_MS * 10.0, None),
+            Some(MAX_RETRY_TIMER_MS)
+        );
+        assert_eq!(
+            assistant_retry_delay(&msg, f64::INFINITY, None),
+            Some(MAX_RETRY_TIMER_MS)
+        );
     }
 }

@@ -61,6 +61,7 @@ impl Session {
     pub(super) fn empty_queue(&self) -> Value {
         self.agent.clear_steering_queue();
         self.agent.clear_follow_up_queue();
+        self.cancel_pending_requests();
         let (steering, follow_up) = self.recorder.clear_queued();
         json!({ "steering": steering, "followUp": follow_up })
     }

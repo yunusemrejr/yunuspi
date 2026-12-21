@@ -2,25 +2,37 @@
 //! host"), and the `input` request that every user text passes through first.
 
 use std::rc::Rc;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 use tokio::sync::Notify;
-use yp_agent::{Message, abort_pair, message};
+use yp_agent::{Aborter, Message, abort_pair, message};
 use yp_host::LocalFuture;
 use yp_protocol::NewEntry;
 
-use super::{Session, lock, now_ms, text, user_message};
+use super::{Session, State, lock, now_ms, text, user_message};
 
-/// How many runs are in progress, and who waits for none.
+static NEXT_BACKGROUND_ABORT: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Default)]
+struct BusyCounts {
+    runs: usize,
+    settling: usize,
+    routing: usize,
+    compacting: usize,
+}
+
+impl BusyCounts {
+    fn active(&self) -> bool {
+        self.runs + self.routing + self.compacting > 0
+    }
+}
+
+/// How many runs and compactions are in progress, and who waits for none.
 #[derive(Default)]
 pub struct Busy {
-    runs: AtomicUsize,
-    /// Runs whose loop has ended and which are only announcing it.
-    settling: AtomicUsize,
-    /// Messages extensions sent that are still passing the `input` handlers.
-    routing: AtomicUsize,
+    counts: Mutex<BusyCounts>,
     aborts: AtomicUsize,
     idle: Notify,
 }
@@ -29,8 +41,14 @@ pub struct Run(Arc<Busy>);
 
 impl Drop for Run {
     fn drop(&mut self) {
-        self.0.runs.fetch_sub(1, Ordering::SeqCst);
-        self.0.notify_if_idle();
+        let idle = {
+            let mut counts = lock(&self.0.counts);
+            counts.runs = counts.runs.saturating_sub(1);
+            !counts.active()
+        };
+        if idle {
+            self.0.idle.notify_waiters();
+        }
     }
 }
 
@@ -38,8 +56,14 @@ pub struct Routing(Arc<Busy>);
 
 impl Drop for Routing {
     fn drop(&mut self) {
-        self.0.routing.fetch_sub(1, Ordering::SeqCst);
-        self.0.notify_if_idle();
+        let idle = {
+            let mut counts = lock(&self.0.counts);
+            counts.routing = counts.routing.saturating_sub(1);
+            !counts.active()
+        };
+        if idle {
+            self.0.idle.notify_waiters();
+        }
     }
 }
 
@@ -47,23 +71,42 @@ pub struct Settling(Arc<Busy>);
 
 impl Drop for Settling {
     fn drop(&mut self) {
-        self.0.settling.fetch_sub(1, Ordering::SeqCst);
+        let mut counts = lock(&self.0.counts);
+        counts.settling = counts.settling.saturating_sub(1);
+    }
+}
+
+pub struct Compacting(Arc<Busy>);
+
+impl Drop for Compacting {
+    fn drop(&mut self) {
+        let idle = {
+            let mut counts = lock(&self.0.counts);
+            counts.compacting = counts.compacting.saturating_sub(1);
+            !counts.active()
+        };
+        if idle {
+            self.0.idle.notify_waiters();
+        }
     }
 }
 
 impl Busy {
     fn active(&self) -> bool {
-        self.runs.load(Ordering::SeqCst) + self.routing.load(Ordering::SeqCst) > 0
+        lock(&self.counts).active()
     }
 
-    fn notify_if_idle(&self) {
-        if !self.active() {
-            self.idle.notify_waiters();
-        }
+    pub fn is_compacting(&self) -> bool {
+        lock(&self.counts).compacting > 0
+    }
+
+    pub fn takes_messages(&self) -> bool {
+        let counts = lock(&self.counts);
+        counts.runs > counts.settling && counts.compacting == 0
     }
 
     pub fn route(self: &Arc<Self>) -> Routing {
-        self.routing.fetch_add(1, Ordering::SeqCst);
+        lock(&self.counts).routing += 1;
         Routing(self.clone())
     }
 
@@ -77,20 +120,73 @@ impl Busy {
     }
 
     pub fn settle(self: &Arc<Self>) -> Settling {
-        self.settling.fetch_add(1, Ordering::SeqCst);
+        lock(&self.counts).settling += 1;
         Settling(self.clone())
     }
 
     pub fn begin(self: &Arc<Self>) -> Run {
-        self.runs.fetch_add(1, Ordering::SeqCst);
+        lock(&self.counts).runs += 1;
         Run(self.clone())
+    }
+
+    /// Atomically begins a run only if no non-settling run or compaction is active.
+    /// A settling run has already finished its loop and no longer takes queued messages, so a new
+    /// run may start as in the JavaScript core.
+    pub fn try_begin_run(self: &Arc<Self>) -> Option<Run> {
+        let mut counts = lock(&self.counts);
+        if counts.runs > counts.settling || counts.compacting > 0 {
+            return None;
+        }
+        counts.runs += 1;
+        Some(Run(self.clone()))
+    }
+
+    /// Marks an in-progress compaction (manual, threshold, or overflow).
+    pub fn compacting(self: &Arc<Self>) -> Compacting {
+        lock(&self.counts).compacting += 1;
+        Compacting(self.clone())
+    }
+
+    /// Atomically begins a manual compaction only if no run or compaction is active.
+    pub fn try_begin_manual_compaction(self: &Arc<Self>) -> Option<Compacting> {
+        let mut counts = lock(&self.counts);
+        if counts.runs > 0 || counts.compacting > 0 {
+            return None;
+        }
+        counts.compacting += 1;
+        Some(Compacting(self.clone()))
+    }
+}
+
+/// Removes a registered background aborter on drop so panics or cancellations never leak it.
+struct BackgroundAbortGuard {
+    state: Arc<State>,
+    id: u64,
+}
+
+impl Drop for BackgroundAbortGuard {
+    fn drop(&mut self) {
+        lock(&self.state.background_aborts).retain(|(other, _)| *other != self.id);
+    }
+}
+
+fn register_background_abort(state: &Arc<State>, aborter: Aborter) -> BackgroundAbortGuard {
+    let id = NEXT_BACKGROUND_ABORT.fetch_add(1, Ordering::Relaxed);
+    lock(&state.background_aborts).push((id, aborter));
+    BackgroundAbortGuard {
+        state: state.clone(),
+        id,
     }
 }
 
 /// What the input pipeline made of a user text.
 pub enum Routed {
     Handled,
-    Continue { text: String, images: Option<Value> },
+    Continue {
+        text: String,
+        images: Option<Value>,
+        request_id: Option<String>,
+    },
 }
 
 /// Where a text for the `input` pipeline comes from.
@@ -119,7 +215,7 @@ impl Session {
     /// Whether a run's loop still takes queued messages. A settling run does not: what is sent
     /// then starts the next one, as in the JavaScript core.
     pub fn takes_messages(&self) -> bool {
-        self.busy.runs.load(Ordering::SeqCst) > self.busy.settling.load(Ordering::SeqCst)
+        self.busy.takes_messages()
     }
 
     /// Resolves once no run is in progress, including runs an extension started.
@@ -148,15 +244,19 @@ impl Session {
             return Ok(Routed::Continue {
                 text: text.to_owned(),
                 images: images.cloned(),
+                request_id: origin.request_id.map(str::to_owned),
             });
         }
-        let mut params = json!({ "text": text, "source": origin.source });
+        let req_id = origin
+            .request_id
+            .map(str::to_owned)
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let mut params = json!({ "text": text, "source": origin.source, "requestId": req_id });
         if origin.literal {
             params["expandPromptTemplates"] = false.into();
         }
         for (key, value) in [
             ("streamingBehavior", origin.streaming_behavior),
-            ("requestId", origin.request_id),
             ("originalText", origin.original_text),
         ] {
             if let Some(value) = value {
@@ -179,6 +279,7 @@ impl Session {
                     .filter(|i| !i.is_null())
                     .cloned()
                     .or_else(|| images.cloned()),
+                request_id: Some(req_id),
             }),
             _ => Err(format!("The extension host answered input with {answer}")),
         }
@@ -243,10 +344,11 @@ impl Session {
                 })
             }
             "compact" => Box::pin(async move {
-                if this.is_running() {
-                    return Err("Cannot compact while the agent is running".to_owned());
-                }
-                let (_aborter, stop) = abort_pair();
+                let Some(_compacting) = this.busy.try_begin_manual_compaction() else {
+                    return Err("Cannot compact while the agent is running or compacting".to_owned());
+                };
+                let (aborter, stop) = abort_pair();
+                let _abort_guard = register_background_abort(&this.state, aborter);
                 let instructions = params["customInstructions"].as_str();
                 this.compact("manual", instructions, &stop).await
             }),
@@ -346,7 +448,17 @@ impl Session {
                     self.agent.steer(prompt, None, None);
                 }
             } else if params["triggerTurn"] == true {
-                self.start_background(prompt, false);
+                if let Some(run) = self.busy.try_begin_run() {
+                    self.start_background(run, prompt, false);
+                } else if self.takes_messages() {
+                    if params["deliverAs"] == "followUp" {
+                        self.agent.follow_up(prompt, None);
+                    } else {
+                        self.agent.steer(prompt, None, None);
+                    }
+                } else {
+                    return Err("Cannot start a turn while compacting".to_owned());
+                }
             } else if self.takes_messages() && !display_only {
                 // `triggerTurn: false` asks for no model request, so the follow-up queue (which
                 // only drains when the whole run ends) is no place for it: it joins the
@@ -404,17 +516,31 @@ impl Session {
                 literal,
             };
             let routed = self.route_input(&words, images.as_ref(), origin).await?;
-            let Routed::Continue { text, images } = routed else {
+            let Routed::Continue {
+                text,
+                images,
+                request_id,
+            } = routed
+            else {
                 return Ok(json!({}));
             };
             if self.busy.aborts() != aborts {
+                self.cancel_request(request_id.as_deref());
                 return Ok(json!({}));
             }
             let prompt = user_message(&text, images.as_ref());
             if self.takes_messages() {
+                self.expect_request(&prompt, request_id.as_deref());
+                self.queue(behavior.as_deref() == Some("followUp"), prompt);
+            } else if let Some(run) = self.busy.try_begin_run() {
+                self.expect_request(&prompt, request_id.as_deref());
+                self.start_background(run, prompt, true);
+            } else if self.takes_messages() {
+                self.expect_request(&prompt, request_id.as_deref());
                 self.queue(behavior.as_deref() == Some("followUp"), prompt);
             } else {
-                self.start_background(prompt, true);
+                self.cancel_request(request_id.as_deref());
+                return Err("Cannot start a turn while compacting".to_owned());
             }
             // Only now: the run that carries the message is counted before this guard goes.
             drop(routing);
@@ -424,12 +550,12 @@ impl Session {
 
     /// Starts a run nobody asked the front end for: an extension did. `extensions_start` is
     /// whether `before_agent_start` runs first (see `run_prompt`).
-    fn start_background(self: &Rc<Self>, prompt: Message, extensions_start: bool) {
+    fn start_background(self: &Rc<Self>, run: Run, prompt: Message, extensions_start: bool) {
         let (aborter, stop) = abort_pair();
-        *lock(&self.background) = Some(aborter);
-        let run = self.busy.begin();
+        let abort_guard = register_background_abort(&self.state, aborter);
         let this = self.clone();
         tokio::task::spawn_local(async move {
+            let _abort_guard = abort_guard;
             if let Err(error) = this.run_prompt(prompt, &stop, extensions_start).await {
                 eprintln!("{error}");
             }
@@ -445,4 +571,34 @@ fn strings(value: &Value) -> Vec<String> {
         .flatten()
         .filter_map(|name| name.as_str().map(str::to_owned))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn busy_serializes_runs_and_manual_compaction() {
+        let busy = Arc::new(Busy::default());
+        assert!(!busy.is_compacting());
+        assert!(!busy.takes_messages());
+
+        let run = busy.try_begin_run().expect("idle allows starting a run");
+        assert!(busy.takes_messages());
+        assert!(busy.try_begin_run().is_none());
+        assert!(busy.try_begin_manual_compaction().is_none());
+        drop(run);
+
+        let compact = busy
+            .try_begin_manual_compaction()
+            .expect("idle allows manual compaction");
+        assert!(busy.is_compacting());
+        assert!(!busy.takes_messages());
+        assert!(busy.try_begin_run().is_none());
+        assert!(busy.try_begin_manual_compaction().is_none());
+        drop(compact);
+
+        assert!(!busy.is_compacting());
+        assert!(busy.try_begin_run().is_some());
+    }
 }

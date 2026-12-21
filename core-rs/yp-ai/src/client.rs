@@ -373,6 +373,20 @@ async fn guard<T>(
     }
 }
 
+/// Strips a case-insensitive HTTP auth scheme (`Bearer`, `Basic`, `Token`) from a header value.
+fn strip_auth_scheme(value: &str) -> Option<&str> {
+    let (scheme, rest) = value.split_once(char::is_whitespace)?;
+    if scheme.eq_ignore_ascii_case("bearer")
+        || scheme.eq_ignore_ascii_case("basic")
+        || scheme.eq_ignore_ascii_case("token")
+    {
+        let token = rest.trim();
+        (!token.is_empty()).then_some(token)
+    } else {
+        None
+    }
+}
+
 /// Removes any credential this request carried from a message a provider may echo.
 fn redact(mut text: String, request: &Request) -> String {
     for (name, value) in &request.headers.0 {
@@ -386,9 +400,16 @@ fn redact(mut text: String, request: &Request) -> String {
         ]
         .iter()
         .any(|header| name.eq_ignore_ascii_case(header));
-        let value = value.strip_prefix("Bearer ").unwrap_or(value);
-        if secret && value.len() >= 4 {
-            text = text.replace(value, "[redacted]");
+        if !secret {
+            continue;
+        }
+        let trimmed = value.trim();
+        let token = strip_auth_scheme(trimmed).unwrap_or(trimmed);
+        if token.len() >= 4 {
+            text = text.replace(token, "[redacted]");
+        }
+        if trimmed.len() >= 4 && trimmed != token {
+            text = text.replace(trimmed, "[redacted]");
         }
     }
     text
@@ -740,5 +761,33 @@ mod tests {
         let echoed = redact(format!("account-1 sent h.{claims}.s"), &codex);
         assert_eq!(echoed, "[redacted] sent [redacted]");
         assert_eq!(codex.first_event_ms, codex.idle_ms);
+    }
+
+    #[test]
+    fn redacts_auth_schemes_case_insensitively() {
+        let make = |header_value: &str| {
+            let model = serde_json::from_value(json!({
+                "api": "openai-completions", "provider": "custom",
+                "id": "m", "baseUrl": "http://127.0.0.1:1"
+            }))
+            .unwrap();
+            let options = serde_json::from_value(json!({
+                "headers": { "Authorization": header_value }
+            }))
+            .unwrap();
+            crate::request::prepare(&model, &Default::default(), &options).unwrap()
+        };
+        for header in [
+            "bearer secret-tok-1",
+            "BEARER secret-tok-1",
+            "Basic secret-tok-1",
+            "basic secret-tok-1",
+            "Token secret-tok-1",
+            "token secret-tok-1",
+        ] {
+            let req = make(header);
+            let echoed = redact("upstream rejected secret-tok-1".to_owned(), &req);
+            assert_eq!(echoed, "upstream rejected [redacted]", "header={header}");
+        }
     }
 }

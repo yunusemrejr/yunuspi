@@ -8,4 +8,4 @@ mod frame;
 mod host;
 mod pipe;
 
-pub use host::{Handler, Host, HostError, Launch, LocalFuture, Reply};
+pub use host::{Handler, Host, HostError, Launch, LocalFuture, Reply, kill_running_hosts};

@@ -1,5 +1,6 @@
 //! A prompt from start to settled: retries, overflow recovery, compaction, queued messages.
 
+use std::path::Path;
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -7,7 +8,8 @@ use yp_agent::{Message, Signal, message};
 use yp_policy::overflow::{is_context_overflow, is_recoverable_length};
 use yp_policy::retry::{FailureKind, RetryEvent, RetryHost, retry_assistant_call};
 
-use super::fallback::Journey;
+use super::actions::Run;
+use super::fallback::{Journey, cooling_until, provider_health};
 use super::record::{Recorder, protocol};
 use super::{Session, lock, now_ms};
 
@@ -15,6 +17,7 @@ use super::{Session, lock, now_ms};
 pub struct Host<'a> {
     pub stop: &'a Signal,
     pub recorder: Option<&'a Recorder>,
+    pub agent_dir: &'a Path,
 }
 
 impl RetryHost for Host<'_> {
@@ -35,6 +38,18 @@ impl RetryHost for Host<'_> {
             // Either way the wait is over; `aborted` tells which.
             let _ = tokio::time::timeout(delay, stop.aborted()).await;
         }
+    }
+
+    fn cooldown_until(&self, response: &yp_protocol::Message<'static>) -> Option<f64> {
+        let provider = response.provider()?;
+        let model = response
+            .fields()
+            .get("model")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let health = provider_health(self.agent_dir);
+        let until = cooling_until(&health, provider, model);
+        (until.is_finite() && until > 0.0).then_some(until)
     }
 
     fn on_event(&mut self, event: RetryEvent<'_>) {
@@ -97,6 +112,16 @@ enum Halt {
 impl Session {
     pub async fn prompt(&self, prompt: Message, stop: &Signal) -> Result<(), String> {
         let _run = self.busy.begin();
+        self.run_prompt(prompt, stop, true).await
+    }
+
+    /// Runs a prompt whose [`Run`] guard was already acquired at admission time.
+    pub async fn run_begun_prompt(
+        &self,
+        _run: Run,
+        prompt: Message,
+        stop: &Signal,
+    ) -> Result<(), String> {
         self.run_prompt(prompt, stop, true).await
     }
 
@@ -268,6 +293,7 @@ impl Session {
         let mut host = Host {
             stop,
             recorder: Some(&self.recorder),
+            agent_dir: &self.runtime.config.agent_dir,
         };
         let mut first = true;
         // A failure still to be judged by a new series.
@@ -356,5 +382,45 @@ impl Session {
             messages.pop();
             self.agent.set_messages(messages);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use yp_agent::abort_pair;
+
+    #[test]
+    fn host_cooldown_until_reads_provider_health_and_fails_open() {
+        let dir = std::env::temp_dir().join(format!(
+            "yunuspi-cooldown-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let (_aborter, stop) = abort_pair();
+        let host = Host {
+            stop: &stop,
+            recorder: None,
+            agent_dir: &dir,
+        };
+        let msg = protocol(&json!({ "role": "assistant", "provider": "openai", "model": "gpt-5" }));
+        // Missing file -> fails open.
+        assert_eq!(host.cooldown_until(&msg), None);
+
+        // Corrupt JSON -> fails open.
+        std::fs::write(dir.join("provider-health.json"), "{not-json").unwrap();
+        assert_eq!(host.cooldown_until(&msg), None);
+
+        // Valid provider + model cooldown -> returns max.
+        std::fs::write(
+            dir.join("provider-health.json"),
+            r#"{"providers":{"openai":{"cooldownUntil":1000,"models":{"gpt-5":{"cooldownUntil":2500}}}}}"#,
+        )
+        .unwrap();
+        assert_eq!(host.cooldown_until(&msg), Some(2500.0));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

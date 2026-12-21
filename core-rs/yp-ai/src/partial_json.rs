@@ -168,7 +168,10 @@ impl Partial<'_> {
                 return Value::Object(fields);
             };
             self.skip_blank();
-            self.index = (self.index + 1).min(self.text.len());
+            if self.peek() != Some(b':') {
+                return Value::Object(fields);
+            }
+            self.index += 1;
             let Some(value) = self.value(depth) else {
                 return Value::Object(fields);
             };
@@ -206,7 +209,10 @@ impl Partial<'_> {
                 return None;
             }
             self.index = self.text.len();
-            return js::parse(self.text).or_else(|| js::parse(&self.text[..self.text.rfind('e')?]));
+            return js::parse(self.text).or_else(|| {
+                let exponent = self.text.rfind(['e', 'E'])?;
+                js::parse(&self.text[..exponent])
+            });
         }
         if self.peek() == Some(b'-') {
             self.index += 1;
@@ -216,8 +222,8 @@ impl Partial<'_> {
         }
         let word = self.text.get(start..self.index)?;
         js::parse(word).or_else(|| {
-            let exponent = self.text.rfind('e').filter(|&at| at > start)?;
-            js::parse(&self.text[start..exponent])
+            let exponent = word.rfind(['e', 'E'])?;
+            js::parse(&word[..exponent])
         })
     }
 }
@@ -240,6 +246,12 @@ mod tests {
             ("{\"a\":\"line\nbreak\"}", json!({"a":"line\nbreak"})),
             (r#"{"a":"C:\dir"}"#, json!({"a":"C:\\dir"})),
             ("nonsense", json!({})),
+            // Missing colon after key must stop cleanly without consuming the next token.
+            (r#"{"a" "b"}"#, json!({})),
+            (r#"{"a"}"#, json!({})),
+            // Scientific-notation fallback scans only the local number slice and supports uppercase E.
+            (r#"{"a":1E+"#, json!({"a":1})),
+            (r#"{"a":1x,"key":2}"#, json!({})),
         ];
         for (input, expected) in cases {
             assert_eq!(parse_streaming_json(input), expected, "{input:?}");

@@ -352,6 +352,17 @@ const rank: Record<Severity, number> = { high: 3, medium: 2, low: 1 };
 const COMPILED = new Map<Rule, RegExp>();
 const compiled = (rule: Rule) => COMPILED.get(rule) ?? (COMPILED.set(rule, new RegExp(rule.re.source, rule.re.flags.replace(/[gy]/g, ""))), COMPILED.get(rule)!);
 
+/** Mask benign integrity hashes (SRI sha256/384/512-...) and standalone 40/64-char git/file hex SHAs
+ * inline with same-length spaces so secret rules do not false-positive while line/column offsets stay exact. */
+export function maskBenignHashes(text: string): string {
+  return text
+    .replace(/\bsha(?:256|384|512)-[A-Za-z0-9+/=]{24,128}/g, (match) => " ".repeat(match.length))
+    .replace(/(?<![A-Za-z0-9_-])[a-f0-9]{64}(?![A-Za-z0-9_-])/gi, (match) => " ".repeat(match.length))
+    .replace(/(?<![A-Za-z0-9_-])[a-f0-9]{40}(?![A-Za-z0-9_-])/gi, (match) => " ".repeat(match.length));
+}
+
+const SECRET_RULE_RE = /secret|token|key|password|credential|private-key/i;
+
 /** Audit one file. `lines` limits findings to a changed span; `domains` filters rules. */
 export function auditSource(file: string, source: string, options: { domains?: Domain[]; lines?: [number, number]; minSeverity?: Severity } = {}): AuditFinding[] {
   const normalized = file.replaceAll("\\", "/");
@@ -362,6 +373,8 @@ export function auditSource(file: string, source: string, options: { domains?: D
   const rules = RULES.filter(rule => wanted.has(rule.domain) && rule.langs.some(l => langs.has(l)) && !(rule.live && testish));
   if (!rules.length) return [];
   const raw = source.split("\n");
+  const hashMaskedSource = maskBenignHashes(source);
+  const hashMaskedRaw = hashMaskedSource.split("\n");
   const js = langs.has("js"), py = langs.has("py"), hash = py || langs.has("sh");
   const maskedText = js ? codeLexicalMask(source).code : source;
   const code = maskedText.split("\n");
@@ -387,10 +400,12 @@ export function auditSource(file: string, source: string, options: { domains?: D
     // Markup and stylesheet rules match attribute values, which are strings by nature.
     const guardStrings = !rule.inside && !rule.langs.every(l => l === "html" || l === "markup" || l === "css");
     const useRaw = rule.on === "raw" || (!js && rule.on !== "code");
+    const isSecretRule = rule.domain === "security" && SECRET_RULE_RE.test(rule.id);
+    const scanText = useRaw ? (isSecretRule ? hashMaskedSource : source) : maskedText;
     // Cheap whole-file rejection before any per-row work.
-    if (!re.test(useRaw ? source : maskedText)) continue;
+    if (!re.test(scanText)) continue;
     if ((rule.fileIf && !rule.fileIf.test(source)) || (rule.fileUnless && rule.fileUnless.test(source))) continue;
-    const rows = useRaw ? raw : code;
+    const rows = useRaw ? (isSecretRule ? hashMaskedRaw : raw) : code;
     const ranges = scope === "loop" || scope === "handler" || scope === "async-py" ? spans(scope) : undefined;
     if (ranges && !ranges.length) continue;
     const stopAt = rule.before ? (() => { const at = source.search(rule.before); return at < 0 ? Infinity : at; })() : Infinity;
@@ -412,7 +427,8 @@ export function auditSource(file: string, source: string, options: { domains?: D
       const seen = perRule.get(rule.id) ?? 0;
       if (seen >= 6) continue;
       perRule.set(rule.id, seen + 1);
-      out.push({ domain: rule.domain, rule: rule.id, severity, line, message: rule.message, fix: rule.fix, excerpt: raw[i].trim().slice(0, 140) });
+      const excerpt = isSecretRule ? `[redacted ${rule.id} on line ${line}]` : raw[i].trim().slice(0, 140);
+      out.push({ domain: rule.domain, rule: rule.id, severity, line, message: rule.message, fix: rule.fix, excerpt });
     }
   }
   const unique = new Map<string, AuditFinding>();

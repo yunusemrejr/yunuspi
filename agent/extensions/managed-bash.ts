@@ -355,70 +355,77 @@ function createManagedBashOperations(graceMs = GRACE_MS, cancelGraceMs = 0, show
 			// A stop accepted during cwd admission must not launch a new process.
 			if (signal?.aborted) throw new Error("aborted");
 			const releaseAdmission = await waitForManagedBashCapacity({ signal, reserve: true });
-			releaseAdmission();
-			const shellConfig = getShellConfig();
-			// WHY: an unbounded writer (ffmpeg apad) once filled the SSD; cap single files in-shell.
-			const diskLimits = getDiskLimits();
-			const shellCommand = exitTrap(command) + fileSizeLimitPrefix(diskLimits) + command;
-			// Windows may send the command on stdin; the guard still reads all of it, as the last argument.
-			const invocation = getShellCommandInvocation(shellConfig, shellCommand);
-			const commandFromStdin = invocation.input !== undefined;
-			const guarded = guardedCommand(shellConfig.shell, commandFromStdin ? [...invocation.args, invocation.input!] : invocation.args, { mountedReady: true, cwd });
-			// Heavy work of every harness on this machine takes turns; the wait is bounded and the command then runs.
-			const heavy = await heavyTurn(command, { signal, cores: cpus().length });
-			if (signal?.aborted) { heavy.handle?.release(); throw new Error("aborted"); }
-			if (heavy.note && showHeavyNote) onData(Buffer.from(`${heavy.note}\n`), "stderr");
-			const start = () => spawn(
-				guarded.command,
-				commandFromStdin ? guarded.args.slice(0, -1) : guarded.args,
-				{
-					cwd,
-					detached: process.platform !== "win32",
-					env: env ?? process.env,
-					stdio: [commandFromStdin ? "pipe" : "ignore", "pipe", "pipe"],
-					windowsHide: true,
-				},
-			);
-			let child: ReturnType<typeof start>;
-			try { child = start(); } catch (error) { heavy.handle?.release(); throw error; }
-			if (commandFromStdin) {
-				child.stdin?.on("error", () => {});
-				child.stdin?.end(invocation.input);
-			}
+			let heavy: Awaited<ReturnType<typeof heavyTurn>> | undefined;
+			let diskLimits!: ReturnType<typeof getDiskLimits>;
+			let guarded!: ReturnType<typeof guardedCommand>;
+			let child!: ReturnType<typeof spawn>;
+			let job!: Job;
+			try {
+				const shellConfig = getShellConfig();
+				// WHY: an unbounded writer (ffmpeg apad) once filled the SSD; cap single files in-shell.
+				diskLimits = getDiskLimits();
+				const shellCommand = exitTrap(command) + fileSizeLimitPrefix(diskLimits) + command;
+				// Windows may send the command on stdin; the guard still reads all of it, as the last argument.
+				const invocation = getShellCommandInvocation(shellConfig, shellCommand);
+				const commandFromStdin = invocation.input !== undefined;
+				guarded = guardedCommand(shellConfig.shell, commandFromStdin ? [...invocation.args, invocation.input!] : invocation.args, { mountedReady: true, cwd });
+				// Heavy work of every harness on this machine takes turns; the wait is bounded and the command then runs.
+				heavy = await heavyTurn(command, { signal, cores: cpus().length });
+				if (signal?.aborted) { heavy.handle?.release(); throw new Error("aborted"); }
+				if (heavy.note && showHeavyNote) onData(Buffer.from(`${heavy.note}\n`), "stderr");
+				const start = () => spawn(
+					guarded.command,
+					commandFromStdin ? guarded.args.slice(0, -1) : guarded.args,
+					{
+						cwd,
+						detached: process.platform !== "win32",
+						env: env ?? process.env,
+						stdio: [commandFromStdin ? "pipe" : "ignore", "pipe", "pipe"],
+						windowsHide: true,
+					},
+				);
+				try { child = start(); } catch (error) { heavy.handle?.release(); throw error; }
+				if (commandFromStdin) {
+					child.stdin?.on("error", () => {});
+					child.stdin?.end(invocation.input);
+				}
 
-			const job: Job = {
-				id: newJobId(),
-				pid: child.pid,
-				command,
-				cwd,
-				state: "running",
-				startedAt: Date.now(),
-				lastOutputAt: Date.now(),
-				timeoutSeconds: timeout,
-				cancelOutput: onOutputCancelled,
-				out: new Tail(TAIL_CAP),
-				err: new Tail(TAIL_CAP),
-			};
-			if (process.platform === "win32" && child.pid) {
-				const pid = child.pid;
-				job.stopWindowsTree = async () => {
-					job.treeCleanupPending = true;
-					try {
-						await forceWindowsProcessTree(pid);
-					} catch (error) {
-						job.treeCleanupError = new Error(`Process-tree cleanup failed: ${String(error)}`, { cause: error });
-						job.err.append(Buffer.from(job.treeCleanupError.message));
-						child.kill();
-					} finally {
-						job.treeCleanupPending = false;
-					}
+				job = {
+					id: newJobId(),
+					pid: child.pid,
+					command,
+					cwd,
+					state: "running",
+					startedAt: Date.now(),
+					lastOutputAt: Date.now(),
+					timeoutSeconds: timeout,
+					cancelOutput: onOutputCancelled,
+					out: new Tail(TAIL_CAP),
+					err: new Tail(TAIL_CAP),
 				};
+				if (process.platform === "win32" && child.pid) {
+					const pid = child.pid;
+					job.stopWindowsTree = async () => {
+						job.treeCleanupPending = true;
+						try {
+							await forceWindowsProcessTree(pid);
+						} catch (error) {
+							job.treeCleanupError = new Error(`Process-tree cleanup failed: ${String(error)}`, { cause: error });
+							job.err.append(Buffer.from(job.treeCleanupError.message));
+							child.kill();
+						} finally {
+							job.treeCleanupPending = false;
+						}
+					};
+				}
+				jobs.set(job.id, job);
+				heavy.handle?.child(child.pid);
+				forgetOldestFinished(); // WHY: insertion order doubles as recency; keeps the store bounded
+				// Every group is recorded at spawn, so a SIGKILL during the foreground grace window still leaves the reaper a record.
+				ownProcessGroup(job.pid);
+			} finally {
+				releaseAdmission();
 			}
-			jobs.set(job.id, job);
-			heavy.handle?.child(child.pid);
-			forgetOldestFinished(); // WHY: insertion order doubles as recency; keeps the store bounded
-			// Every group is recorded at spawn, so a SIGKILL during the foreground grace window still leaves the reaper a record.
-			ownProcessGroup(job.pid);
 
 			let detached = false;
 			const readAdmission = guarded.readyStdoutPrefix ? createMountedReadyParser(guarded.readyStdoutPrefix) : undefined;
@@ -524,7 +531,7 @@ function createManagedBashOperations(graceMs = GRACE_MS, cancelGraceMs = 0, show
 			return await new Promise<{ exitCode: number | null }>((resolve, reject) => {
 				let settled = false;
 				const cleanup = () => {
-					heavy.handle?.release();
+					heavy?.handle?.release();
 					job.cancelOutput = undefined;
 					stopDiskWatch();
 					if (admissionTimer) clearTimeout(admissionTimer);
@@ -604,6 +611,7 @@ function createManagedBashOperations(graceMs = GRACE_MS, cancelGraceMs = 0, show
 						job.state = "failed";
 						job.endedAt = Date.now();
 					}
+					if (job.exitCode === undefined) job.exitCode = null;
 					settled = true;
 					reject(err);
 				});
@@ -780,18 +788,65 @@ function jobTailText(job: Job, bytes: number, includeStatus = true): string {
 const DEFAULT_BASH_TIMEOUT_SECONDS = 120;
 const DEFAULT_DOWNLOAD_TIMEOUT_SECONDS = 180;
 const DOWNLOAD_COMMAND_RE = /(^|[\s|;&])(wget|curl|git\s+(clone|pull|fetch)|scp|rsync|sftp|npm\s+(install|ci|i)|npx|pnpm\s+(install|add)|yarn\s+(install|add)|pip(\d*)\s+install|uv\s+(pip\s+install|sync|add|tool\s+install)|conda\s+install|mamba\s+install|apt(-get)?\s+(update|install|upgrade|dist-upgrade)|dnf\s+(install|update|upgrade)|yum\s+(install|update|upgrade)|pacman\s+-S|snap\s+install|flatpak\s+install|docker\s+(pull|build|compose\s+pull)|podman\s+(pull|build)|go\s+(get|install)|cargo\s+(install|add|update)|huggingface-cli\s+download|hf\s+download|kaggle\s+(datasets\s+download|competitions\s+download)|gh\s+(repo\s+clone|release\s+download)|gdown|azcopy|gsutil\s+(cp|rsync)|aws\s+s3\s+(cp|sync)|rclone\s+copy)/;
-const INNER_TIMEOUT_RE = /(?:^|[;&|(]\s*|&&\s*)(?:\w+=\S+\s+)*timeout\s+((?:(?:-s|-k|--signal|--kill-after)[=\s]\s*\S+\s+|--?[a-z-]+\s+)*)(\d+(?:\.\d+)?)([smhd]?)(?=\s)/g;
-const KILL_AFTER_RE = /(?:^|\s)(?:--kill-after|-k)[=\s]\s*(\d+(?:\.\d+)?)([smhd]?)(?=\s)/;
+const DURATION_RE = /^(\d+(?:\.\d+)?)([smhd]?)$/;
 const DURATION_UNIT_SECONDS: Record<string, number> = { s: 1, m: 60, h: 3600, d: 86400 };
 const GRACE_AFTER_INNER_TIMEOUT_SECONDS = 10;
+const parseDurationToken = (token: string): number | undefined => {
+	const match = DURATION_RE.exec(token);
+	if (!match) return undefined;
+	const value = Number(match[1]) * DURATION_UNIT_SECONDS[match[2] || "s"];
+	return Number.isFinite(value) && value > 0 ? value : undefined;
+};
 /** Seconds a command's own `timeout N` calls allow in total, 0 without any: the foreground default must not cut a `timeout 900 pytest` at 120 s.
- * A `--kill-after=D` / `-k D` window runs after the duration ends, so it counts too: the outer deadline must not land inside the cleanup. */
+ * A `--kill-after=D` / `-k D` window runs after the duration ends, so it counts too: the outer deadline must not land inside the cleanup.
+ * Linear token scan avoids regex backtracking on adversarial flag sequences. */
 export function innerTimeoutSeconds(command: string): number {
+	const tokens = command.match(/&&|\|\||[;&|()]|[^\s;&|()]+/g);
+	if (!tokens) return 0;
 	let total = 0;
-	for (const match of command.matchAll(INNER_TIMEOUT_RE)) {
-		const duration = Number(match[2]) * DURATION_UNIT_SECONDS[match[3] || "s"];
-		const kill = KILL_AFTER_RE.exec(match[1]);
-		total += duration > 0 && kill ? duration + Number(kill[1]) * DURATION_UNIT_SECONDS[kill[2] || "s"] : duration;
+	let atCommandStart = true;
+	for (let i = 0; i < tokens.length; i++) {
+		const token = tokens[i];
+		if (token === ";" || token === "&" || token === "&&" || token === "||" || token === "|" || token === "(" || token === ")") {
+			atCommandStart = true;
+			continue;
+		}
+		if (!atCommandStart) continue;
+		if (/^\w+=\S*$/.test(token)) continue;
+		if (token !== "timeout") {
+			atCommandStart = false;
+			continue;
+		}
+		let j = i + 1;
+		let killAfter = 0;
+		while (j < tokens.length) {
+			const opt = tokens[j];
+			if (opt === "--") { j++; break; }
+			if (opt === "-s" || opt === "--signal") { j += 2; continue; }
+			if (opt.startsWith("--signal=") || opt.startsWith("-s")) { j++; continue; }
+			if (opt === "-k" || opt === "--kill-after") {
+				const parsed = j + 1 < tokens.length ? parseDurationToken(tokens[j + 1]) : undefined;
+				if (parsed !== undefined) killAfter = parsed;
+				j += 2;
+				continue;
+			}
+			if (opt.startsWith("--kill-after=")) {
+				const parsed = parseDurationToken(opt.slice("--kill-after=".length));
+				if (parsed !== undefined) killAfter = parsed;
+				j++;
+				continue;
+			}
+			if (/^--?[a-z-]+$/.test(opt)) { j++; continue; }
+			break;
+		}
+		if (j < tokens.length) {
+			const duration = parseDurationToken(tokens[j]);
+			if (duration !== undefined && j + 1 < tokens.length && !/^(?:&&|\|\||[;&|()])$/.test(tokens[j + 1])) {
+				total += duration + killAfter;
+			}
+			i = j;
+		}
+		atCommandStart = false;
 	}
 	return Number.isFinite(total) ? total : 0;
 }

@@ -67,6 +67,9 @@ import { reachableByOthers, renameReplacing } from "@yunuspi/coding-agent/platfo
 const DEFAULT_DIR = path.join(os.homedir(), ".pi", "sibling-bridge");
 
 import { choices } from "./lib/tool-schema.ts";
+import { smallFileBody } from "./lib/edit-recovery.ts";
+import { acquireGitIndexLock, evaluateGitTrafficAll, parseGitShellCommands } from "./lib/git-traffic.ts";
+import { getHarnessConfigValue } from "./lib/harness-config.ts";
 import { redactSecrets } from "./lib/memory-redaction.ts";
 import { acceptReceipt, claimFiles, closeReceipts, discardReceipt, getReceipt, liveClaims, pruneReceipts, publishReceipt, queueReceipt, releaseClaims, RECEIPT_TTL_MS, withSiblingState } from './lib/sibling-state.ts';
 import { bridgeId, openSession, type BridgeSession, type Received } from "./lib/yunusbridge.ts";
@@ -1221,8 +1224,62 @@ export default function siblingsExtension(pi: ExtensionAPI, options: {directory?
 			} catch { return {isError:true,content:[{type:"text",text:"Coordination unavailable; continue using verified local evidence."}],details:{available:false}}; }
 		}
 	});
-	pi.on("input",(event:any)=>{overlapNotices.clear();if(event.source!=="extension"){checkGeneration++;preparedCheck=undefined;}});
-	const mutationPolicy = (event:any,ctx:any)=>{
+	const acknowledgedGitTraffic = new Set<string>();
+	const activeGitLocks = new Map<string, () => void>();
+	const releaseAllGitLocks = () => {
+		for (const release of activeGitLocks.values()) { try { release(); } catch {} }
+		activeGitLocks.clear();
+	};
+	const releaseGitLock = (toolCallId?: string) => {
+		if (!toolCallId) return;
+		const release = activeGitLocks.get(toolCallId);
+		if (release) {
+			activeGitLocks.delete(toolCallId);
+			try { release(); } catch {}
+		}
+	};
+	const gitTrafficEnabled = () => {
+		try { return getHarnessConfigValue<boolean>("guards.git_traffic") !== false; }
+		catch { return process.env.PI_GIT_TRAFFIC_GUARD !== "off"; }
+	};
+	pi.on("input",(event:any)=>{overlapNotices.clear();acknowledgedGitTraffic.clear();if(event.source!=="extension"){checkGeneration++;preparedCheck=undefined;}});
+	const mutationPolicy = async (event:any,ctx:any)=>{
+		if (event.toolName === "bash" && typeof event.input?.command === "string" && gitTrafficEnabled()) {
+			try {
+				const gitCommands = parseGitShellCommands(event.input.command, ctx.cwd);
+				if (gitCommands.length > 0) {
+					const livePeers = peers(ctx);
+					const siblingOwnership = livePeers
+						.map((peer) => ({ sessionId: peer.sid, files: scopeFiles(peer.coordination) }))
+						.filter((row) => row.files.length > 0);
+					const decision = evaluateGitTrafficAll(gitCommands, siblingOwnership, acknowledgedGitTraffic);
+					if (decision.action === "block") return { block: true, reason: decision.reason };
+					if (decision.action === "pause_once" && decision.causeKey) {
+						if (acknowledgedGitTraffic.size >= 64) acknowledgedGitTraffic.delete(acknowledgedGitTraffic.values().next().value!);
+						acknowledgedGitTraffic.add(decision.causeKey);
+						return { block: true, reason: decision.reason };
+					}
+					if (typeof event.toolCallId === "string" && livePeers.length > 0) {
+						const uniqueRoots = [...new Set(gitCommands.map((cmd) => checkoutRoot(cmd.repoCwd)))].sort();
+						const releasers: Array<() => void> = [];
+						try {
+							for (const root of uniqueRoots) {
+								const release = await acquireGitIndexLock(root, { signal: ctx?.signal });
+								if (release) releasers.push(release);
+							}
+						} catch (error) {
+							for (const release of releasers.reverse()) { try { release(); } catch {} }
+							throw error;
+						}
+						if (releasers.length > 0) {
+							activeGitLocks.set(event.toolCallId, () => {
+								for (const release of releasers.reverse()) { try { release(); } catch {} }
+							});
+						}
+					}
+				}
+			} catch { /* git traffic guard is advisory on parse errors */ }
+		}
 		if (event.toolName === "bash" && preparedCheck && !preparedCheck.toolCallId) {
 			const check=preparedCheck;
 			if (check.generation!==checkGeneration || check.sessionId!==ctx.sessionManager.getSessionId() || check.cwd!==fs.realpathSync(ctx.cwd) || check.expiresAt<Date.now() || check.command!==event.input?.command || typeof event.toolCallId!=="string") { preparedCheck=undefined; return; }
@@ -1242,7 +1299,12 @@ export default function siblingsExtension(pi: ExtensionAPI, options: {directory?
 			const overlaps=peers(ctx).filter(peer=>scopeFiles(peer.coordination).some(file=>pathsOverlap(file,target)));
 			if (overlaps.length && process.env.PI_SIBLING_STALE_WRITES !== "off") {
 				const observed=readVersions.get(target), current=fileVersion(target);
-				if (fs.existsSync(target) && (!observed || !current || observed.version!==current || event.toolName === "write" && !observed.whole)) return {block:true,reason:"A live peer has an overlapping scope or recent write. Read the current file with read before editing (without offset/limit for whole-file writes); an old or missing read receipt cannot protect their changes. For large files or independent writers, use an isolated worktree. Keep your own task scope."};
+				if (fs.existsSync(target) && (!observed || !current || observed.version!==current || event.toolName === "write" && !observed.whole)) {
+					const inlineBody = smallFileBody(target);
+					const reason = "A live peer has an overlapping scope or recent write. Read the current file with read before editing (without offset/limit for whole-file writes); an old or missing read receipt cannot protect their changes. For large files or independent writers, use an isolated worktree. Keep your own task scope." +
+						(inlineBody ? `\n\nCurrent live file (${path.basename(target)}):\n${inlineBody}` : "");
+					return { block: true, reason };
+				}
 			}
 			if (overlapNotices.size>=4) return;
 			const fresh=overlaps.filter(peer=>!overlapNotices.has(peer.sid+":"+target));
@@ -1274,8 +1336,9 @@ export default function siblingsExtension(pi: ExtensionAPI, options: {directory?
 	// Native safety blocks and preparation aborts skip tool_result, but still
 	// emit tool_execution_end. Normal completion has already consumed the
 	// pending receipt; this fallback therefore finalizes exactly once.
-	pi.on("tool_execution_end",(event:any,ctx:any)=>recordCheck({toolName:event.toolName,toolCallId:event.toolCallId,details:event.result?.details,isError:event.isError},ctx));
+	pi.on("tool_execution_end",(event:any,ctx:any)=>{releaseGitLock(event.toolCallId);recordCheck({toolName:event.toolName,toolCallId:event.toolCallId,details:event.result?.details,isError:event.isError},ctx);});
 	pi.on("tool_result",(event:any,ctx:any)=>{
+		releaseGitLock(event.toolCallId);
 		recordCheck(event,ctx);
 		if(event.toolName === "read") {
 			const pending=pendingReads.get(event.toolCallId); pendingReads.delete(event.toolCallId);
@@ -1287,6 +1350,7 @@ export default function siblingsExtension(pi: ExtensionAPI, options: {directory?
 	});
 
 	pi.on("turn_end", async (_event, ctx) => {
+		releaseAllGitLocks();
 		try {
 			drainInbox();
 			const sid = ctx.sessionManager.getSessionId();
@@ -1299,6 +1363,7 @@ export default function siblingsExtension(pi: ExtensionAPI, options: {directory?
 	});
 
 	pi.on("session_shutdown", async (_event, ctx) => {
+		releaseAllGitLocks();
 		checkGeneration++; preparedCheck=undefined;
 		stopInbox(); closeInboxSweep(); stopBridge();
 		currentContext = undefined; removePlanListener?.();

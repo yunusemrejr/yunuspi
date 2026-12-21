@@ -5,6 +5,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import zlib from "node:zlib";
 import { randomUUID } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { isNewerPackageVersion } from "../utils/version-check.js";
@@ -495,12 +496,210 @@ function runPowershell(command) {
   );
 }
 
-function listArchive(archivePath, kind) {
+const DISALLOWED_TAR_TYPES = new Map([
+  ["1", "hard link"],
+  ["2", "symbolic link"],
+  ["3", "character device"],
+  ["4", "block device"],
+  ["6", "FIFO"],
+]);
+
+function parseTarSize(header) {
+  // GNU base-256 extension has bit 0x80 set on the first byte.
+  if ((header[124] & 0x80) !== 0) {
+    let value = BigInt(header[124] & 0x7f);
+    for (let i = 125; i < 136; i++) value = (value << 8n) | BigInt(header[i]);
+    if (value > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error("Archive entry size exceeds safe bounds");
+    return Number(value);
+  }
+  const text = header.subarray(124, 136).toString("ascii").replace(/\0.*$/, "").trim();
+  if (!text) return 0;
+  if (!/^[0-7]+$/.test(text)) throw new Error(`Invalid tar entry size: ${text}`);
+  return Number.parseInt(text, 8);
+}
+
+function parseTarString(buf, start, end) {
+  const slice = buf.subarray(start, end);
+  const zero = slice.indexOf(0);
+  return (zero === -1 ? slice : slice.subarray(0, zero)).toString("utf8");
+}
+
+function parsePaxRecords(data) {
+  let offset = 0;
+  const records = Object.create(null);
+  while (offset < data.length) {
+    const space = data.indexOf(0x20, offset);
+    if (space === -1) break;
+    const len = Number.parseInt(data.subarray(offset, space).toString("ascii"), 10);
+    if (!Number.isSafeInteger(len) || len <= 0 || offset + len > data.length) break;
+    const record = data.subarray(space + 1, offset + len).toString("utf8").replace(/\n$/, "");
+    const eq = record.indexOf("=");
+    if (eq > 0) records[record.slice(0, eq)] = record.slice(eq + 1);
+    offset += len;
+  }
+  return records;
+}
+
+/**
+ * Stream-parses POSIX/ustar/PAX/GNU tar headers from a `.tar.gz` archive without
+ * relying on OS-dependent `tar -tv` formatting, rejecting symlinks, hardlinks,
+ * devices, FIFOs, and unknown entry types before extraction.
+ */
+async function inspectTarGzArchive(archivePath) {
+  const entries = [];
+  const disallowed = [];
+  let pending = Buffer.alloc(0);
+  let state = "header";
+  let skipBytes = 0;
+  let collectType = null;
+  let collectSize = 0;
+  let collectChunks = [];
+  let nextPaxPath;
+  let nextGnuLongName;
+  let zeroBlocks = 0;
+  let eof = false;
+
+  const isZeroBlock = (block) => {
+    for (let i = 0; i < 512; i++) if (block[i] !== 0) return false;
+    return true;
+  };
+
+  await new Promise((resolve, reject) => {
+    const input = fs.createReadStream(archivePath);
+    const gunzip = zlib.createGunzip();
+    const fail = (err) => {
+      input.destroy();
+      gunzip.destroy();
+      reject(err);
+    };
+    input.on("error", fail);
+    gunzip.on("error", fail);
+    gunzip.on("data", (chunk) => {
+      try {
+        if (eof) return;
+        pending = pending.length === 0 ? chunk : Buffer.concat([pending, chunk]);
+        while (pending.length > 0) {
+          if (state === "skip") {
+            if (pending.length < skipBytes) {
+              skipBytes -= pending.length;
+              pending = Buffer.alloc(0);
+              return;
+            }
+            pending = pending.subarray(skipBytes);
+            skipBytes = 0;
+            state = "header";
+            continue;
+          }
+          if (state === "collect") {
+            const need = collectSize - collectChunks.reduce((n, b) => n + b.length, 0);
+            if (pending.length < need) {
+              collectChunks.push(pending);
+              pending = Buffer.alloc(0);
+              return;
+            }
+            collectChunks.push(pending.subarray(0, need));
+            pending = pending.subarray(need);
+            const payload = Buffer.concat(collectChunks);
+            const pad = (512 - (collectSize % 512)) % 512;
+            collectChunks = [];
+            if (collectType === "x") {
+              const pax = parsePaxRecords(payload);
+              if (pax.path !== undefined) nextPaxPath = pax.path;
+            } else if (collectType === "g") {
+              const pax = parsePaxRecords(payload);
+              if (pax.path !== undefined || pax.linkpath !== undefined) {
+                throw new Error("Archive global PAX header must not set path or linkpath");
+              }
+            } else if (collectType === "L") {
+              const zero = payload.indexOf(0);
+              nextGnuLongName = (zero === -1 ? payload : payload.subarray(0, zero)).toString("utf8");
+            }
+            collectType = null;
+            if (pad > 0) {
+              skipBytes = pad;
+              state = "skip";
+            } else {
+              state = "header";
+            }
+            continue;
+          }
+          if (pending.length < 512) return;
+          const header = pending.subarray(0, 512);
+          pending = pending.subarray(512);
+          if (isZeroBlock(header)) {
+            zeroBlocks++;
+            if (zeroBlocks >= 2) {
+              eof = true;
+              pending = Buffer.alloc(0);
+              return;
+            }
+            continue;
+          }
+          zeroBlocks = 0;
+          const typeFlag = header[156] === 0 ? "0" : String.fromCharCode(header[156]);
+          const size = parseTarSize(header);
+          const padded = Math.ceil(size / 512) * 512;
+          if (typeFlag === "x" || typeFlag === "g" || typeFlag === "L") {
+            if (size > 1024 * 1024) throw new Error("Archive extended header too large");
+            collectType = typeFlag;
+            collectSize = size;
+            collectChunks = [];
+            state = size === 0 ? "header" : "collect";
+            continue;
+          }
+          const rawName = parseTarString(header, 0, 100);
+          const prefix = parseTarString(header, 345, 500);
+          const name = nextPaxPath ?? nextGnuLongName ?? (prefix ? `${prefix}/${rawName}` : rawName);
+          nextPaxPath = undefined;
+          nextGnuLongName = undefined;
+          entries.push(name);
+          if (typeFlag !== "0" && typeFlag !== "5") {
+            const label = DISALLOWED_TAR_TYPES.get(typeFlag) ?? `unsupported entry type '${typeFlag}'`;
+            disallowed.push({ path: name, reason: label });
+          }
+          if (padded > 0) {
+            skipBytes = padded;
+            state = "skip";
+          }
+        }
+      } catch (err) {
+        fail(err);
+      }
+    });
+    gunzip.on("end", () => {
+      if (!eof && (state !== "header" || pending.length > 0)) {
+        reject(new Error("Truncated or corrupt tar archive"));
+        return;
+      }
+      resolve();
+    });
+    input.pipe(gunzip);
+  });
+  return { entries, disallowed };
+}
+
+function hasGzipMagic(filePath) {
+  let fd;
+  try {
+    fd = fs.openSync(filePath, "r");
+    const magic = Buffer.alloc(2);
+    return fs.readSync(fd, magic, 0, 2, 0) === 2 && magic[0] === 0x1f && magic[1] === 0x8b;
+  } catch {
+    return false;
+  } finally {
+    if (fd !== undefined) try { fs.closeSync(fd); } catch {}
+  }
+}
+
+async function listArchive(archivePath, kind) {
   if (kind === "tar.gz") {
     const listing = spawnSync("tar", ["-tzf", archivePath], { encoding: "utf8", timeout: 120_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true });
     if (listing.error) throw listing.error;
     if (listing.status !== 0) throw new Error(`Archive listing failed: ${(listing.stderr || "").trim().slice(0, 400) || listing.status}`);
-    return listing.stdout.split("\n").map((line) => line.trim()).filter((line) => line.length > 0);
+    if (!hasGzipMagic(archivePath)) {
+      throw new Error("Archive is not a valid gzip-compressed tar archive");
+    }
+    return inspectTarGzArchive(archivePath);
   }
   const powershell = runPowershell(
     `Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::OpenRead(${powershellQuote(archivePath)}).Entries | ForEach-Object { $_.FullName }`,
@@ -508,11 +707,17 @@ function listArchive(archivePath, kind) {
   const listing = powershell.error ? spawnSync("tar", ["-tf", archivePath], { encoding: "utf8", timeout: 120_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true }) : powershell;
   if (listing.error) throw listing.error;
   if (listing.status !== 0) throw new Error(`Archive listing failed: ${(listing.stderr || "").trim().slice(0, 400) || listing.status}`);
-  return listing.stdout.split("\n").map((line) => line.trim()).filter((line) => line.length > 0);
+  return {
+    entries: listing.stdout.split("\n").map((line) => line.trim()).filter((line) => line.length > 0),
+    disallowed: [],
+  };
 }
 
 function extractArchive(archivePath, destination, kind) {
-  const tarArgs = kind === "tar.gz" ? ["-xzf", archivePath, "-C", destination] : ["-xf", archivePath, "-C", destination];
+  const noSameOwner = process.platform === "win32" ? [] : ["--no-same-owner"];
+  const tarArgs = kind === "tar.gz"
+    ? ["-xzf", archivePath, ...noSameOwner, "-C", destination]
+    : ["-xf", archivePath, ...noSameOwner, "-C", destination];
   const extracted = spawnSync("tar", tarArgs, { encoding: "utf8", timeout: 600_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true });
   if (!extracted.error && extracted.status === 0) return;
   if (kind === "zip" && process.platform === "win32") {
@@ -557,35 +762,39 @@ export async function stageUpdateFromGitHub(options = {}) {
   if (!SHA_RE.test(sha)) throw new Error(`Refusing update: "${options.sha ?? ""}" is not a commit SHA`);
   if (!REPO_RE.test(repo)) throw new Error(`Refusing update: "${repo}" is not a repository`);
   if (typeof fetchImpl !== "function") throw new Error("No fetch implementation is available");
+  const createdTmpDir = options.tmpDir === undefined;
   const tmpDir = path.resolve(options.tmpDir ?? fs.mkdtempSync(path.join(os.tmpdir(), "yunuspi-update-")));
   fs.mkdirSync(tmpDir, { recursive: true });
   const useTar = hasTar();
-  if (!useTar && process.platform !== "win32") throw new Error("Extracting an update archive requires the tar utility");
-  const kind = useTar ? "tar.gz" : "zip";
-  const url = `https://codeload.github.com/${repo}/${kind}/${sha}`;
-  const response = await request(fetchImpl, url, { Accept: "application/octet-stream" }, timeoutMs);
-  if (!response?.ok) throw new Error(describeHttpFailure(response, url));
-  const archivePath = path.join(tmpDir, `source-${sha.slice(0, 12)}.${kind}`);
-  const maxBytes = Number.isSafeInteger(options.maxArchiveBytes) && options.maxArchiveBytes > 0 ? options.maxArchiveBytes : MAX_ARCHIVE_BYTES;
-  await writeResponseBody(response, archivePath, url, maxBytes);
-  let entries;
+  const archivePath = path.join(tmpDir, `source-${sha.slice(0, 12)}.${useTar ? "tar.gz" : "zip"}`);
   try {
-    entries = listArchive(archivePath, kind);
+    if (!useTar && process.platform !== "win32") throw new Error("Extracting an update archive requires the tar utility");
+    const kind = useTar ? "tar.gz" : "zip";
+    const url = `https://codeload.github.com/${repo}/${kind}/${sha}`;
+    const response = await request(fetchImpl, url, { Accept: "application/octet-stream" }, timeoutMs);
+    if (!response?.ok) throw new Error(describeHttpFailure(response, url));
+    const maxBytes = Number.isSafeInteger(options.maxArchiveBytes) && options.maxArchiveBytes > 0 ? options.maxArchiveBytes : MAX_ARCHIVE_BYTES;
+    await writeResponseBody(response, archivePath, url, maxBytes);
+    const { entries, disallowed } = await listArchive(archivePath, kind);
+    if (disallowed.length > 0) {
+      const sample = disallowed.slice(0, 5).map((entry) => `${entry.path || "(empty)"} (${entry.reason})`).join(", ");
+      throw new Error(`Refusing update archive with unsafe entry types: ${sample}`);
+    }
+    const validation = validateArchivePaths(entries);
+    if (!validation.ok) {
+      const sample = validation.rejected
+        .slice(0, 5)
+        .map((entry) => entry.path || "(empty)")
+        .join(", ");
+      throw new Error(`Refusing update archive with unsafe paths: ${sample}`);
+    }
+    extractArchive(archivePath, tmpDir, kind);
+    return { stagedSourceDir: locateStagedSource(tmpDir), archivePath };
   } catch (error) {
     fs.rmSync(archivePath, { force: true });
+    if (createdTmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
     throw error;
   }
-  const validation = validateArchivePaths(entries);
-  if (!validation.ok) {
-    fs.rmSync(archivePath, { force: true });
-    const sample = validation.rejected
-      .slice(0, 5)
-      .map((entry) => entry.path || "(empty)")
-      .join(", ");
-    throw new Error(`Refusing update archive with unsafe paths: ${sample}`);
-  }
-  extractArchive(archivePath, tmpDir, kind);
-  return { stagedSourceDir: locateStagedSource(tmpDir), archivePath };
 }
 
 function generatedRunnerSource(config) {
@@ -628,9 +837,18 @@ async function waitForParent() {
   if (parentAlive(config.parentPid)) log("parent process " + config.parentPid + " still running; continuing");
 }
 function cleanupStaged() {
+  if (config.archivePath) {
+    try { fs.rmSync(config.archivePath, { force: true }); }
+    catch (error) { log("staged archive kept: " + reason(error)); }
+  }
   if (!config.stagedSourceDir) return;
   try { fs.rmSync(config.stagedSourceDir, { recursive: true, force: true }); }
   catch (error) { log("staged source kept: " + reason(error)); }
+  const parent = path.dirname(config.stagedSourceDir);
+  if (path.basename(parent).startsWith("yunuspi-update-")) {
+    try { fs.rmSync(parent, { recursive: true, force: true }); }
+    catch {}
+  }
 }
 function runNode(args, extraEnv) {
   const result = spawnSync(process.execPath, args, { encoding: "utf8", env: Object.assign({}, process.env, extraEnv || {}), maxBuffer: MAX_OUTPUT, windowsHide: true });
@@ -703,6 +921,7 @@ export function writeDetachedUpdaterScript(options = {}) {
   const config = {
     targetDir,
     stagedSourceDir,
+    archivePath: options.archivePath ? path.resolve(options.archivePath) : null,
     sha,
     parentPid: Number.isInteger(options.parentPid) ? options.parentPid : process.pid,
     relaunch: Array.isArray(options.relaunch) ? options.relaunch.map(String) : options.relaunch ? [String(options.relaunch)] : null,

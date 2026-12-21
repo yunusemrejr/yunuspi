@@ -181,14 +181,39 @@ export function __piContentHash(text){ /* PI_EDIT_OPTIMISTIC_CONCURRENCY:hash */
 function __piEditConflictHelp(normalizedContent,edits){ /* PI_EDIT_OPTIMISTIC_CONCURRENCY:conflict */
   try{
     const regions=[];const lines=normalizedContent.split(String.fromCharCode(10));
+    const trimmedLines=lines.map(function(l){return l.trim();});
+    const tokensOf=function(s){return s.match(/[A-Za-z_]\w{2,}|\d+/g)||[];};
     for(let i=0;i<Math.min(edits.length,4);i++){
       const oldText=typeof edits[i].oldText==='string'?edits[i].oldText:'';
-      const firstLines=oldText.split(String.fromCharCode(10)).filter(function(line){return line.trim().length>=12;});
+      const oldLines=oldText.split(String.fromCharCode(10)).map(function(l){return l.trim();}).filter(function(l){return l.length>=4;});
+      const firstLines=oldLines.filter(function(line){return line.length>=12;});
       const anchor=(firstLines[0]||oldText).trim();
       const probe=anchor.length>24?anchor.slice(0,24):anchor;
       let idx=probe?normalizedContent.indexOf(probe):-1;
-      if(idx===-1){regions.push({edit:i,anchorFound:false,hint:'Anchor not present in the current file; re-read the target region.'});continue;}
-      let line=1;for(let j=0;j<idx;j++)if(normalizedContent.charCodeAt(j)===10)line++;
+      let line=0;
+      if(idx!==-1){
+        line=1;for(let j=0;j<idx;j++)if(normalizedContent.charCodeAt(j)===10)line++;
+      } else if(oldLines.length>0){
+        // Fallback when line 1 itself diverged: score every line by exact/substring/token overlap.
+        const targetToks=new Set(oldLines.flatMap(tokensOf));
+        let bestIdx=-1,bestScore=0;
+        for(let li=0;li<trimmedLines.length;li++){
+          const cur=trimmedLines[li];if(!cur)continue;
+          let score=0;
+          for(let ti=0;ti<oldLines.length;ti++){
+            const tl=oldLines[ti];
+            if(cur===tl){score+=10+Math.min(20,tl.length/4);if(ti+1<oldLines.length&&trimmedLines[li+1]===oldLines[ti+1])score+=12;if(ti>0&&trimmedLines[li-1]===oldLines[ti-1])score+=12;break;}
+            if(tl.length>=10&&(cur.includes(tl)||(cur.length>=10&&tl.includes(cur)))){score+=6;}
+          }
+          if(score===0&&targetToks.size>0){
+            let hits=0;for(const tok of tokensOf(cur))if(targetToks.has(tok))hits++;
+            if(hits>=2)score+=hits*1.5;
+          }
+          if(score>bestScore){bestScore=score;bestIdx=li;}
+        }
+        if(bestIdx>=0&&bestScore>=3)line=bestIdx+1;
+      }
+      if(!line){regions.push({edit:i,anchorFound:false,hint:'Anchor not present in the current file; re-read the target region.'});continue;}
       const start=Math.max(0,line-7),end=Math.min(lines.length,line+7);
       const refreshed=[];for(let k=start;k<end;k++){const text=lines[k]||'';refreshed.push((k+1)+': '+(text.length>160?text.slice(0,160)+'…':text));}
       regions.push({edit:i,anchorFound:true,line:line,refreshed:refreshed});

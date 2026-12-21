@@ -174,7 +174,8 @@ export default function advisorExtension(pi: any) {
 		// refresh is still running. Resolve latest-astra only after this provider's
 		// refresh completes, so an old cache cannot silently select an older Astra.
 		if (setting === "openai-codex/latest-astra") {
-			if (process.env.PI_OFFLINE !== undefined) return refuse("Astra needs an online Codex account catalog to select the latest model.");
+			const offlineRaw = (process.env.PI_OFFLINE ?? "").trim().toLowerCase();
+			if (offlineRaw === "1" || offlineRaw === "true" || offlineRaw === "yes") return refuse("Astra needs an online Codex account catalog to select the latest model.");
 			try {
 				const refreshSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(8_000)]) : AbortSignal.timeout(8_000);
 				const refreshed = await ctx.modelRegistry.refresh({ providers: [CODEX_PROVIDER], allowNetwork: true, signal: refreshSignal });
@@ -362,7 +363,12 @@ export default function advisorExtension(pi: any) {
 				if (!asked) return refuse("ask_advisor needs a question.");
 				if (inFlight) return refuse("Another ask_advisor call is still running; one at a time.");
 
-				const team = loadTeamConfig(ctx?.cwd ?? process.cwd()).team;
+				let team: TeamSettings;
+				try {
+					team = loadTeamConfig(ctx?.cwd ?? process.cwd()).team;
+				} catch (err) {
+					return refuse(`Could not load team configuration: ${err instanceof Error ? err.message : String(err)}`);
+				}
 				const chosen = targetOf(params?.to, team);
 				if ("refusal" in chosen) return refuse(chosen.refusal);
 				const { target } = chosen;

@@ -2956,6 +2956,7 @@ export class AgentSession {
             // Aborted during sleep - emit end event so UI can clean up
             const attempt = this._retryAttempt;
             this._retryAttempt = 0;
+            this._piRateLimitLoopStart = undefined;
             this._emit({
                 type: "auto_retry_end",
                 success: false,

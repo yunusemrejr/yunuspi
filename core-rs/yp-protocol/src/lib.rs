@@ -5,6 +5,7 @@
 //! and are as lenient as the JavaScript core, which validates almost nothing on load.
 
 mod entry;
+pub mod js;
 mod json;
 mod message;
 mod migrate;

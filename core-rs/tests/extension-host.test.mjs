@@ -305,6 +305,57 @@ describe("extension host with fixture extensions", () => {
     assert.match((await core.note("extension_error", (p) => p.event === "input")).error, /input handler failed/);
   });
 
+  test("acceptedRequests correlates by requestId and cleans up on cancel_request", async () => {
+    const { ExtensionHost } = await import("../host/host.mjs");
+    const tagged = [];
+    const sent = [];
+    const host = new ExtensionHost({ write: (line) => sent.push(JSON.parse(line)) });
+    host.core = {
+      tagGuardianRequestMessage: (msg, meta) => tagged.push({ msg, meta }),
+      expandPromptTemplate: (text) => text,
+      parseSlashCommand: () => undefined,
+    };
+    host.manager = { getSessionId: () => "sess-1" };
+    const cancelled = [];
+    host.session = {
+      extensionRunner: { hasHandlers: () => false, emit: async () => ({}) },
+      promptTemplates: [],
+      _tryExecuteExtensionCommand: async () => false,
+      _guardian: {
+        ownerId: "g-1",
+        noteInput: () => {},
+        acceptRequest: () => {},
+        cancelRequest: (id) => cancelled.push(id),
+        observeAgentEvent: async () => {},
+      },
+    };
+    const sendReq = (id, m, p) => {
+      host.receive(JSON.stringify({ t: "req", id, m, p }));
+    };
+    sendReq(1, "input", { text: "first", source: "rpc", requestId: "req-a" });
+    sendReq(2, "input", { text: "second", source: "rpc", requestId: "req-b" });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(host.acceptedRequests.has("req-a"), true);
+    assert.equal(host.acceptedRequests.has("req-b"), true);
+    // Cancel req-a before it starts; req-b stays intact and matches out-of-order.
+    host.receive(JSON.stringify({ t: "note", m: "cancel_request", p: { requestId: "req-a" } }));
+    assert.equal(host.acceptedRequests.has("req-a"), false);
+    assert.deepEqual(cancelled, ["req-a"]);
+    assert.equal(host.acceptedRequests.has("req-b"), true);
+    sendReq(3, "emit", {
+      event: {
+        type: "message_start",
+        requestId: "req-b",
+        message: { role: "user", content: [{ type: "text", text: "second" }], timestamp: 1 },
+      },
+    });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(host.acceptedRequests.has("req-b"), false);
+    assert.equal(tagged.length, 1);
+    assert.equal(tagged[0].meta.requestId, "req-b");
+    host.close();
+  });
+
   test("a command appends an entry that reaches the core, and later reads see it in the copy", async () => {
     core.hostRequests.length = 0;
     assert.deepEqual(await core.ask("input", { text: "/fx-run alpha", source: "rpc" }), { action: "handled" });

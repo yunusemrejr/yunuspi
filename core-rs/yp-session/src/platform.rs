@@ -57,6 +57,36 @@ pub(crate) fn open_regular(path: &Path, write: bool) -> Result<File, Error> {
     Ok(file)
 }
 
+/// Opens an existing regular file for appending, never through a symbolic link.
+/// Returns `Ok(None)` when the path does not exist.
+pub(crate) fn open_regular_append(path: &Path) -> Result<Option<File>, Error> {
+    let mut options = private_file();
+    options.append(true);
+    // O_NONBLOCK keeps a named pipe from hanging the open.
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(
+        &mut options,
+        libc::O_NOFOLLOW | libc::O_NONBLOCK,
+    );
+    #[cfg(not(unix))]
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_symlink() => return Err(Error::NotRegular(path.to_path_buf())),
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(Error::io("inspect", path)(error)),
+    }
+    let file = match options.open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(Error::io("open", path)(error)),
+    };
+    let metadata = file.metadata().map_err(Error::io("inspect", path))?;
+    if !metadata.is_file() {
+        return Err(Error::NotRegular(path.to_path_buf()));
+    }
+    Ok(Some(file))
+}
+
 /// Persists a directory entry after a file in it was created or renamed.
 /// Windows cannot flush a directory; NTFS journals the entry itself.
 pub(crate) fn sync_directory(path: &Path) -> io::Result<()> {
@@ -108,6 +138,49 @@ pub(crate) fn process_is_alive(_pid: u32) -> bool {
 /// Only Linux exposes it this way; elsewhere it is unknown, as in the JavaScript core.
 pub(crate) fn process_start(pid: u32) -> Option<String> {
     let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    let after_name = &stat[stat.rfind(')')? + 2..];
+    parse_proc_stat_start(&stat)
+}
+
+fn parse_proc_stat_start(stat: &str) -> Option<String> {
+    let start = stat.rfind(')')?.checked_add(2)?;
+    let after_name = stat.get(start..)?;
     after_name.split(' ').nth(19).map(str::to_owned)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_proc_stat_handles_malformed_short_lines_without_panicking() {
+        assert_eq!(parse_proc_stat_start("123 (cmd)"), None);
+        assert_eq!(parse_proc_stat_start("123 (cmd) "), None);
+        assert_eq!(parse_proc_stat_start("no parens"), None);
+    }
+
+    #[test]
+    fn open_regular_append_handles_missing_regular_and_symlinks() {
+        let dir = std::env::temp_dir().join(format!(
+            "yp-session-platform-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let missing = dir.join("missing.jsonl");
+        assert!(open_regular_append(&missing).unwrap().is_none());
+
+        let regular = dir.join("regular.jsonl");
+        fs::write(&regular, "line1\n").unwrap();
+        assert!(open_regular_append(&regular).unwrap().is_some());
+
+        #[cfg(unix)]
+        {
+            let link = dir.join("link.jsonl");
+            std::os::unix::fs::symlink(&regular, &link).unwrap();
+            assert!(open_regular_append(&link).is_err());
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

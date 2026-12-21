@@ -951,7 +951,7 @@ function extractWebSocketCloseError(event) {
     }
     return new Error("WebSocket closed");
 }
-async function decodeWebSocketData(data) {
+function decodeWebSocketDataSync(data) {
     if (typeof data === "string")
         return data;
     if (data instanceof ArrayBuffer) {
@@ -961,9 +961,11 @@ async function decodeWebSocketData(data) {
         const view = data;
         return new TextDecoder().decode(new Uint8Array(view.buffer, view.byteOffset, view.byteLength));
     }
+    return undefined;
+}
+async function decodeWebSocketBlob(data) {
     if (data && typeof data === "object" && "arrayBuffer" in data) {
-        const blobLike = data;
-        const arrayBuffer = await blobLike.arrayBuffer();
+        const arrayBuffer = await data.arrayBuffer();
         return new TextDecoder().decode(new Uint8Array(arrayBuffer));
     }
     return null;
@@ -974,6 +976,9 @@ async function* parseWebSocket(socket, signal, idleTimeoutMs) {
     let done = false;
     let failed = null;
     let sawCompletion = false;
+    let pendingCloseEvent = null;
+    let pendingDecodes = 0;
+    let decodeChain = Promise.resolve();
     const wake = () => {
         if (!pending)
             return;
@@ -981,40 +986,7 @@ async function* parseWebSocket(socket, signal, idleTimeoutMs) {
         pending = null;
         resolve();
     };
-    const onMessage = (event) => {
-        void (async () => {
-            let text = null;
-            try {
-                if (!event || typeof event !== "object" || !("data" in event))
-                    return;
-                text = await decodeWebSocketData(event.data);
-                if (!text)
-                    return;
-                const parsed = JSON.parse(text);
-                const type = typeof parsed.type === "string" ? parsed.type : "";
-                if (type === "response.completed" || type === "response.done" || type === "response.incomplete") {
-                    sawCompletion = true;
-                    done = true;
-                }
-                queue.push(parsed);
-                wake();
-            }
-            catch (cause) {
-                failed = new CodexProtocolError(`Invalid Codex WebSocket JSON: ${formatThrownValue(cause)}`, {
-                    cause,
-                    payload: text,
-                });
-                done = true;
-                wake();
-            }
-        })();
-    };
-    const onError = (event) => {
-        failed = extractWebSocketError(event);
-        done = true;
-        wake();
-    };
-    const onClose = (event) => {
+    const finalizeClose = (event) => {
         if (sawCompletion) {
             done = true;
             wake();
@@ -1025,6 +997,75 @@ async function* parseWebSocket(socket, signal, idleTimeoutMs) {
         }
         done = true;
         wake();
+    };
+    const handleText = (text) => {
+        if (!text)
+            return;
+        try {
+            const parsed = JSON.parse(text);
+            const type = typeof parsed.type === "string" ? parsed.type : "";
+            if (type === "response.completed" || type === "response.done" || type === "response.incomplete") {
+                sawCompletion = true;
+                done = true;
+            }
+            queue.push(parsed);
+            wake();
+        }
+        catch (cause) {
+            failed = new CodexProtocolError(`Invalid Codex WebSocket JSON: ${formatThrownValue(cause)}`, {
+                cause,
+                payload: text,
+            });
+            done = true;
+            wake();
+        }
+    };
+    const onMessage = (event) => {
+        if (!event || typeof event !== "object" || !("data" in event))
+            return;
+        // Decode synchronous payloads inline when no async Blob frames are ahead of them
+        // so an immediate close(1000) cannot race past response.completed.
+        const syncText = decodeWebSocketDataSync(event.data);
+        if (syncText !== undefined && pendingDecodes === 0) {
+            handleText(syncText);
+            return;
+        }
+        pendingDecodes++;
+        const raw = event.data;
+        decodeChain = decodeChain.then(async () => {
+            try {
+                const text = syncText !== undefined ? syncText : await decodeWebSocketBlob(raw);
+                handleText(text);
+            }
+            catch (cause) {
+                failed = new CodexProtocolError(`Invalid Codex WebSocket JSON: ${formatThrownValue(cause)}`, {
+                    cause,
+                    payload: null,
+                });
+                done = true;
+                wake();
+            }
+            finally {
+                pendingDecodes--;
+                if (pendingDecodes === 0 && pendingCloseEvent !== null) {
+                    const closeEvent = pendingCloseEvent;
+                    pendingCloseEvent = null;
+                    finalizeClose(closeEvent);
+                }
+            }
+        });
+    };
+    const onError = (event) => {
+        failed = extractWebSocketError(event);
+        done = true;
+        wake();
+    };
+    const onClose = (event) => {
+        if (pendingDecodes > 0) {
+            pendingCloseEvent = event;
+            return;
+        }
+        finalizeClose(event);
     };
     const onAbort = () => {
         failed = new Error("Request was aborted");

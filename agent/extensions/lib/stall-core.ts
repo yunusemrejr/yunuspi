@@ -4,6 +4,7 @@
  * Long answers, reasoning speed and model names are not loop signals.
  */
 import { createHash } from "node:crypto";
+import { getHarnessConfigValue } from "./harness-config.ts";
 import type { ToolResultEvent } from "@yunuspi/coding-agent";
 
 const LOOP_REPEATS = 3;
@@ -72,6 +73,13 @@ function similarQuery(a: ReturnType<typeof queryShape>, b: ReturnType<typeof que
 	return overlap / new Set([...a.words, ...b.words]).size >= 0.8;
 }
 
+function semanticLoopGuardEnabled(): boolean {
+	if (process.env.PI_SEMANTIC_LOOP_GUARD === "off") return false;
+	if (process.env.PI_SEMANTIC_LOOP_GUARD === "on") return true;
+	try { return getHarnessConfigValue<boolean>("guards.semantic_loop") !== false; }
+	catch { return true; }
+}
+
 /** Four repeated single-query turns or exact observation cycles gate only seen inputs. */
 function createStrategyGuard() {
 	type Sample = {key: string; result: string; name: string; shape: ReturnType<typeof queryShape>};
@@ -86,7 +94,7 @@ function createStrategyGuard() {
 	const refused = new Set<string>();
 	return {
 		record(event: ToolResultEvent) {
-			if (progressed || process.env.PI_SEMANTIC_LOOP_GUARD === "off") return;
+			if (progressed || !semanticLoopGuardEnabled()) return;
 			const key = loopFingerprint([event.toolName, event.input]);
 			if (key && refused.has(key) && event.isError && event.content.some(c => c.type === "text" && c.text.includes(GUARD_PREFIX))) return;
 			const action = event.input?.action;
@@ -139,7 +147,7 @@ function createStrategyGuard() {
 			pending = []; progressed = false;
 		},
 		block(event: Pick<ToolResultEvent, "toolName" | "input">): string | undefined {
-			if (process.env.PI_SEMANTIC_LOOP_GUARD === "off" || !cycleBlocked.size && (!cluster || cluster.count < 4)) return;
+			if (!semanticLoopGuardEnabled() || !cycleBlocked.size && (!cluster || cluster.count < 4)) return;
 			const key = loopFingerprint([event.toolName, event.input]);
 			// Similarity helps group evidence but NEVER blocks an untried variant.
 			if (!key) return;
@@ -249,6 +257,11 @@ function failureNoticeText(count: number, output: string): string {
 	return text;
 }
 
+const CHURN_MAX_FILES = 256;
+const CHURN_MAX_STATES = 30;
+const CHURN_BACK_ALERT = 2;
+const EDIT_MISMATCH_ALERT = 2;
+
 export function createLoopTracker() {
 	const strategy = createStrategyGuard();
 	type Sample = { key: string; result: string; name: string; error: boolean };
@@ -258,9 +271,79 @@ export function createLoopTracker() {
 	let progressed = false;
 	let repeatChain: { name: string; canonical: string; count: number } | undefined;
 	const failureCounts = new Map<string, number>();
+	const fileStates = new Map<string, { last: string; seen: Set<string>; back: number }>();
+	const editMismatches = new Map<string, number>();
 	return {
 		nudged: false,
 		block: (event: Pick<ToolResultEvent, "toolName" | "input">) => strategy.block(event),
+		/** Hash post-edit file content to catch A -> B -> A -> B churn/rollback loops.
+		 * Identical no-op re-saves do not count as oscillation. */
+		fileStateNotice(filePath: string, content: string): string | undefined {
+			const key = filePath.trim();
+			if (!key) return undefined;
+			const hash = createHash("sha256").update(content).digest("hex");
+			let state = fileStates.get(key);
+			if (!state) {
+				if (fileStates.size >= CHURN_MAX_FILES) {
+					const oldest = fileStates.keys().next().value;
+					if (oldest !== undefined) fileStates.delete(oldest);
+				}
+				fileStates.set(key, { last: hash, seen: new Set([hash]), back: 0 });
+				return undefined;
+			}
+			// Refresh LRU position
+			fileStates.delete(key);
+			fileStates.set(key, state);
+			if (state.last === hash) return undefined; // no-op identical save
+			state.last = hash;
+			if (state.seen.has(hash)) {
+				state.back++;
+				if (state.back >= CHURN_BACK_ALERT) {
+					return `[loop-check] ${key} returned to a previous content state ${state.back} times (edit-rollback churn). ` +
+						"Stop oscillating between versions; inspect the failing check or root cause before editing again.";
+				}
+				return undefined;
+			}
+			state.seen.add(hash);
+			if (state.seen.size > CHURN_MAX_STATES) {
+				const first = state.seen.values().next().value;
+				if (first !== undefined) state.seen.delete(first);
+			}
+			return undefined;
+		},
+		/** Track consecutive failed `edit` mismatches per file without an intervening `read`. */
+		editMismatchNotice(event: { toolName: string; path?: string; isError?: boolean; text?: string }): string | undefined {
+			const key = event.path?.trim();
+			if (!key) return undefined;
+			if (event.toolName === "read") {
+				editMismatches.delete(key);
+				return undefined;
+			}
+			if (event.toolName === "write" && !event.isError) {
+				editMismatches.delete(key);
+				return undefined;
+			}
+			if (event.toolName !== "edit") return undefined;
+			if (!event.isError) {
+				editMismatches.delete(key);
+				return undefined;
+			}
+			const text = event.text ?? "";
+			const isMismatch = /could not find|did not match|exact text|not found in|multiple occurrences|found \d+ occurrences/i.test(text);
+			if (!isMismatch) return undefined;
+			const count = (editMismatches.get(key) ?? 0) + 1;
+			editMismatches.delete(key);
+			editMismatches.set(key, count);
+			if (editMismatches.size > CHURN_MAX_FILES) {
+				const oldest = editMismatches.keys().next().value;
+				if (oldest !== undefined) editMismatches.delete(oldest);
+			}
+			if (count >= EDIT_MISMATCH_ALERT) {
+				return `[loop-check] edit failed to match ${key} ${count} times in a row without re-reading it. ` +
+					"Read the target line range first so your oldText matches the live file exactly.";
+			}
+			return undefined;
+		},
 		record(event: ToolResultEvent) {
 			strategy.record(event);
 			if (this.nudged || progressed) return;

@@ -15,8 +15,8 @@
 import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { renameReplacing } from "@yunuspi/coding-agent/platform-fs";
 import { agentDir } from "./basics.ts";
+import { readJsonSafe, withFileLock, writeJsonAtomicDurable } from "./durable-fs.ts";
 import { askJev, FIRST_MODEL } from "./jev-client.ts";
 import { redactSecrets } from "./memory-redaction.ts";
 import { isProviderPolicyRefusal } from "./provider-refusal.ts";
@@ -102,25 +102,17 @@ function modeFilePath(): string {
 }
 
 function readModeState(): ModeState {
-	try {
-		const raw = JSON.parse(fs.readFileSync(modeFilePath(), "utf8"));
-		return raw && typeof raw === "object" ? (raw as ModeState) : {};
-	} catch {
-		return {};
-	}
+	const res = readJsonSafe<ModeState>(modeFilePath());
+	return res.ok && res.data && typeof res.data === "object" ? res.data : {};
 }
 
-function writeModeState(state: ModeState): void {
+function updateModeState(mutate: (state: ModeState) => void): void {
 	const file = modeFilePath();
-	fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-	const tmp = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
-	try {
-		fs.writeFileSync(tmp, JSON.stringify(state, null, 2), { mode: 0o600 });
-		renameReplacing(tmp, file);
-	} catch (err) {
-		try { fs.unlinkSync(tmp); } catch { /* best effort */ }
-		throw err;
-	}
+	withFileLock(`${file}.lock`, () => {
+		const state = readModeState();
+		mutate(state);
+		writeJsonAtomicDurable(file, state, { mode: 0o600, dirMode: 0o700, trailingNewline: false });
+	});
 }
 
 function scopeKey(sessionId?: string): string {
@@ -136,9 +128,7 @@ export function isFlagEnabled(sessionId?: string, env: NodeJS.ProcessEnv = proce
 }
 
 export function setFlagEnabled(on: boolean, sessionId?: string): boolean {
-	const st = readModeState();
-	st.flag = { ...(st.flag ?? {}), [scopeKey(sessionId)]: Boolean(on) };
-	writeModeState(st);
+	updateModeState((st) => { st.flag = { ...(st.flag ?? {}), [scopeKey(sessionId)]: Boolean(on) }; });
 	return Boolean(on);
 }
 
@@ -155,9 +145,7 @@ export function isAntiSabotageEnabled(sessionId?: string, env: NodeJS.ProcessEnv
 }
 
 export function setAntiSabotageEnabled(on: boolean, sessionId?: string): boolean {
-	const st = readModeState();
-	st.antisabotage = { ...(st.antisabotage ?? {}), [scopeKey(sessionId)]: Boolean(on) };
-	writeModeState(st);
+	updateModeState((st) => { st.antisabotage = { ...(st.antisabotage ?? {}), [scopeKey(sessionId)]: Boolean(on) }; });
 	return Boolean(on);
 }
 
@@ -175,9 +163,7 @@ export function isVanillaEnabled(sessionId?: string, env: NodeJS.ProcessEnv = pr
 }
 
 export function setVanillaEnabled(on: boolean, sessionId?: string): boolean {
-	const st = readModeState();
-	st.vanilla = { ...(st.vanilla ?? {}), [scopeKey(sessionId)]: Boolean(on) };
-	writeModeState(st);
+	updateModeState((st) => { st.vanilla = { ...(st.vanilla ?? {}), [scopeKey(sessionId)]: Boolean(on) }; });
 	return Boolean(on);
 }
 
@@ -237,14 +223,7 @@ function flagFile(flagId: string, create = false, env: NodeJS.ProcessEnv = proce
 }
 
 function writeFlagAtomic(file: string, rec: PolicyFlag): void {
-	const tmp = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
-	try {
-		fs.writeFileSync(tmp, JSON.stringify(rec, null, 2), { mode: 0o600 });
-		renameReplacing(tmp, file);
-	} catch (err) {
-		try { fs.unlinkSync(tmp); } catch { /* best effort */ }
-		throw err;
-	}
+	writeJsonAtomicDurable(file, rec, { mode: 0o600, dirMode: 0o700, trailingNewline: false });
 }
 
 export function getFlag(flagId: string, env: NodeJS.ProcessEnv = process.env): PolicyFlag | null {
@@ -607,25 +586,28 @@ export function castFlagVote(
 	const aid = String(agentId || "").trim().slice(0, 120);
 	if (!aid) throw new Error("agent_id is required");
 	const file = flagFile(flagId, false, env);
-	const flag = getFlag(flagId, env);
-	if (!file || !flag || flag.status === "resolved") return flag;
+	if (!file) return null;
+	return withFileLock(`${file}.lock`, () => {
+		const flag = getFlag(flagId, env);
+		if (!flag || flag.status === "resolved") return flag;
 
-	const curRound = flag.round || 1;
-	flag.votes = (flag.votes || []).filter((v) => !(v.agent_id === aid && (v.round || 1) === curRound));
-	flag.votes.push({
-		round: curRound,
-		agent_id: aid,
-		model: String(model || "").slice(0, 120),
-		harness: String(harness || "yunuspi").slice(0, 40),
-		role: String(role || "peer").slice(0, 40),
-		position: pos,
-		reason: String(reason || "").trim().slice(0, 500),
-		at: Date.now(),
+		const curRound = flag.round || 1;
+		flag.votes = (flag.votes || []).filter((v) => !(v.agent_id === aid && (v.round || 1) === curRound));
+		flag.votes.push({
+			round: curRound,
+			agent_id: aid,
+			model: String(model || "").slice(0, 120),
+			harness: String(harness || "yunuspi").slice(0, 40),
+			role: String(role || "peer").slice(0, 40),
+			position: pos,
+			reason: String(reason || "").trim().slice(0, 500),
+			at: Date.now(),
+		});
+		if (!flag.notified_agents.includes(aid)) flag.notified_agents.push(aid);
+		evaluateFlagConsensus(flag);
+		writeFlagAtomic(file, flag);
+		return flag;
 	});
-	if (!flag.notified_agents.includes(aid)) flag.notified_agents.push(aid);
-	evaluateFlagConsensus(flag);
-	writeFlagAtomic(file, flag);
-	return flag;
 }
 
 export function clarifyFlag(
@@ -637,24 +619,30 @@ export function clarifyFlag(
 	const clar = String(text || "").trim().slice(0, MAX_TEXT);
 	if (!clar) throw new Error("clarification text is required");
 	const file = flagFile(flagId, false, env);
-	const flag = getFlag(flagId, env);
-	if (!file || !flag) return null;
-	if (flag.status === "resolved") return flag;
+	if (!file) return null;
+	let targets: string[] = [];
+	const flag = withFileLock(`${file}.lock`, () => {
+		const current = getFlag(flagId, env);
+		if (!current) return null;
+		if (current.status === "resolved") return current;
 
-	const prevRound = flag.round || 1;
-	const prevVotes = latestVotesByAgent(flag, prevRound);
-	const raiserId = flag.raiser?.agent_id || "";
-	const targets: string[] = [];
-	if (raiserId) targets.push(raiserId);
-	for (const [aid, v] of prevVotes.entries()) {
-		if (v.position === "agree" && !targets.includes(aid)) targets.push(aid);
-	}
-	flag.round = prevRound + 1;
-	flag.clarifications.push({ round: flag.round, text: clar, at: Date.now(), target_agents: targets });
-	flag.clarification_delivered_to = [];
-	flag.status = "re_evaluating";
-	flag.updated_at = Date.now();
-	writeFlagAtomic(file, flag);
+		const prevRound = current.round || 1;
+		const prevVotes = latestVotesByAgent(current, prevRound);
+		const raiserId = current.raiser?.agent_id || "";
+		targets = [];
+		if (raiserId) targets.push(raiserId);
+		for (const [aid, v] of prevVotes.entries()) {
+			if (v.position === "agree" && !targets.includes(aid)) targets.push(aid);
+		}
+		current.round = prevRound + 1;
+		current.clarifications.push({ round: current.round, text: clar, at: Date.now(), target_agents: targets });
+		current.clarification_delivered_to = [];
+		current.status = "re_evaluating";
+		current.updated_at = Date.now();
+		writeFlagAtomic(file, current);
+		return current;
+	});
+	if (!flag || flag.status === "resolved") return flag;
 
 	if (opts.bridge) {
 		const msg = `[FLAG ${flagId} USER CLARIFICATION (round ${flag.round})] User clarified: "${clar}". You created or agreed with this flag. Re-evaluate and vote via flag_vote (position='clear' or 'agree').`;

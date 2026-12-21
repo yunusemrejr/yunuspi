@@ -8,6 +8,7 @@
 import { getProviderEnvValue } from "../../utils/provider-env.js";
 import { sleep } from "../../utils/sleep.js";
 import { pollOAuthDeviceCodeFlow } from "./device-code.js";
+import { readJson, requestSignal, trustedHttpUrl } from "./shared.js";
 const CLIENT_ID = "17e5f671-d194-4dfb-9706-5516cb48c098";
 const DEFAULT_OAUTH_HOST = "https://auth.kimi.com";
 const DEVICE_CODE_TIMEOUT_SECONDS = 15 * 60;
@@ -18,34 +19,8 @@ function getOauthHost() {
     const override = getProviderEnvValue("KIMI_CODE_OAUTH_HOST") || getProviderEnvValue("KIMI_OAUTH_HOST");
     return (override || DEFAULT_OAUTH_HOST).replace(/\/+$/, "");
 }
-function requestSignal(signal) {
-    return AbortSignal.any([AbortSignal.timeout(REQUEST_TIMEOUT_MS), signal]);
-}
 function formUrlEncode(fields) {
     return new URLSearchParams(fields).toString();
-}
-async function readJson(response) {
-    try {
-        const json = await response.json();
-        return json && typeof json === "object" ? json : null;
-    }
-    catch {
-        return null;
-    }
-}
-/** The verification URI is opened in the user's browser; only http(s) URLs are trusted. */
-function trustedHttpUrl(value) {
-    if (typeof value !== "string" || !value)
-        return null;
-    try {
-        const url = new URL(value);
-        if (url.protocol !== "https:" && url.protocol !== "http:")
-            return null;
-        return url.href;
-    }
-    catch {
-        return null;
-    }
 }
 async function startDeviceAuthorization(oauthHost, signal) {
     const response = await fetch(`${oauthHost}/api/oauth/device_authorization`, {

@@ -10,6 +10,7 @@ import { Type } from "typebox";
 
 const DEFAULT_URL = "https://mcp.monid.ai/v1";
 const TIMEOUT_MS = 120_000;
+const MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
 const ACTIONS = [
 	"discover",
 	"inspect",
@@ -59,7 +60,12 @@ function parseMcpBody(text: string, contentType: string): any {
 		if (!data.length) return;
 		const payload = data.join("\n").trim();
 		data = [];
-		if (payload && payload !== "[DONE]") events.push(JSON.parse(payload));
+		if (!payload || payload === "[DONE]") return;
+		try {
+			events.push(JSON.parse(payload));
+		} catch {
+			// Ignore non-JSON SSE keepalive/status frames.
+		}
 	};
 	for (const line of trimmed.split(/\r?\n/)) {
 		if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
@@ -67,6 +73,39 @@ function parseMcpBody(text: string, contentType: string): any {
 	}
 	flush();
 	return events.at(-1) ?? {};
+}
+
+async function readBoundedText(response: Response, limitBytes = MAX_RESPONSE_BYTES): Promise<string> {
+	const contentLength = Number(response.headers.get("content-length"));
+	if (Number.isFinite(contentLength) && contentLength > limitBytes) {
+		throw new Error(`Monid response exceeds ${Math.round(limitBytes / (1024 * 1024))} MiB limit.`);
+	}
+	if (!response.body) {
+		const text = await response.text();
+		if (Buffer.byteLength(text, "utf8") > limitBytes) {
+			throw new Error(`Monid response exceeds ${Math.round(limitBytes / (1024 * 1024))} MiB limit.`);
+		}
+		return text;
+	}
+	const reader = response.body.getReader();
+	const chunks: Uint8Array[] = [];
+	let total = 0;
+	try {
+		while (true) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			if (!value) continue;
+			total += value.byteLength;
+			if (total > limitBytes) {
+				await reader.cancel().catch(() => {});
+				throw new Error(`Monid response exceeds ${Math.round(limitBytes / (1024 * 1024))} MiB limit.`);
+			}
+			chunks.push(value);
+		}
+	} finally {
+		reader.releaseLock();
+	}
+	return Buffer.concat(chunks.map((c) => Buffer.from(c.buffer, c.byteOffset, c.byteLength))).toString("utf8");
 }
 
 function formatResult(res: any): { text: string; isError: boolean } {
@@ -101,6 +140,7 @@ async function callMonidTool(
 	try {
 		const response = await fetch(mcpUrl(), {
 			method: "POST",
+			redirect: "error",
 			headers: {
 				"Content-Type": "application/json",
 				Accept: "application/json, text/event-stream",
@@ -114,7 +154,7 @@ async function callMonidTool(
 			}),
 			signal: combined,
 		});
-		const raw = await response.text();
+		const raw = await readBoundedText(response);
 		if (!response.ok) {
 			return { text: `Monid HTTP ${response.status}: ${sanitize(raw.slice(0, 500), apiKey)}`, isError: true };
 		}

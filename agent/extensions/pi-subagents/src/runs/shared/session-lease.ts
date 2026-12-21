@@ -66,20 +66,10 @@ export class SessionLeaseConflictError extends Error {
 	}
 }
 
+import { processStartKey } from "../../missions/process-start.ts";
+
 function getProcessStartIdentity(pid: number): string | undefined {
-	if (process.platform === "linux") {
-		try {
-			const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf-8");
-			const commandEnd = stat.lastIndexOf(")");
-			if (commandEnd === -1) return undefined;
-			const fields = stat.slice(commandEnd + 1).trim().split(/\s+/);
-			const startTicks = fields[19];
-			return startTicks ? `linux:${startTicks}` : undefined;
-		} catch {
-			return undefined;
-		}
-	}
-	return undefined;
+	return processStartKey(pid, false);
 }
 
 export function canonicalSessionFilePath(sessionFile: string): string {

@@ -1,20 +1,7 @@
+import { sleep as aiSleep } from "@yunuspi/ai/utils/sleep";
 /**
  * Sleep helper that respects abort signal.
  */
 export function sleep(ms, signal) {
-    return new Promise((resolve, reject) => {
-        if (signal?.aborted) {
-            reject(new Error("Aborted"));
-            return;
-        }
-        const onAbort = () => {
-            clearTimeout(timeout);
-            reject(new Error("Aborted"));
-        };
-        const timeout = setTimeout(() => {
-            signal?.removeEventListener("abort", onAbort);
-            resolve();
-        }, ms);
-        signal?.addEventListener("abort", onAbort, { once: true });
-    });
+    return aiSleep(ms, signal, () => new Error("Aborted"));
 }

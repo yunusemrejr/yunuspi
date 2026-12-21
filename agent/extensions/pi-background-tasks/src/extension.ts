@@ -587,6 +587,7 @@ export default function backgroundTasksExtension(pi: ExtensionAPI): void {
     statusInterval = setInterval(() => {
       updateUi();
     }, STATUS_INTERVAL_MS);
+    statusInterval.unref?.();
   });
 
   pi.on("session_abort", async (_event, ctx) => {

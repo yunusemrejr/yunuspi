@@ -31,6 +31,7 @@ import { sessionFacts } from "./lib/session-signals.ts";
 import { popupHandler } from "./lib/session-popup-files.ts";
 import { registerContextSignals } from "./lib/session-pressure.ts";
 import { createSysPromptStore, type SysSnapshot } from "./lib/session-sys-prompt.ts";
+import { formatRecentWorkState, inspectRecentWorkState } from "./lib/work-state.ts";
 
 export { popupDir, pruneStaleFiles, renderPopupHtml, sanitizeFileSegment, sysPromptDir, writePopupFile } from "./lib/session-popup-files.ts";
 export { extractSysSnapshot, type SysSnapshot } from "./lib/session-sys-prompt.ts";
@@ -1212,6 +1213,11 @@ export default function (pi: any) {
     messages: sessionMessages,
     children: sessionChildren,
     skills: sessionSkills,
+    recent: (ctx) => {
+      const branch = ctx?.sessionManager?.getBranch?.() ?? [];
+      const rows = inspectRecentWorkState(branch, ctx?.cwd ?? process.cwd());
+      return { view: "recent", count: rows.length, rows, summary: formatRecentWorkState(rows) };
+    },
     report: (ctx) => sessionReport(pi, ctx),
     shadow: () => shadowReport(),
   };
@@ -1219,7 +1225,7 @@ export default function (pi: any) {
     name: "session_self",
     label: "Session self",
     description:
-      "Current session diagnostics by view: context (window occupancy, compaction threshold, output and safety headroom), failures (grouped tool/model/child/workflow evidence with recovery clues), efficiency (largest returned text and exact repeated request/result pairs; use it after repeated inspection or large output to pick focused tools and reuse evidence), runtime (live cwd, model, active tools, background-handle owners), messages (this session's user messages, bounded), children (per-child and per-run status, model, tokens, cache, cost, turns), skills (suggested, read and partial skill use plus capability call counts), report (full bounded report), shadow (control-plane shadow rollup, observation only). Runtime facts do not authorize new work.",
+      "Current session diagnostics by view: context (window occupancy, compaction threshold, output and safety headroom), failures (grouped tool/model/child/workflow evidence with recovery clues), efficiency (largest returned text and exact repeated request/result pairs; use it after repeated inspection or large output to pick focused tools and reuse evidence), runtime (live cwd, model, active tools, background-handle owners), messages (this session's user messages, bounded), children (per-child and per-run status, model, tokens, cache, cost, turns), skills (suggested, read and partial skill use plus capability call counts), recent (zero-cost recent tool calls with live file-staleness flags and next read offset hints), report (full bounded report), shadow (control-plane shadow rollup, observation only). Runtime facts do not authorize new work.",
     parameters: Type.Object({
       view: Type.Optional(
         StringEnum([
@@ -1231,6 +1237,7 @@ export default function (pi: any) {
           "messages",
           "children",
           "skills",
+          "recent",
           "report",
           "shadow",
         ]),

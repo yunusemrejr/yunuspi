@@ -40,8 +40,8 @@ struct Notes {
     retry_attempt: u32,
     /// Whether this run had a good response, which restarts the retry budget.
     answered: bool,
-    /// Messages the desktop app sent, by text, until they start.
-    inputs: Vec<(String, String)>,
+    /// Messages the desktop app sent, correlated by routed message identity until they start.
+    inputs: Vec<(Message, String)>,
     /// Context messages sent during a turn, kept until its tool results are in (see `hold`).
     held: Vec<Message>,
     /// Whether the end of a run that failed on its route waits for the choice of another model.
@@ -112,16 +112,29 @@ impl Recorder {
         }
     }
 
-    pub fn expect_input(&self, message: &Value, id: &str) {
-        let input = (user_text(message), id.to_owned());
-        lock(&self.notes).inputs.push(input);
+    pub fn expect_input(&self, message: &Message, id: &str) {
+        lock(&self.notes).inputs.push((message.clone(), id.to_owned()));
+    }
+
+    pub fn unexpect_input(&self, message: &Message) {
+        let mut notes = lock(&self.notes);
+        if let Some(at) = notes
+            .inputs
+            .iter()
+            .position(|(held, _)| Arc::ptr_eq(held, message))
+        {
+            notes.inputs.remove(at);
+        }
     }
 
     /// The app's id for a message that is starting.
-    fn input_id(&self, message: &Value) -> Option<String> {
-        let text = user_text(message);
+    fn input_id(&self, message: &Message) -> Option<String> {
         let mut notes = lock(&self.notes);
-        let at = notes.inputs.iter().position(|(held, _)| *held == text)?;
+        let at = notes
+            .inputs
+            .iter()
+            .position(|(held, _)| Arc::ptr_eq(held, message))
+            .or_else(|| notes.inputs.iter().position(|(held, _)| **held == **message))?;
         Some(notes.inputs.remove(at).1)
     }
 

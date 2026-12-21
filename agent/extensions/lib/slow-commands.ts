@@ -1,5 +1,6 @@
-import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { writeJsonAtomicDurable } from './durable-fs.ts';
 
 export const SLOW_MS = 180_000;
 export const MAX_PER_PROJECT = 6;
@@ -111,16 +112,9 @@ export function loadSlowStore(file: string): SlowStore {
 
 /** Persist the advisory state atomically and privately without disrupting a tool call. */
 export function saveSlowStore(file: string, store: SlowStore): void {
-	let temporary = '';
-	let owned = false;
 	try {
-		mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-		temporary = `${file}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
-		const fd = openSync(temporary, 'wx', 0o600);
-		owned = true;
-		try { writeFileSync(fd, JSON.stringify(store)); } finally { closeSync(fd); }
-		renameSync(temporary, file);
-	} catch { if (owned) { try { rmSync(temporary, { force: true }); } catch { /* advisory only */ } } }
+		writeJsonAtomicDurable(file, store, { mode: 0o600, dirMode: 0o700, indent: null, trailingNewline: false });
+	} catch { /* advisory only */ }
 }
 
 /** Locate the shared per-agent memory without depending on the current project. */

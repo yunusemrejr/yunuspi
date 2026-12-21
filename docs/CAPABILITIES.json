@@ -2917,17 +2917,17 @@
       {
         "name": "bg",
         "source": "agent/extensions/pi-background-tasks/src/extension.ts",
-        "line": 645
+        "line": 646
       },
       {
         "name": "bg-clear",
         "source": "agent/extensions/pi-background-tasks/src/extension.ts",
-        "line": 679
+        "line": 680
       },
       {
         "name": "budget",
         "source": "agent/extensions/cost-governor.ts",
-        "line": 1217
+        "line": 1248
       },
       {
         "name": "catalog-status",
@@ -2937,12 +2937,12 @@
       {
         "name": "commands",
         "source": "agent/extensions/session-signals.ts",
-        "line": 1191
+        "line": 1192
       },
       {
         "name": "cost",
         "source": "agent/extensions/session-signals.ts",
-        "line": 1077
+        "line": 1078
       },
       {
         "name": "curator",
@@ -2957,7 +2957,7 @@
       {
         "name": "errors",
         "source": "agent/extensions/session-signals.ts",
-        "line": 1177
+        "line": 1178
       },
       {
         "name": "export-json",
@@ -2997,7 +2997,7 @@
       {
         "name": "kill",
         "source": "agent/extensions/pi-background-tasks/src/extension.ts",
-        "line": 734
+        "line": 735
       },
       {
         "name": "lens-allow-edit",
@@ -3057,7 +3057,7 @@
       {
         "name": "logs",
         "source": "agent/extensions/pi-background-tasks/src/extension.ts",
-        "line": 702
+        "line": 703
       },
       {
         "name": "memory-prime",
@@ -3102,7 +3102,7 @@
       {
         "name": "provider",
         "source": "agent/extensions/provider-cmd.ts",
-        "line": 827
+        "line": 821
       },
       {
         "name": "provider-health",
@@ -3117,7 +3117,7 @@
       {
         "name": "reminder",
         "source": "agent/extensions/reminders.ts",
-        "line": 1270
+        "line": 1295
       },
       {
         "name": "run",
@@ -3132,7 +3132,7 @@
       {
         "name": "self",
         "source": "agent/extensions/session-signals.ts",
-        "line": 1119
+        "line": 1120
       },
       {
         "name": "subagent-cost",
@@ -3187,7 +3187,7 @@
       {
         "name": "sys-prompt",
         "source": "agent/extensions/session-signals.ts",
-        "line": 1144
+        "line": 1145
       },
       {
         "name": "task-state",
@@ -3197,7 +3197,7 @@
       {
         "name": "tasks",
         "source": "agent/extensions/pi-background-tasks/src/extension.ts",
-        "line": 671
+        "line": 672
       },
       {
         "name": "team",
@@ -3212,7 +3212,7 @@
       {
         "name": "used",
         "source": "agent/extensions/session-signals.ts",
-        "line": 1157
+        "line": 1158
       },
       {
         "name": "vanilla",
@@ -3258,7 +3258,7 @@
       {
         "name": "ask_advisor",
         "source": "agent/extensions/advisor.ts",
-        "line": 335,
+        "line": 336,
         "kind": "literal"
       },
       {
@@ -3294,32 +3294,32 @@
       {
         "name": "bash",
         "source": "agent/extensions/managed-bash.ts",
-        "line": 810,
+        "line": 865,
         "kind": "sdk-factory",
         "evidence": "createBashToolDefinition() supplies the builtin bash definition"
       },
       {
         "name": "bg_kill",
         "source": "agent/extensions/pi-background-tasks/src/extension.ts",
-        "line": 905,
+        "line": 906,
         "kind": "literal"
       },
       {
         "name": "bg_logs",
         "source": "agent/extensions/pi-background-tasks/src/extension.ts",
-        "line": 862,
+        "line": 863,
         "kind": "literal"
       },
       {
         "name": "bg_run",
         "source": "agent/extensions/pi-background-tasks/src/extension.ts",
-        "line": 770,
+        "line": 771,
         "kind": "literal"
       },
       {
         "name": "bg_status",
         "source": "agent/extensions/pi-background-tasks/src/extension.ts",
-        "line": 834,
+        "line": 835,
         "kind": "literal"
       },
       {
@@ -3519,7 +3519,7 @@
       {
         "name": "monid",
         "source": "agent/extensions/monid.ts",
-        "line": 132,
+        "line": 172,
         "kind": "literal"
       },
       {
@@ -3549,7 +3549,7 @@
       {
         "name": "process",
         "source": "agent/extensions/managed-bash.ts",
-        "line": 930,
+        "line": 985,
         "kind": "literal"
       },
       {
@@ -3573,7 +3573,7 @@
       {
         "name": "read_many",
         "source": "agent/extensions/cost-governor.ts",
-        "line": 315,
+        "line": 340,
         "kind": "literal"
       },
       {
@@ -3603,13 +3603,13 @@
       {
         "name": "session_coordinate",
         "source": "agent/extensions/siblings.ts",
-        "line": 1073,
+        "line": 1076,
         "kind": "literal"
       },
       {
         "name": "session_self",
         "source": "agent/extensions/session-signals.ts",
-        "line": 1218,
+        "line": 1224,
         "kind": "literal"
       },
       {
@@ -3805,7 +3805,7 @@
       {
         "name": "ask_advisor",
         "source": "agent/extensions/advisor.ts",
-        "line": 335,
+        "line": 336,
         "kind": "literal"
       },
       {
@@ -3817,25 +3817,25 @@
       {
         "name": "bg_kill",
         "source": "agent/extensions/pi-background-tasks/src/extension.ts",
-        "line": 905,
+        "line": 906,
         "kind": "literal"
       },
       {
         "name": "bg_logs",
         "source": "agent/extensions/pi-background-tasks/src/extension.ts",
-        "line": 862,
+        "line": 863,
         "kind": "literal"
       },
       {
         "name": "bg_run",
         "source": "agent/extensions/pi-background-tasks/src/extension.ts",
-        "line": 770,
+        "line": 771,
         "kind": "literal"
       },
       {
         "name": "bg_status",
         "source": "agent/extensions/pi-background-tasks/src/extension.ts",
-        "line": 834,
+        "line": 835,
         "kind": "literal"
       },
       {
@@ -3949,7 +3949,7 @@
       {
         "name": "monid",
         "source": "agent/extensions/monid.ts",
-        "line": 132,
+        "line": 172,
         "kind": "literal"
       },
       {
@@ -3967,7 +3967,7 @@
       {
         "name": "process",
         "source": "agent/extensions/managed-bash.ts",
-        "line": 930,
+        "line": 985,
         "kind": "literal"
       },
       {
@@ -3991,7 +3991,7 @@
       {
         "name": "read_many",
         "source": "agent/extensions/cost-governor.ts",
-        "line": 315,
+        "line": 340,
         "kind": "literal"
       },
       {
@@ -4021,13 +4021,13 @@
       {
         "name": "session_coordinate",
         "source": "agent/extensions/siblings.ts",
-        "line": 1073,
+        "line": 1076,
         "kind": "literal"
       },
       {
         "name": "session_self",
         "source": "agent/extensions/session-signals.ts",
-        "line": 1218,
+        "line": 1224,
         "kind": "literal"
       },
       {
@@ -4128,7 +4128,7 @@
           "registerTool() receives a computed or indirect definition; the runtime name is not inferred"
         ],
         "lines": [
-          1116
+          978
         ]
       },
       {
@@ -4182,7 +4182,7 @@
           "registration receives the SDK createBashToolDefinition() for the active cwd"
         ],
         "lines": [
-          813
+          868
         ],
         "knownNames": [
           "bash",
@@ -4351,7 +4351,7 @@
       }
     ],
     "coverage": {
-      "sourceFiles": 783,
+      "sourceFiles": 788,
       "registrationSites": 74,
       "indirectRegistrationSites": 21,
       "stableRegistrationRows": 90,
@@ -4396,6 +4396,10 @@
       },
       {
         "path": "agent/extensions/blender-studio.ts",
+        "exists": true
+      },
+      {
+        "path": "agent/extensions/cached-compaction.ts",
         "exists": true
       },
       {
@@ -4857,6 +4861,10 @@
         "exists": true
       },
       {
+        "path": "agent/extensions/lib/edit-recovery.ts",
+        "exists": true
+      },
+      {
         "path": "agent/extensions/lib/effort-judge.ts",
         "exists": true
       },
@@ -4885,6 +4893,10 @@
         "exists": true
       },
       {
+        "path": "agent/extensions/lib/git-traffic.ts",
+        "exists": true
+      },
+      {
         "path": "agent/extensions/lib/gltf-inspect.ts",
         "exists": true
       },
@@ -4906,6 +4918,10 @@
       },
       {
         "path": "agent/extensions/lib/harness-capabilities.ts",
+        "exists": true
+      },
+      {
+        "path": "agent/extensions/lib/harness-config.ts",
         "exists": true
       },
       {
@@ -5530,6 +5546,10 @@
       },
       {
         "path": "agent/extensions/lib/wire-warmth.ts",
+        "exists": true
+      },
+      {
+        "path": "agent/extensions/lib/work-state.ts",
         "exists": true
       },
       {

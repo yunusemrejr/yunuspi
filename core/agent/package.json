@@ -22,6 +22,14 @@
       "types": "./dist/harness/env/nodejs.d.ts",
       "import": "./dist/harness/env/nodejs.js"
     },
+    "./harness/messages": {
+      "types": "./dist/harness/messages.d.ts",
+      "import": "./dist/harness/messages.js"
+    },
+    "./harness/compaction/utils": {
+      "types": "./dist/harness/compaction/utils.d.ts",
+      "import": "./dist/harness/compaction/utils.js"
+    },
     "./harness/runtime/reducer": {
       "types": "./dist/harness/runtime/reducer.d.ts",
       "import": "./dist/harness/runtime/reducer.js"

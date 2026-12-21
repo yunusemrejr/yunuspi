@@ -255,6 +255,19 @@ function parseHeaderDump(dump: string): { status: number; statusText: string; he
 
 class CurlTransportError extends Error {}
 
+const MAX_CURL_RESPONSE_BYTES = 64 * 1024 * 1024;
+const CURL_MAX_TIME_SECONDS = "120";
+
+function isBlockedRedirectHost(url: URL): boolean {
+	const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+	if (host === "localhost" || host.endsWith(".localhost") || host === "127.0.0.1" || host === "::1" || host === "0.0.0.0" || host === "::") return true;
+	if (/^(?:10\.|127\.|169\.254\.|192\.168\.|0\.)/.test(host)) return true;
+	if (/^172\.(?:1[6-9]|2\d|3[01])\./.test(host)) return true;
+	if (/^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host)) return true;
+	if (/^(?:fc|fd|fe[89ab]|ff)[0-9a-f]{2}:/i.test(host)) return true;
+	return false;
+}
+
 async function fetchViaCurl(url: URL, init: RequestInit, proxyUrl: string): Promise<Response> {
 	let current = url;
 	let currentInit = init;
@@ -278,6 +291,9 @@ async function fetchViaCurl(url: URL, init: RequestInit, proxyUrl: string): Prom
 
 		const next = new URL(location, current);
 		if (next.protocol !== "http:" && next.protocol !== "https:") throw new Error(`Proxy redirect from ${current.origin} must use HTTP(S)`);
+		if (isBlockedRedirectHost(next) || isProxyBypassedUrl(next)) {
+			throw new Error(`Blocked proxy redirect to internal or bypassed host: ${next.hostname}`);
+		}
 
 		let headers = new Headers(currentInit.headers);
 		let nextInit: RequestInit;
@@ -308,42 +324,47 @@ async function fetchViaCurlOnce(url: URL, init: RequestInit, proxyUrl: string): 
 	const bodyFile = join(dir, "body");
 	const requestBodyFile = join(dir, "request-body");
 
-	const args: string[] = [
-		"--silent",
-		"--show-error",
-		"--compressed",
-		"--connect-timeout", "20",
-		"-x", proxyUrl,
-		"-D", headerFile,
-		"--output", bodyFile,
-		"--write-out", "%{json}",
-	];
-
-	if (method !== "GET" && method !== "HEAD") args.push("-X", method);
-
-	for (const [name, value] of headers.entries()) {
-		if (value === "") continue;
-		args.push("-H", `${name}: ${value}`);
-	}
-
-	const body = init.body;
-	if (body !== undefined && body !== null) {
-		let buffer: Buffer;
-		if (typeof body === "string") buffer = Buffer.from(body, "utf-8");
-		else if (body instanceof URLSearchParams) buffer = Buffer.from(body.toString(), "utf-8");
-		else if (body instanceof ArrayBuffer) buffer = Buffer.from(body);
-		else if (ArrayBuffer.isView(body)) buffer = Buffer.from(body.buffer, body.byteOffset, body.byteLength);
-		else throw new Error(`Unsupported request body type for proxy fetch: ${typeof body}`);
-		await writeFile(requestBodyFile, buffer);
-		args.push("--data-binary", `@${requestBodyFile}`);
-		if (method === "GET") args.unshift("-X", "GET");
-	}
-
-	args.push(url.toString());
-
-	const signal = init.signal ?? null;
-	let stdout: string;
+	let stdout = "";
+	let bodyBuffer = Buffer.alloc(0);
+	let dump = "";
 	try {
+		const args: string[] = [
+			"--silent",
+			"--show-error",
+			"--globoff",
+			"--compressed",
+			"--connect-timeout", "20",
+			"--max-time", CURL_MAX_TIME_SECONDS,
+			"--max-filesize", String(MAX_CURL_RESPONSE_BYTES),
+			"-x", proxyUrl,
+			"-D", headerFile,
+			"--output", bodyFile,
+			"--write-out", "%{json}",
+		];
+
+		if (method !== "GET" && method !== "HEAD") args.push("-X", method);
+
+		for (const [name, value] of headers.entries()) {
+			if (value === "") continue;
+			args.push("-H", `${name}: ${value}`);
+		}
+
+		const body = init.body;
+		if (body !== undefined && body !== null) {
+			let buffer: Buffer;
+			if (typeof body === "string") buffer = Buffer.from(body, "utf-8");
+			else if (body instanceof URLSearchParams) buffer = Buffer.from(body.toString(), "utf-8");
+			else if (body instanceof ArrayBuffer) buffer = Buffer.from(body);
+			else if (ArrayBuffer.isView(body)) buffer = Buffer.from(body.buffer, body.byteOffset, body.byteLength);
+			else throw new Error(`Unsupported request body type for proxy fetch: ${typeof body}`);
+			await writeFile(requestBodyFile, buffer);
+			args.push("--data-binary", `@${requestBodyFile}`);
+			if (method === "GET") args.unshift("-X", "GET");
+		}
+
+		args.push(url.toString());
+
+		const signal = init.signal ?? null;
 		stdout = await new Promise<string>((resolve, reject) => {
 			if (signal?.aborted) {
 				reject(new DOMException("The operation was aborted.", "AbortError"));
@@ -373,18 +394,15 @@ async function fetchViaCurlOnce(url: URL, init: RequestInit, proxyUrl: string): 
 				resolve(out);
 			});
 		});
+
+		try {
+			[dump, bodyBuffer] = await Promise.all([readFile(headerFile, "utf-8"), readFile(bodyFile)]);
+		} catch {
+			// HEAD or empty responses may not produce output files.
+		}
 	} catch (err) {
-		await rm(dir, { recursive: true, force: true }).catch(() => {});
 		if (err instanceof CurlTransportError) throw new Error(err.message);
 		throw err;
-	}
-
-	let bodyBuffer = Buffer.alloc(0);
-	let dump = "";
-	try {
-		[dump, bodyBuffer] = await Promise.all([readFile(headerFile, "utf-8"), readFile(bodyFile)]);
-	} catch {
-		// HEAD or empty responses may not produce output files.
 	} finally {
 		await rm(dir, { recursive: true, force: true }).catch(() => {});
 	}

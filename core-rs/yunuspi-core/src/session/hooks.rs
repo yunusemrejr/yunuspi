@@ -106,9 +106,13 @@ fn hook_timeout_ms(value: Option<&str>) -> u64 {
         .unwrap_or(DEFAULT_HOOK_TIMEOUT_MS)
 }
 
+pub(super) fn current_hook_timeout_ms() -> u64 {
+    hook_timeout_ms(std::env::var("YUNUSPI_HOOK_TIMEOUT_MS").ok().as_deref())
+}
+
 /// How a request to the extension host ended.
 #[derive(Debug, PartialEq)]
-enum Asked {
+pub(super) enum Asked {
     Answer(Value),
     /// Nobody was asked: no host is attached, or the run was aborted.
     Unasked,
@@ -116,7 +120,7 @@ enum Asked {
     TimedOut,
 }
 
-async fn ask_pending(
+pub(super) async fn ask_pending(
     pending: impl Future<Output = Result<Value, String>>,
     signal: &Signal,
     timeout_ms: u64,
@@ -281,33 +285,57 @@ pub struct HostRewrite {
 }
 
 impl Rewrite for HostRewrite {
-    fn rewrite<'a>(&'a self, mut outgoing: Outgoing) -> BoxFuture<'a, Result<Outgoing, String>> {
+    fn rewrite<'a>(
+        &'a self,
+        mut outgoing: Outgoing,
+        signal: &'a Signal,
+    ) -> BoxFuture<'a, Result<Outgoing, String>> {
         Box::pin(async move {
             if !self.port.is_attached() {
                 return Ok(outgoing);
             }
+            if signal.is_aborted() {
+                return Err("Operation aborted".to_owned());
+            }
             let failed = |event: &str, error: String| {
                 format!("The extension host failed on {event}: {error}")
             };
+            let timeout_ms = current_hook_timeout_ms();
             let headers = json!({ "type": "before_provider_headers", "headers": outgoing.headers });
-            let answer = self
-                .port
-                .emit(headers)
+            match ask_pending(self.port.emit(headers), signal, timeout_ms)
                 .await
-                .map_err(|error| failed("before_provider_headers", error))?;
-            if let Some(changed) = answer["headers"].as_object() {
-                outgoing.headers = changed.clone();
+                .map_err(|error| failed("before_provider_headers", error))?
+            {
+                Asked::Answer(answer) => {
+                    if let Some(changed) = answer["headers"].as_object() {
+                        outgoing.headers = changed.clone();
+                    }
+                }
+                Asked::Unasked => return Err("Operation aborted".to_owned()),
+                Asked::TimedOut => {
+                    eprintln!(
+                        "Warning: extension hook before_provider_headers timed out; continuing without its result."
+                    );
+                }
             }
             let request = json!({
                 "type": "before_provider_request", "payload": outgoing.body, "model": outgoing.model,
             });
-            let answer = self
-                .port
-                .emit(request)
+            match ask_pending(self.port.emit(request), signal, timeout_ms)
                 .await
-                .map_err(|error| failed("before_provider_request", error))?;
-            if !answer["payload"].is_null() {
-                outgoing.body = answer["payload"].clone();
+                .map_err(|error| failed("before_provider_request", error))?
+            {
+                Asked::Answer(answer) => {
+                    if !answer["payload"].is_null() {
+                        outgoing.body = answer["payload"].clone();
+                    }
+                }
+                Asked::Unasked => return Err("Operation aborted".to_owned()),
+                Asked::TimedOut => {
+                    eprintln!(
+                        "Warning: extension hook before_provider_request timed out; continuing without its result."
+                    );
+                }
             }
             Ok(outgoing)
         })

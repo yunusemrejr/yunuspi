@@ -1,8 +1,9 @@
 import { existsSync } from "node:fs";
-import { delimiter, join } from "node:path";
-import { spawn, spawnSync } from "child_process";
+import { delimiter } from "node:path";
+import { spawnSync } from "child_process";
 import { getBinDir } from "../config.js";
-export { getShellCommandInvocation } from "@yunuspi/agent-core/harness/env/nodejs";
+import { killProcessTree } from "@yunuspi/agent-core/harness/env/nodejs";
+export { getShellCommandInvocation, killProcessTree } from "@yunuspi/agent-core/harness/env/nodejs";
 /**
  * Find bash executable on PATH (cross-platform)
  */
@@ -150,40 +151,4 @@ export function killTrackedDetachedChildren() {
         killProcessTree(pid);
     }
     trackedDetachedChildPids.clear();
-}
-/**
- * Kill a process and all its children (cross-platform)
- */
-export function killProcessTree(pid) {
-    if (!Number.isSafeInteger(pid) || pid <= 0) return;
-    if (process.platform === "win32") {
-        // Use the trusted System32 executable so cleanup does not depend on PATH.
-        try {
-            const child = spawn(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe"), ["/F", "/T", "/PID", String(pid)], {
-                stdio: "ignore",
-                detached: true,
-                windowsHide: true,
-            });
-            // A failed spawn emits "error" asynchronously; consume it to avoid crashing Node.
-            child.once("error", () => { });
-        }
-        catch {
-            // Ignore errors if taskkill fails.
-        }
-    }
-    else {
-        // Use SIGKILL on Unix/Linux/Mac
-        try {
-            process.kill(-pid, "SIGKILL");
-        }
-        catch {
-            // Fallback to killing just the child if process group kill fails
-            try {
-                process.kill(pid, "SIGKILL");
-            }
-            catch {
-                // Process already dead
-            }
-        }
-    }
 }

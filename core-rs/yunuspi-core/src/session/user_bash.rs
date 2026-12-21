@@ -11,7 +11,10 @@ use super::{Session, State, hooks, lock};
 static NEXT_COMMAND: AtomicU64 = AtomicU64::new(0);
 
 /// What `bash-executor.js` hands back: the command's output and how it ended.
-fn bash_result(outcome: Result<yp_tools::Output, yp_tools::ToolError>) -> Value {
+/// Tool setup/spawn errors (where `details.failure` is absent) propagate as `Err`.
+fn bash_result(
+    outcome: Result<yp_tools::Output, yp_tools::ToolError>,
+) -> Result<Value, String> {
     let (text, details, failure) = match outcome {
         Ok(output) => {
             let text = output
@@ -27,6 +30,9 @@ fn bash_result(outcome: Result<yp_tools::Output, yp_tools::ToolError>) -> Value 
                 .as_ref()
                 .and_then(|d| d["failure"].as_str())
                 .map(str::to_owned);
+            if failure.is_none() {
+                return Err(error.message);
+            }
             // The tool appends the way the call ended to the output; a user command reports it apart.
             let text = error
                 .message
@@ -53,7 +59,46 @@ fn bash_result(outcome: Result<yp_tools::Output, yp_tools::ToolError>) -> Value 
     if let Some(path) = details["fullOutputPath"].as_str() {
         result["fullOutputPath"] = path.into();
     }
-    result
+    Ok(result)
+}
+
+/// Extracts only the newly appended bytes from a rolling bash output snapshot so truncated
+/// tails do not re-emit the entire 50 KB buffer on every update.
+fn extract_delta<'a>(
+    shown: &str,
+    shown_total_bytes: u64,
+    text: &'a str,
+    details: Option<&Value>,
+) -> (&'a str, u64) {
+    let total_bytes = details
+        .and_then(|d| d["truncation"]["totalBytes"].as_u64())
+        .unwrap_or(text.len() as u64);
+    if let Some(delta) = text.strip_prefix(shown) {
+        return (delta, total_bytes.max(shown_total_bytes));
+    }
+    let new_bytes = total_bytes.saturating_sub(shown_total_bytes);
+    if new_bytes == 0 {
+        return ("", total_bytes.max(shown_total_bytes));
+    }
+    if new_bytes as usize >= text.len() {
+        return (text, total_bytes);
+    }
+    let mut cut = text.len() - new_bytes as usize;
+    while !text.is_char_boundary(cut) {
+        cut += 1;
+    }
+    (&text[cut..], total_bytes)
+}
+
+struct BashAbortGuard {
+    state: Arc<State>,
+    number: u64,
+}
+
+impl Drop for BashAbortGuard {
+    fn drop(&mut self) {
+        lock(&self.state.bash_aborts).retain(|(other, _)| *other != self.number);
+    }
 }
 
 impl State {
@@ -131,10 +176,15 @@ impl Session {
         let abort = Abort::default();
         let number = NEXT_COMMAND.fetch_add(1, Ordering::Relaxed);
         lock(&self.state.bash_aborts).push((number, abort.clone()));
+        let _guard = BashAbortGuard {
+            state: self.state.clone(),
+            number,
+        };
         let (recorder, id) = (self.recorder.clone(), id.clone());
         let stop = abort.clone();
         let outcome = tokio::task::spawn_blocking(move || {
             let mut shown = String::new();
+            let mut shown_total_bytes = 0u64;
             job.run(&stop, &mut |update| {
                 // The tool reports what it has so far; the front end gets what is new.
                 let text = update
@@ -142,19 +192,20 @@ impl Session {
                     .first()
                     .and_then(|block| block["text"].as_str())
                     .unwrap_or_default();
-                let delta = text.strip_prefix(shown.as_str()).unwrap_or(text);
+                let (delta, total_bytes) =
+                    extract_delta(&shown, shown_total_bytes, text, update.details.as_ref());
                 if !delta.is_empty() {
                     recorder.emit(
                         &json!({ "type": "bash_execution_update", "id": id, "delta": delta }),
                     );
                 }
                 shown = text.to_owned();
+                shown_total_bytes = total_bytes;
             })
         })
         .await
-        .map_err(|error| error.to_string());
-        lock(&self.state.bash_aborts).retain(|(other, _)| *other != number);
-        Ok(bash_result(outcome?))
+        .map_err(|error| error.to_string())?;
+        bash_result(outcome)
     }
 
     /// Stops every command `user_bash` is running.
@@ -162,5 +213,51 @@ impl Session {
         for (_, abort) in lock(&self.state.bash_aborts).iter() {
             abort.abort();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bash_result_propagates_setup_and_spawn_errors() {
+        let error = yp_tools::ToolError {
+            message: "Working directory does not exist: /missing".to_owned(),
+            details: None,
+        };
+        let outcome = bash_result(Err(error));
+        assert_eq!(
+            outcome.unwrap_err(),
+            "Working directory does not exist: /missing"
+        );
+    }
+
+    #[test]
+    fn extract_delta_avoids_reflooding_truncated_rolling_tails() {
+        let (d1, bytes1) = extract_delta("", 0, "hello\n", None);
+        assert_eq!((d1, bytes1), ("hello\n", 6));
+
+        let (d2, bytes2) = extract_delta("hello\n", bytes1, "hello\nworld\n", None);
+        assert_eq!((d2, bytes2), ("world\n", 12));
+
+        // Rolling tail shifted: prefix no longer matches, but only 5 new bytes arrived.
+        let truncated_details = json!({ "truncation": { "truncated": true, "totalBytes": 17 } });
+        let (d3, bytes3) = extract_delta(
+            "hello\nworld\n",
+            bytes2,
+            "world\n12345",
+            Some(&truncated_details),
+        );
+        assert_eq!((d3, bytes3), ("12345", 17));
+
+        // No new bytes: emit empty delta instead of re-sending the buffer.
+        let (d4, bytes4) = extract_delta(
+            "world\n12345",
+            bytes3,
+            "world\n12345",
+            Some(&truncated_details),
+        );
+        assert_eq!((d4, bytes4), ("", 17));
     }
 }

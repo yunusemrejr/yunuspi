@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use serde_json::{Value, json};
 use yp_agent::{BoxFuture, Signal, Tool, ToolDefinition, ToolFailure, Updates};
 
+use super::hooks::{Asked, ask_pending, current_hook_timeout_ms};
 use crate::port::HostPort;
 
 /// Where the partial results of the calls in flight go, by call id.
@@ -70,7 +71,11 @@ impl Tool for HostTool {
         &self.definition
     }
 
-    fn prepare_arguments<'a>(&'a self, args: Value) -> BoxFuture<'a, Result<Value, String>> {
+    fn prepare_arguments<'a>(
+        &'a self,
+        args: Value,
+        signal: &'a Signal,
+    ) -> BoxFuture<'a, Result<Value, String>> {
         if !self.prepares {
             return Box::pin(std::future::ready(Ok(args)));
         }
@@ -78,10 +83,18 @@ impl Tool for HostTool {
             "tool_prepare",
             json!({ "name": self.definition.name, "args": args }),
         );
+        let name = self.definition.name.clone();
         Box::pin(async move {
-            prepared
+            match ask_pending(prepared, signal, current_hook_timeout_ms())
                 .await
-                .map_err(|error| format!("The extension host failed to prepare the call: {error}"))
+                .map_err(|error| format!("The extension host failed to prepare the call: {error}"))?
+            {
+                Asked::Answer(value) => Ok(value),
+                Asked::Unasked => Err("Operation aborted".to_owned()),
+                Asked::TimedOut => Err(format!(
+                    "The extension host timed out preparing {name} arguments"
+                )),
+            }
         })
     }
 

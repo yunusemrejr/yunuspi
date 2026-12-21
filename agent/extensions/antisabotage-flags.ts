@@ -397,8 +397,10 @@ export default function antiSabotageFlagsExtension(pi: any): void {
 		if (!isAntiSabotageEnabled(sid)) return;
 		const tool = String(ev?.toolName || "");
 		const inp = (ev?.input && typeof ev.input === "object") ? ev.input : {};
-		const fpath = String(inp.path || inp.file_path || "");
-		const outText = typeof ev?.result === "string" ? ev.result : messageText(ev?.result);
+		const rawPath = String(inp.path || inp.file_path || "");
+		const fpath = rawPath && !path.isAbsolute(rawPath) && ctx?.cwd ? path.resolve(ctx.cwd, rawPath) : rawPath;
+		const rawOutput = ev?.content !== undefined ? ev.content : ev?.result;
+		const outText = typeof rawOutput === "string" ? rawOutput : messageText(rawOutput);
 
 		if (/^(?:read|read_file)$/i.test(tool) && fpath && outText) {
 			lastFileContent.set(`${sid}:${fpath}`, outText.slice(0, 20_000));
@@ -427,6 +429,17 @@ export default function antiSabotageFlagsExtension(pi: any): void {
 			});
 			if (sig) void monitor.adjudicate(sig, sid, true, pi);
 		}
+	});
+
+	pi.on?.("session_shutdown", (_ev: any, ctx: any) => {
+		const sid = sidOf(ctx);
+		const prefix = `${sid}:`;
+		for (const key of [...lastFileContent.keys()]) {
+			if (key.startsWith(prefix)) lastFileContent.delete(key);
+		}
+		recentTestFailure.delete(sid);
+		lastPrompt.delete(sid);
+		recentRefusal.delete(sid);
 	});
 
 	pi.on?.("turn_end", (ev: any, ctx: any) => {

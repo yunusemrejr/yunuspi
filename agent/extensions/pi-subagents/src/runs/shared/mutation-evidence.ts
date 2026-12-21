@@ -164,6 +164,7 @@ export function buildTimeoutRecoverySummary(input: {
 	sessionFile?: string;
 	transcriptPath?: string;
 	artifactPaths?: ArtifactPaths;
+	cwd?: string;
 }): TimeoutRecoverySummary {
 	const warning = "Inspect partial changes before retrying or resuming the child.";
 	const changedFiles = input.evidence.changedFiles.slice(0, MAX_TIMEOUT_FILES);
@@ -186,6 +187,10 @@ export function buildTimeoutRecoverySummary(input: {
 	if (input.transcriptPath) lines.push(`- transcript: ${input.transcriptPath}`);
 	if (input.artifactPaths?.outputPath) lines.push(`- output artifact: ${input.artifactPaths.outputPath}`);
 	if (input.artifactPaths?.metadataPath) lines.push(`- metadata artifact: ${input.artifactPaths.metadataPath}`);
+	if (input.cwd && input.evidence.changedFiles.length > 0) {
+		const diff = formatScopedMutationDiff(input.evidence, input.cwd, { maxLines: 60 });
+		if (diff) lines.push(diff);
+	}
 	lines.push(`Warning: ${warning}`);
 	return {
 		termination: input.termination,
@@ -202,4 +207,39 @@ export function buildTimeoutRecoverySummary(input: {
 		warning,
 		message: lines.join("\n"),
 	};
+}
+
+/**
+ * Compute a bounded, harness-verified unified diff for only the tracked files
+ * modified by this subagent run (excluding unchanged pre-existing dirty files).
+ */
+export function formatScopedMutationDiff(
+	evidence: TrackedMutationEvidence,
+	cwd: string,
+	options: { maxLines?: number; maxLineChars?: number; concurrentWriters?: number } = {},
+): string | undefined {
+	if (evidence.unavailable || evidence.changedFiles.length === 0) return undefined;
+	const maxLines = Math.max(10, options.maxLines ?? 120);
+	const maxLineChars = Math.max(40, options.maxLineChars ?? 240);
+	const targets = evidence.changedFiles.slice(0, MAX_TIMEOUT_FILES);
+	let raw = "";
+	try {
+		raw = gitOutput(cwd, ["diff", "--no-ext-diff", "--no-color", "-U2", "HEAD", "--", ...targets], MAX_HASH_BYTES);
+	} catch {
+		return undefined;
+	}
+	if (!raw.trim()) return undefined;
+	const allLines = raw.split(/\r?\n/);
+	const clipped = allLines.slice(0, maxLines).map((line) =>
+		line.length > maxLineChars ? `${line.slice(0, maxLineChars - 1)}…` : line,
+	);
+	const omitted = Math.max(0, allLines.length - maxLines);
+	const header = [
+		`Evidence (git diff over ${evidence.changedFiles.length} subagent-changed file${evidence.changedFiles.length === 1 ? "" : "s"}):`,
+		...(options.concurrentWriters && options.concurrentWriters > 1
+			? [`Note: ${options.concurrentWriters} concurrent write subagents shared this worktree; verify file ownership.`]
+			: []),
+	];
+	if (omitted > 0) clipped.push(`... (${omitted} more diff lines omitted)`);
+	return [...header, "```diff", ...clipped, "```"].join("\n");
 }

@@ -214,9 +214,11 @@ function extractCompleteSequences(buffer) {
             }
         }
         else {
-            // Not an escape sequence - take a single character
-            sequences.push(remaining[0]);
-            pos++;
+            // Not an escape sequence - preserve astral Unicode surrogate pairs as one unit
+            const cp = remaining.codePointAt(0);
+            const step = cp !== undefined && cp > 0xffff ? 2 : 1;
+            sequences.push(remaining.slice(0, step));
+            pos += step;
         }
     }
     return { sequences, remainder: "" };
@@ -230,6 +232,8 @@ export class StdinBuffer extends EventEmitter {
     timeout = null;
     timeoutMs;
     escapeTimeoutMs;
+    pasteTimeoutMs;
+    maxPasteLength;
     pasteMode = false;
     pasteBuffer = "";
     pendingKittyPrintableCodepoint;
@@ -237,6 +241,31 @@ export class StdinBuffer extends EventEmitter {
         super();
         this.timeoutMs = options.timeout ?? DEFAULT_SEQUENCE_TIMEOUT_MS;
         this.escapeTimeoutMs = options.escapeTimeout ?? DEFAULT_ESCAPE_TIMEOUT_MS;
+        this.pasteTimeoutMs = options.pasteTimeout ?? 2000;
+        this.maxPasteLength = options.maxPasteLength ?? 8 * 1024 * 1024;
+    }
+    armPasteRecovery() {
+        if (this.pasteBuffer.length >= this.maxPasteLength) {
+            const pastedContent = this.pasteBuffer;
+            this.pasteMode = false;
+            this.pasteBuffer = "";
+            this.pendingKittyPrintableCodepoint = undefined;
+            this.emit("paste", pastedContent);
+            return;
+        }
+        if (this.pasteTimeoutMs > 0) {
+            this.timeout = setTimeout(() => {
+                this.timeout = null;
+                if (!this.pasteMode)
+                    return;
+                const pastedContent = this.pasteBuffer;
+                this.pasteMode = false;
+                this.pasteBuffer = "";
+                this.pendingKittyPrintableCodepoint = undefined;
+                this.emit("paste", pastedContent);
+            }, this.pasteTimeoutMs);
+            this.timeout.unref?.();
+        }
     }
     process(data) {
         // Clear any pending timeout
@@ -279,6 +308,9 @@ export class StdinBuffer extends EventEmitter {
                     this.process(remaining);
                 }
             }
+            else {
+                this.armPasteRecovery();
+            }
             return;
         }
         const startIndex = this.buffer.indexOf(BRACKETED_PASTE_START);
@@ -306,6 +338,9 @@ export class StdinBuffer extends EventEmitter {
                 if (remaining.length > 0) {
                     this.process(remaining);
                 }
+            }
+            else {
+                this.armPasteRecovery();
             }
             return;
         }

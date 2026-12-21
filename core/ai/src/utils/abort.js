@@ -14,6 +14,8 @@ export function operationSignal(signal) {
  * observe the abandoned promise so a later rejection is always handled.
  */
 export function raceWithAbortSignal(operation, signal) {
+    if (!signal)
+        return operation;
     if (signal.aborted) {
         void operation.catch(() => { });
         return Promise.reject(abortReason(signal));

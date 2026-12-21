@@ -60,6 +60,7 @@ import { classifyExecution, thinkingChangeBreaksPromptCache } from "./lib/adapti
 import { sessionObservability } from "./lib/session-observability.ts";
 import { createCacheSentinel, describeCacheMisses } from "./lib/cache-sentinel.ts";
 import { cacheProfileFor } from "./lib/lean-policy.ts";
+import { loadHarnessConfig } from "./lib/harness-config.ts";
 import { jevEnabled } from "./lib/jev-client.ts";
 import { askEffortJudge } from "./lib/effort-judge.ts";
 import type { DecisionTier } from "./lib/team.ts";
@@ -133,14 +134,38 @@ const positiveUsd = (value: string | undefined, fallback: number): number => {
 	return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
 };
 
+const harnessFileEntry = (key: string): unknown => {
+	try {
+		const loaded = loadHarnessConfig();
+		const entry = loaded.entries[key];
+		return entry && entry.source === "file" ? entry.value : undefined;
+	} catch { return undefined; }
+};
+
 const configuredContextBudget = (): number | undefined => {
 	const raw = process.env.PI_CONTEXT_BUDGET;
-	if (raw === undefined || raw === "") return undefined;
-	return positiveInt(raw, DEFAULT_CONTEXT_BUDGET, 8_000, 900_000);
+	if (raw !== undefined && raw !== "") return positiveInt(raw, DEFAULT_CONTEXT_BUDGET, 8_000, 900_000);
+	const fromFile = harnessFileEntry("context.budget_tokens");
+	return typeof fromFile === "number" ? positiveInt(String(fromFile), DEFAULT_CONTEXT_BUDGET, 8_000, 900_000) : undefined;
 };
-const keepRecent = () => positiveInt(process.env.PI_CONTEXT_KEEP, DEFAULT_KEEP_RECENT, 2_000, 200_000);
-const toolResultMax = () => positiveInt(process.env.PI_TOOL_RESULT_MAX, DEFAULT_TOOL_MAX, 1_000, 400_000);
-const defaultBudgetUsd = () => positiveUsd(process.env.PI_COST_BUDGET_USD, DEFAULT_BUDGET_USD);
+const keepRecent = () => {
+	const raw = process.env.PI_CONTEXT_KEEP;
+	if (raw !== undefined && raw !== "") return positiveInt(raw, DEFAULT_KEEP_RECENT, 2_000, 200_000);
+	const fromFile = harnessFileEntry("context.keep_recent_tokens");
+	return typeof fromFile === "number" ? positiveInt(String(fromFile), DEFAULT_KEEP_RECENT, 2_000, 200_000) : DEFAULT_KEEP_RECENT;
+};
+const toolResultMax = () => {
+	const raw = process.env.PI_TOOL_RESULT_MAX;
+	if (raw !== undefined && raw !== "") return positiveInt(raw, DEFAULT_TOOL_MAX, 1_000, 400_000);
+	const fromFile = harnessFileEntry("context.tool_result_max_chars");
+	return typeof fromFile === "number" ? positiveInt(String(fromFile), DEFAULT_TOOL_MAX, 1_000, 400_000) : DEFAULT_TOOL_MAX;
+};
+const defaultBudgetUsd = () => {
+	const raw = process.env.PI_COST_BUDGET_USD;
+	if (raw !== undefined && raw !== "") return positiveUsd(raw, DEFAULT_BUDGET_USD);
+	const fromFile = harnessFileEntry("cost.soft_budget_usd");
+	return typeof fromFile === "number" && Number.isFinite(fromFile) && fromFile >= 0 ? fromFile : DEFAULT_BUDGET_USD;
+};
 
 /** Automatic prefix-cache routes: the model id catches DeepSeek served by
  *  DeepInfra, Alibaba, OpenRouter and other provider aliases. */
@@ -443,7 +468,13 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 	/** Reasoning-overrun recoveries used in this human turn. */
 	let overrunRecoveries = 0;
 	const effortPending: string[] = [];
-	const adaptiveEffortEnabled = String(process.env.PI_ADAPTIVE_EFFORT ?? "").toLowerCase() !== "off";
+	const isAdaptiveEffortEnabled = (): boolean => {
+		try {
+			return loadHarnessConfig().entries["cost.adaptive_effort"]?.value !== false;
+		} catch {
+			return String(process.env.PI_ADAPTIVE_EFFORT ?? "").toLowerCase() !== "off";
+		}
+	};
 
 	const currentBudget = (): number => (budgetOverride !== undefined ? budgetOverride : budgetUsd);
 
@@ -541,7 +572,7 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 			/* a host without a thinking selector keeps the default */
 		}
 		effortCeiling = level;
-		effort = createEffortController({ level, floor: "high", maxStepDown: 2, stepDownAfter: 1, enabled: adaptiveEffortEnabled });
+		effort = createEffortController({ level, floor: "high", maxStepDown: 2, stepDownAfter: 1, enabled: isAdaptiveEffortEnabled() });
 		effortManual = false;
 		effortInitialized = true;
 		effortAuto = undefined;
@@ -660,7 +691,7 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 		const savedAuto = validLevel(savedEffort?.autoLevel);
 		if (savedCeiling) {
 			effortCeiling = savedCeiling;
-			effort = createEffortController({ level: savedCeiling, floor: "high", maxStepDown: 2, stepDownAfter: 1, enabled: adaptiveEffortEnabled });
+			effort = createEffortController({ level: savedCeiling, floor: "high", maxStepDown: 2, stepDownAfter: 1, enabled: isAdaptiveEffortEnabled() });
 			effortManual = savedEffort?.manual === true;
 			let current: string | undefined;
 			try { current = String(pi.getThinkingLevel()); } catch { current = undefined; }
@@ -735,7 +766,7 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 		// The initial level selection is the ceiling, not a manual override.
 		if (totals.turns === 0) {
 			effortCeiling = String(event.level);
-			effort = createEffortController({ level: effortCeiling, floor: "high", maxStepDown: 2, stepDownAfter: 1, enabled: adaptiveEffortEnabled });
+			effort = createEffortController({ level: effortCeiling, floor: "high", maxStepDown: 2, stepDownAfter: 1, enabled: isAdaptiveEffortEnabled() });
 			persistEffort();
 			return;
 		}
@@ -743,7 +774,7 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 		// out of the way for the rest of this session.
 		effortManual = true;
 		effortCeiling = String(event.level);
-		effort = createEffortController({ level: effortCeiling, floor: "high", maxStepDown: 2, stepDownAfter: 1, enabled: adaptiveEffortEnabled });
+		effort = createEffortController({ level: effortCeiling, floor: "high", maxStepDown: 2, stepDownAfter: 1, enabled: isAdaptiveEffortEnabled() });
 		effortAuto = undefined;
 		effortAutoSource = undefined;
 		persistEffort();
@@ -939,7 +970,7 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 			try { sessionObservability()[Symbol.for("yunus-pi.health.v1")]?.("provider.refusal", { provider: ctx?.model?.provider }); } catch { /* visibility only */ }
 			notify(ctx, formatProviderRefusalGuidance(ctx?.model?.provider));
 		}
-		if (!adaptiveEffortEnabled || effortManual || !effort || !effortCeiling) return;
+		if (!isAdaptiveEffortEnabled() || effortManual || !effort || !effortCeiling) return;
 		// Where a thinking change re-bills the cached prefix (Anthropic, Qwen templates, DeepSeek) the step-down costs more than it saves.
 		if (thinkingChangeBreaksPromptCache(ctx?.model)) return;
 		if (message?.role !== "assistant") return;
@@ -1271,7 +1302,7 @@ export default function costGovernorExtension(pi: ExtensionAPI): void {
 				`Cost split: input ${fmtUsd(totals.inputCost)} · output ${fmtUsd(totals.outputCost)} · cache ${fmtUsd(totals.cacheCost)} · total ${fmtUsd(totals.cost)}`,
 				`Context: budget ${fmtTokens(contextBudget)} · ${policy} · keep ${fmtTokens(effectiveKeep(contextBudget))} · folds ${foldCount} (${fmtTokens(foldedTotalTokens)} folded)`,
 				`Tool caps: ${toolCaps} result(s), ${fmtTokens(Math.round(toolCharsSaved / 4))} estimated tokens kept out of the request`,
-				`Adaptive effort: ${adaptiveEffortEnabled ? "economy-only" : "off"}${effortAuto ? ` · auto ${effortAuto}${effortAutoSource ? ` (${effortAutoSource})` : ""}` : ""}${effortManual ? " · manual override" : ""} · ceiling ${effortCeiling ?? "?"}`,
+				`Adaptive effort: ${isAdaptiveEffortEnabled() ? "economy-only" : "off"}${effortAuto ? ` · auto ${effortAuto}${effortAutoSource ? ` (${effortAutoSource})` : ""}` : ""}${effortManual ? " · manual override" : ""} · ceiling ${effortCeiling ?? "?"}`,
 				`Jev effort: ${jevEffortEnabled() ? "on · up to one decision per eligible request" : "off"}${effortLevelUsed ? ` · current turn ${effortLevelUsed}` : ""}${effortMarks.size ? ` · levels seen ${[...effortMarks.keys()].join(", ")}` : ""}`,
 				"Policy: DeepSeek routes (any provider) are cache-first and fold only near the window so the automatic prefix cache stays warm; other routes can retain a recently cached prefix within the effective budget. Folding is deterministic at a stable boundary; bash/search output is capped with a full-output spill; an optional budget (off by default) tightens caps and, in economy mode only, lowers routine tool-continuation thinking while deep/error/large-change turns keep the configured ceiling. Outside economy mode Jev may lower the level once per human turn only when both typed scores say the request is simple and the cache miss fits the switch budget; ambiguous answers, goal rounds and tool-error bursts keep the configured ceiling. /budget off restores the configured level, PI_CONTEXT_GOVERNOR=off disables the governor, PI_ADAPTIVE_EFFORT=off disables economy thinking, PIJEV_EFFORT=off disables Jev effort routing.",
 			];

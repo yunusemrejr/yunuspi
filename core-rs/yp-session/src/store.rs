@@ -369,16 +369,15 @@ impl SessionStore {
         let line = line_of(entry)?;
         let _lock = WriteLock::acquire(&self.path)?;
         // Never created here: one appended line would be a file without a header.
-        let existing = match platform::private_file().append(true).open(&self.path) {
-            Ok(file) => {
+        let existing = match platform::open_regular_append(&self.path)? {
+            Some(file) => {
                 let size = file
                     .metadata()
                     .map_err(Error::io("inspect", &self.path))?
                     .len();
                 Some((file, size))
             }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-            Err(error) => return Err(Error::io("open", &self.path)(error)),
+            None => None,
         };
         let Some((file, size)) = existing.filter(|(_, size)| *size > 0) else {
             return replace_file(&self.path, &self.entries);

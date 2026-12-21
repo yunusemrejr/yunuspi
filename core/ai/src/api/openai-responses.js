@@ -3,9 +3,8 @@ import { clampThinkingLevel } from "../models.js";
 import { splitDeferredTools } from "../utils/deferred-tools.js";
 import { formatProviderError, normalizeProviderError } from "../utils/error-body.js";
 import { AssistantMessageEventStream } from "../utils/event-stream.js";
-import { headersToRecord } from "../utils/headers.js";
+import { getClientApiKey, headersToRecord, resolveCacheRetention } from "../utils/headers.js";
 import { getPiUserAgent } from "../utils/pi-user-agent.js";
-import { getProviderEnvValue } from "../utils/provider-env.js";
 import { captureProviderRetryAdvice, retryProviderRequest } from "../utils/provider-retry.js";
 import { createGrammarToolInputProperties } from "./constrained-sampling.js";
 import { buildCopilotDynamicHeaders, hasCopilotVisionInput } from "./github-copilot-headers.js";
@@ -18,38 +17,8 @@ import { isXaiBillingEndpoint } from "./xai-usage.js";
 const OPENAI_TOOL_CALL_PROVIDERS = new Set(["openai", "openai-codex", "opencode"]);
 // OpenAI Responses rejects max_output_tokens below 16: https://github.com/earendil-works/pi/issues/6265
 const OPENAI_RESPONSES_MIN_OUTPUT_TOKENS = 16;
-function hasHeader(headers, name) {
-    if (!headers)
-        return false;
-    const expected = name.toLowerCase();
-    for (const [key, value] of Object.entries(headers)) {
-        if (key.toLowerCase() === expected && value !== null && value.trim().length > 0)
-            return true;
-    }
-    return false;
-}
-function getClientApiKey(provider, apiKey, headers) {
-    if (apiKey)
-        return apiKey;
-    if (hasHeader(headers, "authorization") || hasHeader(headers, "cf-aig-authorization"))
-        return "unused";
-    throw new Error(`No API key for provider: ${provider}`);
-}
 function detectSessionAffinityFormat(model) {
     return model.provider === "openrouter" || model.baseUrl.includes("openrouter.ai") ? "openrouter" : "openai";
-}
-/**
- * Resolve cache retention preference.
- * Defaults to "short" and uses PI_CACHE_RETENTION for backward compatibility.
- */
-function resolveCacheRetention(cacheRetention, env) {
-    if (cacheRetention) {
-        return cacheRetention;
-    }
-    if (getProviderEnvValue("PI_CACHE_RETENTION", env) === "long") {
-        return "long";
-    }
-    return "short";
 }
 function getCompat(model) {
     return {

@@ -527,12 +527,41 @@ export function pipedProgram(stages: readonly ParsedCommand[]): string | undefin
 	}
 }
 
-/** A pipeline whose download feeds an interpreter (`curl … | sh`). */
+const CREDENTIAL_READERS = new Set(["cat", "head", "tail", "less", "more", "base64", "xxd", "od", "tr", "sed", "awk", "grep", "egrep", "fgrep", "rg", "jq", "yq", "cut", "tee"]);
+const CREDENTIAL_PATH_RE = /(?:^|\/)(?:\.env(?:\.[^/\s]+)?|\.netrc|\.npmrc|\.pypirc|\.git-credentials|\.docker\/config\.json|\.aws\/credentials|\.kube\/config|auth\.json|credentials\.json|secrets?\.(?:json|ya?ml|toml|env)|id_(?:rsa|dsa|ecdsa|ed25519)|[^/\s]+\.(?:pem|key|p12|pfx|keystore))$|(?:^|\/)\.(?:ssh|gnupg|aws)\//i;
+const NETWORK_SENDERS = new Set(["curl", "wget", "http", "https", "xh", "nc", "ncat", "netcat", "socat", "ssh", "scp", "rsync", "mail", "mailx", "s-nail", "sendmail", "mutt", "msmtp", "swaks"]);
+
+function readsCredentialInput(stage: ParsedCommand): string | undefined {
+	if (stage.name === "env" || stage.name === "printenv") return "environment variables";
+	if (!CREDENTIAL_READERS.has(stage.name)) return undefined;
+	for (const value of stage.values) {
+		if (!value || value.startsWith("-")) continue;
+		if (CREDENTIAL_PATH_RE.test(value)) return path.basename(value);
+	}
+	return undefined;
+}
+
+/** A pipeline whose download feeds an interpreter (`curl … | sh`), or that pipes
+ * local credentials/environment secrets into a network sender (`cat .env | curl …`). */
 export function pipelineConsequence(stages: readonly ParsedCommand[]): Consequence | undefined {
 	const from = stages.findIndex((stage) => DOWNLOADERS.has(stage.name));
-	if (from < 0) return;
-	const runs = stages.slice(from + 1).some((stage) => INTERPRETER.test(stage.name) && STDIN_PROGRAM(stage.name, stage.values.map((value) => value ?? "")));
-	return runs ? remoteCode(sourceHost(stages[from].values)) : undefined;
+	if (from >= 0) {
+		const runs = stages.slice(from + 1).some((stage) => INTERPRETER.test(stage.name) && STDIN_PROGRAM(stage.name, stage.values.map((value) => value ?? "")));
+		if (runs) return remoteCode(sourceHost(stages[from].values));
+	}
+	for (let i = 0; i < stages.length - 1; i++) {
+		const source = readsCredentialInput(stages[i]);
+		if (!source) continue;
+		const sender = stages.slice(i + 1).find((stage) => NETWORK_SENDERS.has(stage.name));
+		if (sender) {
+			return {
+				kind: "credentials",
+				needs: "request",
+				effect: `pipes ${source} into "${sender.name}", which can send local secrets over the network`,
+			};
+		}
+	}
+	return undefined;
 }
 
 /** Which operands a command executes as a program rather than reads as data:

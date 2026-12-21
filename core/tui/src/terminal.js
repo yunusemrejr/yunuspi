@@ -438,8 +438,9 @@ export class ProcessTerminal {
         process.stdout.write("\x1b[2J\x1b[H"); // Clear screen and move to home (1,1)
     }
     setTitle(title) {
-        // OSC 0;title BEL - set terminal window title
-        process.stdout.write(`\x1b]0;${title}\x07`);
+        // OSC 0;title BEL - strip control chars so untrusted text cannot inject escape sequences
+        const safe = String(title ?? "").replace(/[\x00-\x1f\x7f-\x9f]/g, "");
+        process.stdout.write(`\x1b]0;${safe}\x07`);
     }
     setProgress(active) {
         if (active) {
@@ -449,6 +450,7 @@ export class ProcessTerminal {
                 this.progressInterval = setInterval(() => {
                     process.stdout.write(TERMINAL_PROGRESS_ACTIVE_SEQUENCE);
                 }, TERMINAL_PROGRESS_KEEPALIVE_MS);
+                this.progressInterval.unref?.();
             }
         }
         else {

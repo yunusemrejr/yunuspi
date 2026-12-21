@@ -5,6 +5,7 @@
  * overwrite each other's evidence (a lost race drops one small increment). */
 import fs from 'node:fs';
 import path from 'node:path';
+import { writeJsonAtomicDurable } from './durable-fs.ts';
 import { mergeCompetence, type CompetenceAggregate, type CompetenceDelta } from './model-competence.ts';
 
 export const COMPETENCE_STORE_VERSION = 1;
@@ -52,10 +53,7 @@ export function writeCompetenceDeltas(file: string, deltas: Record<string, Compe
   const bounded: CompetenceStore = Object.fromEntries(routes);
   if (store[FLEET_KEY]) bounded[FLEET_KEY] = store[FLEET_KEY];
   try {
-    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-    const temporary = `${file}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
-    fs.writeFileSync(temporary, JSON.stringify({ version: COMPETENCE_STORE_VERSION, routes: bounded }), { mode: 0o600 });
-    fs.renameSync(temporary, file);
+    writeJsonAtomicDurable(file, { version: COMPETENCE_STORE_VERSION, routes: bounded }, { mode: 0o600, dirMode: 0o700, indent: null, trailingNewline: false });
   } catch { /* advisory evidence: the session keeps its in-memory estimate */ }
   return bounded;
 }

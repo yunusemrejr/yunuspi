@@ -67,7 +67,8 @@ export function createFindToolDefinition(cwd, options) {
                 (async () => {
                     try {
                         const searchPath = resolveToCwd(searchDir || ".", ctx?.cwd || cwd);
-                        const effectiveLimit = limit ?? DEFAULT_LIMIT;
+                        const parsedLimit = typeof limit === "number" && Number.isFinite(limit) ? Math.floor(limit) : DEFAULT_LIMIT;
+                        const effectiveLimit = Math.max(1, parsedLimit);
                         const ops = customOps ?? defaultFindOperations;
                         if (!customOps?.glob) {
                             // fd's own message for a bad search root ("No valid search paths given") names no way out,
@@ -206,56 +207,61 @@ export function createFindToolDefinition(cwd, options) {
                         });
                         child.on("close", (code) => {
                             cleanup();
-                            if (signal?.aborted) {
-                                settle(() => reject(new Error("Operation aborted")));
-                                return;
-                            }
-                            const output = lines.join("\n");
-                            if (code !== 0) {
-                                const errorMsg = stderr.trim() || `fd exited with code ${code}`;
-                                if (!output) {
-                                    settle(() => reject(new Error(errorMsg)));
+                            try {
+                                if (signal?.aborted) {
+                                    settle(() => reject(new Error("Operation aborted")));
                                     return;
                                 }
-                            }
-                            if (!output) {
+                                const output = lines.join("\n");
+                                if (code !== 0) {
+                                    const errorMsg = stderr.trim() || `fd exited with code ${code}`;
+                                    if (!output) {
+                                        settle(() => reject(new Error(errorMsg)));
+                                        return;
+                                    }
+                                }
+                                if (!output) {
+                                    settle(() => resolve({
+                                        content: [{ type: "text", text: "No files found matching pattern" }],
+                                        details: undefined,
+                                    }));
+                                    return;
+                                }
+                                const relativized = [];
+                                for (const rawLine of lines) {
+                                    const line = rawLine.replace(/\r$/, "").trim();
+                                    if (!line)
+                                        continue;
+                                    relativized.push(relativizeFindResultPath(line, searchPath));
+                                }
+                                const resultLimitReached = relativized.length >= effectiveLimit;
+                                const rawOutput = relativized.join("\n");
+                                const truncation = truncateHead(rawOutput, { maxLines: Number.MAX_SAFE_INTEGER });
+                                let resultOutput = truncation.content;
+                                const details = {};
+                                const notices = [];
+                                if (resultLimitReached) {
+                                    notices.push(`${effectiveLimit} results limit reached. Use limit=${effectiveLimit * 2} for more, or refine pattern`);
+                                    details.resultLimitReached = effectiveLimit;
+                                }
+                                if (truncation.truncated) {
+                                    // Full raw output stays retrievable instead of vanishing at the byte cap.
+                                    const fullOutputPath = spillToolOutput("pi-find", rawOutput);
+                                    details.truncation = truncation;
+                                    details.fullOutputPath = fullOutputPath;
+                                    notices.push(`${formatSize(DEFAULT_MAX_BYTES)} limit reached. Full output: ${fullOutputPath}`);
+                                }
+                                if (notices.length > 0) {
+                                    resultOutput += `\n\n[${notices.join(". ")}]`;
+                                }
                                 settle(() => resolve({
-                                    content: [{ type: "text", text: "No files found matching pattern" }],
-                                    details: undefined,
+                                    content: [{ type: "text", text: resultOutput }],
+                                    details: Object.keys(details).length > 0 ? details : undefined,
                                 }));
-                                return;
                             }
-                            const relativized = [];
-                            for (const rawLine of lines) {
-                                const line = rawLine.replace(/\r$/, "").trim();
-                                if (!line)
-                                    continue;
-                                relativized.push(relativizeFindResultPath(line, searchPath));
+                            catch (err) {
+                                settle(() => reject(err instanceof Error ? err : new Error(String(err))));
                             }
-                            const resultLimitReached = relativized.length >= effectiveLimit;
-                            const rawOutput = relativized.join("\n");
-                            const truncation = truncateHead(rawOutput, { maxLines: Number.MAX_SAFE_INTEGER });
-                            let resultOutput = truncation.content;
-                            const details = {};
-                            const notices = [];
-                            if (resultLimitReached) {
-                                notices.push(`${effectiveLimit} results limit reached. Use limit=${effectiveLimit * 2} for more, or refine pattern`);
-                                details.resultLimitReached = effectiveLimit;
-                            }
-                            if (truncation.truncated) {
-                                // Full raw output stays retrievable instead of vanishing at the byte cap.
-                                const fullOutputPath = spillToolOutput("pi-find", rawOutput);
-                                details.truncation = truncation;
-                                details.fullOutputPath = fullOutputPath;
-                                notices.push(`${formatSize(DEFAULT_MAX_BYTES)} limit reached. Full output: ${fullOutputPath}`);
-                            }
-                            if (notices.length > 0) {
-                                resultOutput += `\n\n[${notices.join(". ")}]`;
-                            }
-                            settle(() => resolve({
-                                content: [{ type: "text", text: resultOutput }],
-                                details: Object.keys(details).length > 0 ? details : undefined,
-                            }));
                         });
                     }
                     catch (e) {

@@ -85,16 +85,54 @@ pub fn parse(arguments: impl Iterator<Item = String>) -> Result<Args, String> {
         host: HostArgs::default(),
     };
     let mut print = false;
+    let mut end_of_options = false;
     let mut arguments: Peekable<_> = arguments.peekable();
     while let Some(argument) = arguments.next() {
-        let mut value = || {
-            arguments
-                .next()
-                .ok_or_else(|| format!("{argument} needs a value"))
+        if end_of_options {
+            args.messages.push(argument);
+            continue;
+        }
+        if argument == "--" {
+            end_of_options = true;
+            continue;
+        }
+        if argument.starts_with("---") {
+            args.messages.push(argument);
+            continue;
+        }
+        let (flag, inline) = if argument.starts_with("--") {
+            match argument.split_once('=') {
+                Some((name, value)) => (name, Some(value)),
+                None => (argument.as_str(), None),
+            }
+        } else {
+            (argument.as_str(), None)
         };
-        match argument.as_str() {
-            "--no-extensions" | "-ne" => args.no_extensions = true,
-            "--print" | "-p" => print = true,
+        let mut value = || -> Result<String, String> {
+            if let Some(inline) = inline {
+                Ok(inline.to_owned())
+            } else {
+                arguments
+                    .next()
+                    .ok_or_else(|| format!("{flag} needs a value"))
+            }
+        };
+        let no_value = || -> Result<(), String> {
+            if inline.is_some() {
+                Err(format!("{flag} does not take a value"))
+            } else {
+                Ok(())
+            }
+        };
+        match flag {
+            "--no-extensions" | "-ne" => {
+                no_value()?;
+                args.no_extensions = true;
+            }
+            "--print" | "-p" => {
+                no_value()?;
+                print = true;
+            }
             "--mode" => {
                 args.mode = match value()?.as_str() {
                     "text" => Mode::Text,
@@ -110,15 +148,42 @@ pub fn parse(arguments: impl Iterator<Item = String>) -> Result<Args, String> {
             "--session" => args.session = Some(value()?.into()),
             "--session-id" => args.session_id = Some(value()?),
             "--session-dir" => args.session_dir = Some(value()?.into()),
-            "--no-session" => args.no_session = true,
-            "--approve" | "-a" => args.trusted = true,
-            "--no-approve" | "-na" => args.trusted = false,
-            "--no-skills" | "-ns" => args.host.no_skills = true,
-            "--no-prompt-templates" | "-np" => args.host.no_prompt_templates = true,
-            "--no-themes" => args.host.no_themes = true,
-            "--no-context-files" | "-nc" => args.host.no_context_files = true,
-            "--offline" => args.host.offline = true,
-            "--no-tools" | "-nt" => args.host.no_tools = true,
+            "--no-session" => {
+                no_value()?;
+                args.no_session = true;
+            }
+            "--approve" | "-a" => {
+                no_value()?;
+                args.trusted = true;
+            }
+            "--no-approve" | "-na" => {
+                no_value()?;
+                args.trusted = false;
+            }
+            "--no-skills" | "-ns" => {
+                no_value()?;
+                args.host.no_skills = true;
+            }
+            "--no-prompt-templates" | "-np" => {
+                no_value()?;
+                args.host.no_prompt_templates = true;
+            }
+            "--no-themes" => {
+                no_value()?;
+                args.host.no_themes = true;
+            }
+            "--no-context-files" | "-nc" => {
+                no_value()?;
+                args.host.no_context_files = true;
+            }
+            "--offline" => {
+                no_value()?;
+                args.host.offline = true;
+            }
+            "--no-tools" | "-nt" => {
+                no_value()?;
+                args.host.no_tools = true;
+            }
             "--tools" | "-t" => args.host.tools = Some(names(&value()?)),
             "--exclude-tools" | "-xt" => args.host.exclude_tools = Some(names(&value()?)),
             "--extension" | "-e" => args.host.extensions.push(value()?),
@@ -127,11 +192,8 @@ pub fn parse(arguments: impl Iterator<Item = String>) -> Result<Args, String> {
             "--append-system-prompt" => args.host.append_system_prompt.push(value()?),
             flag if flag.starts_with("--") && flag.len() > 2 => {
                 // An extension's flag: the host knows which exist and what type they have.
-                let (name, text) = match flag[2..].split_once('=') {
-                    Some((name, text)) => (name, Some(text.to_owned())),
-                    None => (&flag[2..], None),
-                };
-                let text = text.or_else(|| {
+                let name = &flag[2..];
+                let text = inline.map(str::to_owned).or_else(|| {
                     arguments.next_if(|next| !next.starts_with('-') && !next.starts_with('@'))
                 });
                 let value = text.map_or(Value::Bool(true), Value::String);
@@ -257,5 +319,62 @@ mod tests {
     #[test]
     fn an_unknown_short_option_is_an_error() {
         assert_eq!(parse_line(&["-p", "-z"]).unwrap_err(), "Unknown option: -z");
+    }
+
+    #[test]
+    fn equals_form_works_for_every_value_taking_core_flag() {
+        let args = parse_line(&[
+            "--mode=json",
+            "--provider=openai",
+            "--model=gpt-5",
+            "--thinking=high",
+            "--session=s.jsonl",
+            "--session-id=abc123",
+            "--session-dir=/tmp/sessions",
+            "--tools=read,write",
+            "--exclude-tools=bash",
+            "--extension=ext.js",
+            "--mcp-config=mcp.json",
+            "--system-prompt=sys=1",
+            "--append-system-prompt=app=1",
+            "--append-system-prompt=app=2",
+            "hello",
+        ])
+        .unwrap();
+        assert_eq!(args.mode, Mode::Json);
+        assert_eq!(args.provider.as_deref(), Some("openai"));
+        assert_eq!(args.model.as_deref(), Some("gpt-5"));
+        assert_eq!(args.thinking.as_deref(), Some("high"));
+        assert_eq!(args.session, Some(PathBuf::from("s.jsonl")));
+        assert_eq!(args.session_id.as_deref(), Some("abc123"));
+        assert_eq!(args.session_dir, Some(PathBuf::from("/tmp/sessions")));
+        assert_eq!(
+            args.host.tools,
+            Some(vec!["read".to_owned(), "write".to_owned()])
+        );
+        assert_eq!(args.host.exclude_tools, Some(vec!["bash".to_owned()]));
+        assert_eq!(args.host.extensions, ["ext.js"]);
+        assert_eq!(args.host.mcp_config.as_deref(), Some("mcp.json"));
+        assert_eq!(args.host.system_prompt.as_deref(), Some("sys=1"));
+        assert_eq!(args.host.append_system_prompt, ["app=1", "app=2"]);
+        assert!(args.host.flags.is_empty());
+        assert_eq!(args.messages, ["hello"]);
+
+        let exported = parse_line(&["--export=in.jsonl", "out.html"]).unwrap();
+        assert_eq!(exported.export.as_deref(), Some("in.jsonl"));
+        assert!(exported.host.flags.is_empty());
+    }
+
+    #[test]
+    fn double_dash_separator_and_triple_dash_positionals_and_boolean_equals() {
+        let args = parse_line(&["-p", "---heading", "--", "--model=x", "-z", "---"]).unwrap();
+        assert_eq!(args.messages, ["---heading", "--model=x", "-z", "---"]);
+        assert!(args.model.is_none());
+        assert!(args.host.flags.is_empty());
+
+        assert_eq!(
+            parse_line(&["-p", "--offline=true"]).unwrap_err(),
+            "--offline does not take a value"
+        );
     }
 }

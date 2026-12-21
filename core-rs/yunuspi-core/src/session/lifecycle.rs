@@ -1,23 +1,27 @@
 //! Tells the extension host what the loop does, before the recorder saves or shows it.
 
 use std::future::ready;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::json;
 use yp_agent::{AgentEvent, BoxFuture, Listener, Signal};
 
+use super::{State, lock};
 use crate::port::HostPort;
 
 pub struct Lifecycle {
     port: HostPort,
+    state: Arc<State>,
     /// Turns begun since the run started, which `turn_start` and `turn_end` number from zero.
     turns: AtomicU64,
 }
 
 impl Lifecycle {
-    pub fn new(port: HostPort) -> Self {
+    pub fn new(port: HostPort, state: Arc<State>) -> Self {
         Self {
             port,
+            state,
             turns: AtomicU64::new(0),
         }
     }
@@ -54,6 +58,17 @@ impl Listener for Lifecycle {
             }
             AgentEvent::TurnEnd { .. } => {
                 value["turnIndex"] = self.turns.load(Ordering::Relaxed).saturating_sub(1).into();
+            }
+            AgentEvent::MessageStart { message } if message["role"] == "user" => {
+                let mut pending = lock(&self.state.pending_requests);
+                let pos = pending
+                    .iter()
+                    .position(|(held, _)| Arc::ptr_eq(held, message))
+                    .or_else(|| pending.iter().position(|(held, _)| **held == **message));
+                if let Some(at) = pos {
+                    let (_, request_id) = pending.remove(at);
+                    value["requestId"] = request_id.into();
+                }
             }
             AgentEvent::MessageEnd {
                 provider_request: Some(request),

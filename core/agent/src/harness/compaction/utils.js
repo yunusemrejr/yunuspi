@@ -68,11 +68,16 @@ function safeJsonStringify(value) {
         return "[unserializable]";
     }
 }
-function truncateForSummary(text, maxChars) {
+// Keep the command context and the final diagnostic. Reserve space for the
+// marker inside the limit and never split an astral character at either cut.
+function truncateForSummary(text, maxChars = TOOL_RESULT_MAX_CHARS) {
     if (text.length <= maxChars)
         return text;
-    const truncatedChars = text.length - maxChars;
-    return `${text.slice(0, maxChars)}\n\n[... ${truncatedChars} more characters truncated]`;
+    const headLen = Math.min(1400, Math.floor(maxChars * 0.7));
+    const tailLen = Math.min(560, Math.max(0, maxChars - headLen - 40));
+    const head = text.slice(0, headLen).replace(/[\uD800-\uDBFF]$/, "");
+    const tail = tailLen > 0 ? text.slice(-tailLen).replace(/^[\uDC00-\uDFFF]/, "") : "";
+    return `${head}\n[… ${text.length - head.length - tail.length} UTF-16 units omitted …]\n${tail}`;
 }
 /** Serialize LLM messages to plain text for summarization prompts. */
 export function serializeConversation(messages) {

@@ -35,6 +35,8 @@ import {
 	NESTED_INSTRUCTION_KEY_PREFIX,
 	missingPathFromError,
 } from "./lib/session-hooks.ts";
+import { findCorrectedTwins, formatTwinNotice } from "./lib/edit-recovery.ts";
+import { getHarnessConfigValue } from "./lib/harness-config.ts";
 import { registerContinuationSource } from "./lib/continuation-notice.ts";
 
 const HEALTH_SINK = Symbol.for("yunus-pi.health.v1");
@@ -57,6 +59,31 @@ export default function (pi: any) {
 		(process.env.PI_SESSION_HOOKS ?? "on").toLowerCase() !== "off";
 	const nestedEnabled = (): boolean =>
 		enabled() && (process.env.PI_NESTED_INSTRUCTIONS ?? "on").toLowerCase() !== "off";
+	const twinsEnabled = (): boolean => {
+		if (!enabled()) return false;
+		try { return getHarnessConfigValue<boolean>("guards.edit_twins") !== false; }
+		catch { return (process.env.PI_EDIT_TWINS ?? "on").toLowerCase() !== "off"; }
+	};
+
+	/** Zero-LLM sibling-bug twin hint after small 1-3 line code edits; never throws. */
+	const twinNote = (event: any, cwd: string): string => {
+		if (event.isError === true || event.toolName !== "edit" || !twinsEnabled()) return "";
+		try {
+			const input = event.input ?? {};
+			const filePath = typeof input.path === "string" ? input.path : "";
+			if (!filePath) return "";
+			const pairs: Array<{ oldText: string; newText: string }> = [];
+			if (typeof input.oldText === "string" && typeof input.newText === "string") {
+				pairs.push({ oldText: input.oldText, newText: input.newText });
+			} else if (Array.isArray(input.edits) && input.edits.length === 1) {
+				const e = input.edits[0];
+				if (typeof e?.oldText === "string" && typeof e?.newText === "string") pairs.push({ oldText: e.oldText, newText: e.newText });
+			}
+			if (pairs.length !== 1) return "";
+			const sites = findCorrectedTwins(filePath, pairs[0].oldText, pairs[0].newText, cwd);
+			return formatTwinNotice(sites) ?? "";
+		} catch { return ""; }
+	};
 
 	/** Nearest-folder and spelling hint for a path an extension tool or bash reports missing, as core read/ls/grep/find/edit give. */
 	const missingPathNote = (event: any, cwd: string): string => {
@@ -162,13 +189,16 @@ export default function (pi: any) {
 		pending.delete(event.toolCallId);
 		if (!enabled()) return;
 		const content = Array.isArray(event.content) ? event.content : [];
-		const pathHint = missingPathNote(event, ctx?.cwd ?? process.cwd());
-		const nested = nestedNote(event, ctx?.cwd ?? process.cwd());
+		const cwd = ctx?.cwd ?? process.cwd();
+		const pathHint = missingPathNote(event, cwd);
+		const nested = nestedNote(event, cwd);
+		const twins = twinNote(event, cwd);
 		for (const block of nested) shown.add(block.key);
 		// Every return below carries these, so no appended text is dropped.
 		const extras = [
 			...(pathHint ? [{ type: "text", text: pathHint }] : []),
 			...nested.map((block) => ({ type: "text", text: block.text })),
+			...(twins ? [{ type: "text", text: twins }] : []),
 		];
 		const hinted = extras.length ? { content: [...content, ...extras] } : undefined;
 		if (!queued) return hinted;

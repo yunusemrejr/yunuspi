@@ -373,13 +373,32 @@ export function extractAnsiCode(str, pos) {
     if (pos >= str.length || str[pos] !== "\x1b")
         return null;
     const next = str[pos + 1];
-    // CSI sequence: ESC [ ... m/G/K/H/J
+    // CSI sequence (ECMA-48): ESC [ <0x30-0x3F>* <0x20-0x2F>* <0x40-0x7E>
+    // Strict byte-class scanning avoids eating visible text on sequences like \x1b[?25l
+    // and keeps repeated unclosed \x1b[ sequences O(n) instead of O(n^2).
     if (next === "[") {
         let j = pos + 2;
-        while (j < str.length && !/[mGKHJ]/.test(str[j]))
-            j++;
-        if (j < str.length)
-            return { code: str.substring(pos, j + 1), length: j + 1 - pos };
+        while (j < str.length) {
+            const code = str.charCodeAt(j);
+            if (code >= 0x30 && code <= 0x3f) {
+                j++;
+                continue;
+            }
+            break;
+        }
+        while (j < str.length) {
+            const code = str.charCodeAt(j);
+            if (code >= 0x20 && code <= 0x2f) {
+                j++;
+                continue;
+            }
+            break;
+        }
+        if (j < str.length) {
+            const finalCode = str.charCodeAt(j);
+            if (finalCode >= 0x40 && finalCode <= 0x7e)
+                return { code: str.substring(pos, j + 1), length: j + 1 - pos };
+        }
         return null;
     }
     // OSC sequence: ESC ] ... BEL or ESC ] ... ST (ESC \)
@@ -389,8 +408,11 @@ export function extractAnsiCode(str, pos) {
         while (j < str.length) {
             if (str[j] === "\x07")
                 return { code: str.substring(pos, j + 1), length: j + 1 - pos };
-            if (str[j] === "\x1b" && str[j + 1] === "\\")
-                return { code: str.substring(pos, j + 2), length: j + 2 - pos };
+            if (str[j] === "\x1b") {
+                if (str[j + 1] === "\\")
+                    return { code: str.substring(pos, j + 2), length: j + 2 - pos };
+                return null;
+            }
             j++;
         }
         return null;
@@ -402,8 +424,11 @@ export function extractAnsiCode(str, pos) {
         while (j < str.length) {
             if (str[j] === "\x07")
                 return { code: str.substring(pos, j + 1), length: j + 1 - pos };
-            if (str[j] === "\x1b" && str[j + 1] === "\\")
-                return { code: str.substring(pos, j + 2), length: j + 2 - pos };
+            if (str[j] === "\x1b") {
+                if (str[j + 1] === "\\")
+                    return { code: str.substring(pos, j + 2), length: j + 2 - pos };
+                return null;
+            }
             j++;
         }
         return null;

@@ -45,8 +45,8 @@ export class ExtensionHost {
     /** signalId -> AbortController of the run the core announced in `state`; `abort {id}` ends it. */
     this.signals = new Map();
     this.currentSignalId = undefined;
-    /** Provenance of the prompts `input` accepted, in order: the Guardian finds a request by the tag on its user message, which JSON cannot carry. */
-    this.acceptedRequests = [];
+    /** Provenance of the prompts `input` accepted, keyed by requestId: the Guardian finds a request by the tag on its user message, which JSON cannot carry. */
+    this.acceptedRequests = new Map();
     /** Set by the entry point: leave the process once the `shutdown` answer is written. */
     this.onExit = undefined;
   }
@@ -127,6 +127,9 @@ export class ExtensionHost {
     core.setThemeJsonValidator(core.validateThemeJson);
     core.initTheme(settingsManager.getTheme(), false);
     const flagValues = new Map(Object.entries(p.flags ?? {}).filter(([, value]) => value !== false));
+    if (typeof options.mcpConfig === "string" && options.mcpConfig && !flagValues.has("mcp-config")) {
+      flagValues.set("mcp-config", options.mcpConfig);
+    }
     this.services = await core.createAgentSessionServices({
       cwd: p.cwd,
       agentDir,
@@ -247,9 +250,17 @@ export class ExtensionHost {
       state: (p) => this.#applyState(p),
       ui_response: (p) => this.ui?.respond(p),
       event: (p) => this.#observe(p.event),
+      cancel_request: (p) => this.#cancelRequest(p),
       // An abort that names no running request is the abort of the run `state.signalId` announced.
       abort: (p) => this.signals.get(p.id)?.abort(new Error("the run was aborted")),
     };
+  }
+
+  #cancelRequest(p) {
+    const id = p?.requestId;
+    if (typeof id !== "string" || !id) return;
+    this.acceptedRequests.delete(id);
+    this.session?._guardian?.cancelRequest(id);
   }
 
   #adoptSession({ header, entries = [], leafId, file }) {
@@ -257,7 +268,7 @@ export class ExtensionHost {
     const sameSession = header.id === this.manager.getSessionId();
     this.manager.load({ header, entries, leafId, file });
     if (!sameSession) {
-      this.acceptedRequests = [];
+      this.acceptedRequests.clear();
       this.#buildSession();
     }
   }
@@ -377,8 +388,22 @@ export class ExtensionHost {
     const session = this.session;
     const runner = session.extensionRunner;
     if (!event || typeof event.type !== "string") throw new Error("emit needs an event with a type");
-    if (event.type === "message_start" && event.message?.role === "user" && this.acceptedRequests.length) {
-      this.core.tagGuardianRequestMessage(event.message, this.acceptedRequests.shift());
+    if (event.type === "message_start" && event.message?.role === "user" && this.acceptedRequests.size) {
+      const reqId = typeof event.requestId === "string"
+        ? event.requestId
+        : (typeof event.message?.requestId === "string" ? event.message.requestId : undefined);
+      let meta;
+      if (reqId !== undefined) {
+        meta = this.acceptedRequests.get(reqId);
+        if (meta) this.acceptedRequests.delete(reqId);
+      } else {
+        const firstKey = this.acceptedRequests.keys().next().value;
+        if (firstKey !== undefined) {
+          meta = this.acceptedRequests.get(firstKey);
+          this.acceptedRequests.delete(firstKey);
+        }
+      }
+      if (meta) this.core.tagGuardianRequestMessage(event.message, meta);
     }
     if (GUARDIAN_EVENTS.has(event.type)) {
       try {
@@ -506,7 +531,7 @@ export class ExtensionHost {
       }
       signal.throwIfAborted();
       session._guardian?.acceptRequest(id);
-      this.acceptedRequests.push(requestMessageMeta);
+      this.acceptedRequests.set(id, requestMessageMeta);
       return { action: "continue", text: expanded, ...(currentImages ? { images: currentImages } : {}), ...(template ? { template } : {}), ...(skill ? { skill } : {}) };
     } catch (error) {
       session._guardian?.cancelRequest(id);

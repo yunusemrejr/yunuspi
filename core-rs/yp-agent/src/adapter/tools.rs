@@ -37,7 +37,11 @@ impl Tool for Builtin {
         &self.definition
     }
 
-    fn prepare_arguments<'a>(&'a self, args: Value) -> BoxFuture<'a, Result<Value, String>> {
+    fn prepare_arguments<'a>(
+        &'a self,
+        args: Value,
+        _signal: &'a Signal,
+    ) -> BoxFuture<'a, Result<Value, String>> {
         Box::pin(std::future::ready(Ok(yp_tools::prepare_arguments(
             &self.definition.name,
             args,

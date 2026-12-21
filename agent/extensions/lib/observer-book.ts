@@ -17,8 +17,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { withFileLock, writeJsonAtomicDurable } from './durable-fs.ts';
 import { judgeDuplicateCandidates, type JudgeFn, type RankFn } from './micro-intelligence/review.ts';
 import { raceWithAbortSignal } from '@yunuspi/ai/utils/abort';
 
@@ -729,37 +730,15 @@ const similar = (a: string, b: string) => {
   return shared / new Set([...left, ...right]).size >= 0.6;
 };
 
-const lockPause = new Int32Array(new SharedArrayBuffer(4));
-/** Serializes a margin read-change-write across processes sharing the store.
- * The lock file holds its owner's pid and a token. A lock whose owner has
- * exited, or that is older than 30 seconds, is set aside, and an inode check
- * guarantees a fresh lock is never removed. Callers wait up to 500 ms, then
- * report the store as busy; only the holder of the token releases the lock. */
 function withMarginLock<T>(file: string, body: () => T): T {
-  const lock = `${file}.lock`, token = `${process.pid} ${randomUUID()}`, until = Date.now() + 500;
-  for (;;) {
-    try { fs.writeFileSync(lock, token, { flag: 'wx', mode: 0o600 }); break; }
-    catch (error: any) { if (error?.code !== 'EEXIST') throw error; }
-    reclaimStaleMarginLock(lock);
-    if (Date.now() > until) throw Error('margin store is busy');
-    Atomics.wait(lockPause, 0, 0, 5);
-  }
-  try { return body(); }
-  finally { try { if (fs.readFileSync(lock, 'utf8') === token) fs.unlinkSync(lock); } catch { /* reclaimed as stale */ } }
-}
-function reclaimStaleMarginLock(lock: string) {
   try {
-    const seen = fs.lstatSync(lock), pid = Number(fs.readFileSync(lock, 'utf8').split(' ')[0]);
-    let exited = false;
-    if (Number.isSafeInteger(pid) && pid > 0) try { process.kill(pid, 0); } catch (error: any) { exited = error?.code === 'ESRCH'; }
-    if (!exited && Date.now() - seen.mtimeMs < 30_000) return;
-    const aside = `${lock}.${process.pid}.${randomUUID()}.stale`;
-    fs.renameSync(lock, aside);
-    const moved = fs.lstatSync(aside);
-    // Another process replaced the stale lock first: put its fresh one back.
-    if (moved.ino !== seen.ino || moved.dev !== seen.dev) try { fs.linkSync(aside, lock); } catch { /* a newer lock exists */ }
-    fs.unlinkSync(aside);
-  } catch { /* the lock changed hands meanwhile */ }
+    return withFileLock(`${file}.lock`, body, { staleMs: 30_000, timeoutMs: 2_000, retryMs: 5 });
+  } catch (error: any) {
+    if (error instanceof Error && error.message.startsWith("Timed out acquiring file lock:")) {
+      throw Error("margin store is busy");
+    }
+    throw error;
+  }
 }
 
 /** Per-project margin notes: read-change-write under a cross-process lock,
@@ -790,10 +769,7 @@ export function createMarginStore(options: { dir: string; project: string; label
     const live = value.notes.filter(note => !note.struckAt).sort((a, b) => b.confirmations - a.confirmations || b.updatedAt - a.updatedAt);
     const keep = new Set(live.slice(0, MARGIN_LIMIT).map(note => note.id));
     value.notes = value.notes.filter(note => note.struckAt || keep.has(note.id));
-    fs.mkdirSync(options.dir, { recursive: true, mode: 0o700 });
-    const temp = `${file}.${process.pid}.${randomUUID()}.tmp`;
-    fs.writeFileSync(temp, JSON.stringify(value, null, 1) + '\n', { mode: 0o600, flag: 'wx' });
-    fs.renameSync(temp, file);
+    writeJsonAtomicDurable(file, value, { mode: 0o600, dirMode: 0o700, indent: 1, fsync: false });
   }
   const mutate = (change: (value: MarginFile) => void) => {
     fs.mkdirSync(options.dir, { recursive: true, mode: 0o700 });

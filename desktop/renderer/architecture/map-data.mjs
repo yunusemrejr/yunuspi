@@ -224,6 +224,8 @@ export const extensions = [
     'Keeps the machine from sleeping while a turn runs.'),
   standalone('compaction-user-words', 'User words after compaction', 'compaction-user-words.ts', 'goals', 'context',
     "Puts the user's own messages back under a compaction summary.", ['agent/extensions/lib/user-words.ts']),
+  standalone('cached-compaction', 'Cached compaction', 'cached-compaction.ts', 'runtime', 'context',
+    'Replays the cached provider prefix during compaction across all four wire formats for high cache reuse.', ['agent/extensions/lib/harness-config.ts']),
   standalone('continuation-notice', 'Continuation notice', 'continuation-notice.ts', 'goals', 'context',
     'Adds a short footer when pending work will carry on.', ['agent/extensions/lib/continuation-notice.ts']),
   standalone('cost-governor', 'Cost governor', 'cost-governor.ts', 'runtime', 'model',

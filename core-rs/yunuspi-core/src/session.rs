@@ -36,7 +36,7 @@ use crate::config::{Config, split_level};
 use crate::host;
 use crate::port::HostPort;
 use crate::prompt::system_prompt;
-use actions::Busy;
+use actions::{Busy, Compacting, Run};
 pub use actions::{Origin, Routed};
 use desktop_queue::DesktopQueue;
 pub use host_models::Refresh;
@@ -74,6 +74,10 @@ pub struct State {
     pending_bash: Mutex<Vec<Value>>,
     /// The user commands in progress, so `abort_bash` can stop them.
     bash_aborts: Mutex<Vec<(u64, yp_tools::Abort)>>,
+    /// Active background runs and host-initiated compactions, so `abort` stops all of them.
+    background_aborts: Mutex<Vec<(u64, yp_agent::Aborter)>>,
+    /// Host `requestId` values awaiting `message_start`, correlated by routed `Message`.
+    pending_requests: Mutex<Vec<(Message, String)>>,
     /// The desktop app's queued messages, which a close saves.
     desktop_queue: Mutex<DesktopQueue>,
     /// Whether the session has a file, so queued messages can be saved beside it.
@@ -224,8 +228,6 @@ pub struct Session {
     busy: Arc<Busy>,
     /// Messages extensions held for the next prompt (`deliverAs: "nextTurn"`).
     next_turn: Mutex<Vec<Message>>,
-    /// Stops the run an extension started.
-    background: Mutex<Option<yp_agent::Aborter>>,
 }
 
 fn session_path(path: &Path, cwd: &Path) -> PathBuf {
@@ -439,6 +441,8 @@ impl Session {
             carried_prompt: Mutex::new(None),
             pending_bash: Mutex::default(),
             bash_aborts: Mutex::default(),
+            background_aborts: Mutex::default(),
+            pending_requests: Mutex::default(),
             desktop_queue: Mutex::default(),
             persisted: !args.no_session,
         });
@@ -510,7 +514,10 @@ impl Session {
         (options.steering_mode, options.follow_up_mode) = queue_modes;
         let agent = Agent::new(options);
         // Before the recorder: the host hears of an event before it is saved and shown.
-        agent.subscribe(Arc::new(lifecycle::Lifecycle::new(runtime.port.clone())));
+        agent.subscribe(Arc::new(lifecycle::Lifecycle::new(
+            runtime.port.clone(),
+            state.clone(),
+        )));
         agent.subscribe(recorder.clone());
         Ok(Self {
             retry,
@@ -525,7 +532,6 @@ impl Session {
             prompt_generation: Cell::new(0),
             busy: Arc::default(),
             next_turn: Mutex::default(),
-            background: Mutex::default(),
         })
     }
 
@@ -863,10 +869,27 @@ impl Session {
 
     pub fn abort(&self) {
         self.busy.abort();
-        if let Some(background) = lock(&self.background).take() {
-            background.abort();
+        let aborts = std::mem::take(&mut *lock(&self.state.background_aborts));
+        for (_, aborter) in aborts {
+            aborter.abort();
         }
         self.agent.abort();
+    }
+
+    pub fn is_compacting(&self) -> bool {
+        self.busy.is_compacting()
+    }
+
+    pub fn try_begin_run(&self) -> Option<Run> {
+        self.busy.try_begin_run()
+    }
+
+    pub fn try_begin_manual_compaction(&self) -> Option<Compacting> {
+        self.busy.try_begin_manual_compaction()
+    }
+
+    pub fn notice(&self, tone: &str, text: &str) {
+        self.recorder.notice(tone, text);
     }
 
     /// The folder of a `--no-session` run, which is removed when it ends.
@@ -882,9 +905,49 @@ impl Session {
         self.recorder.desktop()
     }
 
-    /// Ties the id the app gave a message to its `message_start`.
-    pub fn expect_input(&self, prompt: &Value, id: &str) {
+    /// Ties the id the app gave a routed message to its `message_start`.
+    pub fn expect_input(&self, prompt: &Message, id: &str) {
         self.recorder.expect_input(prompt, id);
+    }
+
+    /// Removes a pending desktop input correlation if the prompt is refused before starting.
+    pub fn unexpect_input(&self, prompt: &Message) {
+        self.recorder.unexpect_input(prompt);
+    }
+
+    /// Ties the host `requestId` of a routed user message to its `message_start` event.
+    pub fn expect_request(&self, prompt: &Message, request_id: Option<&str>) {
+        if let Some(id) = request_id
+            && !id.is_empty()
+        {
+            lock(&self.state.pending_requests).push((prompt.clone(), id.to_owned()));
+        }
+    }
+
+    /// Notifies the host that an accepted request was refused/aborted before starting and
+    /// drops any pending correlation for it.
+    pub fn cancel_request(&self, request_id: Option<&str>) {
+        let Some(id) = request_id.filter(|id| !id.is_empty()) else {
+            return;
+        };
+        lock(&self.state.pending_requests).retain(|(_, held)| held != id);
+        if self.runtime.port.is_attached() {
+            self.runtime
+                .port
+                .notify("cancel_request", json!({ "requestId": id }));
+        }
+    }
+
+    /// Cancels all queued requests whose `message_start` never fired (e.g. `clear_queue`).
+    pub(super) fn cancel_pending_requests(&self) {
+        let pending = std::mem::take(&mut *lock(&self.state.pending_requests));
+        if self.runtime.port.is_attached() {
+            for (_, id) in pending {
+                self.runtime
+                    .port
+                    .notify("cancel_request", json!({ "requestId": id }));
+            }
+        }
     }
 
     /// Queues a message for the run in progress.

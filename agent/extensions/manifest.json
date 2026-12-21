@@ -23,6 +23,7 @@
     "provider-gate.ts",
     "health-log.ts",
     "compaction-user-words.ts",
+    "cached-compaction.ts",
     "continuation-notice.ts",
     "cost-governor.ts",
     "git-tools.ts",
@@ -301,7 +302,11 @@
     "yunuschrome.ts",
     "yunskills.ts",
     "local-cli.ts",
-    "yunskills-active.ts"
+    "yunskills-active.ts",
+    "edit-recovery.ts",
+    "git-traffic.ts",
+    "harness-config.ts",
+    "work-state.ts"
   ],
   "forks": {
     "extensions/pi-background-tasks": "pi-background-tasks",

@@ -147,6 +147,7 @@ export async function judgeAttempt({ context, toolPlan, contractTools, childSess
 		}
 		result.timeoutRecovery = buildTimeoutRecoverySummary({
 			termination: "timed-out",
+			cwd: runtimeCwd,
 			evidence: mutationEvidence,
 			requiredOutputMissing,
 			currentTool: progress.currentTool,

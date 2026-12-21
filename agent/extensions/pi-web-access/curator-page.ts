@@ -1406,39 +1406,71 @@ const SCRIPT = `(function() {
   }
 
   function sanitizeMarkdownHtml(html) {
-    var container = document.createElement("div");
-    container.innerHTML = html;
-
-    container.querySelectorAll("script, iframe, object, embed, form, style, link, meta, base")
-      .forEach(function(el) { el.remove(); });
-
-    var nodes = container.querySelectorAll("*");
-    nodes.forEach(function(node) {
-      for (var i = node.attributes.length - 1; i >= 0; i--) {
-        var attr = node.attributes[i];
-        if (/^on/i.test(attr.name)) node.removeAttribute(attr.name);
+    // Parse in an inert DOMParser document so inline event handlers (e.g. <img onerror>)
+    // never execute while the markup is being sanitized.
+    var doc = new DOMParser().parseFromString(String(html || ""), "text/html");
+    var root = doc.body;
+    var ALLOWED_TAGS = {
+      A: 1, B: 1, BLOCKQUOTE: 1, BR: 1, CODE: 1, DD: 1, DEL: 1, DETAILS: 1, DIV: 1, DL: 1, DT: 1,
+      EM: 1, H1: 1, H2: 1, H3: 1, H4: 1, H5: 1, H6: 1, HR: 1, I: 1, IMG: 1, INS: 1, KBD: 1,
+      LI: 1, MARK: 1, OL: 1, P: 1, PRE: 1, Q: 1, S: 1, SMALL: 1, SPAN: 1, STRONG: 1, SUB: 1,
+      SUMMARY: 1, SUP: 1, TABLE: 1, TBODY: 1, TD: 1, TFOOT: 1, TH: 1, THEAD: 1, TR: 1, U: 1, UL: 1,
+    };
+    var DROP_SUBTREE = {
+      SCRIPT: 1, STYLE: 1, IFRAME: 1, OBJECT: 1, EMBED: 1, FORM: 1, INPUT: 1, BUTTON: 1,
+      TEXTAREA: 1, SELECT: 1, OPTION: 1, LINK: 1, META: 1, BASE: 1, SVG: 1, MATH: 1, TEMPLATE: 1,
+      NOSCRIPT: 1, AUDIO: 1, VIDEO: 1, SOURCE: 1,
+    };
+    function cleanNode(parent) {
+      var child = parent.firstChild;
+      while (child) {
+        var next = child.nextSibling;
+        if (child.nodeType === 1) {
+          var tag = child.tagName.toUpperCase();
+          if (DROP_SUBTREE[tag]) {
+            parent.removeChild(child);
+            child = next;
+            continue;
+          }
+          if (!ALLOWED_TAGS[tag]) {
+            cleanNode(child);
+            while (child.firstChild) parent.insertBefore(child.firstChild, child);
+            parent.removeChild(child);
+            child = next;
+            continue;
+          }
+          for (var i = child.attributes.length - 1; i >= 0; i--) {
+            var attr = child.attributes[i];
+            var name = attr.name.toLowerCase();
+            var keep = (name === "title" || name === "alt" || name === "colspan" || name === "rowspan" || name === "start" || name === "open") ||
+              (tag === "A" && name === "href") ||
+              (tag === "IMG" && (name === "src" || name === "width" || name === "height")) ||
+              (tag === "CODE" && name === "class" && /^language-[a-z0-9_-]+$/i.test(attr.value.trim()));
+            if (!keep) child.removeAttribute(attr.name);
+          }
+          if (tag === "A" && child.hasAttribute("href")) {
+            child.setAttribute("href", sanitizeHref(child.getAttribute("href") || ""));
+            child.setAttribute("rel", "noopener noreferrer");
+            child.setAttribute("target", "_blank");
+          }
+          if (tag === "IMG") {
+            var safeSrc = sanitizeHref(child.getAttribute("src") || "");
+            if (safeSrc === "#") {
+              parent.removeChild(child);
+              child = next;
+              continue;
+            }
+            child.setAttribute("src", safeSrc);
+          }
+          cleanNode(child);
+        } else if (child.nodeType === 8) {
+          parent.removeChild(child);
+        }
+        child = next;
       }
-    });
-
-    var anchors = container.querySelectorAll("a[href]");
-    anchors.forEach(function(anchor) {
-      var safe = sanitizeHref(anchor.getAttribute("href") || "");
-      anchor.setAttribute("href", safe);
-      anchor.setAttribute("rel", "noopener noreferrer");
-      anchor.setAttribute("target", "_blank");
-    });
-
-    var images = container.querySelectorAll("img[src]");
-    images.forEach(function(img) {
-      var safe = sanitizeHref(img.getAttribute("src") || "");
-      if (safe === "#") {
-        img.remove();
-      } else {
-        img.setAttribute("src", safe);
-      }
-    });
-
-    return container.innerHTML;
+    }
+    cleanNode(root);
+    return root.innerHTML;
   }
 
   function post(path, body) {

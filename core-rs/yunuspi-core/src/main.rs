@@ -18,12 +18,41 @@ mod rpc;
 mod rpc_ui;
 mod session;
 
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::rc::Rc;
+use std::sync::{Mutex, PoisonError};
 
 use tokio::task::LocalSet;
 
 use args::Mode;
+
+static DISCARD_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+fn register_discard_dir(dir: Option<PathBuf>) {
+    *DISCARD_DIR.lock().unwrap_or_else(PoisonError::into_inner) = dir;
+}
+
+fn cleanup_discard_dir() {
+    let dir = DISCARD_DIR
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+    if let Some(folder) = dir
+        && let Err(error) = std::fs::remove_dir_all(&folder)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        eprintln!("Could not remove {}: {error}", folder.display());
+    }
+}
+
+struct DiscardGuard;
+
+impl Drop for DiscardGuard {
+    fn drop(&mut self) {
+        cleanup_discard_dir();
+    }
+}
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
@@ -51,7 +80,8 @@ async fn run() -> Result<ExitCode, String> {
 
 async fn serve(args: args::Args) -> Result<ExitCode, String> {
     let mut session = session::Session::start(&args)?;
-    let discard = session.discarded_folder();
+    register_discard_dir(session.discarded_folder());
+    let _discard_guard = DiscardGuard;
     let port = session.port();
     let link = if args.no_extensions {
         None
@@ -77,15 +107,12 @@ async fn serve(args: args::Args) -> Result<ExitCode, String> {
         link.shutdown(&port).await;
     }
     yp_tools::kill_running_commands();
-    if let Some(folder) = discard
-        && let Err(error) = std::fs::remove_dir_all(&folder)
-    {
-        eprintln!("Could not remove {}: {error}", folder.display());
-    }
+    drop(_discard_guard);
     code
 }
 
-/// A killed core must not leave the commands its tools started.
+/// A killed core must not leave the extension host, the commands its tools started, or
+/// `--no-session` temporary folders behind.
 fn stop_commands_on_signal() -> Result<(), String> {
     #[cfg(unix)]
     {
@@ -98,7 +125,9 @@ fn stop_commands_on_signal() -> Result<(), String> {
             let mut stream = signal(kind).map_err(|error| error.to_string())?;
             tokio::spawn(async move {
                 stream.recv().await;
+                yp_host::kill_running_hosts();
                 yp_tools::kill_running_commands();
+                cleanup_discard_dir();
                 std::process::exit(code);
             });
         }

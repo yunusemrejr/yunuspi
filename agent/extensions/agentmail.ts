@@ -724,6 +724,38 @@ const SEND_SCHEMA = Type.Object({
 
 export default function agentMailTools(pi: any) {
   const parts: any[] = [];
+  const runMailAction = async (
+    signal: AbortSignal,
+    fn: (config: MailConfig) => Promise<unknown>,
+    onUnconfigured?: (res: Extract<ReturnType<typeof resolveConfig>, { ok: false }>) => unknown,
+  ) => {
+    try {
+      const resolution = resolveConfig();
+      if (!resolution.ok) return onUnconfigured ? onUnconfigured(resolution) : configFailure(resolution);
+      return await fn(resolution.config);
+    } catch (error) {
+      return transportFailure(error, signal);
+    }
+  };
+  const apiFail = (
+    result: { status: number; data: unknown; text: string },
+    extra: Record<string, unknown> = {},
+  ) => fail({ ...describeApiFailure(result.status, result.data, result.text), ...extra });
+  const runInboxGet = (
+    params: { inboxId?: string },
+    signal: AbortSignal,
+    build: (inboxId: string) => { path: string; query?: Array<[string, string]>; maxBytes: number; extraFail?: Record<string, unknown> },
+    format: (inboxId: string, result: { data: unknown; truncated?: boolean }) => Record<string, unknown>,
+  ) => runMailAction(signal, async (config) => {
+    const inboxId = validateInboxId(params.inboxId, config.defaultInboxId);
+    const req = build(inboxId);
+    const { result, retried } = await getWithRetry(config, { path: req.path, query: req.query, maxBytes: req.maxBytes }, signal);
+    if (!isSuccess(result.status)) {
+      return apiFail(result, { inboxId, ...req.extraFail, ...(retried ? { retried: true as const } : {}) });
+    }
+    return ok({ ok: true, inboxId, ...format(inboxId, result), ...(result.truncated ? { truncated: true } : {}) });
+  });
+
   parts.push({
     name: "agentmail_status",
     label: "AgentMail Status",
@@ -733,72 +765,48 @@ export default function agentMailTools(pi: any) {
     parameters: Type.Object({
       limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
     }),
-    async execute(_id: any, params: { limit?: number }, signal: AbortSignal) {
-      try {
-        const resolution = resolveConfig();
-        if (!resolution.ok)
+    execute: (_id: any, params: { limit?: number }, signal: AbortSignal) =>
+      runMailAction(
+        signal,
+        async (config) => {
+          const { result, retried } = await getWithRetry(
+            config,
+            { path: "/v0/inboxes", query: [["limit", String(params.limit ?? 20)]], maxBytes: 8_192 },
+            signal,
+          );
+          if (!isSuccess(result.status)) return apiFail(result, retried ? { retried: true as const } : {});
+          const payload = (result.data ?? {}) as Record<string, unknown>;
+          const rows = Array.isArray(payload.inboxes) ? payload.inboxes : [];
+          const inboxes = rows.slice(0, 100).map((row: unknown) => {
+            const item = (row && typeof row === "object" ? row : {}) as Record<string, unknown>;
+            return {
+              inboxId: str(item.inbox_id, 320) ?? null,
+              email: str(item.email, 320) ?? null,
+              ...(str(item.display_name, 320) ? { displayName: str(item.display_name, 320) } : {}),
+            };
+          });
+          const count = typeof payload.count === "number" ? payload.count : inboxes.length;
           return ok({
-            ok: false,
-            configured: false,
-            apiKeyEnv: API_KEY_ENV,
-            defaultInboxId: process.env[INBOX_ENV]?.trim() || null,
-            error: resolution.error,
-            nextStep: resolution.nextStep,
-          });
-        const { config } = resolution;
-        const { result, retried } = await getWithRetry(
-          config,
-          {
-            path: "/v0/inboxes",
-            query: [["limit", String(params.limit ?? 20)]],
-            maxBytes: 8_192,
-          },
-          signal,
-        );
-        if (!isSuccess(result.status))
-          return fail({
-            ...describeApiFailure(result.status, result.data, result.text),
-            ...(retried ? { retried: true as const } : {}),
-          });
-        const payload = (result.data ?? {}) as Record<string, unknown>;
-        const rows = Array.isArray(payload.inboxes) ? payload.inboxes : [];
-        const inboxes = rows.slice(0, 100).map((row: unknown) => {
-          const item = (row && typeof row === "object" ? row : {}) as Record<
-            string,
-            unknown
-          >;
-          return {
-            inboxId: str(item.inbox_id, 320) ?? null,
-            email: str(item.email, 320) ?? null,
-            ...(str(item.display_name, 320)
-              ? { displayName: str(item.display_name, 320) }
+            ok: true,
+            configured: true,
+            baseUrl: config.baseUrl,
+            defaultInboxId: config.defaultInboxId ?? null,
+            count,
+            inboxes,
+            ...(config.defaultInboxId && !inboxes.some((row) => row.inboxId === config.defaultInboxId || row.email === config.defaultInboxId)
+              ? { note: `${INBOX_ENV} is set to ${config.defaultInboxId}, which is not in this page of inboxes; verify it before sending.` }
               : {}),
-          };
-        });
-        const count =
-          typeof payload.count === "number" ? payload.count : inboxes.length;
-        return ok({
-          ok: true,
-          configured: true,
-          baseUrl: config.baseUrl,
-          defaultInboxId: config.defaultInboxId ?? null,
-          count,
-          inboxes,
-          ...(config.defaultInboxId &&
-          !inboxes.some(
-            (row) =>
-              row.inboxId === config.defaultInboxId ||
-              row.email === config.defaultInboxId,
-          )
-            ? {
-                note: `${INBOX_ENV} is set to ${config.defaultInboxId}, which is not in this page of inboxes; verify it before sending.`,
-              }
-            : {}),
-        });
-      } catch (error) {
-        return transportFailure(error, signal);
-      }
-    },
+          });
+        },
+        (resolution) => ok({
+          ok: false,
+          configured: false,
+          apiKeyEnv: API_KEY_ENV,
+          defaultInboxId: process.env[INBOX_ENV]?.trim() || null,
+          error: resolution.error,
+          nextStep: resolution.nextStep,
+        }),
+      ),
   });
 
   parts.push({
@@ -812,28 +820,16 @@ export default function agentMailTools(pi: any) {
       "Include an honest sender identity and an opt-out line in outreach mail, and never re-send to an address on the suppression list.",
     ],
     parameters: SEND_SCHEMA,
-    async execute(_id: any, params: SendInput, signal: AbortSignal) {
-      try {
-        const resolution = resolveConfig();
-        if (!resolution.ok) return configFailure(resolution);
-        const { config } = resolution;
+    execute: (_id: any, params: SendInput, signal: AbortSignal) =>
+      runMailAction(signal, async (config) => {
         const inboxId = validateInboxId(params.inboxId, config.defaultInboxId);
         const { envelope } = buildSendPayload(params, inboxId);
         const result = await agentMailRequest(
           config,
-          {
-            method: "POST",
-            path: `/v0/inboxes/${encodeURIComponent(inboxId)}/messages/send`,
-            body: envelope,
-            maxBytes: 8_192,
-          },
+          { method: "POST", path: `/v0/inboxes/${encodeURIComponent(inboxId)}/messages/send`, body: envelope, maxBytes: 8_192 },
           signal,
         );
-        if (!isSuccess(result.status))
-          return fail({
-            ...describeApiFailure(result.status, result.data, result.text),
-            inboxId,
-          });
+        if (!isSuccess(result.status)) return apiFail(result, { inboxId });
         const data = (result.data ?? {}) as Record<string, unknown>;
         return ok({
           ok: true,
@@ -846,10 +842,7 @@ export default function agentMailTools(pi: any) {
           ...(envelope.cc?.length ? { cc: envelope.cc } : {}),
           ...(envelope.bcc?.length ? { bcc: envelope.bcc } : {}),
         });
-      } catch (error) {
-        return transportFailure(error, signal);
-      }
-    },
+      }),
   });
 
   parts.push({
@@ -861,107 +854,48 @@ export default function agentMailTools(pi: any) {
     promptGuidelines: [GUIDELINE],
     parameters: Type.Object({
       inboxId: Type.Optional(Type.String({ maxLength: 320 })),
-      limit: Type.Optional(
-        Type.Integer({ minimum: 1, maximum: MAX_MESSAGE_LIST }),
-      ),
-      pageToken: Type.Optional(
-        Type.String({
-          maxLength: 512,
-          description: "nextPageToken from a previous page.",
-        }),
-      ),
-      labels: Type.Optional(
-        Type.Array(Type.String({ maxLength: MAX_LABEL }), {
-          maxItems: MAX_LABELS,
-        }),
-      ),
-      from: Type.Optional(
-        Type.String({
-          maxLength: 200,
-          description: "Substring match on the sender.",
-        }),
-      ),
-      to: Type.Optional(
-        Type.String({
-          maxLength: 200,
-          description: "Substring match on the recipients.",
-        }),
-      ),
-      subject: Type.Optional(
-        Type.String({
-          maxLength: 200,
-          description: "Substring match on the subject.",
-        }),
-      ),
-      ascending: Type.Optional(
-        Type.Boolean({ description: "Oldest first instead of newest first." }),
-      ),
+      limit: Type.Optional(Type.Integer({ minimum: 1, maximum: MAX_MESSAGE_LIST })),
+      pageToken: Type.Optional(Type.String({ maxLength: 512, description: "nextPageToken from a previous page." })),
+      labels: Type.Optional(Type.Array(Type.String({ maxLength: MAX_LABEL }), { maxItems: MAX_LABELS })),
+      from: Type.Optional(Type.String({ maxLength: 200, description: "Substring match on the sender." })),
+      to: Type.Optional(Type.String({ maxLength: 200, description: "Substring match on the recipients." })),
+      subject: Type.Optional(Type.String({ maxLength: 200, description: "Substring match on the subject." })),
+      ascending: Type.Optional(Type.Boolean({ description: "Oldest first instead of newest first." })),
       includeSpam: Type.Optional(Type.Boolean()),
       includeTrash: Type.Optional(Type.Boolean()),
     }),
-    async execute(_id: any, params: any, signal: AbortSignal) {
-      try {
-        const resolution = resolveConfig();
-        if (!resolution.ok) return configFailure(resolution);
-        const { config } = resolution;
-        const inboxId = validateInboxId(params.inboxId, config.defaultInboxId);
-        const query: Array<[string, string]> = [
-          ["limit", String(params.limit ?? 20)],
-        ];
-        for (const label of validateLabels(params.labels))
-          query.push(["labels", label]);
-        const pageToken = text(params.pageToken, "pageToken", 512);
-        if (pageToken) query.push(["page_token", pageToken]);
-        const from = text(params.from, "from", 200);
-        if (from) {
-          if (!SEARCH_TEXT.test(from))
-            bad("from", "must be a single-line substring");
-          query.push(["from", from]);
-        }
-        const to = text(params.to, "to", 200);
-        if (to) {
-          if (!SEARCH_TEXT.test(to)) bad("to", "must be a single-line substring");
-          query.push(["to", to]);
-        }
-        const subject = text(params.subject, "subject", 200);
-        if (subject) {
-          if (!SEARCH_TEXT.test(subject))
-            bad("subject", "must be a single-line substring");
-          query.push(["subject", subject]);
-        }
-        if (params.ascending === true) query.push(["ascending", "true"]);
-        if (params.includeSpam === true) query.push(["include_spam", "true"]);
-        if (params.includeTrash === true) query.push(["include_trash", "true"]);
-        const { result, retried } = await getWithRetry(
-          config,
-          {
-            path: `/v0/inboxes/${encodeURIComponent(inboxId)}/messages`,
-            query,
-            maxBytes: MESSAGE_LIST_BYTES,
-          },
-          signal,
-        );
-        if (!isSuccess(result.status))
-          return fail({
-            ...describeApiFailure(result.status, result.data, result.text),
-            inboxId,
-            ...(retried ? { retried: true as const } : {}),
-          });
-        const data = (result.data ?? {}) as Record<string, unknown>;
-        const rows = Array.isArray(data.messages) ? data.messages : [];
-        const token = nextPageToken(data);
-        return ok({
-          ok: true,
-          inboxId,
-          count: typeof data.count === "number" ? data.count : rows.length,
-          messages: rows.slice(0, MAX_MESSAGE_LIST).map(distillMessage),
-          ...(token ? { nextPageToken: token } : {}),
-          ...(result.truncated ? { truncated: true } : {}),
-        });
-      } catch (error) {
-        return transportFailure(error, signal);
-      }
-    },
+    execute: (_id: any, params: any, signal: AbortSignal) =>
+      runInboxGet(
+        params,
+        signal,
+        (inboxId) => {
+          const query: Array<[string, string]> = [["limit", String(params.limit ?? 20)]];
+          for (const label of validateLabels(params.labels)) query.push(["labels", label]);
+          const pageToken = text(params.pageToken, "pageToken", 512);
+          if (pageToken) query.push(["page_token", pageToken]);
+          for (const field of ["from", "to", "subject"] as const) {
+            const value = text(params[field], field, 200);
+            if (value) {
+              if (!SEARCH_TEXT.test(value)) bad(field, "must be a single-line substring");
+              query.push([field, value]);
+            }
+          }
+          if (params.ascending === true) query.push(["ascending", "true"]);
+          if (params.includeSpam === true) query.push(["include_spam", "true"]);
+          if (params.includeTrash === true) query.push(["include_trash", "true"]);
+          return { path: `/v0/inboxes/${encodeURIComponent(inboxId)}/messages`, query, maxBytes: MESSAGE_LIST_BYTES };
+        },
+        (_inboxId, result) => {
+          const data = (result.data ?? {}) as Record<string, unknown>;
+          const rows = Array.isArray(data.messages) ? data.messages : [];
+          const token = nextPageToken(data);
+          return {
+            count: typeof data.count === "number" ? data.count : rows.length,
+            messages: rows.slice(0, MAX_MESSAGE_LIST).map(distillMessage),
+            ...(token ? { nextPageToken: token } : {}),
+          };
+        },
+      ),
   });
 
   parts.push({
@@ -972,92 +906,46 @@ export default function agentMailTools(pi: any) {
     promptSnippet: "Search AgentMail inbox messages",
     promptGuidelines: [GUIDELINE],
     parameters: Type.Object({
-      q: Type.String({
-        minLength: 1,
-        maxLength: 200,
-        description: "Full-text query matched against sender, recipients, subject and body.",
-      }),
+      q: Type.String({ minLength: 1, maxLength: 200, description: "Full-text query matched against sender, recipients, subject and body." }),
       inboxId: Type.Optional(Type.String({ maxLength: 320 })),
-      limit: Type.Optional(
-        Type.Integer({ minimum: 1, maximum: MAX_MESSAGE_LIST }),
-      ),
-      pageToken: Type.Optional(
-        Type.String({
-          maxLength: 512,
-          description: "nextPageToken from a previous page.",
-        }),
-      ),
-      before: Type.Optional(
-        Type.String({
-          maxLength: 64,
-          description: "Only mail before this ISO timestamp.",
-        }),
-      ),
-      after: Type.Optional(
-        Type.String({
-          maxLength: 64,
-          description: "Only mail after this ISO timestamp.",
-        }),
-      ),
+      limit: Type.Optional(Type.Integer({ minimum: 1, maximum: MAX_MESSAGE_LIST })),
+      pageToken: Type.Optional(Type.String({ maxLength: 512, description: "nextPageToken from a previous page." })),
+      before: Type.Optional(Type.String({ maxLength: 64, description: "Only mail before this ISO timestamp." })),
+      after: Type.Optional(Type.String({ maxLength: 64, description: "Only mail after this ISO timestamp." })),
     }),
-    async execute(_id: any, params: any, signal: AbortSignal) {
-      try {
-        const resolution = resolveConfig();
-        if (!resolution.ok) return configFailure(resolution);
-        const { config } = resolution;
-        const inboxId = validateInboxId(params.inboxId, config.defaultInboxId);
-        const q = text(params.q, "q", 200, true)!;
-        if (!SEARCH_TEXT.test(q)) bad("q", "must be a single-line query");
-        const query: Array<[string, string]> = [
-          ["q", q],
-          ["limit", String(params.limit ?? 20)],
-        ];
-        const pageToken = text(params.pageToken, "pageToken", 512);
-        if (pageToken) query.push(["page_token", pageToken]);
-        for (const field of ["before", "after"] as const) {
-          const bound = text(params[field], field, 64);
-          if (bound) {
-            if (!/^[^\r\n]{1,64}$/.test(bound))
-              bad(field, "must be a single-line timestamp");
-            query.push([field, bound]);
+    execute: (_id: any, params: any, signal: AbortSignal) =>
+      runInboxGet(
+        params,
+        signal,
+        (inboxId) => {
+          const q = text(params.q, "q", 200, true)!;
+          if (!SEARCH_TEXT.test(q)) bad("q", "must be a single-line query");
+          const query: Array<[string, string]> = [["q", q], ["limit", String(params.limit ?? 20)]];
+          const pageToken = text(params.pageToken, "pageToken", 512);
+          if (pageToken) query.push(["page_token", pageToken]);
+          for (const field of ["before", "after"] as const) {
+            const bound = text(params[field], field, 64);
+            if (bound) {
+              if (!/^[^\r\n]{1,64}$/.test(bound)) bad(field, "must be a single-line timestamp");
+              query.push([field, bound]);
+            }
           }
-        }
-        const { result, retried } = await getWithRetry(
-          config,
-          {
-            path: `/v0/inboxes/${encodeURIComponent(inboxId)}/messages/search`,
-            query,
-            maxBytes: MESSAGE_LIST_BYTES,
-          },
-          signal,
-        );
-        if (!isSuccess(result.status))
-          return fail({
-            ...describeApiFailure(result.status, result.data, result.text),
-            inboxId,
-            ...(retried ? { retried: true as const } : {}),
-          });
-        const data = (result.data ?? {}) as Record<string, unknown>;
-        const rows = Array.isArray(data.messages) ? data.messages : [];
-        const token = nextPageToken(data);
-        return ok({
-          ok: true,
-          inboxId,
-          count: typeof data.count === "number" ? data.count : rows.length,
-          messages: rows.slice(0, MAX_MESSAGE_LIST).map((row) => {
-            const highlights = distillHighlights(row);
-            return {
-              ...distillMessage(row),
-              ...(highlights ? { highlights } : {}),
-            };
-          }),
-          ...(token ? { nextPageToken: token } : {}),
-          ...(result.truncated ? { truncated: true } : {}),
-        });
-      } catch (error) {
-        return transportFailure(error, signal);
-      }
-    },
+          return { path: `/v0/inboxes/${encodeURIComponent(inboxId)}/messages/search`, query, maxBytes: MESSAGE_LIST_BYTES };
+        },
+        (_inboxId, result) => {
+          const data = (result.data ?? {}) as Record<string, unknown>;
+          const rows = Array.isArray(data.messages) ? data.messages : [];
+          const token = nextPageToken(data);
+          return {
+            count: typeof data.count === "number" ? data.count : rows.length,
+            messages: rows.slice(0, MAX_MESSAGE_LIST).map((row) => {
+              const highlights = distillHighlights(row);
+              return { ...distillMessage(row), ...(highlights ? { highlights } : {}) };
+            }),
+            ...(token ? { nextPageToken: token } : {}),
+          };
+        },
+      ),
   });
 
   parts.push({
@@ -1068,50 +956,24 @@ export default function agentMailTools(pi: any) {
     promptSnippet: "Read one AgentMail message",
     promptGuidelines: [GUIDELINE],
     parameters: Type.Object({
-      id: Type.String({
-        maxLength: 256,
-        description: "Message id from agentmail_messages or agentmail_search.",
-      }),
+      id: Type.String({ maxLength: 256, description: "Message id from agentmail_messages or agentmail_search." }),
       inboxId: Type.Optional(Type.String({ maxLength: 320 })),
-      includeHtml: Type.Optional(
-        Type.Boolean({
-          description:
-            "Also return the HTML body (token-heavy; default false).",
-        }),
-      ),
+      includeHtml: Type.Optional(Type.Boolean({ description: "Also return the HTML body (token-heavy; default false)." })),
     }),
-    async execute(_id: any, params: any, signal: AbortSignal) {
-      try {
-        const resolution = resolveConfig();
-        if (!resolution.ok) return configFailure(resolution);
-        const { config } = resolution;
-        const inboxId = validateInboxId(params.inboxId, config.defaultInboxId);
-        const messageId = validateMessageId(params.id);
-        const { result, retried } = await getWithRetry(
-          config,
-          {
+    execute: (_id: any, params: any, signal: AbortSignal) =>
+      runInboxGet(
+        params,
+        signal,
+        (inboxId) => {
+          const messageId = validateMessageId(params.id);
+          return {
             path: `/v0/inboxes/${encodeURIComponent(inboxId)}/messages/${encodeURIComponent(messageId)}`,
             maxBytes: MESSAGE_DETAIL_BYTES,
-          },
-          signal,
-        );
-        if (!isSuccess(result.status))
-          return fail({
-            ...describeApiFailure(result.status, result.data, result.text),
-            inboxId,
-            messageId,
-            ...(retried ? { retried: true as const } : {}),
-          });
-        return ok({
-          ok: true,
-          inboxId,
-          ...distillMessageDetail(result.data, params.includeHtml === true),
-          ...(result.truncated ? { truncated: true } : {}),
-        });
-      } catch (error) {
-        return transportFailure(error, signal);
-      }
-    },
+            extraFail: { messageId },
+          };
+        },
+        (_inboxId, result) => distillMessageDetail(result.data, params.includeHtml === true),
+      ),
   });
   pi.registerTool(actionTool({
     name: "agentmail", label: "AgentMail", prefix: "agentmail_",

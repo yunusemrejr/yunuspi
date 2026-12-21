@@ -6,10 +6,9 @@ import { splitDeferredTools } from "../utils/deferred-tools.js";
 import { appendAssistantMessageDiagnostic } from "../utils/diagnostics.js";
 import { AssistantMessageEventStream } from "../utils/event-stream.js";
 import { isFlatPlanProvider } from "../utils/flat-plan.js";
-import { headersToRecord } from "../utils/headers.js";
+import { hasHeader, headersToRecord, resolveCacheRetention } from "../utils/headers.js";
 import { parseJsonWithRepair, parseStreamingJson } from "../utils/json-parse.js";
 import { getPiUserAgent } from "../utils/pi-user-agent.js";
-import { getProviderEnvValue } from "../utils/provider-env.js";
 import { captureProviderRetryAdvice, retryProviderRequest } from "../utils/provider-retry.js";
 import { sanitizeSurrogates } from "../utils/sanitize-unicode.js";
 import { createAnthropicHostedUsage, isDirectAnthropicBilling } from "./anthropic-hosted-usage.js";
@@ -17,19 +16,6 @@ import { getJsonSchemaToolParameters, resolveJsonSchemaStrictSampling } from "./
 import { buildCopilotDynamicHeaders, hasCopilotVisionInput } from "./github-copilot-headers.js";
 import { adjustMaxTokensForThinking, buildBaseOptions, clampMaxTokensToContext } from "./simple-options.js";
 import { transformMessages } from "./transform-messages.js";
-/**
- * Resolve cache retention preference.
- * Defaults to "short" and uses PI_CACHE_RETENTION for backward compatibility.
- */
-function resolveCacheRetention(cacheRetention, env) {
-    if (cacheRetention) {
-        return cacheRetention;
-    }
-    if (getProviderEnvValue("PI_CACHE_RETENTION", env) === "long") {
-        return "long";
-    }
-    return "short";
-}
 function getCacheControl(model, cacheRetention, env) {
     const retention = resolveCacheRetention(cacheRetention, env);
     if (retention === "none") {
@@ -159,16 +145,6 @@ function mergeHeaders(...headerSources) {
 }
 function mergeClientHeaders(...headerSources) {
     return mergeHeaders({ "User-Agent": getPiUserAgent() }, ...headerSources);
-}
-function hasHeader(headers, name) {
-    if (!headers)
-        return false;
-    const expected = name.toLowerCase();
-    for (const [key, value] of Object.entries(headers)) {
-        if (key.toLowerCase() === expected && value !== null && value.trim().length > 0)
-            return true;
-    }
-    return false;
 }
 function assertRequestAuth(provider, apiKey, headers) {
     if (apiKey)
@@ -461,7 +437,9 @@ export const stream = (model, context, options) => {
                             });
                         }
                         else if (block.type === "toolCall") {
-                            block.arguments = parseStreamingJson(block.partialJson);
+                            if (block.partialJson.length > 0) {
+                                block.arguments = parseStreamingJson(block.partialJson);
+                            }
                             // Finalize in-place and strip the scratch buffer so replay only
                             // carries parsed arguments.
                             delete block.partialJson;
@@ -614,11 +592,19 @@ export const streamSimple = (model, context, options) => {
     // Do not coerce to 0 here, or the thinking budget would become the entire max_tokens value.
     const adjusted = adjustMaxTokensForThinking(base.maxTokens, model.maxTokens, clampedReasoning, options?.thinkingBudgets);
     const maxTokens = clampMaxTokensToContext(model, context, adjusted.maxTokens);
+    const thinkingBudgetTokens = Math.min(adjusted.thinkingBudget, Math.max(0, maxTokens - 1024));
+    if (maxTokens <= 1024 || thinkingBudgetTokens < 1024) {
+        return stream(model, context, {
+            ...base,
+            maxTokens,
+            thinkingEnabled: false,
+        });
+    }
     return stream(model, context, {
         ...base,
         maxTokens,
         thinkingEnabled: true,
-        thinkingBudgetTokens: Math.min(adjusted.thinkingBudget, Math.max(0, maxTokens - 1024)),
+        thinkingBudgetTokens,
     });
 };
 function isOAuthToken(apiKey) {
@@ -798,12 +784,20 @@ function buildParams(model, context, isOAuthToken, options) {
                 }
             }
             else {
-                // Budget-based thinking for older models
-                params.thinking = {
-                    type: "enabled",
-                    budget_tokens: options.thinkingBudgetTokens || 1024,
-                    display,
-                };
+                // Budget-based thinking for older models: Anthropic requires 1024 <= budget_tokens < max_tokens.
+                const maxBudget = typeof params.max_tokens === "number" ? params.max_tokens - 1024 : Number.POSITIVE_INFINITY;
+                const requestedBudget = options.thinkingBudgetTokens || 1024;
+                const clampedBudget = Math.min(requestedBudget, maxBudget);
+                if (clampedBudget >= 1024) {
+                    params.thinking = {
+                        type: "enabled",
+                        budget_tokens: clampedBudget,
+                        display,
+                    };
+                }
+                else if (model.thinkingLevelMap?.off !== null) {
+                    params.thinking = { type: "disabled" };
+                }
             }
         }
         else if (options?.thinkingEnabled === false && model.thinkingLevelMap?.off !== null) {

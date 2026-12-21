@@ -93,7 +93,8 @@ import { sessionObservability } from './lib/session-observability.ts';
  * reminder surfaces as an activity indicator. No inference, no timers.
  */
 import { randomUUID } from "node:crypto";
-import { lstatSync } from "node:fs";
+import { lstatSync, readFileSync, statSync } from "node:fs";
+import { isAbsolute, resolve } from "node:path";
 import { loadEntriesFromFile } from "@yunuspi/coding-agent";
 import type {
 	ExtensionAPI,
@@ -827,6 +828,7 @@ export default function remindersExtension(pi: ExtensionAPI) {
 		// every exit below returns them.
 		let repeatText: string | undefined;
 		let failureText: string | undefined;
+		let editLoopText: string | undefined;
 		let momentText: string | undefined;
 		const withNotes = () => {
 			// Both repeat notes can fire on one failing call; their total stays under 700.
@@ -842,7 +844,7 @@ export default function remindersExtension(pi: ExtensionAPI) {
 					repeatNote = `${repeatNote.slice(0, 697)}…`;
 				}
 			}
-			const extra = [repeatNote, failureNote, momentText].filter((text): text is string => !!text);
+			const extra = [repeatNote, failureNote, editLoopText, momentText].filter((text): text is string => !!text);
 			return extra.length
 				? { content: [...(event.content ?? []), ...extra.map((text) => ({ type: "text" as const, text }))] }
 				: undefined;
@@ -851,6 +853,29 @@ export default function remindersExtension(pi: ExtensionAPI) {
 			loop.record(event);
 			repeatText = loop.repeatNotice(event);
 			failureText = loop.failureNotice(event);
+			const rawToolPath = typeof (event.input as any)?.path === "string" ? (event.input as any).path : undefined;
+			const resolvedToolPath = rawToolPath
+				? (isAbsolute(rawToolPath) ? rawToolPath : resolve(ctx?.cwd || process.cwd(), rawToolPath))
+				: undefined;
+			if (resolvedToolPath && (event.toolName === "read" || event.toolName === "edit" || event.toolName === "write")) {
+				const errText = event.isError
+					? (Array.isArray(event.content) ? event.content.map((b: any) => b?.type === "text" ? b.text : "").join("\n") : "")
+					: undefined;
+				editLoopText = loop.editMismatchNotice({
+					toolName: event.toolName,
+					path: resolvedToolPath,
+					isError: event.isError,
+					text: errText,
+				});
+				if (!event.isError && (event.toolName === "edit" || event.toolName === "write")) {
+					try {
+						const st = statSync(resolvedToolPath);
+						if (st.isFile() && st.size <= 256 * 1024) {
+							editLoopText = editLoopText ?? loop.fileStateNotice(resolvedToolPath, readFileSync(resolvedToolPath, "utf8"));
+						}
+					} catch { /* best-effort churn tracking */ }
+				}
+			}
 			const sid = sidOf(ctx);
 			if (sid) {
 				try {

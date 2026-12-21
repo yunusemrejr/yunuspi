@@ -66,7 +66,7 @@ fn leaf(id: &str) -> String {
 }
 
 /// A consistent snapshot per selection, even for a catalog with thousands of routes.
-fn provider_health(agent_dir: &Path) -> Value {
+pub(super) fn provider_health(agent_dir: &Path) -> Value {
     let file = std::env::var_os("PI_PROVIDER_STATE_FILE")
         .map_or_else(|| agent_dir.join("provider-health.json"), Into::into);
     std::fs::read(file)
@@ -88,7 +88,7 @@ fn price(model: &Value) -> f64 {
     }
 }
 
-fn cooling_until(state: &Value, provider: &str, id: &str) -> f64 {
+pub(super) fn cooling_until(state: &Value, provider: &str, id: &str) -> f64 {
     let entry = &state["providers"][provider];
     let route = entry["cooldownUntil"].as_f64().unwrap_or(0.0);
     let model = entry["models"][id]["cooldownUntil"].as_f64().unwrap_or(0.0);

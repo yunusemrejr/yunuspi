@@ -90,7 +90,7 @@ function sendJson(res: ServerResponse, status: number, payload: unknown): void {
 
 function parseJSONBody(req: IncomingMessage): Promise<unknown> {
 	return new Promise((resolve, reject) => {
-		let body = "";
+		const chunks: Buffer[] = [];
 		let size = 0;
 		req.on("data", (chunk: Buffer) => {
 			size += chunk.length;
@@ -99,11 +99,11 @@ function parseJSONBody(req: IncomingMessage): Promise<unknown> {
 				reject(new Error("Request body too large"));
 				return;
 			}
-			body += chunk.toString();
+			chunks.push(chunk);
 		});
 		req.on("end", () => {
 			try {
-				resolve(JSON.parse(body));
+				resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
 			} catch (err) {
 				const message = err instanceof Error ? err.message : String(err);
 				reject(new Error(`Invalid JSON: ${message}`));
@@ -285,11 +285,8 @@ export function startCuratorServer(
 	}
 
 	function isAvailableProvider(provider: string): boolean {
-		if (provider === "all") return availableProviders.all;
-		if (provider === "openai") return availableProviders.openai;
-		if (provider === "duckduckgo") return availableProviders.duckduckgo;
-		if (provider === "kimi") return availableProviders.kimi;
-		return false;
+		return Object.prototype.hasOwnProperty.call(availableProviders, provider)
+			&& Boolean((availableProviders as Record<string, unknown>)[provider]);
 	}
 
 	function writeSSE(res: ServerResponse, event: string, data: unknown): boolean {
@@ -348,6 +345,9 @@ export function startCuratorServer(
 				res.writeHead(200, {
 					"Content-Type": "text/html; charset=utf-8",
 					"Cache-Control": "no-store",
+					"Referrer-Policy": "no-referrer",
+					"X-Content-Type-Options": "nosniff",
+					"Content-Security-Policy": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src http: https: data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
 				});
 				res.end(pageHtml);
 				return;
@@ -402,8 +402,15 @@ export function startCuratorServer(
 						try { sseResponse.write(":keepalive\n\n"); } catch {}
 					}
 				}, 15000);
+				sseKeepalive.unref?.();
 				req.on("close", () => {
-					if (sseResponse === res) sseResponse = null;
+					if (sseResponse === res) {
+						sseResponse = null;
+						if (sseKeepalive) {
+							clearInterval(sseKeepalive);
+							sseKeepalive = null;
+						}
+					}
 				});
 				return;
 			}
@@ -485,6 +492,10 @@ export function startCuratorServer(
 				touchHeartbeat();
 				try {
 					const results = await callbacks.onAddSearch(trimmedQuery, provider);
+					if (state === "COMPLETED") {
+						sendJson(res, 409, { ok: false, error: "Session closed" });
+						return;
+					}
 					if (results.length === 0) throw new Error("Search returned no provider results");
 					const entries = results.map((result, index): IndexedCuratorSearchEntry => ({
 						...result,
@@ -574,7 +585,9 @@ export function startCuratorServer(
 					return;
 				}
 				const controller = new AbortController();
-				req.on("close", () => controller.abort());
+				res.on("close", () => {
+					if (!res.writableEnded) controller.abort();
+				});
 				touchHeartbeat();
 				try {
 					const rewritten = await callbacks.onRewriteQuery(query.trim(), controller.signal);
@@ -702,6 +715,7 @@ export function startCuratorServer(
 				if (!markCompleted()) return;
 				setImmediate(() => callbacks.onCancel(staleReason));
 			}, WATCHDOG_INTERVAL_MS);
+			watchdog.unref?.();
 
 			resolve({
 				server,

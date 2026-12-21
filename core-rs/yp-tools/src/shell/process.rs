@@ -152,7 +152,7 @@ fn disk_available(path: &Path) -> Option<u64> {
     }
     // The field widths differ between systems.
     #[allow(clippy::unnecessary_cast)]
-    Some(stats.f_bavail as u64 * stats.f_frsize as u64)
+    Some((stats.f_bavail as u64).saturating_mul(stats.f_frsize as u64))
 }
 
 #[cfg(windows)]

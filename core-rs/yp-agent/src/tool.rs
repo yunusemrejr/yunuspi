@@ -41,7 +41,11 @@ pub trait Tool: Send + Sync {
     fn definition(&self) -> &ToolDefinition;
 
     /// Rewrites the model's arguments before they are validated.
-    fn prepare_arguments<'a>(&'a self, args: Value) -> BoxFuture<'a, Result<Value, String>> {
+    fn prepare_arguments<'a>(
+        &'a self,
+        args: Value,
+        _signal: &'a Signal,
+    ) -> BoxFuture<'a, Result<Value, String>> {
         Box::pin(std::future::ready(Ok(args)))
     }
 

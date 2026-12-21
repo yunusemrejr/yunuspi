@@ -4,74 +4,30 @@
  * Extends the base AgentMessage type with coding-agent specific message types,
  * and provides a transformer to convert them to LLM-compatible messages.
  */
+import {
+    BRANCH_SUMMARY_PREFIX,
+    BRANCH_SUMMARY_SUFFIX,
+    COMPACTION_SUMMARY_SUFFIX,
+    bashExecutionToText,
+    createBranchSummaryMessage,
+    createCompactionSummaryMessage,
+    createCustomMessage,
+} from "@yunuspi/agent-core/harness/messages";
+export {
+    BRANCH_SUMMARY_PREFIX,
+    BRANCH_SUMMARY_SUFFIX,
+    COMPACTION_SUMMARY_SUFFIX,
+    bashExecutionToText,
+    createBranchSummaryMessage,
+    createCompactionSummaryMessage,
+    createCustomMessage,
+};
 export const COMPACTION_SUMMARY_PREFIX = `This is an automatically generated checkpoint condensing the earlier conversation to free up context. Treat it as established background and build on it without restating it. Continue the task directly from the messages that follow, without acknowledging this checkpoint.
 
 <summary>
 `;
-export const COMPACTION_SUMMARY_SUFFIX = `
-</summary>`;
-export const BRANCH_SUMMARY_PREFIX = `The following is a summary of a branch that this conversation came back from:
-
-<summary>
-`;
-export const BRANCH_SUMMARY_SUFFIX = `</summary>`;
-/**
- * Convert a BashExecutionMessage to user message text for LLM context.
- */
-export function bashExecutionToText(msg) {
-    let text = `Ran \`${msg.command}\`\n`;
-    if (msg.output) {
-        text += `\`\`\`\n${msg.output}\n\`\`\``;
-    }
-    else {
-        text += "(no output)";
-    }
-    if (msg.cancelled) {
-        text += "\n\n(command cancelled)";
-    }
-    else if (msg.exitCode !== null && msg.exitCode !== undefined && msg.exitCode !== 0) {
-        text += `\n\nCommand exited with code ${msg.exitCode}`;
-    }
-    if (msg.truncated && msg.fullOutputPath) {
-        text += `\n\n[Output truncated. Full output: ${msg.fullOutputPath}]`;
-    }
-    return text;
-}
-export function createBranchSummaryMessage(summary, fromId, timestamp) {
-    return {
-        role: "branchSummary",
-        summary,
-        fromId,
-        timestamp: new Date(timestamp).getTime(),
-    };
-}
-export function createCompactionSummaryMessage(summary, tokensBefore, timestamp) {
-    return {
-        role: "compactionSummary",
-        summary: summary,
-        tokensBefore,
-        timestamp: new Date(timestamp).getTime(),
-    };
-}
-/** Convert CustomMessageEntry to AgentMessage format, preserving context policy. */
-export function createCustomMessage(customType, content, display, details, timestamp, excludeFromContext = false) {
-    return {
-        role: "custom",
-        customType,
-        content,
-        display,
-        details,
-        ...(excludeFromContext ? { excludeFromContext: true } : {}),
-        timestamp: new Date(timestamp).getTime(),
-    };
-}
 /**
  * Transform AgentMessages (including custom types) to LLM-compatible Messages.
- *
- * This is used by:
- * - Agent's transormToLlm option (for prompt calls and queued messages)
- * - Compaction's generateSummary (for summarization)
- * - Custom extensions and tools
  *
  * Custom messages marked `excludeFromContext` are retained for UI/session
  * bookkeeping but intentionally omitted at this provider boundary.
@@ -81,25 +37,18 @@ export function convertToLlm(messages) {
         .map((m) => {
         switch (m.role) {
             case "bashExecution":
-                // Skip messages excluded from context (!! prefix)
-                if (m.excludeFromContext) {
+                if (m.excludeFromContext)
                     return undefined;
-                }
                 return {
                     role: "user",
                     content: [{ type: "text", text: bashExecutionToText(m) }],
                     timestamp: m.timestamp,
                 };
             case "custom": {
-                if (m.excludeFromContext) {
+                if (m.excludeFromContext)
                     return undefined;
-                }
                 const content = typeof m.content === "string" ? [{ type: "text", text: m.content }] : m.content;
-                return {
-                    role: "user",
-                    content,
-                    timestamp: m.timestamp,
-                };
+                return { role: "user", content, timestamp: m.timestamp };
             }
             case "branchSummary":
                 return {
@@ -120,8 +69,6 @@ export function convertToLlm(messages) {
             case "toolResult":
                 return m;
             default:
-                // biome-ignore lint/correctness/noSwitchDeclarations: fine
-                const _exhaustiveCheck = m;
                 return undefined;
         }
     })

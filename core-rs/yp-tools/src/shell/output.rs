@@ -229,7 +229,12 @@ impl Accumulator {
     }
 
     pub fn close(&mut self) {
-        self.file = None;
+        if self.file.take().is_some()
+            && self.error.is_none()
+            && let Some(path) = self.path.clone()
+        {
+            text::keep_spill(path, self.raw_bytes);
+        }
     }
 
     fn head_tail_preview(&self, tail: &str) -> Truncation {

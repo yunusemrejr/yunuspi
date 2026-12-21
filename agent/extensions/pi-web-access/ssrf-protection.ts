@@ -376,7 +376,7 @@ function hostnameMatchesNoProxy(hostname: string, port: string, entry: string): 
 		const closingBracket = hostEntry.indexOf("]");
 		if (closingBracket >= 0) {
 			const suffix = hostEntry.slice(closingBracket + 1);
-			if (/^:\\d+$/.test(suffix)) entryPort = suffix.slice(1);
+			if (/^:\d+$/.test(suffix)) entryPort = suffix.slice(1);
 			hostEntry = hostEntry.slice(0, closingBracket + 1);
 		}
 	} else {
@@ -455,13 +455,29 @@ function isBlockedIPv6(address: string): boolean {
 	const first = groups[0];
 	if (groups.every(group => group === 0)) return true;
 	if (groups.slice(0, 7).every(group => group === 0) && groups[7] === 1) return true;
-	if ((first & 0xfe00) === 0xfc00) return true;
-	if ((first & 0xffc0) === 0xfe80) return true;
+	if ((first & 0xfe00) === 0xfc00) return true; // ULA fc00::/7
+	if ((first & 0xffc0) === 0xfe80) return true; // link-local fe80::/10
+	if ((first & 0xffc0) === 0xfec0) return true; // deprecated site-local fec0::/10
+	if ((first & 0xff00) === 0xff00) return true; // multicast ff00::/8
 
+	const tailIpv4 = [groups[6] >> 8, groups[6] & 0xff, groups[7] >> 8, groups[7] & 0xff].join(".");
+	// IPv4-mapped ::ffff:0:0/96, IPv4-compatible ::/96, and SIIT ::ffff:0:0:0/96
 	const isMappedIPv4 = groups.slice(0, 5).every(group => group === 0) && groups[5] === 0xffff;
-	if (isMappedIPv4) {
-		const ipv4 = [groups[6] >> 8, groups[6] & 0xff, groups[7] >> 8, groups[7] & 0xff].join(".");
-		return isBlockedIPv4(ipv4);
+	const isCompatIPv4 = groups.slice(0, 6).every(group => group === 0);
+	const isSiitIPv4 = groups.slice(0, 4).every(group => group === 0) && groups[4] === 0xffff && groups[5] === 0;
+	if (isMappedIPv4 || isCompatIPv4 || isSiitIPv4) {
+		return isBlockedIPv4(tailIpv4);
+	}
+	// NAT64 well-known 64:ff9b::/96 and local-use 64:ff9b:1::/48
+	const isNat64WellKnown = first === 0x0064 && groups[1] === 0xff9b && groups.slice(2, 6).every(group => group === 0);
+	const isNat64Local = first === 0x0064 && groups[1] === 0xff9b && groups[2] === 0x0001;
+	if (isNat64WellKnown || isNat64Local) {
+		return isBlockedIPv4(tailIpv4);
+	}
+	// 6to4 2002::/16 embeds IPv4 in groups[1..2]
+	if (first === 0x2002) {
+		const embedded = [groups[1] >> 8, groups[1] & 0xff, groups[2] >> 8, groups[2] & 0xff].join(".");
+		return isBlockedIPv4(embedded);
 	}
 
 	return false;

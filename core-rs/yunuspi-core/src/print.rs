@@ -33,7 +33,11 @@ pub async fn run(current: &Current, mode: Mode, prompts: Vec<String>) -> Result<
         if current.is_closing() {
             break;
         }
-        let Routed::Continue { text, images } = session
+        let Routed::Continue {
+            text,
+            images,
+            request_id,
+        } = session
             .route_input(
                 &prompt,
                 None,
@@ -46,9 +50,9 @@ pub async fn run(current: &Current, mode: Mode, prompts: Vec<String>) -> Result<
         else {
             continue;
         };
-        session
-            .prompt(user_message(&text, images.as_ref()), &stop)
-            .await?;
+        let message = user_message(&text, images.as_ref());
+        session.expect_request(&message, request_id.as_deref());
+        session.prompt(message, &stop).await?;
     }
     // A run an extension started (a command that sent a message) is part of this one.
     session.idle().await;

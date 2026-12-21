@@ -114,7 +114,11 @@ async fn a_tool_call_runs_and_its_result_goes_back_to_the_model() {
 struct Retarget;
 
 impl Rewrite for Retarget {
-    fn rewrite<'a>(&'a self, mut outgoing: Outgoing) -> BoxFuture<'a, Result<Outgoing, String>> {
+    fn rewrite<'a>(
+        &'a self,
+        mut outgoing: Outgoing,
+        _signal: &'a yp_agent::Signal,
+    ) -> BoxFuture<'a, Result<Outgoing, String>> {
         outgoing.body["model"] = json!("rewritten");
         outgoing.headers =
             serde_json::from_value(json!({ "x-seen": "yes", "authorization": null })).unwrap();
@@ -125,7 +129,11 @@ impl Rewrite for Retarget {
 struct Refuse;
 
 impl Rewrite for Refuse {
-    fn rewrite<'a>(&'a self, _outgoing: Outgoing) -> BoxFuture<'a, Result<Outgoing, String>> {
+    fn rewrite<'a>(
+        &'a self,
+        _outgoing: Outgoing,
+        _signal: &'a yp_agent::Signal,
+    ) -> BoxFuture<'a, Result<Outgoing, String>> {
         Box::pin(std::future::ready(Err("no request today".to_owned())))
     }
 }

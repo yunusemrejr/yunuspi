@@ -47,12 +47,12 @@ import {
 	validateUpstreamChoice,
 	writeUpstreamPin,
 } from "@yunuspi/coding-agent/model-preferences";
-import { chmodSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { agentDir } from "./lib/basics.ts";
+import { writeJsonAtomicDurable } from "./lib/durable-fs.ts";
 
-const AGENT_DIR: string =
-	process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
+const AGENT_DIR: string = agentDir();
 const MODELS_JSON = join(AGENT_DIR, "models.json");
 
 
@@ -102,13 +102,7 @@ function readModelsJson(): ModelsJson {
 }
 
 function writeModelsJson(json: ModelsJson): void {
-	// PID-scoped temp name: a fixed name lets two sessions rename the same
-	// half-written file over models.json (radar uses pid too).
-	const tmp = `${MODELS_JSON}.${process.pid}.provider-tmp`;
-	writeFileSync(tmp, JSON.stringify(json, null, 2), { mode: 0o600 });
-	// writeFileSync's mode applies only on create; harden a stale temp file too.
-	chmodSync(tmp, 0o600);
-	renameSync(tmp, MODELS_JSON);
+	writeJsonAtomicDurable(MODELS_JSON, json, { mode: 0o600, dirMode: 0o700, trailingNewline: false });
 }
 
 function pinFor(
