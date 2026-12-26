@@ -11,6 +11,19 @@ test('batch requests without an action pass the schema', () => {
   assert.equal(Value.Check(chromeParameters, { steps: [{ action: 'status' }] }), true);
 });
 
+test('native schema exposes targeted and desktop batch arguments', () => {
+  assert.equal(Value.Check(chromeParameters, {
+    tab: 't1', owned_only: true, snapshot: true, steps: [
+      { action: 'snapshot' }, { action: 'click', tab: 't2', owned_only: true, ref: 'e4' },
+    ],
+  }), true);
+  assert.equal(Value.Check(chromeParameters, { steps: [{}] }), false);
+  assert.equal(Value.Check(chromeParameters, { steps: [{ action: 'os_key', keys: 'Tab Tab PageDown' },
+    { action: 'os_scroll', x: 100, y: 120, dy: 3 }] }), true);
+  assert.equal(Value.Check(chromeParameters, { steps: [{ action: 'os_scroll', dy: '3' }] }), false);
+  assert.match(chromeParameters.properties.dy.description, /integer wheel notches from -20 to 20/);
+});
+
 test('count, ms, timeout, wait, offset and max are integer fields', () => {
   for (const field of ['count', 'ms', 'timeout', 'wait', 'offset', 'max']) {
     assert.equal(Value.Check(chromeParameters, { action: 'wait', [field]: field === 'timeout' ? 100 : 1 }), true, `${field} accepts an integer`);
@@ -180,6 +193,18 @@ test('callYunusChrome surfaces a launcher error as code and message on a failed 
   assert.equal(result.content[0].text, 'refused: owner declined');
 });
 
+test('callYunusChrome returns completed steps and recovery details for a partial failure', { skip }, async t => {
+  const dir = workspace(t);
+  const text = '[1 snapshot] t1 inspected.\n[2 click] failed: Missing.\nEarlier steps already ran.';
+  const data = { steps: [{ ok: true }, { ok: false, code: 'not_found' }] };
+  const reply = { ok: false, code: 'not_found', error: 'click failed', text, data };
+  const bin = launcher(dir, 'partial', `console.log(${JSON.stringify(JSON.stringify(reply))}); process.exit(1);`);
+  const result = await callYunusChrome(bin, { tab: 't1', owned_only: true, steps: [{ action: 'snapshot' }, { action: 'click', ref: 'e4' }] });
+  assert.equal(result.isError, true);
+  assert.deepEqual(result.content, [{ type: 'text', text }]);
+  assert.deepEqual(result.details, data);
+});
+
 test('callYunusChrome reports a non-JSON reply as an invalid response', { skip }, async t => {
   const dir = workspace(t);
   const bin = launcher(dir, 'garbled', "console.log('not json');");
@@ -233,7 +258,14 @@ test('the default extension registers the chrome tool with the launcher and sess
   assert.equal((await tool.execute('id',open,AbortSignal.abort(),undefined,ctx)).isError,true);
   assert.equal((await run({...open,url:'localhost:3000'})).isError, undefined);
   assert.equal((await run({...open,url:'http://localhost:3000/'})).isError, undefined, 'a second open of the page reaches yunuschrome, which refreshes the tab it has');
-  assert.equal(JSON.parse((await run({steps:[open]})).content[0].text).steps[0].terminal_fallback, false);
+  const batch = { tab: 't1', owned_only: true, snapshot: true, steps: [open, { action: 'snapshot', tab: 't2' }] };
+  const echoed = JSON.parse((await run(batch)).content[0].text);
+  assert.deepEqual(echoed, {
+    ...batch, session: 'pi-sess-123', steps: [{ ...open, terminal_fallback: false }, batch.steps[1]],
+  });
+  const desktop = { steps: [{ action: 'os_screenshot' }, { action: 'os_key', keys: 'Tab Tab PageDown' },
+    { action: 'os_scroll', x: 100, y: 120, dy: 3 }] };
+  assert.deepEqual(JSON.parse((await run(desktop)).content[0].text), { ...desktop, session: 'pi-sess-123' });
   assert.equal((await run(open)).isError, undefined);
   assert.equal((await run({...open,action:'go'})).isError, undefined);
 });
