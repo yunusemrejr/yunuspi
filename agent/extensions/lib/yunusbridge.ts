@@ -11,10 +11,14 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { renameReplacing } from "@yunuspi/coding-agent/platform-fs";
+import { redactSecrets } from "./memory-redaction.ts";
 
-export const HARNESSES = ["yunuspi", "yunusclaude", "yunusantigravity", "yunuscodex"] as const;
+export const HARNESSES = ["yunuspi", "yunusclaude", "yunusantigravity", "yunuscodex", "ogpi"] as const;
 export type Harness = (typeof HARNESSES)[number];
 export type BridgeStatus = "busy" | "idle";
+const COORD_TYPES = ["INTENT", "CLAIM", "RELEASE", "QUESTION", "FINDING", "WARNING", "CHECK_RESULT", "HANDOFF", "ACK", "SUPERSEDE"] as const;
+export type CoordinationMessage = { version: 1; type: typeof COORD_TYPES[number]; replyTo?: string; expires: number };
+export type CoordinationSnapshot = { version: 1; objective?: string; area?: string; planned?: string; modified?: string; running?: string; finding?: string; blocker?: string; claims?: { path: string; expires: number; revision: string }[] };
 
 export interface BridgeRecord {
 	v: 1;
@@ -35,6 +39,7 @@ export interface BridgeRecord {
 	status: BridgeStatus;
 	wakes: boolean;
 	shared: boolean;
+	coordination?: CoordinationSnapshot;
 }
 
 export interface BridgeMessage {
@@ -43,8 +48,10 @@ export interface BridgeMessage {
 	from: { id: string; harness: Harness; name: string };
 	to: string;
 	workspace: string;
+	cwd?: string;
 	text: string;
 	sent: number;
+	coordination?: CoordinationMessage;
 }
 
 export const MAX_TEXT = 8000;
@@ -112,6 +119,7 @@ function writeAtomic(file: string, data: string): void {
 
 /** Returned by `readJson` when the read itself failed: the file may be fine, so it is kept. */
 const UNREADABLE = Symbol("unreadable");
+const UNVERIFIED = Symbol("sender identity unavailable");
 
 /**
  * Small regular files of this user only: a FIFO, a link, a huge file or text that is not JSON
@@ -139,6 +147,27 @@ const isHarness = (value: unknown): value is Harness => HARNESSES.includes(value
 const isText = (value: unknown, max: number): value is string => typeof value === "string" && value.length > 0 && value.length <= max;
 const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 const codePoints = (text: string): number => { let n = 0; for (const _ of text) n++; return n; };
+function coordinationMessage(v: any, now = Date.now()): CoordinationMessage | undefined {
+	if (!v || typeof v !== "object" || Array.isArray(v) || v.version !== 1 || !COORD_TYPES.includes(v.type) ||
+		!Number.isSafeInteger(v.expires) || v.expires <= now ||
+		(v.replyTo !== undefined && (typeof v.replyTo !== "string" || !/^\d{10,16}-[0-9a-f]{8}$/.test(v.replyTo))) ||
+		Object.keys(v).some(k => !["version", "type", "replyTo", "expires"].includes(k))) return undefined;
+	return { version: 1, type: v.type, ...(v.replyTo ? {replyTo: v.replyTo} : {}), expires: v.expires };
+}
+function coordinationSnapshot(v: any): CoordinationSnapshot | undefined {
+	if (!v || typeof v !== "object" || Array.isArray(v) || v.version !== 1) return undefined;
+	const out: CoordinationSnapshot = {version: 1};
+	for (const key of ["objective", "area", "planned", "modified", "running", "finding", "blocker"] as const) {
+		if (typeof v[key] !== "string") continue;
+		const safe = redactSecrets(v[key]).replace(/[\x00-\x1f\x7f-\x9f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 240);
+		if (safe) out[key] = safe;
+	}
+	if (Array.isArray(v.claims)) out.claims = v.claims.slice(0, 16).filter((c: any) => c && typeof c.path === "string" && c.path.length <= 240 &&
+		!path.isAbsolute(c.path) && c.path !== "." && !c.path.split(/[\\/]/).some((p: string) => !p || p === "." || p === "..") &&
+		!/[\x00-\x1f\x7f-\x9f]/.test(c.path) && redactSecrets(c.path) === c.path && Number.isSafeInteger(c.expires) && c.expires > Date.now() &&
+		typeof c.revision === "string" && /^[a-f0-9]{7,64}$/.test(c.revision)).map((c: any) => ({path: c.path, expires: c.expires, revision: c.revision}));
+	return out;
+}
 
 function parseRecord(value: any, expectedId?: string): BridgeRecord | undefined {
 	if (!value || value.v !== 1 || typeof value.id !== "string" || !ID.test(value.id) || (expectedId && value.id !== expectedId)) return undefined;
@@ -146,22 +175,32 @@ function parseRecord(value: any, expectedId?: string): BridgeRecord | undefined 
 	if (!Number.isInteger(value.pid) || value.pid <= 0 || !finite(value.started) || !finite(value.heartbeat)) return undefined;
 	if (value.status !== "busy" && value.status !== "idle") return undefined;
 	if (typeof value.wakes !== "boolean" || typeof value.shared !== "boolean") return undefined;
+	const coordination = coordinationSnapshot(value.coordination);
 	return {
 		v: 1, id: value.id, harness: value.harness, name: value.name, workspace: value.workspace, cwd: value.cwd, pid: value.pid,
 		procStart: typeof value.procStart === "string" ? value.procStart : "", started: value.started, heartbeat: value.heartbeat,
 		awake: finite(value.awake) && value.awake > 0 ? value.awake : 0, boot: typeof value.boot === "string" ? value.boot : "",
 		status: value.status, wakes: value.wakes, shared: value.shared,
+		...(coordination ? {coordination} : {}),
 	};
 }
 
-function parseMessage(value: any, expectedId: string, self: { id: string; workspace: string }): BridgeMessage | undefined {
-	if (!value || value.v !== 1 || value.id !== expectedId || value.to !== self.id || value.workspace !== self.workspace) return undefined;
+function parseMessage(value: any, expectedId: string, self: { id: string; harness: Harness; workspace: string; cwd: string }, root: string): BridgeMessage | typeof UNVERIFIED | undefined {
+	if (!value || value.v !== 1 || value.id !== expectedId || value.to !== self.id) return undefined;
 	const from = value.from;
 	if (!from || typeof from.id !== "string" || !ID.test(from.id) || !isHarness(from.harness) || !isText(from.name, 80)) return undefined;
+	const coordination = value.coordination === undefined ? undefined : coordinationMessage(value.coordination);
+	if (value.coordination !== undefined && !coordination) return undefined;
+	if (value.workspace !== self.workspace && !isOgpi(self) && !isOgpi(from)) return undefined;
+	if (value.workspace !== self.workspace || isOgpi(self) || from.harness === "ogpi" || (from.harness === "yunuspi" && from.id.startsWith("ogpi-"))) {
+		const peer = readSessions(root).find(({record}) => record.id === from.id)?.record;
+		if (!peer || (!isOgpi(peer) && !isOgpi(self)) || !isLive(peer) || peer.name !== from.name || peer.harness !== from.harness ||
+			peer.workspace !== value.workspace || peer.cwd !== value.cwd || !relatedWorkspace(self, peer)) return UNVERIFIED;
+	}
 	if (typeof value.text !== "string" || !finite(value.sent)) return undefined;
 	const length = codePoints(value.text);
 	if (length < 1 || length > MAX_TEXT) return undefined;
-	return { v: 1, id: value.id, from: { id: from.id, harness: from.harness, name: from.name }, to: value.to, workspace: value.workspace, text: value.text, sent: value.sent };
+	return { v: 1, id: value.id, from: { id: from.id, harness: from.harness, name: from.name }, to: value.to, workspace: value.workspace, ...(typeof value.cwd === "string" ? { cwd: value.cwd } : {}), text: value.text, sent: value.sent, ...(coordination ? {coordination} : {}) };
 }
 
 /** Field 22 of /proc/<pid>/stat, parsed after the LAST ")" because the command name may hold one. */
@@ -219,6 +258,41 @@ export function isLive(record: BridgeRecord, now = Date.now()): boolean {
 }
 
 export interface SessionEntry { record: BridgeRecord; file: string }
+
+const isOgpi = (record: Pick<BridgeRecord, "id" | "harness">): boolean =>
+	record.harness === "ogpi" || (record.harness === "yunuspi" && record.id.startsWith("ogpi-"));
+
+// A checkout is the nearest .git marker, not the common Git directory: a
+// linked or nested worktree is a separate authority boundary.
+function physicalWorkspace(cwd: string): { cwd: string; git?: string } | undefined {
+	if (!path.isAbsolute(cwd)) return undefined;
+	let real: string;
+	try { real = fs.realpathSync(cwd); if (!fs.statSync(real).isDirectory()) return undefined; } catch { return undefined; }
+	let dir = real;
+	for (;;) {
+		try {
+			const marker = path.join(dir, ".git"), info = fs.lstatSync(marker);
+			if (info.isDirectory()) { try { if (!fs.lstatSync(path.join(marker, "HEAD")).isFile()) return undefined; } catch { return undefined; } }
+			else if (!info.isFile() || info.size > 4096 || !fs.readFileSync(marker, "utf8").startsWith("gitdir: ")) return undefined;
+			return { cwd: real, git: dir };
+		}
+		catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") return undefined; }
+		const parent = path.dirname(dir); if (parent === dir) return { cwd: real }; dir = parent;
+	}
+}
+function relatedWorkspace(a: { workspace: string; cwd?: string }, b: { workspace: string; cwd?: string }): boolean {
+	const left = physicalWorkspace(a.cwd ?? a.workspace), right = physicalWorkspace(b.cwd ?? b.workspace);
+	if (!left || !right) return false;
+	if (left.git || right.git) return !!left.git && left.git === right.git;
+	if (left.cwd === right.cwd) return true;
+	const catchalls = new Set([path.parse(left.cwd).root, path.resolve(os.homedir()), path.resolve(os.tmpdir()), "/var/tmp"]);
+	if (catchalls.has(left.cwd) || catchalls.has(right.cwd)) return false;
+	const within = (parent: string, child: string): boolean => {
+		const rel = path.relative(parent, child);
+		return !!rel && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+	};
+	return within(left.cwd, right.cwd) || within(right.cwd, left.cwd);
+}
 
 /** Every well-formed record in `sessions/`, live or not. */
 export function readSessions(root: string): SessionEntry[] {
@@ -309,10 +383,11 @@ function safeList(directory: string): string[] {
 }
 
 /** Live sessions of this workspace other than `self`, by name. */
-export function listPeers(root: string, self: { id: string; workspace: string }, now = Date.now()): BridgeRecord[] {
+export function listPeers(root: string, self: { id: string; harness?: Harness; workspace: string; cwd?: string }, now = Date.now()): BridgeRecord[] {
 	return readSessions(root)
 		.map(({ record }) => record)
-		.filter((record) => record.id !== self.id && record.workspace === self.workspace && isLive(record, now))
+		.filter((record) => record.id !== self.id && isLive(record, now) &&
+			(isOgpi(record) || (self.harness && isOgpi({id: self.id, harness: self.harness})) ? relatedWorkspace(self, record) : record.workspace === self.workspace))
 		.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 }
 
@@ -357,10 +432,11 @@ export interface BridgeSession {
 	/** The inbox directory, for a file watcher. */
 	readonly inbox: string;
 	setStatus(status: BridgeStatus): void;
+	setCoordination(snapshot?: CoordinationSnapshot): void;
 	/** Refreshes the record (heartbeat, awake clock) and sweeps dead sessions. */
 	heartbeat(): void;
 	peers(): BridgeRecord[];
-	send(to: string, text: string): SendResult;
+	send(to: string, text: string, coordination?: CoordinationMessage): SendResult;
 	/** New messages (claimed now) and claimed ones left unfinished; `startup` offers all of the latter. */
 	receive(options?: { startup?: boolean }): Received[];
 	/** Deletes this session's record and inbox. */
@@ -377,11 +453,12 @@ export function openSession(options: OpenOptions): BridgeSession {
 	const recordFile = path.join(root, "sessions", `${options.id}.json`);
 	const inbox = path.join(root, "inbox", options.id);
 	const taken = path.join(inbox, ".taken");
-	const self = { id: options.id, workspace: options.workspace };
+	const self = { id: options.id, harness: options.harness, workspace: options.workspace, cwd: options.cwd };
 	const delivered = new Set<string>();
 	const inflight = new Set<string>();
 	const started = Date.now();
 	let status: BridgeStatus = "idle";
+	let snapshot: CoordinationSnapshot | undefined;
 
 	const write = (now = Date.now()): void => {
 		const clock = awakeNow();
@@ -389,6 +466,7 @@ export function openSession(options: OpenOptions): BridgeSession {
 			v: 1, id: options.id, harness: options.harness, name: options.name, workspace: options.workspace, cwd: options.cwd, pid,
 			procStart: procStartOf(pid), started, heartbeat: now, awake: clock.awake, boot: clock.boot, status,
 			wakes: options.wakes, shared: options.shared ?? false,
+			...(snapshot ? {coordination: snapshot} : {}),
 		};
 		writeAtomic(recordFile, JSON.stringify(record));
 	};
@@ -411,7 +489,8 @@ export function openSession(options: OpenOptions): BridgeSession {
 		const content = readJson(file, MESSAGE_MAX_BYTES);
 		// The read failed, not the message: it stays claimed and is offered again later.
 		if (content === UNREADABLE) return undefined;
-		const message = parseMessage(content, id, self);
+		const message = parseMessage(content, id, self, root);
+		if (message === UNVERIFIED) return undefined; // Retain until identity can be proven or explicitly recovered.
 		if (!message) { try { fs.unlinkSync(file); } catch { /* gone */ } return undefined; }
 		inflight.add(id);
 		return {
@@ -429,14 +508,16 @@ export function openSession(options: OpenOptions): BridgeSession {
 			status = next;
 			write();
 		},
+		setCoordination(next) { snapshot = next ? coordinationSnapshot(next) : undefined; write(); },
 		heartbeat() {
 			write();
 			sweep(root);
 		},
 		peers: () => listPeers(root, self),
-		send(to, text) {
+		send(to, text, coordination) {
 			if (typeof text !== "string") return { ok: false, error: "The message must be text." };
 			const length = codePoints(text);
+			if (coordination && !coordinationMessage(coordination)) return {ok: false, error: "Invalid or expired coordination metadata."};
 			if (length < 1 || length > MAX_TEXT) return { ok: false, error: `The message must be 1 to ${MAX_TEXT} characters; this one has ${length}.` };
 			const matches = listPeers(root, self).filter((peer) => peer.id === to || peer.name === to);
 			if (matches.length === 0) return { ok: false, error: `No live session called ${JSON.stringify(to)} in this workspace.` };
@@ -447,7 +528,13 @@ export function openSession(options: OpenOptions): BridgeSession {
 			if (messageFiles(directory).length >= INBOX_LIMIT) return { ok: false, error: `The inbox of ${peer.name} is full (${INBOX_LIMIT} messages).` };
 			const sent = Date.now();
 			const id = `${sent}-${randomBytes(4).toString("hex")}`;
-			const message: BridgeMessage = { v: 1, id, from: { id: options.id, harness: options.harness, name: options.name }, to: peer.id, workspace: options.workspace, text, sent };
+			const latest = readSessions(root).find(({record}) => record.id === peer.id)?.record;
+			if (!latest || latest.pid !== peer.pid || latest.procStart !== peer.procStart || latest.name !== peer.name || latest.harness !== peer.harness ||
+				!isLive(latest) || (isOgpi(latest) || isOgpi(self) ? !relatedWorkspace(self, latest) : latest.workspace !== self.workspace))
+				return { ok: false, error: "The peer changed or is no longer available." };
+			const extra = coordination ? coordinationMessage(coordination) : undefined;
+			if (coordination && !extra) return {ok: false, error: "Coordination metadata expired before send."};
+			const message: BridgeMessage = { v: 1, id, from: { id: options.id, harness: options.harness, name: options.name }, to: peer.id, workspace: options.workspace, ...(isOgpi(peer) || isOgpi(self) ? { cwd: options.cwd } : {}), text, sent, ...(extra ? {coordination: extra} : {}) };
 			writeAtomic(path.join(directory, `${id}.json`), JSON.stringify(message));
 			return { ok: true, id, to: peer };
 		},

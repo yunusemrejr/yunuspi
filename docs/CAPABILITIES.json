@@ -3603,7 +3603,7 @@
       {
         "name": "session_coordinate",
         "source": "agent/extensions/siblings.ts",
-        "line": 1076,
+        "line": 1083,
         "kind": "literal"
       },
       {
@@ -4021,7 +4021,7 @@
       {
         "name": "session_coordinate",
         "source": "agent/extensions/siblings.ts",
-        "line": 1076,
+        "line": 1083,
         "kind": "literal"
       },
       {

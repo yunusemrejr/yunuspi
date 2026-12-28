@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { spawn, execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
 const bridge = await import(pathToFileURL(path.resolve(import.meta.dirname, "../agent/extensions/lib/yunusbridge.ts")));
@@ -13,7 +13,7 @@ const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "yunusbridge-test-"));
 test.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
 let counter = 0;
 const freshRoot = () => path.join(scratch, `root-${++counter}`);
-const PREFIX = { yunuspi: "yp", yunusclaude: "yc", yunusantigravity: "ag", yunuscodex: "ycx" };
+const PREFIX = { yunuspi: "yp", yunusclaude: "yc", yunusantigravity: "ag", yunuscodex: "ycx", ogpi: "ogpi" };
 const open = (root, harness, hex, overrides = {}) => bridge.openSession({
 	harness, id: `${PREFIX[harness]}-${hex}`, name: `${harness}-${hex}`, cwd: "/work/app/sub", workspace: "/work/app", wakes: harness !== "yunusantigravity", root, ...overrides,
 });
@@ -33,6 +33,79 @@ test("YunusCodex peers can exchange protocol v1 messages in both directions", ()
 	assert.equal(toPi[0].message.text, "Codex to Pi");
 	toCodex[0].done();
 	toPi[0].done();
+});
+
+test("OGPI canonical and legacy peers exchange messages only within related physical checkouts", () => {
+	const root = freshRoot(), base = fs.mkdtempSync(path.join(scratch, "ogpi-scope-"));
+	const parent = path.join(base, "project"), child = path.join(parent, "sub"), sibling = path.join(base, "other");
+	fs.mkdirSync(child, { recursive: true }); fs.mkdirSync(sibling);
+	const pi = open(root, "yunuspi", "aaaa", { cwd: parent, workspace: parent });
+	const ogpi = open(root, "ogpi", "bbbb", { cwd: child, workspace: child });
+	const legacy = open(root, "yunuspi", "cccc", { id: "ogpi-cccc", cwd: child, workspace: child });
+	const unrelated = open(root, "ogpi", "dddd", { cwd: sibling, workspace: sibling });
+	assert.deepEqual(pi.peers().map(p => p.id).sort(), [ogpi.id, legacy.id].sort());
+	for (const peer of [ogpi, legacy]) {
+		assert.equal(pi.send(peer.id, "from Pi").ok, true);
+		const received = peer.receive(); assert.equal(received[0].message.text, "from Pi"); received[0].done();
+		assert.equal(peer.send(pi.id, "from OGPI").ok, true);
+		const reply = pi.receive(); assert.equal(reply[0].message.text, "from OGPI"); reply[0].done();
+	}
+	assert.equal(pi.send(unrelated.id, "no").ok, false);
+	const catchall = open(root, "ogpi", "eeee", { cwd: os.tmpdir(), workspace: os.tmpdir() });
+	assert.equal(pi.peers().some(p => p.id === catchall.id), false);
+	// An incoming cross-workspace message cannot claim a different live identity.
+	assert.equal(ogpi.send(pi.id, "tamper").ok, true);
+	const file = fs.readdirSync(pi.inbox).find(n => /^\d.*\.json$/.test(n));
+	const msgPath = path.join(pi.inbox, file), msg = JSON.parse(fs.readFileSync(msgPath, "utf8"));
+	msg.from.name = "forged"; fs.writeFileSync(msgPath, JSON.stringify(msg));
+	assert.deepEqual(pi.receive(), []);
+	const held = path.join(pi.inbox, ".taken", file);
+	assert.equal(fs.existsSync(held), true, "unverified identity is retained");
+	msg.from.name = ogpi.name; fs.writeFileSync(held, JSON.stringify(msg));
+	const recovered = pi.receive({startup:true}); assert.equal(recovered[0].message.text, "tamper"); recovered[0].done();
+	for (const s of [pi, ogpi, legacy, unrelated, catchall]) s.close();
+});
+
+test("OGPI sharing uses the checkout root, not Git common directories or nested worktrees", () => {
+	const root = freshRoot(), base = fs.mkdtempSync(path.join(scratch, "ogpi-git-"));
+	const main = path.join(base, "main"), left = path.join(main, "left"), right = path.join(main, "right"), wt = path.join(main, "nested-worktree"), outside = path.join(base, "outside-worktree");
+	fs.mkdirSync(left, { recursive: true }); fs.mkdirSync(right);
+	const git = (...args) => execFileSync("git", args, { cwd: main, stdio: "pipe", env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" } });
+	git("init", "-q"); git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-qm", "initial");
+	git("worktree", "add", "-qb", "other", wt);
+	git("worktree", "add", "-qb", "outside", outside);
+	const pi = open(root, "yunuspi", "aaaa", { cwd: left, workspace: main });
+	const same = open(root, "ogpi", "bbbb", { cwd: right, workspace: main });
+	const nested = open(root, "ogpi", "cccc", { cwd: wt, workspace: wt });
+	const sibling = open(root, "ogpi", "dddd", { cwd: outside, workspace: outside });
+	assert.deepEqual(pi.peers().map(p => p.id), [same.id]);
+	assert.equal(pi.send(same.id, "same checkout").ok, true);
+	assert.equal(pi.send(nested.id, "other checkout").ok, false);
+	assert.equal(pi.send(sibling.id, "other checkout").ok, false);
+	const received = same.receive(); assert.equal(received[0].message.text, "same checkout"); received[0].done();
+	for (const s of [pi, same, nested, sibling]) s.close();
+});
+
+test("v1 coordination is bounded, sanitized and optional on records and messages", () => {
+	const root = freshRoot();
+	const pi = open(root, "yunuspi", "aaaa"), peer = open(root, "yunusclaude", "bbbb");
+	const expires = Date.now() + 60_000;
+	pi.setCoordination({version: 1, objective: "Inspect\u0001output", claims: [
+		{path: "src/a.c", expires, revision: "abcdef0"},
+		{path: "../escape", expires, revision: "abcdef0"},
+		{path: "src/old.c", expires: 1, revision: "abcdef0"},
+	]});
+	const snapshot = peer.peers().find(p => p.id === pi.id).coordination;
+	assert.equal(snapshot.objective, "Inspect output");
+	assert.deepEqual(snapshot.claims, [{path: "src/a.c", expires, revision: "abcdef0"}]);
+	const metadata = {version: 1, type: "FINDING", expires, replyTo: "1234567890000-abcdef01"};
+	assert.equal(pi.send(peer.id, "Plain text remains available", metadata).ok, true);
+	const result = peer.receive(); assert.deepEqual(result[0].message.coordination, metadata); result[0].done();
+	assert.equal(pi.send(peer.id, "expired", {...metadata, expires: 1}).ok, false);
+	assert.equal(pi.send(peer.id, "unknown", {...metadata, type: "UNTRUSTED"}).ok, false);
+	assert.equal(pi.send(peer.id, "legacy text").ok, true);
+	const legacy = peer.receive(); assert.equal(legacy[0].message.coordination, undefined); legacy[0].done();
+	pi.close(); peer.close();
 });
 /** A process that is gone: its pid is free again. */
 const deadPid = () => new Promise((resolve) => {
@@ -90,9 +163,11 @@ test("peers are the live sessions of the same workspace; dead ones are swept wit
 
 test("unread mail of a killed session waits a day and goes to the next one of its harness, once", async () => {
 	const root = freshRoot();
-	const me = open(root, "yunuspi", "aaaa");
+	const workspace = fs.mkdtempSync(path.join(scratch, "recovery-"));
+	const location = { cwd: workspace, workspace };
+	const me = open(root, "yunuspi", "aaaa", location);
 	for (const [id, harness] of [["yp-dead", "yunuspi"], ["yc-dead", "yunusclaude"], ["ogpi-dead", "yunuspi"]]) {
-		open(root, harness, "dead", { id, name: id });
+		open(root, harness, "dead", { ...location, id, name: id });
 		const live = { id };
 		assert.equal(me.send(live.id, `for ${id}`).ok, true);
 		writeRecord(root, { ...recordOf(root, live.id), pid: await deadPid() });
@@ -100,8 +175,8 @@ test("unread mail of a killed session waits a day and goes to the next one of it
 		assert.equal(fs.existsSync(path.join(root, "inbox", live.id)), true, "kept while it holds a message");
 	}
 	assert.deepEqual(open(root, "yunuspi", "other", { workspace: "/work/other" }).receive(), []);
-	assert.deepEqual(open(root, "yunuspi", "next").receive().map((item) => item.message.text), ["for yp-dead"]);
-	assert.deepEqual(open(root, "yunuspi", "later").receive(), []);
+	assert.deepEqual(open(root, "yunuspi", "next", location).receive().map((item) => item.message.text), ["for yp-dead"]);
+	assert.deepEqual(open(root, "yunuspi", "later", location).receive(), []);
 	bridge.sweep(root, Date.now() + bridge.UNREAD_KEEP_MS + 1000);
 	assert.equal(fs.readdirSync(path.join(root, "inbox")).some((name) => name.includes("dead")), false, "a day later it is gone");
 });

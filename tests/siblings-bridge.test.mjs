@@ -104,6 +104,63 @@ test("status lists the other harnesses' sessions and send reaches them by name",
 	await pi.fire("session_shutdown");
 });
 
+test("status and direct send include canonical and legacy OGPI sessions", async () => {
+	const { root, pi, cwd } = fixture();
+	await pi.fire("session_start");
+	const canonical = bridge.openSession({ harness: "ogpi", id: "ogpi-canonical", name: "ogpi-one", cwd, workspace: cwd, wakes: true, root });
+	const legacy = bridge.openSession({ harness: "yunuspi", id: "ogpi-legacy", name: "ogpi-two", cwd, workspace: cwd, wakes: true, root });
+	const status = (await pi.invoke({ action: "status" })).details;
+	assert.deepEqual(status.bridge.peers.map(p => p.id).sort(), [canonical.id, legacy.id].sort());
+	for (const peer of [canonical, legacy]) {
+		const sent = await pi.invoke({ action: "send", to: peer.name, message: "fixture" });
+		assert.equal(sent.isError, undefined);
+		const received = peer.receive(); assert.equal(received[0].message.text, "fixture"); received[0].done();
+	}
+	canonical.close(); legacy.close(); await pi.fire("session_shutdown");
+});
+
+test("structured coordination waits for a user-started turn and never sends an automatic reply", async () => {
+	const { root, pi, cwd } = fixture();
+	await pi.fire("session_start");
+	const peer = bridge.openSession({harness: "ogpi", id: "ogpi-no-wake", name: "ogpi-peer", cwd, workspace: cwd, wakes: true, root});
+	const target = peer.peers().find(p => p.harness === "yunuspi");
+	const coordination = {version: 1, type: "QUESTION", expires: Date.now() + 60_000};
+	assert.equal(peer.send(target.id, "Please check this", coordination).ok, true);
+	const taken = path.join(root, "inbox", target.id, ".taken");
+	await waitFor(() => fs.readdirSync(taken).some(n => n.endsWith(".json")));
+	assert.equal(pi.messages.length, 0);
+	assert.equal(peer.receive().length, 0);
+	await pi.fire("agent_start");
+	await waitFor(() => pi.messages.length === 1);
+	assert.deepEqual(pi.messages[0].message.details.coordination, coordination);
+	assert.equal(pi.messages[0].options.triggerTurn, false);
+	assert.equal(peer.receive().length, 0);
+	const sent = await pi.invoke({action:"send", to:peer.name, message:"Finding", coordination:{version:1,type:"FINDING",expires:Date.now()+60_000}});
+	assert.equal(sent.isError, undefined);
+	const received = peer.receive(); assert.equal(received[0].message.coordination.type, "FINDING"); received[0].done();
+	peer.close(); await pi.fire("session_shutdown");
+});
+
+test("desktop prompts and automatic state never enter the external registry", async () => {
+	const {root, pi} = fixture();
+	const previous = process.env.PI_DESKTOP_SESSION;
+	process.env.PI_DESKTOP_SESSION = "1";
+	try {
+		await pi.fire("session_start");
+		await pi.fire("before_agent_start", {prompt:"PRIVATE_DESKTOP_PROMPT"});
+		await pi.fire("tool_result", {toolName:"write", input:{path:"PRIVATE_AUTOMATIC_FILE"}, isError:false});
+		const file = path.join(root,"sessions",fs.readdirSync(path.join(root,"sessions"))[0]);
+		let record = fs.readFileSync(file,"utf8");
+		assert.ok(!record.includes("PRIVATE_DESKTOP_PROMPT") && !record.includes("PRIVATE_AUTOMATIC_FILE"));
+		await pi.invoke({action:"publish", objective:"publicly shared scope"});
+		record = fs.readFileSync(file,"utf8");
+		assert.ok(record.includes("publicly shared scope") && !record.includes("PRIVATE_DESKTOP_PROMPT") && !record.includes("PRIVATE_AUTOMATIC_FILE"));
+	} finally {
+		if (previous === undefined) delete process.env.PI_DESKTOP_SESSION; else process.env.PI_DESKTOP_SESSION = previous;
+		await pi.fire("session_shutdown");
+	}
+});
+
 test("long cross-harness peer messages are bounded to 2000 characters with a truncation marker", async () => {
 	const { pi, claude } = fixture();
 	await pi.fire("session_start");
