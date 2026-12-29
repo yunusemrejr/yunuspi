@@ -48,20 +48,29 @@ const clip = (text: string) => {
 	return flat.length > MAX_ITEM_CHARS ? `${flat.slice(0, MAX_ITEM_CHARS - 1)}…` : flat;
 };
 
-/** How the blocks the harness appends to a child's task begin (pi-subagents acceptance.ts writes them with these). */
+/** How the blocks the harness appends to a child's task begin; the pi-subagents code that appends them uses these. */
 export const ACCEPTANCE_CONTRACT_HEAD = "## Acceptance Contract\nAcceptance level: ";
 export const FILE_CHECKS_LEAD = "Independent file checks (exact cwd-relative paths): ";
+export const TASK_CONTEXT_HEAD = "Task context (shared Task State Graph";
+export const SIBLINGS_HEAD = "Also at work in this session:\n";
+export const OUTPUT_HEAD = "---\n**Output:**\n";
+export const FIRST_PROGRESS_LEAD = "Create and maintain progress at: ";
+export const PROGRESS_LEAD = "Update progress at: ";
+const CONTRACT_HEADS = [ACCEPTANCE_CONTRACT_HEAD, FILE_CHECKS_LEAD];
+const BRIEF_HEADS = [TASK_CONTEXT_HEAD, SIBLINGS_HEAD, OUTPUT_HEAD, FIRST_PROGRESS_LEAD, PROGRESS_LEAD];
 
-/** The harness's acceptance wording is not the user's demand. */
-const withoutHarnessContract = (prompt: string): string => {
-	const cuts = [ACCEPTANCE_CONTRACT_HEAD, FILE_CHECKS_LEAD].map((head) => prompt.indexOf(`\n${head}`)).filter((at) => at >= 0);
-	return cuts.length ? prompt.slice(0, Math.min(...cuts)) : prompt;
+/** What the harness appended to a task is not the user's demand. */
+const cutAt = (text: string, heads: readonly string[]): string => {
+	const cuts = heads.map((head) => text.indexOf(`\n${head}`)).filter((at) => at >= 0);
+	return cuts.length ? text.slice(0, Math.min(...cuts)) : text;
 };
 
 /** Requirements stated in one user prompt (ids are assigned by the ledger). */
 export function extractRequirements(prompt: string): { items: string[]; subjective: string[]; unbounded: boolean } {
-	const focus = promptRequestFocus(withoutHarnessContract(String(prompt ?? "")))
-		.replace(/<pasted_content\b[^>]*>[\s\S]*?<\/pasted_content\s*>/gi, " ");
+	// The contract ends in a fence of its own, so it goes first. The other blocks are looked for outside quoted and
+	// pasted text: a user may show such a block and go on asking.
+	const focus = cutAt(promptRequestFocus(cutAt(String(prompt ?? ""), CONTRACT_HEADS))
+		.replace(/<pasted_content\b[^>]*>[\s\S]*?<\/pasted_content\s*>/gi, " "), BRIEF_HEADS);
 	const items: string[] = [];
 	const seen = new Set<string>();
 	const add = (raw: string) => {

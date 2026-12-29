@@ -1,5 +1,6 @@
 import * as fs from "node:fs";
 import {selectEvidence} from "../../../../lib/local-intelligence.mjs";
+import { OUTPUT_HEAD } from "../../../../lib/requirement-ledger.ts";
 import * as path from "node:path";
 import type { Message } from "@yunuspi/ai";
 import type { OutputMode, SavedOutputReference } from "../../shared/types.ts";
@@ -129,7 +130,7 @@ export function outputPathMappingFromTask(task: string, savedPath: string | unde
 
 export function injectSingleOutputInstruction(task: string, outputPath: string | undefined, capabilities?: OutputInstructionCapabilities): string {
 	if (!outputPath) return task;
-	return `${task}\n\n---\n**Output:**\n${formatOutputPathInstruction(outputPath, capabilities)}`;
+	return `${task}\n\n${OUTPUT_HEAD}${formatOutputPathInstruction(outputPath, capabilities)}`;
 }
 
 export function injectOutputPathSystemPrompt(systemPrompt: string, outputPath: string | undefined, capabilities?: OutputInstructionCapabilities): string {

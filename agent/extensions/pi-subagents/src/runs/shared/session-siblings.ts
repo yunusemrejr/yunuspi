@@ -8,6 +8,7 @@
  * tracker still lists that run as alive; nothing here has to hear when a run
  * ends.
  */
+import { SIBLINGS_HEAD } from "../../../../lib/requirement-ledger.ts";
 import type { SubagentState } from "../../shared/types.ts";
 import { TASK_CONTEXT_MARK } from "./common-task.ts";
 
@@ -46,7 +47,7 @@ const LABEL_CHARS = 100;
 /** Where the child's own task starts after a `commonTask` expansion. */
 const CHILD_TASK_MARK = "\n\nChild task:\n";
 /** Starts the sibling block appended to a brief. */
-const SIBLINGS_MARK = "\n\nAlso at work in this session:\n";
+const SIBLINGS_MARK = `\n\n${SIBLINGS_HEAD}`;
 const memories = new WeakMap<object, Memory>();
 
 const flat = (text: string): string => text.replace(/\s+/g, " ").trim();
