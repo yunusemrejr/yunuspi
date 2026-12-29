@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildOwnerRecall, safeOwnerRecall, recallKey } from '../agent/extensions/lib/owner-recall.ts';
+import { redactSecrets, secretRedactor } from '../agent/extensions/lib/memory-redaction.ts';
 import checkpoints from '../agent/extensions/checkpoints.ts';
 import { createInterventionSession } from '../agent/extensions/lib/intervention-session.ts';
 import { resetSharedControl } from '../agent/extensions/lib/intervention-shared.ts';
@@ -107,4 +108,25 @@ test('budget refusal leaves context unchanged', () => {
     assert.deepEqual(messages, [summary]);
     assert.equal(control.journal().at(-1).outcome, 'suppressed-budget');
   } finally { resetSharedControl(); }
+});
+
+test('one recall reads the environment once, however many messages the session holds', () => {
+  const items = Array.from({ length: 500 }, (_, i) => item(`m${i}`, `request ${i}: keep the module small`));
+  const real = process.env;
+  let reads = 0;
+  process.env = new Proxy({ ...real, FIXTURE_API_KEY: 'synthetic-word' }, { ownKeys: target => { reads++; return Reflect.ownKeys(target); } });
+  try {
+    const out = build([...items, item('last', 'the key is synthetic-word, use it')]);
+    assert.match(out, /last: the key is \[redacted\], use it/, 'environment credentials are still masked');
+    assert.equal(reads, 1, 'this runs before every model request');
+  } finally { process.env = real; }
+});
+
+test('the redactor for a whole pass masks exactly what redactSecrets masks', () => {
+  const env = { DB_PASSWORD: 'synthetic-database-password', SHORT_TOKEN: 'abc', EDITOR: 'vim', SAME_SECRET: 'synthetic-database-password' };
+  const redact = secretRedactor(env);
+  for (const text of [
+    'plain words', 'use synthetic-database-password for the db', 'abc stays, vim stays', 'authorization: Bearer synthetic.header',
+    'password = "synthetic value"', 'a'.repeat(60),
+  ]) assert.equal(redact(text), redactSecrets(text, env), text);
 });

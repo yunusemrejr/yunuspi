@@ -1,16 +1,27 @@
 /** Shared local-index and remote-embedding boundary. Never log the originals. */
 const KEYS = /\bak_[A-Za-z0-9_-]{24,}|(?:sk-(?:ant-|proj-)?|ghp_|gho_|github_pat_|glpat-|xox[abprs]-|AKIA)[A-Za-z0-9_-]{12,}|-----BEGIN[^-]*PRIVATE KEY-----[\s\S]*?(?:-----END[^-]*PRIVATE KEY-----|$)|\b[A-Za-z0-9+/_-]{48,}={0,2}/g;
 const SECRET_NAME = /(?:^|[_-])(?:api[_-]?key|password|passwd|secret|token|credential|authorization|auth)(?:$|[_-])/i;
-export function redactSecrets(text: string, env: Record<string, string | undefined> = process.env, extra: string[] = []): string {
+/** Credential values in `env`, by variable name. Listing process.env is one native call per variable. */
+function envSecrets(env: Record<string, string | undefined>): string[] {
+  return Object.entries(env).filter(([name, value]) => SECRET_NAME.test(name) && typeof value === 'string' && value.length >= 4).map(([, value]) => value!);
+}
+function redactWith(text: string, secrets: ReadonlySet<string>): string {
   let safe = text.replace(KEYS, '[redacted]')
     .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, '[redacted]')
     .replace(/\b(?:authorization|proxy-authorization)\s*[:=]\s*[^\r\n]+/gi, 'authorization: [redacted]')
     .replace(/\b(?:Bearer|Basic)\s+[A-Za-z0-9+/_=.-]+/gi, '[redacted]')
     .replace(/(["']?(?:[\w-]*(?:api[_-]?key|password|passwd|secret|token|credentials?|(?:proxy-)?authorization|auth))["']?\s*[:=]\s*)(?:"[^"\n]*"|'[^'\n]*'|[^\s,;&}\n]+)/gi, '$1[redacted]')
     .replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@:]+:[^\s/@]+@/gi, '$1[redacted]@');
-  const secrets = [...Object.entries(env).filter(([name, value]) => SECRET_NAME.test(name) && typeof value === 'string' && value.length >= 4).map(([, value]) => value!), ...extra.filter(value => value.length >= 4)];
-  for (const secret of new Set(secrets)) safe = safe.replaceAll(secret, '[redacted]');
+  for (const secret of secrets) safe = safe.replaceAll(secret, '[redacted]');
   return safe;
+}
+export function redactSecrets(text: string, env: Record<string, string | undefined> = process.env, extra: string[] = []): string {
+  return redactWith(text, new Set([...envSecrets(env), ...extra.filter(value => value.length >= 4)]));
+}
+/** redactSecrets for one pass over many texts: the environment is read once, not once per text. */
+export function secretRedactor(env: Record<string, string | undefined> = process.env): (text: string) => string {
+  const secrets = new Set(envSecrets(env));
+  return text => redactWith(text, secrets);
 }
 // Shell output is read by the model and stored in the transcript, and it is code, paths and checksums as often as
 // config dumps: redactSecrets above would mangle a 48-character path or a sha256. This mask takes only values a
