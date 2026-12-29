@@ -1345,6 +1345,17 @@ try {
   check('Done, Stopped and Failed end the turn with their own words');
   await electron.close(); electron = null;
 
+  // A turn of 70 steps is longer than the page of history a session opens with.
+  const crashedTranscripts = new SessionStore(dataDir, { harnessVersion: version }).transcriptDirectory(crashed.id);
+  const longTurn = SessionManager.open(path.join(crashedTranscripts, fs.readdirSync(crashedTranscripts).find(name => name.endsWith('.jsonl'))));
+  const model = { api: 'openai-completions', provider: 'desktop-example', model: 'desktop-fixture', usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
+  longTurn.appendMessage({ role: 'user', content: 'Read all seventy files', timestamp: Date.now() });
+  for (let step = 0; step < 70; step++) {
+    longTurn.appendMessage(assistant([{ type: 'toolCall', id: `long-${step}`, name: 'read', arguments: { path: `file${step}.txt` } }], { ...model, stopReason: 'toolUse' }));
+    longTurn.appendMessage({ role: 'toolResult', toolCallId: `long-${step}`, toolName: 'read', content: [{ type: 'text', text: 'ok' }], isError: false, timestamp: Date.now() });
+  }
+  longTurn.appendMessage(assistant([{ type: 'text', text: 'All seventy files are read.' }], { ...model, stopReason: 'stop' }));
+
   // After a restart the stored reason decides the words: stopped, failed, and a turn the app lost.
   for (const [name, turn, kind, text] of [['stopped', ['interrupted', 'stopped'], 'stopped', 'Stopped'], ['failed', ['interrupted', 'failed', 'Provider overloaded (529)'], 'failed', 'Failed'], ['interrupted', ['running'], 'interrupted', 'Interrupted']]) {
     new SessionStore(dataDir, { harnessVersion: version }).setTurnState(crashed.id, ...turn);
@@ -1358,6 +1369,9 @@ try {
     const file = path.join(output, `desktop-state-restart-${name}.png`);
     await page.locator('.composer-zone').screenshot({ path: file }); report.screenshots.push(file);
     if (name === 'stopped') {
+      await page.locator('.work-head', { hasText: '70 steps' }).waitFor({ timeout: 10_000 });
+      assert.match(await page.locator('#messages').innerText(), /Read all seventy files[\s\S]*All seventy files are read\./);
+      check('a reopened session shows a long turn whole, with the message that asked for it');
       // Keyboard: Shift+Tab from the prompt reaches Continue turn, and it shows a focus ring.
       await page.locator('#prompt').focus();
       for (let step = 0; step < 4 && await page.evaluate(() => document.activeElement.id) !== 'continue-turn'; step++) await page.keyboard.press('Shift+Tab');

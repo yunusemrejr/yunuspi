@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { applyAgentEvent, createConversation, prependConversation, duration, filesChanged, messageText, shortPath, shortReason, since, toolIcon, toolKind, toolLine, toolTrouble, workBlocks, workSummary } from "../desktop/renderer/conversation.mjs";
+import { applyAgentEvent, createConversation, prependConversation, duration, filesChanged, messageText, shortPath, shortReason, since, toolIcon, toolKind, toolLine, toolTrouble, firstShown, workBlocks, workSummary } from "../desktop/renderer/conversation.mjs";
 
 const tool = (name, args = {}, extra = {}) => ({ kind: "tool", name, args, status: "done", ...extra });
 
@@ -268,4 +268,24 @@ test('earlier history pages merge their diff into a tool step already live', () 
   assert.equal(edits.length, 1);
   assert.equal(edits[0].diff, '+2 x');
   assert.equal(edits[0].firstChangedLine, 2);
+});
+
+test("a long turn is drawn whole: with the message that asked for it, and every step counted", () => {
+  const state = createConversation([{ role: "user", content: "An older question" }, { role: "assistant", content: [{ type: "text", text: "Its answer" }] }]);
+  applyAgentEvent(state, { type: "message_start", message: { role: "user", content: "Go through the data" } });
+  for (let index = 0; index < 150; index++) step(state, { id: `s${index}`, name: "read", args: { path: `data${index % 6}.txt` }, narration: "" });
+  const shown = state.messages.slice(firstShown(state.messages, 80));
+  assert.equal(messageText(shown[0]), "Go through the data");
+  const [, block] = workBlocks(shown.filter(message => message.kind !== "assistant"), true);
+  assert.equal(workSummary(block.steps, true).tools, 150);
+  assert.equal(messageText(state.messages[firstShown(state.messages, state.messages.length)]), "An older question");
+});
+
+test("history starts at a whole turn; what stands before the first one is shown once nothing earlier is left", () => {
+  const kinds = (...list) => list.map(kind => ({ kind }));
+  assert.equal(firstShown(kinds("tool", "tool", "user", "tool"), 80, true), 2, "the start of this turn is not loaded yet");
+  assert.equal(firstShown(kinds("notice", "user", "tool"), 80, false), 0);
+  assert.equal(firstShown(kinds("tool", "tool"), 1, true), 0, "one turn longer than what is loaded");
+  assert.equal(firstShown(kinds("user", "assistant", "user", "assistant"), 1), 2);
+  assert.equal(firstShown([], 80), 0);
 });

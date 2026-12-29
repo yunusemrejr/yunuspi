@@ -202,6 +202,20 @@ export function workBlocks(messages, busy = false) {
 }
 
 /**
+ * Where the transcript starts when only its last `limit` messages are drawn: never inside a turn. A turn of a hundred
+ * steps is several hundred messages, but its blocks draw only a few of them, and cut in half it would lose the message
+ * that asked for it and count and time only the steps left. With `hasMore`, what stands before the first loaded user
+ * message is the end of a turn whose start is not loaded yet.
+ */
+export function firstShown(messages, limit, hasMore = false) {
+  const firstTurn = messages.findIndex(message => message.kind === 'user');
+  if (firstTurn < 0) return 0;
+  let index = Math.max(0, messages.length - limit);
+  while (index > firstTurn && messages[index].kind !== 'user') index--;
+  return index > firstTurn ? index : hasMore ? firstTurn : 0;
+}
+
+/**
  * The harness writes goal turns as user messages: the kickoff carries the whole brief and each
  * continuation is synthetic. Read them back so the transcript shows a goal card and a
  * "continuing" row instead of a wall of text the user never typed (goal-state.ts formats).
