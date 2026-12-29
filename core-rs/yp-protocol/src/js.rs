@@ -3,8 +3,8 @@
 
 use std::io;
 
-use serde::ser::{SerializeMap, SerializeSeq};
 use serde::Serialize;
+use serde::ser::{SerializeMap, SerializeSeq};
 use serde_json::ser::Formatter;
 use serde_json::{Map, Serializer, Value};
 
@@ -249,10 +249,9 @@ mod tests {
 
     #[test]
     fn stringify_orders_array_index_keys_and_handles_large_ints() {
-        let value: Value = serde_json::from_str(
-            r#"{"b":1.0,"10":2,"a":{"2":0,"x":1,"1":2},"9":3,"07":4}"#,
-        )
-        .unwrap();
+        let value: Value =
+            serde_json::from_str(r#"{"b":1.0,"10":2,"a":{"2":0,"x":1,"1":2},"9":3,"07":4}"#)
+                .unwrap();
         assert_eq!(
             js_stringify(&value),
             r#"{"9":3,"10":2,"b":1,"a":{"1":2,"2":0,"x":1},"07":4}"#

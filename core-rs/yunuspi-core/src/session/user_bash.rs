@@ -12,9 +12,7 @@ static NEXT_COMMAND: AtomicU64 = AtomicU64::new(0);
 
 /// What `bash-executor.js` hands back: the command's output and how it ended.
 /// Tool setup/spawn errors (where `details.failure` is absent) propagate as `Err`.
-fn bash_result(
-    outcome: Result<yp_tools::Output, yp_tools::ToolError>,
-) -> Result<Value, String> {
+fn bash_result(outcome: Result<yp_tools::Output, yp_tools::ToolError>) -> Result<Value, String> {
     let (text, details, failure) = match outcome {
         Ok(output) => {
             let text = output

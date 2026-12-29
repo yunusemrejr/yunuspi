@@ -194,9 +194,14 @@ mod tests {
         let data = b"hello\n12345678901\n";
         let mut reader = BufReader::new(&data[..]);
         let mut buf = Vec::new();
-        assert_eq!(read_line_bounded(&mut reader, &mut buf, 10).await.unwrap(), 6);
+        assert_eq!(
+            read_line_bounded(&mut reader, &mut buf, 10).await.unwrap(),
+            6
+        );
         assert_eq!(&buf, b"hello\n");
-        let err = read_line_bounded(&mut reader, &mut buf, 10).await.unwrap_err();
+        let err = read_line_bounded(&mut reader, &mut buf, 10)
+            .await
+            .unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
     }
 }

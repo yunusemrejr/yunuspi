@@ -113,7 +113,9 @@ impl Recorder {
     }
 
     pub fn expect_input(&self, message: &Message, id: &str) {
-        lock(&self.notes).inputs.push((message.clone(), id.to_owned()));
+        lock(&self.notes)
+            .inputs
+            .push((message.clone(), id.to_owned()));
     }
 
     pub fn unexpect_input(&self, message: &Message) {
@@ -134,7 +136,12 @@ impl Recorder {
             .inputs
             .iter()
             .position(|(held, _)| Arc::ptr_eq(held, message))
-            .or_else(|| notes.inputs.iter().position(|(held, _)| **held == **message))?;
+            .or_else(|| {
+                notes
+                    .inputs
+                    .iter()
+                    .position(|(held, _)| **held == **message)
+            })?;
         Some(notes.inputs.remove(at).1)
     }
 

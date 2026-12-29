@@ -75,13 +75,16 @@ impl Numbering {
     }
 }
 
+/// One prompt on its way in: how to stop it, and the task that admits it.
+type Admission = (Aborter, JoinHandle<()>);
+
 struct Server {
     current: Rc<Current>,
     session: Rc<Session>,
     work: Rc<RefCell<Option<Work>>>,
     /// Pending prompt admission tasks (awaiting `prompt_gate` or `route_input`), so `abort`,
     /// `finish` and `busy` track them cleanly.
-    admitting: Rc<RefCell<Vec<(Aborter, JoinHandle<()>)>>>,
+    admitting: Rc<RefCell<Vec<Admission>>>,
     /// Serializes host `route_input` + start/queue admission so concurrent prompts never race
     /// into `AgentError::Busy` or spawn untracked run tasks.
     prompt_gate: Arc<AsyncMutex<()>>,
@@ -278,10 +281,12 @@ impl Server {
             if let Some(numbering) = numbering {
                 self.session.expect_input(&prompt, numbering.id());
             }
-            if let Err(error) = self
-                .session
-                .queue_prompt(follow_up, prompt.clone(), (text, command.get("images")), saved)
-            {
+            if let Err(error) = self.session.queue_prompt(
+                follow_up,
+                prompt.clone(),
+                (text, command.get("images")),
+                saved,
+            ) {
                 if numbering.is_some() {
                     self.session.unexpect_input(&prompt);
                 }

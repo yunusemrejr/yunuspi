@@ -160,10 +160,8 @@ mod tests {
 
     #[test]
     fn open_regular_append_handles_missing_regular_and_symlinks() {
-        let dir = std::env::temp_dir().join(format!(
-            "yp-session-platform-test-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("yp-session-platform-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
 

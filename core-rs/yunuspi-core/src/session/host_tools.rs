@@ -87,8 +87,9 @@ impl Tool for HostTool {
         Box::pin(async move {
             match ask_pending(prepared, signal, current_hook_timeout_ms())
                 .await
-                .map_err(|error| format!("The extension host failed to prepare the call: {error}"))?
-            {
+                .map_err(|error| {
+                    format!("The extension host failed to prepare the call: {error}")
+                })? {
                 Asked::Answer(value) => Ok(value),
                 Asked::Unasked => Err("Operation aborted".to_owned()),
                 Asked::TimedOut => Err(format!(
