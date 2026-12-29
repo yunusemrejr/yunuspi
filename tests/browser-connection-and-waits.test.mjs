@@ -30,7 +30,7 @@ async function fakeSignedInHome(t) {
   const before = { HOME: process.env.HOME, PATH: process.env.PATH }, browsers = process.env.PLAYWRIGHT_BROWSERS_PATH;
   t.after(() => { Object.assign(process.env, before); if (browsers === undefined) delete process.env.PLAYWRIGHT_BROWSERS_PATH; });
   // Playwright's own Chromium is found under the real home (the weekly run uses it).
-  process.env.PLAYWRIGHT_BROWSERS_PATH ??= path.join(os.homedir(), ".cache/ms-playwright");
+  process.env.PLAYWRIGHT_BROWSERS_PATH ??= path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache"), "ms-playwright");
   process.env.HOME = home;
   process.env.PATH = path.join(home, "no-programs");
   return home;
