@@ -1289,9 +1289,9 @@ try {
   }
   await resizeViewport(...editViewport);
   check('expanded edit rows show the changed lines and fit narrow and wide windows');
-  await inject({ type: 'auto_compaction_start' });
+  await inject({ type: 'compaction_start', reason: 'threshold' });
   await line('compacting', 'compacting', 'Making room in context');
-  await inject({ type: 'auto_compaction_end' });
+  await inject({ type: 'compaction_end', reason: 'threshold' });
   await inject({ type: 'auto_retry_start', attempt: 2, maxAttempts: 5, delayMs: 10_000, errorMessage: '429 Too Many Requests' });
   await line('retrying', 'retrying', 'Retrying', { shot: false });
   // The wedge is shot at six seconds of ten: about 60 % of it still open.

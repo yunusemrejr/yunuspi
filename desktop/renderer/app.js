@@ -316,7 +316,7 @@ async function openSession(id, reload = false) {
       }
     }
     state.historyRevision = result.revision;
-    Object.assign(state, { model: result.state.model, thinkingLevel: result.state.thinkingLevel, busy: result.state.isStreaming,
+    Object.assign(state, { model: result.state.model, thinkingLevel: result.state.thinkingLevel, busy: result.state.isStreaming, compacting: Boolean(result.state.isCompacting),
       stats: result.stats ?? (result.passive && result.messages ? undefined : previous.stats) });
     if (result.messages) {
       for (const item of replay) if (item.event.type === 'notice' || item.sequence > result.sequence) applyAgentEvent(state, item.event);
@@ -1976,7 +1976,7 @@ api.onEvent(value => {
     case 'failure': if (value.sessionId) {
       for (let index = extensionQueue.length - 1; index >= 0; index--) if (extensionQueue[index].sessionId === value.sessionId) extensionQueue.splice(index, 1);
       if (modalOwner?.sessionId === value.sessionId) closeModal(false);
-      const state = conversationOf(value.sessionId); state.error = safeError(value.message); state.busy = false;
+      const state = conversationOf(value.sessionId); state.error = safeError(value.message); state.busy = state.compacting = false;
       if (value.sessionId === activeId) {
         renderChrome();
         void refreshRecoveredInput(value.sessionId).catch(error => toast(safeError(error), 'error'));

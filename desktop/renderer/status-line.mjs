@@ -21,8 +21,8 @@ const toolWord = name => String(name ?? 'tool').replace(/[_-]+/g, ' ').trim().sl
 export function describeTurn({ state, session, busy = false, opening = false, waiting = false, goalPaused = false, now = Date.now() }) {
   const turn = Number.isFinite(state?.turnStarted) ? state.turnStarted : undefined;
   if (waiting) return { kind: 'waiting', text: 'Waiting for you' };
+  if (state?.compacting) return { kind: 'compacting', text: 'Making room in context', since: state.compactionStarted };
   if (busy) {
-    if (state?.compacting) return { kind: 'compacting', text: 'Making room in context', since: turn };
     const retry = state?.retry;
     if (retry) {
       const detail = [`attempt ${retry.attempt} of ${retry.maxAttempts}`, retry.reason].filter(Boolean).join(', ');

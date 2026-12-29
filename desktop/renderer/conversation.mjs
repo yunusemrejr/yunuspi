@@ -421,8 +421,9 @@ export function applyAgentEvent(state, event) {
       break;
     }
     case 'thinking_level_changed': if (typeof event.level === 'string') state.thinkingLevel = event.level; break;
-    case 'auto_compaction_start': state.compacting = true; break;
-    case 'auto_compaction_end': state.compacting = false; break;
+    // Often runs after the turn has ended, so it keeps its own start.
+    case 'compaction_start': Object.assign(state, { compacting: true, compactionStarted: Date.now() }); break;
+    case 'compaction_end': state.compacting = false; break;
     case 'auto_retry_start': {
       markRetried(state);
       const from = Date.now(), delay = Number.isFinite(event.delayMs) ? Math.min(Math.max(event.delayMs, 0), 3_600_000) : 0;
