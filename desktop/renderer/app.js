@@ -1,4 +1,4 @@
-import { createConversation, prependConversation, recentTools, stagePendingInput, settlePendingInput, applyAgentEvent, messageText, imageParts, toolIcon, toolLine, toolTrouble, duration, since, shortPath, kindIcon, workSummary, workBlocks, filesChanged, shortReason, stripTerminalSequences as strip, parseToolDiff } from './conversation.mjs';
+import { createConversation, prependConversation, recentTools, stagePendingInput, settlePendingInput, applyAgentEvent, messageText, imageParts, toolIcon, toolLine, toolTrouble, duration, since, shortPath, kindIcon, workSummary, workBlocks, firstShown, filesChanged, shortReason, stripTerminalSequences as strip, parseToolDiff } from './conversation.mjs';
 import { element, icon, markdown } from './markdown.mjs'; import { laneFor, laneInitials } from './lanes.mjs'; import { toolLanes } from './conversation.mjs';
 import { readCommand, goalFromStatus } from './command-lens.mjs';
 import { refreshSummary } from './catalog-refresh.mjs';
@@ -335,6 +335,7 @@ async function openSession(id, reload = false) {
       conversations.delete(oldest); views.get(oldest)?.nodes.clear(); cacheSize--;
     }
     opening = false; renderMessages(true); renderChrome(); renderActivity(); renderContext(); $('prompt').focus();
+    void completeFirstTurn(id, state);
     // Totals come from the transcript, so a reopened session shows its cost before the next turn ends.
     if (!result.passive) refreshStats(id);
     void refreshRecoveredInput(id).catch(error => { if (activeId === id) toast(safeError(error), 'error'); });
@@ -346,6 +347,30 @@ async function openSession(id, reload = false) {
   } finally {
     if (pendingView.replay === replay) clearHistoryReplay(pendingView);
   }
+}
+// Loads what stands before the oldest loaded message, back to the start of the turn it belongs to: a page holds 80
+// messages and a turn often has more. False when there was nothing to put it into.
+async function loadEarlier(id, state, { pages = Infinity, reopen = true } = {}) {
+  $('load-earlier').disabled = true;
+  try {
+    for (let turn = false; state.hasMore && !turn && pages > 0; pages--) {
+      const page = await api.history(id, state.historyBefore, state.historyRevision, state.historyAnchor);
+      if (activeId !== id || conversations.get(id) !== state) return false;
+      if (page.reset) { if (reopen) await openSession(id, true); return false; }
+      prependConversation(state, page.messages); state.historyBefore = page.before; state.historyAnchor = page.anchor; state.hasMore = page.hasMore;
+      turn = page.messages.some(message => message.role === 'user');
+    }
+    return true;
+  } catch (error) {
+    if (activeId !== id) return false;
+    throw error;
+  } finally { $('load-earlier').disabled = false; }
+}
+// A session opens on its last page, which can begin inside a turn; the rest of that turn follows behind the first paint.
+async function completeFirstTurn(id, state) {
+  if (!state.hasMore || state.messages[0]?.kind === 'user') return;
+  const loaded = await loadEarlier(id, state, { pages: 12, reopen: false }).catch(() => false);
+  if (loaded) { viewOf(id).loadingEarlier = true; renderMessages(); }
 }
 // The dock's status line. The words change only with the state, so the live region announces states; the counter
 // beside them is repainted by the shared ticker, and only while the line has something that counts.
@@ -678,7 +703,8 @@ function renderMessages(restore = false) {
   const scrollerTop = scroller.getBoundingClientRect().top;
   const anchor = [...$('messages').children].find(node => node.getBoundingClientRect().bottom > scrollerTop);
   const anchorTop = anchor?.getBoundingClientRect().top;
-  const visible = state.messages.slice(-view.limit).filter(message => message.kind !== 'assistant' || messageText(message) || imageParts(message).length || (Array.isArray(message.content) && message.content.some(part => part?.type === 'thinking' && part.thinking)));
+  const first = firstShown(state.messages, view.limit, state.hasMore);
+  const visible = state.messages.slice(first).filter(message => message.kind !== 'assistant' || messageText(message) || imageParts(message).length || (Array.isArray(message.content) && message.content.some(part => part?.type === 'thinking' && part.thinking)));
   const items = workBlocks(visible, state.busy);
   const keep = new Set(visible.map(m => m.key)); for (const item of items) keep.add(item.key);
   for (const [key, node] of view.nodes) if (!keep.has(key)) { node.remove(); view.nodes.delete(key); }
@@ -689,7 +715,7 @@ function renderMessages(restore = false) {
     const node = item.kind === 'work' ? renderWork(item, view) : renderMessage(item, view.nodes.get(item.key)); view.nodes.set(item.key, node);
     place(node, $('messages'), previous); previous = node;
   }
-  $('load-earlier').hidden = !state.hasMore && state.messages.length <= view.limit;
+  $('load-earlier').hidden = !state.hasMore && first === 0;
   renderChrome();
   if (restore) scroller.scrollTop = view.pinned ? scroller.scrollHeight : view.top;
   else if (view.loadingEarlier) {
@@ -2088,20 +2114,9 @@ $('conversation').addEventListener('scroll', () => {
 $('jump-bottom').onclick = scrollToLatest;
 $('load-earlier').onclick = () => tryAction(async () => {
   const id = activeId; if (!id) return;
-  const state = conversationOf(id), view = viewOf(id);
-  if (state.hasMore && state.messages.length <= view.limit) {
-    $('load-earlier').disabled = true;
-    try {
-      const page = await api.history(id, state.historyBefore, state.historyRevision, state.historyAnchor);
-      if (activeId !== id || conversations.get(id) !== state) return;
-      if (page.reset) { await openSession(id, true); return; }
-      prependConversation(state, page.messages); state.historyBefore = page.before; state.historyAnchor = page.anchor; state.hasMore = page.hasMore;
-    } catch (error) {
-      if (activeId !== id) return;
-      throw error;
-    } finally { $('load-earlier').disabled = false; }
-  }
-  view.limit += 80; view.loadingEarlier = true; if (activeId === id) renderMessages();
+  const state = conversationOf(id), view = viewOf(id), first = firstShown(state.messages, view.limit, state.hasMore), drawn = state.messages.length - first;
+  if (state.hasMore && first === firstShown(state.messages, Infinity, true) && !await loadEarlier(id, state)) return;
+  view.limit = drawn + 80; view.loadingEarlier = true; if (activeId === id) renderMessages();
 });
 $('sidebar-toggle').onclick = () => handleShortcut('sidebar');
 $('sidebar-close').onclick = $('sidebar-scrim').onclick = () => { setSidebar(false); $('sidebar-toggle').focus(); };
