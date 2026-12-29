@@ -1249,6 +1249,24 @@ export default function siblingsExtension(pi: ExtensionAPI, options: {directory?
 			try { release(); } catch {}
 		}
 	};
+	// The calls of one message are all prepared before any of them runs, so a later call must join the
+	// lock an earlier one holds: waiting for it could only end in the timeout.
+	const heldGitRoots = new Map<string, { calls: number; release: () => void }>();
+	const holdGitRoot = async (root: string, signal?: AbortSignal): Promise<(() => void) | undefined> => {
+		let held = heldGitRoots.get(root);
+		if (!held) {
+			const release = await acquireGitIndexLock(root, { signal });
+			if (!release) return undefined;
+			heldGitRoots.set(root, held = { calls: 0, release });
+		}
+		const joined = held;
+		joined.calls++;
+		return () => {
+			if (--joined.calls > 0) return;
+			heldGitRoots.delete(root);
+			joined.release();
+		};
+	};
 	const gitTrafficEnabled = () => {
 		try { return getHarnessConfigValue<boolean>("guards.git_traffic") !== false; }
 		catch { return process.env.PI_GIT_TRAFFIC_GUARD !== "off"; }
@@ -1275,7 +1293,7 @@ export default function siblingsExtension(pi: ExtensionAPI, options: {directory?
 						const releasers: Array<() => void> = [];
 						try {
 							for (const root of uniqueRoots) {
-								const release = await acquireGitIndexLock(root, { signal: ctx?.signal });
+								const release = await holdGitRoot(root, ctx?.signal);
 								if (release) releasers.push(release);
 							}
 						} catch (error) {
