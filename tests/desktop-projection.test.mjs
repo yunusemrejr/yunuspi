@@ -101,6 +101,9 @@ test('desktop live events drop redundant full-history/tool-update payloads but r
   assert.deepEqual(desktopEvent({ type: 'agent_end', messages: ['huge'] }), { type: 'agent_end' });
   assert.deepEqual(desktopEvent({ type: 'agent_end', messages: ['huge'], willRetry: true, reason: 'Fake is rate-limiting this model (429)' }), { type: 'agent_end', willRetry: true, reason: 'Fake is rate-limiting this model (429)' });
   assert.deepEqual(desktopEvent({ type: 'agent_end', willRetry: false }), { type: 'agent_end' });
+  const failed = { role: 'assistant', content: [{ type: 'text', text: 'huge' }], stopReason: 'error', errorMessage: 'Overloaded' };
+  assert.deepEqual(desktopEvent({ type: 'agent_end', messages: ['huge', failed] }), { type: 'agent_end', messages: [{ role: 'assistant', stopReason: 'error', errorMessage: 'Overloaded' }] });
+  assert.deepEqual(desktopEvent({ type: 'agent_end', messages: ['huge', failed], aborted: true }), { type: 'agent_end', aborted: true });
   assert.equal(desktopEvent({ type: 'tool_execution_update', toolName: 'read', toolCallId: 'call', partialResult: { details: { progress: [{ agent: 'scout' }] } } }), undefined);
   const partial = { details: { progress: [{ agent: 'scout', index: 0, status: 'running', toolCount: 1, currentTool: 'read', currentPath: '/workspace/src/main.mjs', task: 'private task' }] } };
   assert.deepEqual(desktopEvent({ type: 'tool_execution_update', toolName: 'subagent', toolCallId: 'scout-run', partialResult: partial }), {

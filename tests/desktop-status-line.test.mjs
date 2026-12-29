@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createConversation, applyAgentEvent, shortReason } from '../desktop/renderer/conversation.mjs';
 import { describeTurn, counterText, countdownLeft, isLive, lineName } from '../desktop/renderer/status-line.mjs';
 import { createTicker } from '../desktop/renderer/ticker.mjs';
+import { desktopEvent } from '../core/coding-agent/src/modes/rpc/desktop-projection.js';
 
 const feed = (state, ...events) => events.reduce((acc, event) => applyAgentEvent(acc, event), state);
 const line = (state, extra = {}) => describeTurn({ state, session: {}, busy: state.busy, ...extra });
@@ -63,6 +64,20 @@ test('a turn that ended is Done, Stopped or Failed, and a stored interruption ke
   assert.equal(line(finished, { goalPaused: true }).text, 'Paused', 'a paused goal ranks above Done');
   finished.ended = 'stopped';
   assert.equal(line(finished, { goalPaused: true }).text, 'Paused', 'and above Stopped');
+});
+
+test('a stopped and a failed turn still say so after the core has cut the events down for the app', () => {
+  const end = (stopReason, errorMessage, aborted) => {
+    const answer = { role: 'assistant', content: [{ type: 'text', text: 'Half an ans' }], stopReason, errorMessage };
+    return feed(createConversation(), ...[{ type: 'agent_start' }, { type: 'message_start', message: answer }, { type: 'message_end', message: answer },
+      { type: 'agent_end', messages: [{ role: 'user', content: 'go' }, answer], willRetry: false, ...(aborted && { aborted }) }, { type: 'agent_settled' }].map(desktopEvent));
+  };
+  const stopped = end('aborted', 'Request was aborted', true);
+  assert.equal(line(stopped).text, 'Stopped');
+  assert.equal(stopped.error, '', 'stopping a turn is not a failure to report');
+  const failed = end('error', 'Provider overloaded (529)');
+  assert.deepEqual([line(failed).text, line(failed).detail, failed.error], ['Failed', 'provider overloaded', 'Provider overloaded (529)']);
+  assert.equal(line(end('stop')).text, 'Done');
 });
 
 test('a provider error is cut to the few words that say why', () => {
