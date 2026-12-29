@@ -1154,8 +1154,8 @@ Tool names come from literal registrations and source-owned factory definitions,
 - `creative_direct` — [`agent/extensions/art-direction.ts`](../agent/extensions/art-direction.ts) (line 533; factory)
 - `deliverable_check` — [`agent/extensions/deliverables.ts`](../agent/extensions/deliverables.ts) (line 135; literal)
 - `fetch_content` — [`agent/extensions/pi-web-access/index.ts`](../agent/extensions/pi-web-access/index.ts) (line 29; configured-default)
-- `flag_raise` — [`agent/extensions/antisabotage-flags.ts`](../agent/extensions/antisabotage-flags.ts) (line 117; literal)
-- `flag_vote` — [`agent/extensions/antisabotage-flags.ts`](../agent/extensions/antisabotage-flags.ts) (line 173; literal)
+- `flag_raise` — [`agent/extensions/antisabotage-flags.ts`](../agent/extensions/antisabotage-flags.ts) (line 118; literal)
+- `flag_vote` — [`agent/extensions/antisabotage-flags.ts`](../agent/extensions/antisabotage-flags.ts) (line 174; literal)
 - `get_search_content` — [`agent/extensions/pi-web-access/index.ts`](../agent/extensions/pi-web-access/index.ts) (line 30; configured-default)
 - `git_info` — [`agent/extensions/git-tools.ts`](../agent/extensions/git-tools.ts) (line 399; literal)
 - `github_search` — [`agent/extensions/pi-web-access/github-search.ts`](../agent/extensions/pi-web-access/github-search.ts) (line 421; literal)
@@ -1242,7 +1242,7 @@ Tool names come from literal registrations and source-owned factory definitions,
 
 ### Literal slash commands
 
-- /antisabotage — [`agent/extensions/antisabotage-flags.ts`](../agent/extensions/antisabotage-flags.ts) (line 233)
+- /antisabotage — [`agent/extensions/antisabotage-flags.ts`](../agent/extensions/antisabotage-flags.ts) (line 234)
 - /bg — [`agent/extensions/pi-background-tasks/src/extension.ts`](../agent/extensions/pi-background-tasks/src/extension.ts) (line 646)
 - /bg-clear — [`agent/extensions/pi-background-tasks/src/extension.ts`](../agent/extensions/pi-background-tasks/src/extension.ts) (line 680)
 - /budget — [`agent/extensions/cost-governor.ts`](../agent/extensions/cost-governor.ts) (line 1248)
@@ -1253,7 +1253,7 @@ Tool names come from literal registrations and source-owned factory definitions,
 - /effort — [`agent/extensions/thinking.ts`](../agent/extensions/thinking.ts) (line 49)
 - /errors — [`agent/extensions/session-signals.ts`](../agent/extensions/session-signals.ts) (line 1178)
 - /export-json — [`agent/extensions/session-export-json.ts`](../agent/extensions/session-export-json.ts) (line 72)
-- /flag — [`agent/extensions/antisabotage-flags.ts`](../agent/extensions/antisabotage-flags.ts) (line 248)
+- /flag — [`agent/extensions/antisabotage-flags.ts`](../agent/extensions/antisabotage-flags.ts) (line 249)
 - /goal — [`agent/extensions/goal.ts`](../agent/extensions/goal.ts) (line 668)
 - /google-account — [`agent/extensions/pi-web-access/index.ts`](../agent/extensions/pi-web-access/index.ts) (line 109)
 - /graph — [`agent/extensions/lib/project-intelligence-impl.ts`](../agent/extensions/lib/project-intelligence-impl.ts) (line 804)
@@ -1303,7 +1303,7 @@ Tool names come from literal registrations and source-owned factory definitions,
 - /team — [`agent/extensions/team-command.ts`](../agent/extensions/team-command.ts) (line 585)
 - /turns — [`agent/extensions/session-turns.ts`](../agent/extensions/session-turns.ts) (line 73)
 - /used — [`agent/extensions/session-signals.ts`](../agent/extensions/session-signals.ts) (line 1158)
-- /vanilla — [`agent/extensions/antisabotage-flags.ts`](../agent/extensions/antisabotage-flags.ts) (line 218)
+- /vanilla — [`agent/extensions/antisabotage-flags.ts`](../agent/extensions/antisabotage-flags.ts) (line 219)
 - /websearch — [`agent/extensions/pi-web-access/index.ts`](../agent/extensions/pi-web-access/index.ts) (line 107)
 
 ### Dynamic command owners
