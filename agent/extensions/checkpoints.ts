@@ -851,9 +851,10 @@ export default function checkpointsExtension(pi: ExtensionAPI) {
 			if (SHADOW || gateAsks || verifyNudged || userForbidsChecks() || process.env.PI_SUBAGENT_CHILD === "1" || runMutations === 0 || s.editsSinceCommand === 0) return;
 			if (ctx?.signal?.aborted || ctx?.hasPendingMessages?.() || ctx?.isIdle?.() === false || isSessionStopped(ctx)) return;
 			verifyNudged = true;
+			// Not "checkpoints": the context hook drops that type, and the request would then carry nothing new.
 			await pi.sendMessage({
-				customType: "checkpoints",
-				content: `[checkpoints] This run made ${s.editsSinceCommand} change(s) and no check has passed since. Before reporting, run the one check that proves the change (the focused test, the program, the rendered page), or say plainly that it is unverified.`,
+				customType: "checkpoint-verify",
+				content: `[checkpoints] This run made ${s.editsSinceCommand} change(s) and no check has passed since. Before reporting, run the one check that proves the change (the focused test, the program, the rendered page), or say plainly that it is unverified. Then write the final message for the owner again: the result they asked for first, then what the check showed.`,
 				display: false,
 			}, { deliverAs: "followUp", triggerTurn: true });
 		} catch { /* a reminder never breaks settling */ }
