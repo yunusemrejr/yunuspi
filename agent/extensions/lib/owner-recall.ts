@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { redactSecrets } from "./memory-redaction.ts";
+import { redactSecrets, secretRedactor } from "./memory-redaction.ts";
 
 export type RecallItem = { id: string; text: string };
 const LIMIT = 6000;
@@ -13,6 +13,8 @@ export function buildOwnerRecall(items: RecallItem[], excluded: ReadonlySet<stri
   const seen = new Set(visible);
   const selected: (RecallItem & { index: number })[] = [];
   const omitted: (RecallItem & { index: number })[] = [];
+  // This runs before every model request, over every message the user sent in the session.
+  const redact = secretRedactor();
   let used = 0;
   let first = true;
   for (let i = items.length - 1; i >= 0; i--) {
@@ -20,7 +22,7 @@ export function buildOwnerRecall(items: RecallItem[], excluded: ReadonlySet<stri
     const key = recallKey(item.text);
     if (excluded.has(key) || seen.has(key) || !item.text.trim()) continue;
     seen.add(key);
-    let text = redactSecrets(item.text);
+    let text = redact(item.text);
     if (first && text.length > LIMIT) text = text.slice(0, 3500) + SHORTENED + text.slice(-2000);
     first = false;
     if (used + text.length <= LIMIT) {
