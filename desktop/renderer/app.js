@@ -530,12 +530,41 @@ function toolBody(message, details, diff) {
   details.addEventListener('toggle', () => { if (details.open) fill(); });
   return body;
 }
+// Gives `parent` these children, keeping each old one that already looks the same. An answer that streams in only
+// grows at its end, so what stands above keeps its nodes: selected text, a scrolled code block or a button being
+// pressed survives the next piece of text, and only what changed is laid out again.
+function keepChildren(parent, nodes) {
+  nodes.forEach((node, index) => {
+    const old = parent.childNodes[index];
+    if (!old) parent.append(node); else if (old !== node && !old.isEqualNode(node)) old.replaceWith(node);
+  });
+  while (parent.childNodes.length > nodes.length) parent.lastChild.remove();
+}
+// Text that only grew is added to, so a selection in it stays.
+function growText(node, text) {
+  const shown = node.firstChild;
+  if (shown?.nodeType === Node.TEXT_NODE && text.startsWith(shown.data)) shown.appendData(text.slice(shown.length)); else node.textContent = text;
+}
+function renderAnswer(node, message) {
+  const label = element('div', 'assistant-label'), rat = element('img'); rat.src = 'assets/rat-small.svg'; rat.alt = ''; label.append(rat, element('span', '', 'YunusPi'));
+  const parts = [label], thinking = Array.isArray(message.content) ? message.content.filter(p => p?.type === 'thinking' && p.thinking).map(p => p.thinking).join('\n') : '';
+  if (thinking) {
+    let details = node.querySelector(':scope > .thinking');
+    if (!details) { details = element('details', 'thinking'); details.append(element('summary', '', 'Thought process'), element('div', 'thinking-body')); }
+    growText(details.lastElementChild, thinking.slice(0, 24000)); parts.push(details);
+  }
+  const body = node.querySelector(':scope > .prose') ?? element('div', 'prose');
+  keepChildren(body, [...markdown(messageText(message).slice(0, 500_000), url => tryAction(() => api.openExternal(url))).childNodes]); parts.push(body);
+  if (imageParts(message).length) parts.push(imageNodes(imageParts(message)));
+  if (message.error) parts.push(message.retried ? element('p', 'retried-hint', `Interrupted (${shortReason(message.error) || 'error'}), so the answer was tried again.`) : element('p', 'empty-hint', strip(message.error)));
+  keepChildren(node, parts);
+}
 function renderMessage(message, existing) {
   const node = existing || element('article', `message ${message.goal ? `goal-${message.goal.type}` : message.kind}${motion.entranceClass(message, !opening)}`);
   node.dataset.key = message.key;
   if (String(message.revision) === node.dataset.revision && existing) return node;
+  if (message.kind === 'assistant') { node.dataset.revision = String(message.revision); renderAnswer(node, message); return node; }
   const wasOpen = node.querySelector('details')?.open;
-  const oldDetails = node.querySelector('.thinking')?.open;
   const laneFocused = node.querySelector('.lane-card > summary') === document.activeElement;
   node.replaceChildren(); node.dataset.revision = String(message.revision);
   if (message.kind === 'tool') {
@@ -613,15 +642,6 @@ function renderMessage(message, existing) {
       const restore = element('button', 'quiet-button', 'Not sent · restore draft');
       restore.onclick = () => setEditorDraft(activeId, messageText(message) + ($('prompt').value ? `\n\n${$('prompt').value}` : ''), true); node.append(restore);
     }
-  } else if (message.kind === 'assistant') {
-    const label = element('div', 'assistant-label'); const rat = element('img'); rat.src = 'assets/rat-small.svg'; rat.alt = ''; label.append(rat, element('span', '', 'YunusPi')); node.append(label);
-    const thinking = Array.isArray(message.content) ? message.content.filter(p => p?.type === 'thinking' && p.thinking).map(p => p.thinking).join('\n') : '';
-    if (thinking) {
-      const details = element('details', 'thinking'); details.open = oldDetails || false; details.append(element('summary', '', 'Thought process'), element('div', 'thinking-body', thinking.slice(0, 24000))); node.append(details);
-    }
-    const body = element('div', 'prose'); body.append(markdown(messageText(message).slice(0, 500_000), url => tryAction(() => api.openExternal(url)))); node.append(body);
-    if (imageParts(message).length) node.append(imageNodes(imageParts(message)));
-    if (message.error) node.append(message.retried ? element('p', 'retried-hint', `Interrupted (${shortReason(message.error) || 'error'}), so the answer was tried again.`) : element('p', 'empty-hint', strip(message.error)));
   } else {
     if (messageText(message)) node.append(element('p', '', strip(messageText(message))));
     if (imageParts(message).length) node.append(imageNodes(imageParts(message)));
