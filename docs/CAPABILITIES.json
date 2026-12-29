@@ -2912,7 +2912,7 @@
       {
         "name": "antisabotage",
         "source": "agent/extensions/antisabotage-flags.ts",
-        "line": 233
+        "line": 234
       },
       {
         "name": "bg",
@@ -2967,7 +2967,7 @@
       {
         "name": "flag",
         "source": "agent/extensions/antisabotage-flags.ts",
-        "line": 248
+        "line": 249
       },
       {
         "name": "goal",
@@ -3217,7 +3217,7 @@
       {
         "name": "vanilla",
         "source": "agent/extensions/antisabotage-flags.ts",
-        "line": 218
+        "line": 219
       },
       {
         "name": "websearch",
@@ -3410,13 +3410,13 @@
       {
         "name": "flag_raise",
         "source": "agent/extensions/antisabotage-flags.ts",
-        "line": 117,
+        "line": 118,
         "kind": "literal"
       },
       {
         "name": "flag_vote",
         "source": "agent/extensions/antisabotage-flags.ts",
-        "line": 173,
+        "line": 174,
         "kind": "literal"
       },
       {
@@ -3871,13 +3871,13 @@
       {
         "name": "flag_raise",
         "source": "agent/extensions/antisabotage-flags.ts",
-        "line": 117,
+        "line": 118,
         "kind": "literal"
       },
       {
         "name": "flag_vote",
         "source": "agent/extensions/antisabotage-flags.ts",
-        "line": 173,
+        "line": 174,
         "kind": "literal"
       },
       {

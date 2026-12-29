@@ -260,7 +260,7 @@ function claimOwnerIsDead(owner: ExternalJobClaimOwner | undefined): boolean {
 	const alive = processIsAlive(owner.pid);
 	if (alive === false) return true;
 	if (alive !== true || !owner.processStartIdentity) return false;
-	const currentIdentity = processStartIdentity(owner.pid);
+	const currentIdentity = processStartKey(owner.pid, false);
 	return currentIdentity !== undefined && currentIdentity !== owner.processStartIdentity;
 }
 

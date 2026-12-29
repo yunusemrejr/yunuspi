@@ -14,6 +14,7 @@
  * Electron Desktop GUI (Context panel widget + conversation notice + native modal clarification dialog).
  */
 import * as fs from "node:fs";
+import * as path from "node:path";
 import { renderHarnessNotice, messageText } from "./lib/harness-notice.ts";
 import { isProviderPolicyRefusal } from "./lib/provider-refusal.ts";
 import {

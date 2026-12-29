@@ -256,3 +256,21 @@ describe("YunusPi Anti-Sabotage sleeping layer & TUI/Desktop visibility", () => 
 		}
 	});
 });
+
+it("the tool_result hook accepts the relative paths models send to read, write and edit", () => {
+	const sb = mkSandbox();
+	try {
+		fs.writeFileSync(path.join(sb.ws, "app.ts"), "export const a = 1;\n");
+		const hooks = {};
+		antiSabotageFlagsExtension({ on: (name, handler) => { hooks[name] = handler; } });
+		const ctx = { cwd: sb.ws, sessionManager: { getSessionId: () => "relative-path-session" } };
+		const content = [{ type: "text", text: "export const a = 1;\n" }];
+		for (const event of [
+			{ toolName: "read", input: { path: "app.ts" }, content },
+			{ toolName: "write", input: { path: "app.ts", content: "export const a = 2;\n" }, content: [] },
+			{ toolName: "edit", input: { path: "app.ts", edits: [{ oldText: "a", newText: "b" }] }, content: [] },
+		]) assert.doesNotThrow(() => hooks.tool_result(event, ctx), event.toolName);
+	} finally {
+		sb.cleanup();
+	}
+});
