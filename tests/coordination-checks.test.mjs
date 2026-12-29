@@ -15,6 +15,7 @@ import {emitSessionShutdownEvent} from '../core/coding-agent/src/core/extensions
 
 const scratch=fs.mkdtempSync(path.join(os.tmpdir(),'coordination-checks-'));
 const {default:coordinate}=await import('../agent/extensions/siblings.ts');
+const {acquireGitIndexLock}=await import('../agent/extensions/lib/git-traffic.ts');
 const directory=path.join(scratch,'bridge');
 process.on('exit',()=>fs.rmSync(scratch,{recursive:true,force:true}));
 const quote=text=>"'"+text.replaceAll("'","'\\''")+"'";
@@ -172,4 +173,28 @@ test('real SDK prepares, runs normal native bash and publishes the canonical exe
   const receipt=receipts[1];assert.equal(receipt.toolCallId,'call-5');assert.equal(receipt.outcome,'exit-zero');assert.equal(receipt.sourceStatus,'current');
   assert.equal(receipt.sessionId,session.sessionManager.getSessionId());
  }finally{if(session){await emitSessionShutdownEvent(session.extensionRunner,{type:'session_shutdown',reason:'exit'});session.dispose();}}
+});
+
+test('git commands of one message share the lock instead of waiting for each other, and a peer waits for all of them',async()=>{
+ const cwd=fs.realpathSync(fs.mkdtempSync(path.join(scratch,'git-lock-')));execFileSync('git',['init','-q',cwd]);
+ const previous=process.env.PI_CODING_AGENT_DIR;process.env.PI_CODING_AGENT_DIR=path.join(cwd,'agent');
+ const a=fixture(cwd,'lock-alpha'),b=fixture(cwd,'lock-bravo');await a.fire('session_start');await b.fire('session_start');
+ const peerCanLock=async()=>{const release=await acquireGitIndexLock(cwd,{timeoutMs:60});release?.();return Boolean(release);};
+ const call=(name,id)=>a.fire(name,{toolName:'bash',toolCallId:id,input:{command:`git add ${id}`},content:[]});
+ try{
+  const started=Date.now();
+  // The agent loop prepares every call of a message before it runs the first.
+  await call('tool_call','one');await call('tool_call','two');
+  assert.ok(Date.now()-started<10_000,`the second call waited ${Date.now()-started} ms for the first, which had not run yet`);
+  assert.equal(await peerCanLock(),false);
+  await call('tool_result','one');await call('tool_execution_end','one');
+  assert.equal(await peerCanLock(),false,'the second command still needs it');
+  await call('tool_result','two');
+  assert.equal(await peerCanLock(),true);
+  await call('tool_call','three');await a.fire('turn_end');
+  assert.equal(await peerCanLock(),true,'the end of the turn leaves nothing locked');
+ }finally{
+  await a.fire('session_shutdown');await b.fire('session_shutdown');
+  if(previous===undefined)delete process.env.PI_CODING_AGENT_DIR;else process.env.PI_CODING_AGENT_DIR=previous;
+ }
 });
