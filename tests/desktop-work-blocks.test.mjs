@@ -269,3 +269,15 @@ test('earlier history pages merge their diff into a tool step already live', () 
   assert.equal(edits[0].diff, '+2 x');
   assert.equal(edits[0].firstChangedLine, 2);
 });
+
+test("a harness line after the answer does not fold the answer away", () => {
+  const state = threeToolRun(), answer = state.messages.at(-1);
+  assert.equal(answer.kind, "assistant");
+  applyAgentEvent(state, { type: "message_start", message: { role: "custom", customType: "harness-activity", display: true, details: { label: "Project memory", detail: "indexed", status: "ok" } } });
+  const kinds = () => workBlocks(state.messages, false).map(item => item.kind);
+  const [work, shown, activity] = workBlocks(state.messages, false).slice(-3);
+  assert.deepEqual([work.kind, shown, activity.kind], ["work", answer, "activity"]);
+  assert.ok(!work.steps.includes(answer));
+  applyAgentEvent(state, { type: "message_start", message: { role: "user", content: "And then?" } });
+  assert.deepEqual(kinds().slice(-4), ["work", "assistant", "activity", "user"], "nor when the next message comes");
+});

@@ -178,7 +178,8 @@ export function workSummary(steps, live = false) {
 /**
  * Folds what the agent did between two things the user reads into one block: its tool calls, the
  * harness lines and the short lines the model wrote on the way. What the model wrote last, after its
- * last tool, is the answer and stays outside. While the turn runs (`busy`) nothing is the answer yet.
+ * last tool, is the answer and stays outside, with any harness lines that follow it. While the turn runs (`busy`)
+ * nothing is the answer yet.
  * A stretch without a tool call is plain conversation and is left as it is, and a block of one or two
  * calls is `bare`: its rows need no header to sum them up.
  */
@@ -186,11 +187,16 @@ export function workBlocks(messages, busy = false) {
   const items = []; let steps = [];
   const flush = live => {
     if (!steps.length) return;
-    const tools = steps.filter(step => step.kind === 'tool').length, last = steps.at(-1);
-    const answer = tools && !live && last.kind === 'assistant' && (messageText(last) || imageParts(last).length) ? steps.pop() : null;
+    const tools = steps.filter(step => step.kind === 'tool').length;
+    let end = steps.length;
+    if (tools && !live) {
+      const at = steps.findLastIndex(step => step.kind !== 'activity'), last = steps[at];
+      if (last.kind === 'assistant' && (messageText(last) || imageParts(last).length)) end = at;
+    }
+    const after = steps.splice(end);
     if (tools) items.push({ kind: 'work', key: `work:${steps[0].key}`, steps, live, bare: tools < 3 });
     else items.push(...steps);
-    if (answer) items.push(answer);
+    items.push(...after);
     steps = [];
   };
   for (const message of messages) {
