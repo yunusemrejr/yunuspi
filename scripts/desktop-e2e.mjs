@@ -1346,7 +1346,8 @@ try {
   await electron.close(); electron = null;
 
   // A turn of 70 steps is longer than the page of history a session opens with.
-  const longTurn = SessionManager.open(path.join(store.transcriptDirectory(crashed.id), fs.readdirSync(store.transcriptDirectory(crashed.id)).find(name => name.endsWith('.jsonl'))));
+  const crashedTranscripts = new SessionStore(dataDir, { harnessVersion: version }).transcriptDirectory(crashed.id);
+  const longTurn = SessionManager.open(path.join(crashedTranscripts, fs.readdirSync(crashedTranscripts).find(name => name.endsWith('.jsonl'))));
   const model = { api: 'openai-completions', provider: 'desktop-example', model: 'desktop-fixture', usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
   longTurn.appendMessage({ role: 'user', content: 'Read all seventy files', timestamp: Date.now() });
   for (let step = 0; step < 70; step++) {
