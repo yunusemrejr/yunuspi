@@ -63,6 +63,7 @@ import {
 	type PermissionRules,
 } from "./permissions.ts";
 import { PI_GIT_AUTHORITY_ENV } from "../../../../lib/git-authority.ts";
+import { findLocalLauncher } from "../../../../lib/local-cli.ts";
 import type { TeamRole } from "../../../../lib/team.ts";
 import { decodeSubagentModelRouteCandidate, encodeSubagentModelRouteCandidate, SUBAGENT_MODEL_ROUTE_CANDIDATE_ENV, type ModelRouteCandidate } from "../../shared/model-route.ts";
 import {
@@ -595,13 +596,16 @@ export function resolvePiLaunchToolPlan(
 	// legacy plumbing, not a user demand for an external intercom provider;
 	// a lone intercom entry stays strictly required (#1207).
 	const legacySupervisorPairing = effectiveDeclaredBuiltinTools.includes("contact_supervisor");
+	// yunwiki registers only where its launcher is installed. Every built-in agent lists it, so without the
+	// launcher it is an extra this machine lacks, not a reason to fail finished work. It stays in the allowlist.
+	const absentOptionalTool = (tool: string) => tool === "yunwiki" && !findLocalLauncher("yunwiki");
 	const requiredChildTools = explicitToolAllowlist
 		? [
 				...new Set([
 					...(input.tools !== undefined ? effectiveDeclaredBuiltinTools : []),
 					...(input.mcpDirectTools?.length ? effectiveMcpTools : []),
 					...internalTools,
-				].filter((tool) => tool !== "contact_supervisor" && (!legacySupervisorPairing || tool !== "intercom"))),
+				].filter((tool) => tool !== "contact_supervisor" && (!legacySupervisorPairing || tool !== "intercom") && !absentOptionalTool(tool))),
 			]
 		: [];
 	const permSystemExt = capabilityCeiling?.denyExtensions
