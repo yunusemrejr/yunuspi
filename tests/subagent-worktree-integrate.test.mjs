@@ -123,6 +123,7 @@ test("the static subagent description explains worktree integration without grow
 	assert.match(DEFAULT_SUBAGENT_TOOL_DESCRIPTION, /worktree:true.*worktree.integrate \(check, then apply\)/);
 });
 
+// Newer git names the file: "corrupt patch at /tmp/b.patch:6" instead of "at line 6".
 const CORRUPT_PATCH = "diff --git a/b.txt b/b.txt\n--- a/b.txt\n+++ b/b.txt\n@@ -1 +1 @@\n-base\n";
 
 test("a corrupt patch is a failure, not a collision: check continues, apply stops and names what was applied", t => {
@@ -132,9 +133,9 @@ test("a corrupt patch is a failure, not a collision: check continues, apply stop
 		dir => write(dir, "image.bin", Buffer.from([0, 9, 9])),
 	]);
 	fs.writeFileSync(diffs[1].patchPath, CORRUPT_PATCH);
-	assert.match(integrate("check"), /Task 1: applies\nTask 2: failed: error: corrupt patch at line \d+\nTask 3: applies/);
+	assert.match(integrate("check"), /Task 1: applies\nTask 2: failed: error: corrupt patch at (?:line |.+:)\d+\nTask 3: applies/);
 	const report = integrate("apply");
-	assert.match(report, /Task 1: applied\nTask 2: failed: error: corrupt patch at line \d+\nStopped at Task 2; applied before it: Task 1\. Not attempted: Task 3\. Inspect the working tree/);
+	assert.match(report, /Task 1: applied\nTask 2: failed: error: corrupt patch at (?:line |.+:)\d+\nStopped at Task 2; applied before it: Task 1\. Not attempted: Task 3\. Inspect the working tree/);
 	assert.doesNotMatch(report, /Task 3: applied|collides|worktree\.discard/);
 	assert.equal(read(cwd, "a.txt"), "first\n");
 	assert.equal(read(cwd, "b.txt"), "base\n");
