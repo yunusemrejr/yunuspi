@@ -27,8 +27,10 @@ async function fakeSignedInHome(t) {
   db.exec("CREATE TABLE cookies(host_key TEXT, name TEXT, value TEXT, path TEXT, expires_utc INTEGER, encrypted_value BLOB)");
   db.prepare("INSERT INTO cookies VALUES('example.test','sid','','/',0,?)").run(Buffer.concat([Buffer.from("v11"), Buffer.alloc(48, 7)]));
   db.close();
-  const before = { HOME: process.env.HOME, PATH: process.env.PATH };
-  t.after(() => Object.assign(process.env, before));
+  const before = { HOME: process.env.HOME, PATH: process.env.PATH }, browsers = process.env.PLAYWRIGHT_BROWSERS_PATH;
+  t.after(() => { Object.assign(process.env, before); if (browsers === undefined) delete process.env.PLAYWRIGHT_BROWSERS_PATH; });
+  // Playwright's own Chromium is found under the real home (the weekly run uses it).
+  process.env.PLAYWRIGHT_BROWSERS_PATH ??= path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache"), "ms-playwright");
   process.env.HOME = home;
   process.env.PATH = path.join(home, "no-programs");
   return home;
