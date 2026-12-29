@@ -112,6 +112,22 @@ test('a busy CPU delays a shell command briefly and runs it; memory running out 
   }
   assert.equal(memoryStarved(busyCpu.metrics), false);
 });
+test('a busy CPU delays a subagent briefly and starts it; memory running out still refuses', async t => {
+  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'pressure-child-')); t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));
+  const at = (extra) => ({ level: 'critical', metrics: { ...metrics, ...extra }, sampledAt: Date.now() });
+  const start = (pressureSampler, waitMs) => acquireChildAdmission({ directory, capacity: 3, waitMs, pressureSampler });
+  const started = Date.now();
+  const busy = await start(() => at({ psiCpuSome10: 98.7, cpuLoadRatio: 1.7 }), 10_000);
+  assert.equal(busy.kind, 'admitted', busy.error);
+  assert.ok(Date.now() - started >= 1_000 && Date.now() - started < 6_000, `the pause is short: ${Date.now() - started} ms`);
+  busy.lease.release();
+  const starved = await start(() => at({ psiCpuSome10: 98.7, memUsedPct: 95 }), 60);
+  assert.equal(starved.kind, 'capacity');
+  assert.match(starved.error, /waiting for critical host pressure/);
+  let sample = 0; // Memory runs out during the pause: the whole wait applies again.
+  const later = await start(() => at(sample++ ? { memAvailableMb: 900 } : { psiCpuSome10: 98.7 }), 2_300);
+  assert.equal(later.kind, 'capacity');
+});
 test('pressure off bypasses sampling decisions and admission overrides preserve capacity', async t => {
   const directory=fs.mkdtempSync(path.join(os.tmpdir(),'pressure-off-')); t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));
   const prior=process.env.PI_SYSTEM_PRESSURE;
