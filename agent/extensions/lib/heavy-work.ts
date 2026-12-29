@@ -6,6 +6,7 @@
  */
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
+import { cpus } from "node:os";
 import path from "node:path";
 import { writeJsonAtomicDurable } from "./durable-fs.ts";
 import { loadHarnessConfig } from "./harness-config.ts";
@@ -175,11 +176,23 @@ export function machineWorkers(dir = heavyDir(), env: NodeJS.ProcessEnv = proces
 	return { machine: liveHeavy(dir).filter((record) => record.kind === "worker").length, limit: heavyLimits(1, env).workers };
 }
 
+/**
+ * The part of the processor that is free now, 0 to 1. The load average still remembers a job for minutes after it
+ * ended. Idle ticks are compared with the clock, so processors that wait for the disk do not count as free.
+ */
+export async function idleShare(sleep: (ms: number) => Promise<unknown>, read: () => { times: { idle: number } }[] = cpus, now: () => number = () => performance.now()): Promise<number> {
+	const idle = () => read().reduce((sum, cpu) => sum + cpu.times.idle, 0);
+	const began = now(), before = idle();
+	await sleep(250);
+	const elapsed = now() - began;
+	return elapsed > 0 ? Math.min(1, Math.max(0, (idle() - before) / (elapsed * Math.max(1, read().length)))) : 0;
+}
+
 export interface HeavyTurn { handle?: HeavyHandle; note?: string }
 /** Waits for a turn when the command is heavy, then registers it. The note says what the machine was busy with. */
 export async function heavyTurn(command: string, options: {
 	signal?: AbortSignal; dir?: string; cores: number; env?: NodeJS.ProcessEnv;
-	sampler?: () => SystemPressureSnapshot; sleep?: (ms: number) => Promise<unknown>; now?: () => number;
+	sampler?: () => SystemPressureSnapshot; sleep?: (ms: number) => Promise<unknown>; now?: () => number; idle?: () => Promise<number>;
 }): Promise<HeavyTurn> {
 	const env = options.env ?? process.env;
 	const what = env.PI_SYSTEM_PRESSURE === "off" ? undefined : heavyWhat(command);
@@ -188,13 +201,15 @@ export async function heavyTurn(command: string, options: {
 	const limits = heavyLimits(options.cores, env);
 	const sampler = options.sampler ?? (() => sampleSystemPressure());
 	const sleep = options.sleep ?? ((ms: number) => delay(ms, undefined, { signal: options.signal }).catch(() => undefined));
+	const idle = options.idle ?? (() => idleShare(sleep));
 	let blocked = "";
 	for (;;) {
 		const { metrics } = sampler();
+		const loaded = metrics.cpuLoadRatio >= limits.loadPerCore && await idle() < 0.5;
 		const others = liveHeavy(options.dir, now()).filter((record) => record.kind === "shell");
 		blocked = [
 			others.length >= limits.heavy ? `${others.length} heavy ${others.length === 1 ? "job runs" : "jobs run"} already (${others.slice(0, 3).map((record) => `${record.harness} ${record.what} ${Math.max(0, Math.round((now() - record.started) / 60_000))} min`).join(", ")})` : "",
-			metrics.cpuLoadRatio >= limits.loadPerCore ? `load ${metrics.cpuLoadRatio.toFixed(1)} per core` : "",
+			loaded ? `load ${metrics.cpuLoadRatio.toFixed(1)} per core` : "",
 			100 - metrics.memUsedPct < limits.minFreePct ? `${Math.round(100 - metrics.memUsedPct)}% memory free` : "",
 		].filter(Boolean).join(", ");
 		const left = limits.waitMs - (now() - began);
