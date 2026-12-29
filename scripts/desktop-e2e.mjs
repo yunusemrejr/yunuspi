@@ -649,6 +649,17 @@ try {
   await page.locator('#archive-view').click(); await open(second.id);
   assert.match(await page.locator('#messages').innerText(), /alpha-session-two/);
   check('archive, restore and reopening retain the conversation');
+  await page.locator('#prompt').click();
+  await page.keyboard.type('/models ');
+  await page.keyboard.press('Enter');
+  await page.locator('#dialog[open] .dialog-search').waitFor();
+  await page.locator('#dialog .dialog-search').click();
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.getElementById('dialog').open);
+  await page.keyboard.type('typed at once');
+  assert.equal(await page.locator('#prompt').inputValue(), 'typed at once');
+  await page.locator('#prompt').fill('');
+  check('the composer takes typing as soon as a dialog with a text field closes');
   await page.locator('#prompt').fill('/desktop-b');
   await page.waitForSelector('#command-menu:not([hidden]) .command-option.boost', { timeout: 30_000 });
   assert.match(await page.locator('#command-menu .command-group').first().innerText(), /Standards/);
