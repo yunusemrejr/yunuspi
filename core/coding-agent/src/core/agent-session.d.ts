@@ -493,6 +493,8 @@ export declare class AgentSession {
      */
     abort(options?: { reason?: string }): Promise<void>;
     waitForIdle(): Promise<void>;
+    /** Wait for the runs extensions have started, such as the one /goal starts without awaiting it. */
+    waitForExtensionRuns(): Promise<void>;
     private _emitModelSelect;
     /**
      * Set model directly.

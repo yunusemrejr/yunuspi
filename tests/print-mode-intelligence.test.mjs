@@ -13,7 +13,7 @@ import { collectSessionCost } from "../core/coding-agent/src/core/session-accoun
 
 // Exercise actual print mode, SDK, AgentSession, extension delivery, and runtime
 // disposal. Only the external provider transport is simulated.
-async function fixture(t, { stopReason = "stop", history = false, verify = false } = {}) {
+async function fixture(t, { stopReason = "stop", history = false, verify = false, commandRun = false } = {}) {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "print-intelligence-"));
   t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
   const settingsManager = SettingsManager.inMemory({ compaction: { enabled: false, keepRecentTokens: 0 }, retry: { enabled: false } });
@@ -28,6 +28,13 @@ async function fixture(t, { stopReason = "stop", history = false, verify = false
           { deliverAs: "followUp", triggerTurn: true });
       });
       api.registerCommand("fixture-compact", { handler: () => session.compact() });
+      // As /goal does: the handler returns once its message is sent, and settle hooks add follow-up runs.
+      if (commandRun) {
+        api.registerCommand("fixture-run", { handler: () => { api.sendUserMessage("Do the work"); } });
+        for (const at of [1, 2]) api.on("agent_settled", async () => {
+          if (requests === at) await api.sendMessage({ customType: "fixture-follow-up", content: `Follow-up ${at}`, display: false }, { deliverAs: "followUp", triggerTurn: true });
+        });
+      }
       if (!verify) api.on("agent_end", () => api.sendMessage({ customType: "prompt-analysis", content: "Advisory analysis finished.",
         display: true, excludeFromContext: true }, { triggerTurn: false }));
       api.on("session_shutdown", () => {
@@ -54,7 +61,7 @@ async function fixture(t, { stopReason = "stop", history = false, verify = false
     getAuth: async () => ({ auth: { apiKey: ["synthetic", "fixture"].join("-") } }),
     streamSimple() {
       requests++;
-      const answer = message(verify && requests > 1 ? "Verified: OK with tests" : "OK", stopReason);
+      const answer = message(commandRun ? `Answer ${requests}` : verify && requests > 1 ? "Verified: OK with tests" : "OK", stopReason);
       return { async *[Symbol.asyncIterator]() {
         yield { type: "start", partial: { ...answer, content: [] } };
         yield stopReason === "error" || stopReason === "aborted"
@@ -168,4 +175,23 @@ test("text mode keeps the requested result before an automatic verification repl
   const result = await captureOutput(() => runPrintMode(f.runtime, { mode: "text", initialMessage: "Reply OK" }));
   assert.equal(f.requests(), 2);
   assert.equal(result.stdout, "OK\nVerified: OK with tests\n");
+});
+
+for (const mode of ["text", "json"]) test(`${mode} print mode finishes the run a command starts, with its follow-ups`, async t => {
+  const f = await fixture(t, { commandRun: true });
+  const result = await captureOutput(() => runPrintMode(f.runtime, { mode, initialMessage: "/fixture-run" }));
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(f.requests(), 3, "the work and both follow-ups");
+  if (mode === "text") assert.equal(result.stdout, "Answer 3\n");
+  else {
+    const ends = result.stdout.trim().split("\n").map(line => JSON.parse(line)).filter(event => event.type === "agent_end");
+    assert.deepEqual(ends.map(event => event.aborted ?? false), [false, false, false], "shutdown does not cut the run off");
+  }
+});
+
+test("a prompt given after a command waits for the run that command started", async t => {
+  const f = await fixture(t, { commandRun: true });
+  const result = await captureOutput(() => runPrintMode(f.runtime, { mode: "text", initialMessage: "/fixture-run", messages: ["And now this"] }));
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(result.stdout, "Answer 4\n");
 });

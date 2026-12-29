@@ -1519,7 +1519,7 @@ export class AgentSession {
             }
         }
         else if (options?.triggerTurn) {
-            await this._runAgentPrompt(appMessage);
+            await this._trackExtensionRun(this._runAgentPrompt(appMessage));
         }
         else if (message.excludeFromContext === true && options?.triggerTurn === false) {
             // Display-only activity can flow during a slow tool. Every provider,
@@ -1624,13 +1624,13 @@ export class AgentSession {
             if (images.length === 0)
                 images = undefined;
         }
-        await this.prompt(text, {
+        await this._trackExtensionRun(this.prompt(text, {
             expandPromptTemplates: options?.expandPromptTemplates ?? false,
             streamingBehavior: options?.deliverAs,
             images,
             source: options?.authored === true ? "interactive" : "extension",
             ...(options?.authored === true && typeof options.userText === "string" && options.userText ? { originalText: options.userText } : {}),
-        });
+        }));
     }
     /**
      * Clear all queued messages and return them.
@@ -1756,6 +1756,21 @@ export class AgentSession {
             return;
         }
         await this._getIdleWaitPromise();
+    }
+    /** Runs that extensions started, each until its settle hooks and follow-up runs end. */
+    _extensionRuns = new Set();
+    _trackExtensionRun(run) {
+        const ended = () => { this._extensionRuns.delete(run); };
+        this._extensionRuns.add(run);
+        run.then(ended, ended);
+        return run;
+    }
+    /**
+     * Wait for the runs extensions have started. A command such as /goal returns once it has sent its message,
+     * when the session can still look idle because that message is on its way to a run.
+     */
+    async waitForExtensionRuns() {
+        while (this._extensionRuns.size) await Promise.allSettled([...this._extensionRuns]);
     }
     // =========================================================================
     // Model Management
