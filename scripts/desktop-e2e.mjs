@@ -671,6 +671,22 @@ try {
   await page.screenshot({ path: path.join(output, 'desktop-command-menu-open.png') }); report.screenshots.push('desktop-command-menu-open.png');
   await page.locator('#prompt').fill('');
   check('the slash menu opens on /goal, lists commands before optional standards, completes and chains them, and does not advertise hidden shortcuts');
+  // Typed in full, a command the app answers itself runs on Enter; the nearest match must not take its place.
+  for (const [typed, title] of [['/help', 'Skills & commands'], ['/skills', 'Skills & commands'], ['/tools', 'Skills & commands'], ['/model', 'Choose a model']]) {
+    await page.locator('#prompt').pressSequentially(typed);
+    await page.waitForFunction(() => document.getElementById('command-menu').hidden);
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(expected => document.getElementById('dialog').open && document.getElementById('dialog-title').textContent === expected, title);
+    assert.equal(await page.locator('#prompt').inputValue(), '');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.getElementById('dialog').open);
+  }
+  await page.locator('#prompt').pressSequentially('/desktop-boost');
+  await page.waitForSelector('#command-menu:not([hidden]) .command-option');
+  await page.keyboard.press('Enter');
+  assert.equal(await page.locator('#prompt').inputValue(), '/desktop-boost ', 'not /desktop-boost-two, which it also begins');
+  await page.locator('#prompt').fill('');
+  check('a command typed in full is the one Enter takes');
   const requestsBeforeCommands = requests.length;
   await page.locator('#prompt').fill('/desktop-boost /desktop-boost-two go');
   await page.waitForFunction(() => document.querySelectorAll('#prompt-marks .command-token[data-kind="boost"]').length === 2 && /one goal for your task/.test(document.getElementById('command-lens').textContent));

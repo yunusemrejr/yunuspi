@@ -35,6 +35,8 @@ const conversationOf = id => { if (!conversations.has(id)) conversations.set(id,
 const viewOf = id => { if (!views.has(id)) views.set(id, { pinned: true, top: 0, limit: 80, nodes: new Map(), widgets: new Map(), work: new Map(), workLimit: new Map() }); return views.get(id); };
 const statsCommands = ['/cost', '/metrics', '/self', '/session'];
 const isStatsCommand = text => statsCommands.includes(text.trim());
+// The commands this app answers itself (see sendPrompt); most are not in the menu.
+const ownCommands = [...statsCommands, '/architecture', '/help', '/model', '/models', '/name', '/new', '/skills', '/tools'];
 function passiveStatsPrefix(id, text) {
   const prefix = text.trim();
   return prefix.startsWith('/') && statsCommands.some(command => command.startsWith(prefix)) &&
@@ -1355,13 +1357,16 @@ function rankCommands(commands, query) {
 async function updateCommandMenu() {
   const id = activeId, request = ++commandMenuRequest;
   const text = $('prompt').value;
-  if (!id || isStatsCommand(text) || !slashContext()) return closeCommandMenu();
+  // A command typed out in full is what Enter must take. One the menu does not list closes it, or Enter would put the
+  // nearest other command in its place.
+  if (!id || ownCommands.includes(text.trim()) || !slashContext()) return closeCommandMenu();
   let commands;
   try { commands = passiveStatsPrefix(id, text) && !commandLists.has(id) ? passiveCommands : await commandsFor(id); }
   catch { if (request === commandMenuRequest) closeCommandMenu(); return; }
   const context = slashContext();
   if (request !== commandMenuRequest || id !== activeId || !context) return request === commandMenuRequest ? closeCommandMenu() : undefined;
-  const sections = [];
+  const sections = [], typed = context.kind === 'command' ? commands.find(c => c.name.toLocaleLowerCase() === context.query) : undefined;
+  if (typed?.hidden) return closeCommandMenu();
   if (context.kind === 'command') {
     const ranked = rankCommands(listed(commands), context.query);
     for (const group of COMMAND_GROUPS) {
@@ -1375,7 +1380,8 @@ async function updateCommandMenu() {
     if (members.length) sections.push({ group: { ...COMMAND_GROUPS.find(group => group.key === 'boost'), note: `Joins /${context.head} in the same message.` }, members });
   }
   if (!sections.length) return closeCommandMenu();
-  commandMenu = { context, items: sections.flatMap(section => section.members), index: 0 };
+  const items = sections.flatMap(section => section.members);
+  commandMenu = { context, items, index: Math.max(0, items.indexOf(typed)) };
   const fragment = document.createDocumentFragment();
   let position = 0;
   for (const { group, members } of sections) {
