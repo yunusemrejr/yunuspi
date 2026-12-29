@@ -333,6 +333,8 @@ export function applyAgentEvent(state, event) {
         Object.assign(state, { busy: true, streaming: null, phase: null, ended: undefined, error: '' });
         break;
       }
+      // A stop that had to kill the worker leaves no `compaction_end` behind.
+      if (event.aborted) state.compacting = false;
       // How the turn ended, read from the event itself: the user stopped it, its last answer was an error, or it finished.
       const last = Array.isArray(event.messages) ? event.messages.findLast(message => message?.role === 'assistant') : undefined;
       const failed = !event.aborted && last?.stopReason === 'error';

@@ -39,6 +39,11 @@ test('compaction after the end of a turn is shown too, with its own clock', () =
   assert.equal(line(feed(state, { type: 'compaction_end', reason: 'threshold' })).text, 'Done');
 });
 
+test('a forced stop during compaction does not leave the line on it', () => {
+  const state = feed(createConversation(), { type: 'agent_start' }, { type: 'compaction_start', reason: 'threshold' }, { type: 'agent_end', aborted: true });
+  assert.equal(line(state).text, 'Stopped');
+});
+
 test('a retry counts down from its own delay and names the shortened reason', () => {
   const state = createConversation();
   feed(state, { type: 'agent_start' }, { type: 'auto_retry_start', attempt: 2, maxAttempts: 5, delayMs: 8000, errorMessage: '429 Too Many Requests: slow down' });
