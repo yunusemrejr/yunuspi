@@ -6,10 +6,11 @@ import { setTimeout as delay } from "node:timers/promises";
 import { processIdentity } from "../../../../lib/process-owner.ts";
 import { machineWorkers, registerHeavy, type HeavyHandle } from "../../../../lib/heavy-work.ts";
 
-import { effectiveConcurrency, formatPressureSummary, sampleSystemPressure, waitForSystemCapacity, type SystemPressureSnapshot } from "../../../../lib/system-pressure.ts";
+import { effectiveConcurrency, formatPressureSummary, memoryStarved, sampleSystemPressure, waitForSystemCapacity, type SystemPressureSnapshot } from "../../../../lib/system-pressure.ts";
 
 const DEFAULT_CAPACITY = 4;
 const DEFAULT_WAIT_MS = 30_000;
+const BUSY_CPU_PAUSE_MS = 2_000;
 const LEGACY_LEASE = /^subagent-([1-9]\d*)-[a-z0-9]+\.lock$/;
 const SLOT_DIRECTORY = /^slot-v1-(\d+)$/;
 
@@ -194,9 +195,13 @@ export async function acquireChildAdmission(options: {
 			const ignorePressure = options.ignoreSystemPressure || process.env.PI_SYSTEM_PRESSURE === "off";
 			let pressure = ignorePressure ? undefined : (options.pressureSampler ?? sampleSystemPressure)();
 			if (pressure?.level === "critical") {
-				const result = await waitForSystemCapacity({ signal, deadlineAt: Math.min(waitUntil, deadlineAt ?? Infinity), sampler: options.pressureSampler });
-				if (!result.admitted) {
-					if (result.reason === "aborted") return cancelled;
+				// The rule shell commands follow: memory running out waits and then refuses. A busy CPU only slows a child,
+				// which mostly waits for its model, so it gets a short pause and starts.
+				const pauseUntil = memoryStarved(pressure.metrics) ? Infinity : Date.now() + BUSY_CPU_PAUSE_MS;
+				const result = await waitForSystemCapacity({ signal, deadlineAt: Math.min(waitUntil, pauseUntil, deadlineAt ?? Infinity), sampler: options.pressureSampler });
+				if (result.reason === "aborted") return cancelled;
+				if (!result.admitted && memoryStarved(result.snapshot.metrics)) {
+					if (Date.now() < waitUntil && (deadlineAt === undefined || Date.now() < deadlineAt)) continue;
 					if (deadlineAt !== undefined && deadlineAt <= waitUntil) return timedOut;
 					return { kind: "capacity", error: `Subagent waiting for ${formatPressureSummary(result.snapshot)} timed out.` };
 				}
