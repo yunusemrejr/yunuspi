@@ -53,11 +53,7 @@ fn kill_process_group(pgid: libc::pid_t) {
 pub fn kill_running_hosts() {
     #[cfg(unix)]
     {
-        let pgids = std::mem::take(
-            &mut *HOST_PGIDS
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner),
-        );
+        let pgids = std::mem::take(&mut *HOST_PGIDS.lock().unwrap_or_else(PoisonError::into_inner));
         for pgid in pgids {
             kill_process_group(pgid);
         }

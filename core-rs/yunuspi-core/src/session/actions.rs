@@ -345,7 +345,9 @@ impl Session {
             }
             "compact" => Box::pin(async move {
                 let Some(_compacting) = this.busy.try_begin_manual_compaction() else {
-                    return Err("Cannot compact while the agent is running or compacting".to_owned());
+                    return Err(
+                        "Cannot compact while the agent is running or compacting".to_owned()
+                    );
                 };
                 let (aborter, stop) = abort_pair();
                 let _abort_guard = register_background_abort(&this.state, aborter);
