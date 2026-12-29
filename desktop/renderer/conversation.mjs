@@ -375,7 +375,8 @@ export function applyAgentEvent(state, event) {
         const message = state.streaming;
         if (message) { message.content = structuredClone(event.message.content); message.error = event.message.errorMessage || ''; message.revision++; }
         else appendMessage(state, event.message);
-        if (event.message.errorMessage) state.error = event.message.errorMessage;
+        // A stopped answer carries an error text too, but the person asked for it: that is not a failure to report.
+        if (event.message.errorMessage && event.message.stopReason !== 'aborted') state.error = event.message.errorMessage;
         state.streaming = null;
       }
       if (event.message?.role === 'toolResult') appendMessage(state, event.message);
