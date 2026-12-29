@@ -673,6 +673,7 @@ try {
   check('the slash menu opens on /goal, lists commands before optional standards, completes and chains them, and does not advertise hidden shortcuts');
   // Typed in full, a command the app answers itself runs on Enter; the nearest match must not take its place.
   for (const [typed, title] of [['/help', 'Skills & commands'], ['/skills', 'Skills & commands'], ['/tools', 'Skills & commands'], ['/model', 'Choose a model']]) {
+    await page.locator('#prompt').click();
     await page.locator('#prompt').pressSequentially(typed);
     await page.waitForFunction(() => document.getElementById('command-menu').hidden);
     await page.keyboard.press('Enter');
@@ -681,6 +682,7 @@ try {
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => !document.getElementById('dialog').open);
   }
+  await page.locator('#prompt').click();
   await page.locator('#prompt').pressSequentially('/desktop-boost');
   await page.waitForSelector('#command-menu:not([hidden]) .command-option');
   await page.keyboard.press('Enter');
