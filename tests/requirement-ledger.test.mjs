@@ -231,4 +231,7 @@ test("no block the harness appends to a child's task is folded in as a demand", 
     assert.deepEqual(extractRequirements(text).items, ['Fix the date parser.', 'Add a regression test.'], text);
   }
   assert.deepEqual(extractRequirements(injectSingleOutputInstruction('Look at the data files and say what they hold.', '/tmp/out/context.md')).items, []);
+  for (const quoted of [`\`\`\`md\n${blocks[2]}\n\`\`\``, `<pasted_content>\n${blocks[2]}\n</pasted_content>`]) {
+    assert.deepEqual(extractRequirements(`This is what a child gets:\n${quoted}\nFix the wording. Add a regression test.`).items, ['Fix the wording.', 'Add a regression test.'], quoted);
+  }
 });

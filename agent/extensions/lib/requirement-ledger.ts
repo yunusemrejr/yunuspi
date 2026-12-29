@@ -56,18 +56,21 @@ export const SIBLINGS_HEAD = "Also at work in this session:\n";
 export const OUTPUT_HEAD = "---\n**Output:**\n";
 export const FIRST_PROGRESS_LEAD = "Create and maintain progress at: ";
 export const PROGRESS_LEAD = "Update progress at: ";
-const HARNESS_HEADS = [ACCEPTANCE_CONTRACT_HEAD, FILE_CHECKS_LEAD, TASK_CONTEXT_HEAD, SIBLINGS_HEAD, OUTPUT_HEAD, FIRST_PROGRESS_LEAD, PROGRESS_LEAD];
+const CONTRACT_HEADS = [ACCEPTANCE_CONTRACT_HEAD, FILE_CHECKS_LEAD];
+const BRIEF_HEADS = [TASK_CONTEXT_HEAD, SIBLINGS_HEAD, OUTPUT_HEAD, FIRST_PROGRESS_LEAD, PROGRESS_LEAD];
 
 /** What the harness appended to a task is not the user's demand. */
-const withoutHarnessBlocks = (prompt: string): string => {
-	const cuts = HARNESS_HEADS.map((head) => prompt.indexOf(`\n${head}`)).filter((at) => at >= 0);
-	return cuts.length ? prompt.slice(0, Math.min(...cuts)) : prompt;
+const cutAt = (text: string, heads: readonly string[]): string => {
+	const cuts = heads.map((head) => text.indexOf(`\n${head}`)).filter((at) => at >= 0);
+	return cuts.length ? text.slice(0, Math.min(...cuts)) : text;
 };
 
 /** Requirements stated in one user prompt (ids are assigned by the ledger). */
 export function extractRequirements(prompt: string): { items: string[]; subjective: string[]; unbounded: boolean } {
-	const focus = promptRequestFocus(withoutHarnessBlocks(String(prompt ?? "")))
-		.replace(/<pasted_content\b[^>]*>[\s\S]*?<\/pasted_content\s*>/gi, " ");
+	// The contract ends in a fence of its own, so it goes first. The other blocks are looked for outside quoted and
+	// pasted text: a user may show such a block and go on asking.
+	const focus = cutAt(promptRequestFocus(cutAt(String(prompt ?? ""), CONTRACT_HEADS))
+		.replace(/<pasted_content\b[^>]*>[\s\S]*?<\/pasted_content\s*>/gi, " "), BRIEF_HEADS);
 	const items: string[] = [];
 	const seen = new Set<string>();
 	const add = (raw: string) => {
