@@ -68,13 +68,16 @@ test('the load a finished job left behind holds nothing up; a busy processor doe
 });
 
 test('the free share compares idle time with the clock, so waiting for a disk is not free', async () => {
-  const share = async (...idlePerCpu) => {
+  const usable = async (processors, ...idlePerCpu) => {
     let clock = 0;
-    return idleShare(async ms => { clock += ms; }, () => idlePerCpu.map(part => ({ times: { idle: 1000 + clock * part } })), () => clock);
+    return idleShare(async ms => { clock += ms; }, () => idlePerCpu.map(part => ({ times: { idle: 1000 + clock * part } })), () => clock, processors);
   };
+  const share = (...idlePerCpu) => usable(idlePerCpu.length, ...idlePerCpu);
   assert.equal(await share(1, 1), 1);
   assert.equal(await share(1, 0), 0.5);
   assert.equal(await share(0, 0), 0, 'neither running nor idle: waiting for input or output');
+  assert.equal(await usable(1, 0, 1, 1, 1), 0, 'idle processors this process may not use make no room');
+  assert.equal(await usable(2, 0, 1, 1, 1), 0.5);
 });
 
 test('a stopped wait registers nothing', async t => {

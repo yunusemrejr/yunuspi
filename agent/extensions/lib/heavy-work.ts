@@ -6,7 +6,7 @@
  */
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
-import { cpus } from "node:os";
+import { availableParallelism, cpus } from "node:os";
 import path from "node:path";
 import { writeJsonAtomicDurable } from "./durable-fs.ts";
 import { loadHarnessConfig } from "./harness-config.ts";
@@ -177,15 +177,18 @@ export function machineWorkers(dir = heavyDir(), env: NodeJS.ProcessEnv = proces
 }
 
 /**
- * The part of the processor that is free now, 0 to 1. The load average still remembers a job for minutes after it
- * ended. Idle ticks are compared with the clock, so processors that wait for the disk do not count as free.
+ * The part of the usable processors that is free now, 0 to 1. The load average still remembers a job for minutes after
+ * it ended. Idle ticks are compared with the clock, so processors that wait for the disk do not count as free. Those
+ * this process may not run on (CPU affinity, a cpuset) are taken as idle ones, so they never make room.
  */
-export async function idleShare(sleep: (ms: number) => Promise<unknown>, read: () => { times: { idle: number } }[] = cpus, now: () => number = () => performance.now()): Promise<number> {
+export async function idleShare(sleep: (ms: number) => Promise<unknown>, read: () => { times: { idle: number } }[] = cpus, now: () => number = () => performance.now(), usable = availableParallelism()): Promise<number> {
 	const idle = () => read().reduce((sum, cpu) => sum + cpu.times.idle, 0);
 	const began = now(), before = idle();
 	await sleep(250);
 	const elapsed = now() - began;
-	return elapsed > 0 ? Math.min(1, Math.max(0, (idle() - before) / (elapsed * Math.max(1, read().length)))) : 0;
+	if (!(elapsed > 0)) return 0;
+	const all = read().length, open = Math.max(1, Math.min(usable, all));
+	return Math.min(1, Math.max(0, ((idle() - before) / elapsed - (all - open)) / open));
 }
 
 export interface HeavyTurn { handle?: HeavyHandle; note?: string }
