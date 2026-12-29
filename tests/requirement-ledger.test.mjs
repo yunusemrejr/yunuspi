@@ -211,3 +211,24 @@ test("the harness's acceptance contract in a child task is not folded in as dema
     assert.deepEqual(extractRequirements(`${task}\n${contract}`).items, ['Fix the date parser.', 'Add a regression test.']);
   }
 });
+
+test("no block the harness appends to a child's task is folded in as a demand", async () => {
+  const source = file => import(pathToFileURL(path.join(agent, 'extensions/pi-subagents/src', file)));
+  const { attachTaskStateSlice } = await source('runs/shared/common-task.ts');
+  const { injectSingleOutputInstruction } = await source('runs/shared/single-output.ts');
+  const { buildChainInstructions } = await source('shared/settings.ts');
+  const task = 'Fix the date parser. Add a regression test.';
+  const slice = 'Goal: Use a scout to fix the build\nRequired output: bounded findings. Update the notes before you finish.';
+  const blocks = [
+    attachTaskStateSlice({ task }, () => slice).task,
+    `${task}\n\nAlso at work in this session:\n- worker: Fix the header and add a footer`,
+    injectSingleOutputInstruction(task, '/tmp/out/context.md'),
+    ...[true, false].map(first => task + buildChainInstructions({ progress: true }, '/tmp/chain', first).suffix),
+    injectSingleOutputInstruction(attachTaskStateSlice({ task }, () => slice).task, '/tmp/out/context.md', { tools: ['read'] }),
+  ];
+  for (const text of blocks) {
+    assert.notEqual(text, task);
+    assert.deepEqual(extractRequirements(text).items, ['Fix the date parser.', 'Add a regression test.'], text);
+  }
+  assert.deepEqual(extractRequirements(injectSingleOutputInstruction('Look at the data files and say what they hold.', '/tmp/out/context.md')).items, []);
+});

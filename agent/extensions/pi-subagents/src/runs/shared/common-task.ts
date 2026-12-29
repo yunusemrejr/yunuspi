@@ -5,8 +5,10 @@
  * subagent provenance, never as verified facts. Fail-open: any graph trouble
  * leaves the brief untouched.
  */
+import { TASK_CONTEXT_HEAD } from "../../../../lib/requirement-ledger.ts";
+
 /** Starts the slice block appended to a brief; whatever follows it is the harness's, not the brief's. */
-export const TASK_CONTEXT_MARK = "\n\nTask context (shared Task State Graph";
+export const TASK_CONTEXT_MARK = `\n\n${TASK_CONTEXT_HEAD}`;
 
 export function attachTaskStateSlice<T extends { task?: string }>(input: T, slice?: () => string): T {
 	if (typeof input.task !== "string" || !input.task.trim()) return input;

@@ -5,6 +5,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { FIRST_PROGRESS_LEAD, PROGRESS_LEAD } from "../../../lib/requirement-ledger.ts";
 import type { TeamRole } from "../../../lib/team.ts";
 import { type OutputOverrideInput, type ResolvedStepBehavior } from "../runs/shared/child-launch-plan.ts";
 import { CHAIN_RUNS_DIR, type AcceptanceInput, type AgentContract, type ChainGateLayer, type JsonSchemaObject, type OutputMode, type ToolBudgetConfig } from "./types.ts";
@@ -246,9 +247,9 @@ export function buildChainInstructions(
 	if (behavior.progress) {
 		const progressPath = path.join(chainDir, "progress.md");
 		if (isFirstProgressAgent) {
-			suffixParts.push(`Create and maintain progress at: ${progressPath}`);
+			suffixParts.push(`${FIRST_PROGRESS_LEAD}${progressPath}`);
 		} else {
-			suffixParts.push(`Update progress at: ${progressPath}`);
+			suffixParts.push(`${PROGRESS_LEAD}${progressPath}`);
 		}
 	}
 

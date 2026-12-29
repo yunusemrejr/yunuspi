@@ -48,19 +48,25 @@ const clip = (text: string) => {
 	return flat.length > MAX_ITEM_CHARS ? `${flat.slice(0, MAX_ITEM_CHARS - 1)}…` : flat;
 };
 
-/** How the blocks the harness appends to a child's task begin (pi-subagents acceptance.ts writes them with these). */
+/** How the blocks the harness appends to a child's task begin; the pi-subagents code that appends them uses these. */
 export const ACCEPTANCE_CONTRACT_HEAD = "## Acceptance Contract\nAcceptance level: ";
 export const FILE_CHECKS_LEAD = "Independent file checks (exact cwd-relative paths): ";
+export const TASK_CONTEXT_HEAD = "Task context (shared Task State Graph";
+export const SIBLINGS_HEAD = "Also at work in this session:\n";
+export const OUTPUT_HEAD = "---\n**Output:**\n";
+export const FIRST_PROGRESS_LEAD = "Create and maintain progress at: ";
+export const PROGRESS_LEAD = "Update progress at: ";
+const HARNESS_HEADS = [ACCEPTANCE_CONTRACT_HEAD, FILE_CHECKS_LEAD, TASK_CONTEXT_HEAD, SIBLINGS_HEAD, OUTPUT_HEAD, FIRST_PROGRESS_LEAD, PROGRESS_LEAD];
 
-/** The harness's acceptance wording is not the user's demand. */
-const withoutHarnessContract = (prompt: string): string => {
-	const cuts = [ACCEPTANCE_CONTRACT_HEAD, FILE_CHECKS_LEAD].map((head) => prompt.indexOf(`\n${head}`)).filter((at) => at >= 0);
+/** What the harness appended to a task is not the user's demand. */
+const withoutHarnessBlocks = (prompt: string): string => {
+	const cuts = HARNESS_HEADS.map((head) => prompt.indexOf(`\n${head}`)).filter((at) => at >= 0);
 	return cuts.length ? prompt.slice(0, Math.min(...cuts)) : prompt;
 };
 
 /** Requirements stated in one user prompt (ids are assigned by the ledger). */
 export function extractRequirements(prompt: string): { items: string[]; subjective: string[]; unbounded: boolean } {
-	const focus = promptRequestFocus(withoutHarnessContract(String(prompt ?? "")))
+	const focus = promptRequestFocus(withoutHarnessBlocks(String(prompt ?? "")))
 		.replace(/<pasted_content\b[^>]*>[\s\S]*?<\/pasted_content\s*>/gi, " ");
 	const items: string[] = [];
 	const seen = new Set<string>();
