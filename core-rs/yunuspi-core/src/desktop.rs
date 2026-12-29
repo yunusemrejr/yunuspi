@@ -141,6 +141,20 @@ pub fn message(message: &Value) -> Value {
     Value::Object(preview)
 }
 
+/// Why the turn failed, when its last answer did. The rest of the transcript stays out.
+fn failed_answer(messages: &Value) -> Option<Value> {
+    let last = messages
+        .as_array()?
+        .iter()
+        .rfind(|held| held["role"] == "assistant")?;
+    (last["stopReason"] == "error").then(|| {
+        json!({
+            "role": "assistant", "stopReason": "error",
+            "errorMessage": clip(last["errorMessage"].as_str().unwrap_or_default(), 4000),
+        })
+    })
+}
+
 /// An event on its way to the app, or `None` when the app has no use for it.
 pub fn event(mut record: Value) -> Option<Value> {
     match record["type"].as_str().unwrap_or_default() {
@@ -148,13 +162,16 @@ pub fn event(mut record: Value) -> Option<Value> {
         "message_start" if record["message"]["role"] == "toolResult" => return None,
         // The app is told a run that ended will go on, so it does not show the failure as final.
         "agent_end" => {
-            // A final end stays the bare `{type}` the JavaScript core sends.
             let mut end = json!({ "type": "agent_end" });
             if record["willRetry"] == true {
                 end["willRetry"] = json!(true);
                 if record["reason"].is_string() {
                     end["reason"] = record["reason"].clone();
                 }
+            } else if record["aborted"] == true {
+                end["aborted"] = json!(true);
+            } else if let Some(failed) = failed_answer(&record["messages"]) {
+                end["messages"] = json!([failed]);
             }
             return Some(end);
         }
@@ -266,6 +283,37 @@ fn entry_message(entry: &Map<String, Value>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_end_of_a_turn_says_how_it_ended_without_the_transcript() {
+        let ok = json!({"role": "assistant", "stopReason": "stop", "content": ["huge"]});
+        let failed = json!({"role": "assistant", "stopReason": "error", "errorMessage": "Overloaded", "content": ["huge"]});
+        let end = |fields: Value| {
+            let mut record = json!({"type": "agent_end"});
+            for (key, value) in fields.as_object().unwrap() {
+                record[key] = value.clone();
+            }
+            event(record).unwrap()
+        };
+        assert_eq!(
+            end(json!({"messages": [failed, ok]})),
+            json!({"type": "agent_end"})
+        );
+        assert_eq!(
+            end(json!({"messages": [failed], "aborted": true})),
+            json!({"type": "agent_end", "aborted": true})
+        );
+        assert_eq!(
+            end(json!({"messages": [ok, failed]})),
+            json!({"type": "agent_end", "messages": [
+                {"role": "assistant", "stopReason": "error", "errorMessage": "Overloaded"}
+            ]})
+        );
+        assert_eq!(
+            end(json!({"messages": [failed], "willRetry": true, "reason": "busy"})),
+            json!({"type": "agent_end", "willRetry": true, "reason": "busy"})
+        );
+    }
 
     #[test]
     fn edit_preview_is_bounded_and_only_for_tool_results() {

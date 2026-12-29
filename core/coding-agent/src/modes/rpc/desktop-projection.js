@@ -242,8 +242,13 @@ export function desktopEvent(event) {
     if (event.type === 'message_start' && event.message?.role === 'toolResult') return undefined;
     // A run the core will try again is not over: the app must not show it as failed or done.
     if (event.type === 'agent_end') {
-        return event.willRetry === true
-            ? { type: 'agent_end', willRetry: true, ...(typeof event.reason === 'string' && event.reason ? { reason: event.reason } : {}) }
+        if (event.willRetry === true)
+            return { type: 'agent_end', willRetry: true, ...(typeof event.reason === 'string' && event.reason ? { reason: event.reason } : {}) };
+        // The app shows how the turn ended. The transcript stays out; only an answer that failed says why.
+        if (event.aborted === true) return { type: 'agent_end', aborted: true };
+        const last = Array.isArray(event.messages) ? event.messages.findLast(message => message?.role === 'assistant') : undefined;
+        return last?.stopReason === 'error'
+            ? { type: 'agent_end', messages: [{ role: 'assistant', stopReason: 'error', errorMessage: clip(last.errorMessage ?? '', 4000) }] }
             : { type: 'agent_end' };
     }
     if (event.type === 'turn_end') return { type: 'turn_end' };

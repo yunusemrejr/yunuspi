@@ -436,6 +436,32 @@ test("the desktop app's start-up flags, events and questions match the JavaScrip
 	}
 });
 
+test("both cores tell the desktop app how a turn ended", async () => {
+	for (const kind of ["js", "rust"]) {
+		const box = sandbox({ settings: { retry: { enabled: false } } });
+		const run = start(kind, box, ["--mode", "rpc", "--no-session", "--no-approve"], { PI_DESKTOP_SESSION: "1" });
+		const end = async (id, reply, during) => {
+			script = () => reply;
+			const from = run.records.length, sent = requests.length;
+			run.send({ id, type: "prompt", message: id });
+			await during?.(sent);
+			await run.until((r) => r.type === "agent_settled" && run.records.indexOf(r) >= from);
+			return run.records.slice(from).find((r) => r.type === "agent_end");
+		};
+		assert.deepEqual(await end("finished", say("done")), { type: "agent_end" }, kind);
+		const failed = await end("failed", { status: 400, message: "unsupported parameter" });
+		assert.deepEqual(Object.keys(failed), ["type", "messages"], kind);
+		assert.deepEqual(Object.keys(failed.messages[0]).sort(), ["errorMessage", "role", "stopReason"], kind);
+		assert.match(failed.messages[0].errorMessage, /unsupported parameter/, kind);
+		const stopped = await end("stopped", undefined, async (sent) => {
+			while (requests.length === sent) await new Promise((done) => setTimeout(done, 20));
+			await run.ask({ id: "stop", type: "abort" });
+		});
+		assert.deepEqual(stopped, { type: "agent_end", aborted: true }, kind);
+		await run.close();
+	}
+});
+
 test("closing a desktop session saves its queued messages in the files the JavaScript core writes, and a saved message is delivered once", async () => {
 	const { getRecoveredInput, listRecoveredInput } = await import(pathToFileURL(join(workspace, "../desktop/recovered-input.mjs")));
 	const png = { type: "image", mimeType: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0dUAAAAASUVORK5CYII=" };
