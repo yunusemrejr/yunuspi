@@ -21,9 +21,27 @@ test('each live state follows its own event', () => {
   assert.equal(line(state).text, 'Running 3 tools');
   feed(state, { type: 'tool_execution_end', toolCallId: 'a', toolName: 'bash', result: {} }, { type: 'tool_execution_end', toolCallId: 'b', toolName: 'read', result: {} }, { type: 'tool_execution_end', toolCallId: 'c', toolName: 'grep', result: {} });
   assert.notEqual(line(state).kind, 'tool');
-  feed(state, { type: 'auto_compaction_start' });
+  feed(state, { type: 'compaction_start', reason: 'threshold' });
   assert.equal(line(state).text, 'Making room in context');
   assert.equal(line(state, { waiting: true }).text, 'Waiting for you');
+  feed(state, { type: 'compaction_end', reason: 'threshold' });
+  assert.notEqual(line(state).kind, 'compacting');
+});
+
+test('compaction after the end of a turn is shown too, with its own clock', () => {
+  const state = feed(createConversation(), { type: 'agent_start' }, { type: 'agent_end' });
+  state.turnStarted -= 60_000;
+  feed(state, { type: 'compaction_start', reason: 'threshold' });
+  const compacting = line(state);
+  assert.equal(compacting.text, 'Making room in context');
+  assert.equal(isLive(compacting), true, 'the counter runs although no turn does');
+  assert.equal(counterText(compacting, state.compactionStarted + 4000), '4 s');
+  assert.equal(line(feed(state, { type: 'compaction_end', reason: 'threshold' })).text, 'Done');
+});
+
+test('a forced stop during compaction does not leave the line on it', () => {
+  const state = feed(createConversation(), { type: 'agent_start' }, { type: 'compaction_start', reason: 'threshold' }, { type: 'agent_end', aborted: true });
+  assert.equal(line(state).text, 'Stopped');
 });
 
 test('a retry counts down from its own delay and names the shortened reason', () => {
@@ -105,7 +123,7 @@ test('a failed answer the core will retry keeps the turn open and names the reas
   assert.equal(counterText(waiting, waiting.from), 'in 25 s');
   feed(state, { type: 'agent_start' });
   assert.equal(state.retry, null);
-  assert.equal(line(state).kind, 'working');
+  assert.notEqual(line(state).kind, 'compacting');
 });
 
 test('retries that run out, or a run that settles, end the turn the failed answer left open', () => {

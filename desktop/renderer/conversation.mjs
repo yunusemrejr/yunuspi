@@ -333,6 +333,8 @@ export function applyAgentEvent(state, event) {
         Object.assign(state, { busy: true, streaming: null, phase: null, ended: undefined, error: '' });
         break;
       }
+      // A stop that had to kill the worker leaves no `compaction_end` behind.
+      if (event.aborted) state.compacting = false;
       // How the turn ended, read from the event itself: the user stopped it, its last answer was an error, or it finished.
       const last = Array.isArray(event.messages) ? event.messages.findLast(message => message?.role === 'assistant') : undefined;
       const failed = !event.aborted && last?.stopReason === 'error';
@@ -421,8 +423,9 @@ export function applyAgentEvent(state, event) {
       break;
     }
     case 'thinking_level_changed': if (typeof event.level === 'string') state.thinkingLevel = event.level; break;
-    case 'auto_compaction_start': state.compacting = true; break;
-    case 'auto_compaction_end': state.compacting = false; break;
+    // Often runs after the turn has ended, so it keeps its own start.
+    case 'compaction_start': Object.assign(state, { compacting: true, compactionStarted: Date.now() }); break;
+    case 'compaction_end': state.compacting = false; break;
     case 'auto_retry_start': {
       markRetried(state);
       const from = Date.now(), delay = Number.isFinite(event.delayMs) ? Math.min(Math.max(event.delayMs, 0), 3_600_000) : 0;
