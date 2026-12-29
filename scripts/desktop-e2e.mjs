@@ -1252,6 +1252,24 @@ try {
   await line('thinking', 'thinking', 'Thinking');
   await inject({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 1, delta: 'Here is the plan.' } });
   await line('writing', 'writing', 'Writing');
+  // What an answer has already shown stays in place while more arrives: selected text, an open thought and the
+  // button a person is pressing would otherwise be lost several times a second.
+  const write = (delta, contentIndex = 1, type = 'text_delta') => inject({ type: 'message_update', assistantMessageEvent: { type, contentIndex, delta } });
+  const answer = page.locator('#messages > :last-child');
+  await write('\n\n```js\nconst kept = 1;\n```\n\nA first paragraph to select.\n\nThe next one');
+  await answer.getByText('The next one', { exact: true }).waitFor();
+  await answer.locator('.thinking > summary').click();
+  await answer.evaluate(node => {
+    window.keptNodes = ['.code-block button', '.thinking', '.thinking-body'].map(name => node.querySelector(name));
+    getSelection().selectAllChildren([...node.querySelectorAll('.prose p')].find(p => p.textContent.startsWith('A first')));
+  });
+  await write(' Then I compare them.', 0, 'thinking_delta');
+  await write(' grows.\n\nAnd a last one.');
+  await answer.getByText('And a last one.', { exact: true }).waitFor();
+  assert.deepEqual(await answer.evaluate(node => ({ kept: window.keptNodes.every(kept => node.contains(kept)), open: node.querySelector('.thinking').open, thought: node.querySelector('.thinking-body').textContent,
+    selected: getSelection().toString().trim(), paragraphs: [...node.querySelectorAll('.prose > p')].map(p => p.textContent) })),
+  { kept: true, open: true, thought: 'Weighing the options. Then I compare them.', selected: 'A first paragraph to select.', paragraphs: ['Here is the plan.', 'A first paragraph to select.', 'The next one grows.', 'And a last one.'] });
+  check('a streaming answer keeps selected text, an open thought and its finished blocks');
   await inject({ type: 'message_end', message: assistant([{ type: 'text', text: 'Here is the plan.' }]) });
   await inject({ type: 'tool_execution_start', toolCallId: 'state-1', toolName: 'bash', args: { command: 'sleep 3' } });
   await line('tool', 'tool', 'Running bash');
