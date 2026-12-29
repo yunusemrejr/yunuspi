@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { heavyTurn, heavyWhat, liveHeavy, machineWorkers, registerHeavy } from '../agent/extensions/lib/heavy-work.ts';
+import { heavyTurn, heavyWhat, idleShare, liveHeavy, machineWorkers, registerHeavy } from '../agent/extensions/lib/heavy-work.ts';
 
 const folder = t => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yunuspi-heavy-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); return path.join(dir, 'heavy'); };
 const calm = () => ({ level: 'normal', sampledAt: 0, metrics: { memAvailableMb: 20000, memUsedPct: 40, cpuLoadRatio: 0.2, psiMemorySome10: 0, psiCpuSome10: 0, gpuBusyPct: 0, gpuVramUsedPct: 0 } });
@@ -50,6 +50,34 @@ test('a heavy command waits for its turn, then runs with a note; a light one nev
   const free = await heavyTurn('npm test', options);
   assert.equal(free.note, undefined);
   free.handle.release();
+});
+
+test('the load a finished job left behind holds nothing up; a busy processor does', async t => {
+  let clock = Date.now(), sleeps = 0, free = 0.95;
+  const loaded = () => ({ ...calm(), metrics: { ...calm().metrics, cpuLoadRatio: 2 } });
+  const options = { dir: folder(t), cores: 4, env: { PI_HEAVY_WAIT_S: '2' }, sampler: loaded, idle: async () => free, now: () => clock, sleep: async ms => { sleeps++; clock += ms; } };
+  const after = await heavyTurn('npm test', options);
+  assert.equal(after.note, undefined, 'the previous test run ended, so the machine is not busy');
+  assert.equal(sleeps, 0);
+  after.handle.release();
+  free = 0.1;
+  const beside = await heavyTurn('npm test', options);
+  assert.match(beside.note, /machine busy: load 2\.0 per core/);
+  assert.ok(sleeps >= 2);
+  beside.handle.release();
+});
+
+test('the free share compares idle time with the clock, so waiting for a disk is not free', async () => {
+  const usable = async (processors, ...idlePerCpu) => {
+    let clock = 0;
+    return idleShare(async ms => { clock += ms; }, () => idlePerCpu.map(part => ({ times: { idle: 1000 + clock * part } })), () => clock, processors);
+  };
+  const share = (...idlePerCpu) => usable(idlePerCpu.length, ...idlePerCpu);
+  assert.equal(await share(1, 1), 1);
+  assert.equal(await share(1, 0), 0.5);
+  assert.equal(await share(0, 0), 0, 'neither running nor idle: waiting for input or output');
+  assert.equal(await usable(1, 0, 1, 1, 1), 0, 'idle processors this process may not use make no room');
+  assert.equal(await usable(2, 0, 1, 1, 1), 0.5);
 });
 
 test('a stopped wait registers nothing', async t => {
