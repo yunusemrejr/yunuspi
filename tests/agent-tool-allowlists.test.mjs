@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+import { resolvePiLaunchToolPlan } from '../agent/extensions/pi-subagents/src/runs/shared/pi-args.ts';
+import { readChildToolDiagnosticError, writeChildToolDiagnostic } from '../agent/extensions/pi-subagents/src/runs/shared/tool-availability.ts';
 
 const root = path.resolve(import.meta.dirname, '..');
 const agentsDir = path.join(root, 'agent/extensions/pi-subagents/agents');
@@ -38,7 +40,10 @@ function loadChildGraph(identity) {
       console.log(JSON.stringify({errors: result.errors, tools: result.extensions.flatMap(extension => [...extension.tools.keys()])}));
       process.exit(0);
     `;
-    const env = { ...process.env, PI_CODING_AGENT_DIR: agentDir, PI_OFFLINE: '1', PI_SUBAGENT_CHILD: '1', PI_LEAN_GATES: '' };
+    // yunwiki registers only where its launcher is installed, so the graph is loaded on a machine that has one.
+    const launcher = path.join(dir, 'yunwiki');
+    fs.writeFileSync(launcher, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    const env = { ...process.env, PI_CODING_AGENT_DIR: agentDir, PI_OFFLINE: '1', PI_SUBAGENT_CHILD: '1', PI_LEAN_GATES: '', YUNWIKI_BIN: launcher };
     delete env.PI_SUBAGENT_CHILD_AGENT;
     if (identity) env.PI_SUBAGENT_CHILD_AGENT = identity;
     const child = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
@@ -79,4 +84,32 @@ test('every tool a built-in agent allows is registered in a default child sessio
       assert.ok(!generic.has(name), `${name} is not registered in a generic child`);
     }
   }
+});
+
+test('a machine without the yunwiki launcher does not fail the built-in agents that list the tool', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yunuspi-optional-tool-'));
+  const previous = process.env.YUNWIKI_BIN;
+  t.after(() => {
+    if (previous === undefined) delete process.env.YUNWIKI_BIN; else process.env.YUNWIKI_BIN = previous;
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  // What the parent reports for a child that finished with every listed tool except `absent`.
+  const failure = (file, absent) => {
+    const tools = allowedTools(file), diagnostic = path.join(dir, 'tools.json');
+    const plan = resolvePiLaunchToolPlan({ cwd: dir, tools, agentName: file });
+    writeChildToolDiagnostic(diagnostic, plan.requiredChildTools, tools.filter(name => name !== absent), file);
+    return { error: readChildToolDiagnosticError(diagnostic), plan };
+  };
+  const agents = fs.readdirSync(agentsDir).filter(name => name.endsWith('.md'));
+  process.env.YUNWIKI_BIN = path.join(dir, 'not-installed');
+  for (const file of agents) {
+    const { error, plan } = failure(file, 'yunwiki');
+    assert.equal(error, undefined, file);
+    assert.ok(plan.effectiveToolAllowlist.includes('yunwiki'), `${file} may still use it when it is there`);
+    assert.match(failure(file, 'read').error, /unavailable child tools: read\./, 'every other tool stays required');
+  }
+  const launcher = path.join(dir, 'yunwiki');
+  fs.writeFileSync(launcher, '#!/bin/sh\n', { mode: 0o755 });
+  process.env.YUNWIKI_BIN = launcher;
+  assert.match(failure('scout.md', 'yunwiki').error, /unavailable child tools: yunwiki\./, 'an installed launcher makes it required again');
 });
