@@ -671,6 +671,17 @@ try {
   await page.screenshot({ path: path.join(output, 'desktop-command-menu-open.png') }); report.screenshots.push('desktop-command-menu-open.png');
   await page.locator('#prompt').fill('');
   check('the slash menu opens on /goal, lists commands before optional standards, completes and chains them, and does not advertise hidden shortcuts');
+  await page.locator('#prompt').click();
+  await page.keyboard.type('/models ');
+  await page.keyboard.press('Enter');
+  await page.locator('#dialog[open] .dialog-search').waitFor();
+  await page.locator('#dialog .dialog-search').click();
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.getElementById('dialog').open);
+  await page.keyboard.type('typed at once');
+  assert.equal(await page.locator('#prompt').inputValue(), 'typed at once');
+  await page.locator('#prompt').fill('');
+  check('the composer takes typing as soon as a dialog with a text field closes');
   const requestsBeforeCommands = requests.length;
   await page.locator('#prompt').fill('/desktop-boost /desktop-boost-two go');
   await page.waitForFunction(() => document.querySelectorAll('#prompt-marks .command-token[data-kind="boost"]').length === 2 && /one goal for your task/.test(document.getElementById('command-lens').textContent));

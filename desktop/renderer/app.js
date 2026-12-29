@@ -927,6 +927,9 @@ function closeModal(cancelled = true) {
   $('dialog').classList.remove('wide', 'settings');
   if ($('dialog').open) $('dialog').close();
   $('dialog-content').replaceChildren();
+  // Closing gives the focus back to a text field but leaves the caret in the dialog, so the field would take no typing.
+  const field = document.activeElement;
+  if (field?.matches('input, textarea')) { field.blur(); field.focus({ preventScroll: true }); }
   if (cancelled) cancel?.();
   queueMicrotask(showNextExtension);
 }
