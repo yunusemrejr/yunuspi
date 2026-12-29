@@ -1,0 +1,25 @@
+name: Debug weekly tests
+on:
+  push:
+    branches: ['ci/debug-signin']
+permissions:
+  contents: read
+jobs:
+  debug:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts --no-audit --no-fund && npm run build:core && npx --no-install playwright install chromium
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 && sudo apparmor_parser -r config/playwright-chromium.apparmor
+      - env:
+          PI_RENDER_BROWSER_CHANNEL: chromium
+        run: |
+          echo "== with the fix"; node scripts/test.mjs tests/browser-connection-and-waits.test.mjs tests/subagent-worktree-integrate.test.mjs 2>&1 | grep -E "✖|AssertionError|^ℹ (pass|fail)" | cut -c1-250 || true
+          git fetch -q --depth=1 origin main && git checkout -q FETCH_HEAD -- tests
+          echo "== main's tests"; node scripts/test.mjs tests/browser-connection-and-waits.test.mjs tests/subagent-worktree-integrate.test.mjs 2>&1 | grep -E "✖|AssertionError|^ℹ (pass|fail)" | cut -c1-250 || true
