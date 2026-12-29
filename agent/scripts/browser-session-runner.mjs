@@ -655,13 +655,16 @@ export async function runBrowserSession(input, output) {
               }
             });
           }
+          // Outside attachPage, whose own `record` writes to the log of a tab this page will not get.
+          const pastTabLimit = (child) => {
+            if (tabs.size < 8) return false;
+            record("tab-limit", { limit: 8 });
+            if (!attachedOverCdp || agentOwnedPages.has(child)) child.close().catch(() => {});
+            return true;
+          };
           const attachPage = (child) => {
             if ([...tabs.values()].some(t => t.page === child)) return;
-            if (tabs.size >= 8) {
-              record("tab-limit", { limit: 8 });
-              if (!attachedOverCdp || agentOwnedPages.has(child)) child.close().catch(() => {});
-              return;
-            }
+            if (pastTabLimit(child)) return;
             const tab = { id: `tab-${++tabSequence}`, page: child, logs: pageLogs(child), network: createBrowserEvents(), refs: new Map(), retired: new Map(), markers: new Map(), dialog: null };
             tabs.set(tab.id, tab);
             const { logs, network } = tab;

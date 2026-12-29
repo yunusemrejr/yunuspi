@@ -205,3 +205,22 @@ test('browser workflows keep tab/ref ownership, recover asynchronous UI and requ
     fs.rmSync(scratch, { recursive: true, force: true });
   }
 });
+
+test('a page that opens more tabs than a session keeps loses only the extra ones', { timeout: 60000 }, async t => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-tabs-'));
+  fs.writeFileSync(path.join(cwd, 'page.html'), '<!doctype html><title>Many tabs</title><button id="many" onclick="for(let i=0;i<9;i++)window.open(\'about:blank\')">Open nine</button><p id="here">Still here</p>');
+  let tool; const hooks = {};
+  registerBrowserSession({ registerTool: value => { tool = value; }, on: (name, handler) => { hooks[name] = handler; } });
+  t.after(async () => { await hooks.session_shutdown?.(); fs.rmSync(cwd, { recursive: true, force: true }); });
+  let session;
+  const call = async input => (await tool.execute('tabs', { session, ...input }, undefined, undefined, { cwd })).details;
+  let opened;
+  try { opened = await call({ action: 'open', url: 'page.html' }); }
+  catch (error) { if (process.env.PI_BROWSER_REQUIRE === '1') throw error; t.skip('Chromium unavailable; PI_BROWSER_REQUIRE=1 makes it required'); return; }
+  assert.equal(opened.ok, true, JSON.stringify(opened.failure));
+  session = opened.session;
+  assert.equal((await call({ action: 'click', selector: '#many' })).ok, true);
+  let tabs;
+  for (let tries = 0; tries < 20 && (tabs = (await call({ action: 'tabs' })).tabs ?? []).length < 8; tries++) await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(tabs.length, 8, 'the session goes on with its limit of eight');
+});
