@@ -111,6 +111,15 @@ export async function runPrintMode(runtimeHost, options) {
                 })
                 : undefined;
     };
+    const runPrompt = async (text, promptOptions) => {
+        await session.prompt(text, promptOptions);
+        // A command can start a run without awaiting it (/goal), in this session or in one it switched to.
+        let settled;
+        do {
+            settled = session;
+            await settled.waitForExtensionRuns();
+        } while (settled !== session);
+    };
     try {
         if (mode === "json") {
             const header = session.sessionManager.getHeader();
@@ -121,13 +130,13 @@ export async function runPrintMode(runtimeHost, options) {
         await rebindSession();
         if (initialMessage) {
             beforeVerification = finalAssistantMessage = undefined;
-            await session.prompt(initialMessage, { images: initialImages });
+            await runPrompt(initialMessage, { images: initialImages });
         }
         for (const message of messages) {
             // A slash command may complete without inference. Never print an
             // earlier turn's answer or error for that command.
             beforeVerification = finalAssistantMessage = undefined;
-            await session.prompt(message);
+            await runPrompt(message);
         }
         if (mode === "text") {
             if (finalAssistantMessage) {
