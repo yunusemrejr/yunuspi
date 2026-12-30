@@ -493,7 +493,8 @@ impl Api {
         // Codex backs off on its own schedule; what a server asks for follows one rule.
         if matches!(self, Api::Codex) && read_retry_after_ms(&headers, now).is_none() {
             let ms = 1000.0 * 2f64.powi(attempt.min(16) as i32);
-            return Ok(Some(Duration::from_millis(ms as u64)));
+            let bounded = if max_ms > 0 { ms.min(max_ms as f64) } else { ms };
+            return Ok(Some(Duration::from_millis(bounded as u64)));
         }
         let provider_error = rejection.provider_error.as_str();
         let random = (now % 1000.0) / 1000.0;
@@ -789,5 +790,14 @@ mod tests {
             let echoed = redact("upstream rejected secret-tok-1".to_owned(), &req);
             assert_eq!(echoed, "upstream rejected [redacted]", "header={header}");
         }
+    }
+
+    #[test]
+    fn codex_retry_backoff_is_bounded_by_max_ms() {
+        let failure = transient("temporary overload".to_owned());
+        let capped = Api::Codex.retry_delay(&failure, 10, 15_000).unwrap();
+        assert_eq!(capped, Some(Duration::from_millis(15_000)));
+        let uncapped = Api::Codex.retry_delay(&failure, 2, 0).unwrap();
+        assert_eq!(uncapped, Some(Duration::from_millis(4_000)));
     }
 }

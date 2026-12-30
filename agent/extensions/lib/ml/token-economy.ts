@@ -83,6 +83,13 @@ export class TokenEconomyModel {
     this.budgetSteps.set(key,updates);
     return budget;
   }
+  observeToolError(toolName:string,archetype:TaskArchetype,output:string | unknown[]):void {
+    const key=JSON.stringify([toolName,archetype]);
+    let cleanedLength=0;
+    if(typeof output==='string')cleanedLength=cleanOutput(output).length;
+    else if(Array.isArray(output))cleanedLength=output.reduce<number>((n,p)=>n+(isTextPart(p)?cleanOutput(p.text).length:0),0);
+    this.updateBudget(key,cleanedLength,true);
+  }
   private distillText(original:string,budget:number):{output:string;saved:number} {
     const cleaned=cleanOutput(original);
     const raw=cleaned.split('\n');

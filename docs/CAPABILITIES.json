@@ -2972,7 +2972,7 @@
       {
         "name": "goal",
         "source": "agent/extensions/goal.ts",
-        "line": 668
+        "line": 672
       },
       {
         "name": "google-account",
@@ -3232,7 +3232,7 @@
           "registerCommand() receives a computed name"
         ],
         "lines": [
-          682
+          686
         ]
       },
       {
@@ -3258,7 +3258,7 @@
       {
         "name": "ask_advisor",
         "source": "agent/extensions/advisor.ts",
-        "line": 336,
+        "line": 378,
         "kind": "literal"
       },
       {
@@ -3519,7 +3519,7 @@
       {
         "name": "monid",
         "source": "agent/extensions/monid.ts",
-        "line": 172,
+        "line": 195,
         "kind": "literal"
       },
       {
@@ -3785,13 +3785,13 @@
       {
         "name": "yuncontext",
         "source": "agent/extensions/yuncontext.ts",
-        "line": 148,
+        "line": 169,
         "kind": "literal"
       },
       {
         "name": "yuncontext_record",
         "source": "agent/extensions/yuncontext.ts",
-        "line": 166,
+        "line": 187,
         "kind": "literal"
       },
       {
@@ -3805,7 +3805,7 @@
       {
         "name": "ask_advisor",
         "source": "agent/extensions/advisor.ts",
-        "line": 336,
+        "line": 378,
         "kind": "literal"
       },
       {
@@ -3949,7 +3949,7 @@
       {
         "name": "monid",
         "source": "agent/extensions/monid.ts",
-        "line": 172,
+        "line": 195,
         "kind": "literal"
       },
       {
@@ -4105,13 +4105,13 @@
       {
         "name": "yuncontext",
         "source": "agent/extensions/yuncontext.ts",
-        "line": 148,
+        "line": 169,
         "kind": "literal"
       },
       {
         "name": "yuncontext_record",
         "source": "agent/extensions/yuncontext.ts",
-        "line": 166,
+        "line": 187,
         "kind": "literal"
       },
       {
@@ -4325,7 +4325,7 @@
           "registration loops over the static TOOLS catalog; catalog names are enumerated"
         ],
         "lines": [
-          32
+          51
         ],
         "knownNames": [
           "sqlite_probe",

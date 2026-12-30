@@ -19,7 +19,7 @@ export interface MicroHealth {
 export function microHealthSnapshot(layers: LayerHealth[]): MicroHealth {
   return {
     layers,
-    assisted: layers.some((layer) => layer.layer !== "deterministic" && ["ready", "warming", "busy"].includes(layer.status)),
+    assisted: layers.some((layer) => layer.layer !== "deterministic" && ["ready", "degraded", "busy"].includes(layer.status)),
     at: Date.now(),
   };
 }
@@ -39,7 +39,7 @@ export function needleStatus(state: string): string {
     case "healthy":
       return "ready";
     case "degraded":
-      return "ready";
+      return "degraded";
     case "warming":
       return "warming";
     case "disabled":

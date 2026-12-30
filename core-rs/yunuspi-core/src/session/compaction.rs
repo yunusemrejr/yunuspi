@@ -328,18 +328,21 @@ impl Session {
         // The entry is written when this returns. `None` is a session with no host: there is
         // nobody to tell, so no `session_compact` is sent. A write that failed is the `?`.
         let saved = self.state.append_saved(entry, None)?;
-        // The entry is saved: a context that cannot be rebuilt from it is a problem of its own,
-        // not a failed compaction.
+        // The entry is saved, but callers must know when live memory could not be rebuilt
+        // so they never continue with stale pre-compaction messages.
         match self.state.context() {
             Ok(messages) => {
                 let held: Vec<_> = messages.iter().map(|m| protocol(m)).collect();
                 record["estimatedTokensAfter"] = estimate_context_tokens(&held).tokens.into();
                 self.agent.set_messages(messages);
             }
-            Err(error) => self.recorder.notice(
-                "error",
-                &format!("The compaction is saved, but the conversation could not be rebuilt from it: {error}"),
-            ),
+            Err(error) => {
+                let message = format!(
+                    "The compaction is saved, but the conversation could not be rebuilt from it: {error}"
+                );
+                self.recorder.notice("error", &message);
+                return Err(message);
+            }
         }
         if let Some(saved) = saved {
             // A host that cannot be reached has been noted for the run by `emit_answer`.

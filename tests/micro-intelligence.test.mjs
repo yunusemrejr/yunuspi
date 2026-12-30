@@ -86,7 +86,10 @@ test("health renders the compact layer block", () => {
   assert.ok(text.includes("needle: ready (dim 3072)"));
   assert.ok(text.includes("jev: no-key"));
   assert.equal(healthMod.needleStatus("healthy"), "ready");
+  assert.equal(healthMod.needleStatus("degraded"), "degraded");
   assert.equal(healthMod.needleStatus("cooling"), "breaker-open");
+  assert.equal(healthMod.microHealthSnapshot([{ layer: "needle", status: "degraded", detail: "slow" }]).assisted, true);
+  assert.equal(healthMod.microHealthSnapshot([{ layer: "needle", status: "warming", detail: "" }]).assisted, false);
   assert.equal(healthMod.jevStatus(true, true), "breaker-open");
   assert.equal(healthMod.jevStatus(false, false), "no-key");
 });

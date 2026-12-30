@@ -71,7 +71,6 @@ export default function neededCheck(pi: ExtensionAPI): void {
 	};
 	pi.on("session_start", reset);
 	pi.on("session_tree", reset);
-	pi.on("session_compact", () => { brief = undefined; });
 	pi.on("session_shutdown", reset);
 
 	// The main agent's request is its live goal, else what the person typed; a machine message (a worker's

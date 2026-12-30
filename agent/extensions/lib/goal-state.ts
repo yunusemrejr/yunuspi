@@ -53,6 +53,8 @@ export interface GoalState {
 	lastProgressAt?: number;
 	/** Consecutive replies that ended at the output limit or in a provider error. */
 	faults?: number;
+	/** Normalized error signature of the last fault, to detect repeated identical errors. */
+	faultSignature?: string;
 	/** Standards (design, video, 3d, ...) already written into this goal, so adopting one twice adds nothing. */
 	boosts?: string[];
 }
@@ -64,6 +66,8 @@ export const MAX_NUDGES = 40;
 export const MAX_STALLS = 2;
 /** Without a decision model to ask, this many stalled continuations in a row block the goal. */
 export const MAX_BLIND_STALLS = 3;
+/** Consecutive transient provider/network errors allowed before blocking the goal. */
+export const MAX_TRANSIENT_FAULTS = 3;
 const MAX_TEXT = 600;
 const MIN_EVIDENCE = 12;
 /** Up to this many sentences, every sentence of a goal is a criterion. */
@@ -351,6 +355,13 @@ export function stalledContinuations(goal: GoalState): number {
 	return goal.nudges > 0 && progressMark(goal) === goal.progressMark ? goal.stalls + 1 : 0;
 }
 
+const NON_RETRYABLE_GOAL_ERROR = /\b(?:401|402|403)\b|insufficient_quota|insufficient_balance|insufficient_funds|payment required|out of credits|invalid api key|authentication failed|billing|no allowed providers|model not found/i;
+const TRANSIENT_GOAL_ERROR = /\b(?:429|500|502|503|504)\b|timeout|timed out|terminated|overloaded|server error|connection|econnreset|socket hang up|fetch failed|service unavailable/i;
+
+function normalizeFaultSignature(error?: string): string {
+	return clip(String(error ?? "").toLowerCase().replace(/\d+/g, "#").replace(/\s+/g, " ").trim(), 120);
+}
+
 /** What a reply that ended at the output limit or in an error means for the user, in words. */
 const faultCause = (stop: string, error?: string) =>
 	stop === "length" ? "the model hit its output limit again after a retry" : `the provider returned an error: ${clip(error || "no details", 160)}`;
@@ -367,15 +378,25 @@ export function stopGate(goal: GoalState | undefined, context: StopContext, now 
 		const note = `${MAX_NUDGES} continuations used since it was set or last resumed, with ${remaining.length} criteria still open.`;
 		return { goal: { ...goal, status: "paused", note, updatedAt: now }, notice: { level: "warning", text: `Goal paused: ${note} /goal resume continues.` } };
 	}
-	// The output limit and provider errors end a turn without a clean stop. One continuation, then the cause is the answer.
+	// The output limit and provider errors end a turn without a clean stop.
 	if (context.lastStop === "length" || context.lastStop === "error") {
 		const cause = faultCause(context.lastStop, context.lastError);
-		const faults = (goal.faults ?? 0) + 1;
-		if (faults >= 2) {
-			return { goal: { ...goal, status: "blocked", faults, note: clip(`Stopped: ${cause}.`, 400), updatedAt: now }, notice: { level: "warning", text: `Goal paused: ${cause}. /goal resume tries again, /goal clear drops it.` } };
+		if (context.lastStop === "error" && NON_RETRYABLE_GOAL_ERROR.test(context.lastError ?? "")) {
+			const note = clip(`Stopped: ${cause}. Check credentials/billing or switch model with /models, then run /goal resume.`, 400);
+			return { goal: { ...goal, status: "blocked", faults: (goal.faults ?? 0) + 1, faultSignature: normalizeFaultSignature(context.lastError), note, updatedAt: now }, notice: { level: "warning", text: `Goal blocked: ${cause}. Check credentials/billing or switch model with /models, then /goal resume.` } };
 		}
-		const next: GoalState = { ...goal, nudges: goal.nudges + 1, faults, updatedAt: now };
-		return { goal: next, nudge: continuationPrompt(next, `The last reply ended early: ${cause}. Continue the open work in smaller steps.`), notice: { level: "warning", text: `Goal ${goal.id}: ${cause}. Continuing once.` } };
+		const isTransient = context.lastStop === "error" && TRANSIENT_GOAL_ERROR.test(context.lastError ?? "");
+		const signature = context.lastStop === "error" ? normalizeFaultSignature(context.lastError) : "length";
+		const sameFault = Boolean(signature && goal.faultSignature === signature);
+		const faults = (goal.faults ?? 0) + 1;
+		// Transient infra/rate-limit errors allow up to 2 continuations on the same signature (3 across distinct transient errors);
+		// length overruns and unclassified errors allow 1 continuation before blocking.
+		const maxContinuations = isTransient ? (sameFault ? 2 : MAX_TRANSIENT_FAULTS) : 1;
+		if (faults > maxContinuations) {
+			return { goal: { ...goal, status: "blocked", faults, faultSignature: signature, note: clip(`Stopped: ${cause}.`, 400), updatedAt: now }, notice: { level: "warning", text: `Goal paused: ${cause}. /goal resume tries again, /goal clear drops it.` } };
+		}
+		const next: GoalState = { ...goal, nudges: goal.nudges + 1, faults, faultSignature: signature, updatedAt: now };
+		return { goal: next, nudge: continuationPrompt(next, `The last reply ended early: ${cause}. Continue the open work in smaller steps.`), notice: { level: "warning", text: `Goal ${goal.id}: ${cause}. Continuing (${faults}/${maxContinuations}).` } };
 	}
 	const mark = progressMark(goal);
 	const stalls = stalledContinuations(goal);
@@ -387,11 +408,15 @@ export function stopGate(goal: GoalState | undefined, context: StopContext, now 
 			const note = looping
 				? `No new evidence across ${stalls} continuations and the run is going in circles${course?.reason ? ` (${course.reason})` : ""}; ${remaining.length} criteria still open.`
 				: `No new evidence across ${stalls} continuations; ${remaining.length} criteria still open.`;
-			return { goal: { ...goal, status: "blocked", stalls, faults: undefined, note, updatedAt: now }, notice: { level: "warning", text: `Goal stalled: ${note} /goal retry gives it a fresh start, /goal clear drops it.` } };
+			return { goal: { ...goal, status: "blocked", stalls, faults: undefined, faultSignature: undefined, note, updatedAt: now }, notice: { level: "warning", text: `Goal stalled: ${note} /goal retry gives it a fresh start, /goal clear drops it.` } };
 		}
-		if (course?.verdict === "off_track") advice = `Course check: ${course.reason ?? "the recent steps do not seem to serve the request"}. Re-read the request and return to what was asked.`;
+		if (course?.verdict === "off_track") {
+			advice = `Course check: ${course.reason ?? "the recent steps do not seem to serve the request"}. Re-read the request and return to what was asked.`;
+		} else if (stalls === MAX_STALLS && (!course || course.verdict === "unavailable") && stalls < MAX_BLIND_STALLS) {
+			advice = "Strategy revision required: the last continuations produced no new evidence. Diagnose why evidence did not advance, inspect the real files or command output, and change your approach (or report the exact blocker with goal blocked).";
+		}
 	}
-	const next: GoalState = { ...goal, nudges: goal.nudges + 1, progressMark: mark, stalls, faults: undefined, updatedAt: now };
+	const next: GoalState = { ...goal, nudges: goal.nudges + 1, progressMark: mark, stalls, faults: undefined, faultSignature: undefined, updatedAt: now };
 	return { goal: next, nudge: continuationPrompt(next, advice) };
 }
 

@@ -75,7 +75,7 @@ export default function mlEngineExtension(pi: any) {
     const isLocal = localProvider(model ?? '');
     lastCacheHitRate = hitRate;
     cacheWarm = (usage.cacheRead ?? 0) > 0 || (usage.cacheWrite ?? 0) > 0 || !isLocal;
-    engine.onTurnEnd({ thinkingTokens: usage.thinkingTokens ?? 0, totalTokens: usage.totalTokens ?? ((usage.input ?? 0) + (usage.output ?? 0)), toolResultTokens: Math.ceil(toolResultChars / 4), repetitionRatio: maxLoopProb, costUsd: usage.cost?.total ?? 0, latencyMs: turnStarted ? performance.now() - turnStarted : 0, toolCalls: calls, toolErrors: errors, successfulEdits: edits, verifiedChecks, uniqueNewFiles: touchedFiles.size, provider: model?.provider, modelId: model?.id, isLocal, cacheHitRate: hitRate, ...utilization(ctx), compacted });
+    engine.onTurnEnd({ stopReason: event.message?.stopReason, thinkingTokens: usage.thinkingTokens ?? 0, totalTokens: usage.totalTokens ?? ((usage.input ?? 0) + (usage.output ?? 0)), toolResultTokens: Math.ceil(toolResultChars / 4), repetitionRatio: maxLoopProb, costUsd: usage.cost?.total ?? 0, latencyMs: turnStarted ? performance.now() - turnStarted : 0, toolCalls: calls, toolErrors: errors, successfulEdits: edits, verifiedChecks, uniqueNewFiles: touchedFiles.size, provider: model?.provider, modelId: model?.id, isLocal, cacheHitRate: hitRate, ...utilization(ctx), compacted });
     compacted = false;
   });
   on('session_before_compact', event => { engine.onBeforeCompact({ messages: event.preparation?.messagesToSummarize ?? [], activePrompt: prompt }); });

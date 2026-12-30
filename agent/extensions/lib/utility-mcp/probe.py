@@ -175,6 +175,13 @@ def sqlite_probe(root, args):
 
 
 def main():
+    if sys.platform == 'linux':
+        try:
+            import ctypes
+            libc = ctypes.CDLL('libc.so.6', use_errno=True)
+            libc.prctl(1, 9, 0, 0, 0)  # PR_SET_PDEATHSIG = SIGKILL
+        except Exception:
+            pass
     signal.signal(signal.SIGALRM, lambda *_: (_ for _ in ()).throw(TimeoutError('Utility deadline exceeded')))
     signal.alarm(5)
     resource.setrlimit(resource.RLIMIT_AS, (512 * 1024 * 1024, 512 * 1024 * 1024))

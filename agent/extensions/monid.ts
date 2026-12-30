@@ -108,6 +108,29 @@ async function readBoundedText(response: Response, limitBytes = MAX_RESPONSE_BYT
 	return Buffer.concat(chunks.map((c) => Buffer.from(c.buffer, c.byteOffset, c.byteLength))).toString("utf8");
 }
 
+function formatContentBlock(p: any): string | undefined {
+	if (!p || typeof p !== "object") return undefined;
+	if (p.type === "text" && typeof p.text === "string") return p.text;
+	if (p.type === "image") {
+		const mime = typeof p.mimeType === "string" ? p.mimeType : "unknown";
+		const bytes = typeof p.data === "string" ? Buffer.byteLength(p.data, "base64") : 0;
+		return `[image: ${mime}, ${bytes} bytes]`;
+	}
+	if (p.type === "resource" || p.type === "resource_link") {
+		const resObj = p.resource && typeof p.resource === "object" ? p.resource : p;
+		const uri = typeof resObj.uri === "string" ? resObj.uri : "unknown";
+		const mime = typeof resObj.mimeType === "string" ? ` (${resObj.mimeType})` : "";
+		const text = typeof resObj.text === "string" && resObj.text ? `\n${resObj.text}` : "";
+		return `[resource: ${uri}${mime}]${text}`;
+	}
+	try {
+		const json = JSON.stringify(p);
+		return json.length > 500 ? `${json.slice(0, 500)}…` : json;
+	} catch {
+		return undefined;
+	}
+}
+
 function formatResult(res: any): { text: string; isError: boolean } {
 	if (res?.error) {
 		const msg = typeof res.error?.message === "string" ? res.error.message : JSON.stringify(res.error);
@@ -115,7 +138,7 @@ function formatResult(res: any): { text: string; isError: boolean } {
 	}
 	const result = res?.result;
 	const parts = Array.isArray(result?.content)
-		? result.content.filter((p: any) => p?.type === "text" && typeof p.text === "string").map((p: any) => p.text)
+		? result.content.map(formatContentBlock).filter((s: unknown): s is string => typeof s === "string" && s.length > 0)
 		: [];
 	const text = parts.join("\n").trim() || JSON.stringify(result ?? res, null, 2);
 	return { text, isError: Boolean(result?.isError) };

@@ -14,9 +14,21 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-function defaultSessionsDir() {
+export function defaultSessionsDir() {
 	const agentDir = process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), ".pi", "agent");
 	return path.join(agentDir, "sessions");
+}
+
+export function defaultDesktopTranscriptsDir() {
+	if (process.platform === "darwin") {
+		return path.join(os.homedir(), "Library", "Application Support", "YunusPi", "transcripts");
+	}
+	if (process.platform === "win32") {
+		const appData = process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming");
+		return path.join(appData, "YunusPi", "transcripts");
+	}
+	const xdg = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config");
+	return path.join(xdg, "YunusPi", "transcripts");
 }
 
 function blockSizeFor(provider = "", model = "") {
@@ -45,9 +57,19 @@ export function auditSessionEntries(entries) {
 	let prevThinking = "";
 	let pendingSwitch = false;
 	const byModel = new Map();
+	const missCauses = new Map();
 
 	for (const entry of entries) {
 		if (!entry || typeof entry !== "object") continue;
+		if (entry.type === "custom" && entry.customType === "cache-miss-v1" && entry.data && typeof entry.data === "object") {
+			const cause = String(entry.data.cause || "unknown");
+			const acc = missCauses.get(cause) ?? { count: 0, rebilledTokens: 0, usd: 0 };
+			acc.count++;
+			acc.rebilledTokens += Number(entry.data.rebilledTokens) || 0;
+			acc.usd += Number(entry.data.usd) || 0;
+			missCauses.set(cause, acc);
+			continue;
+		}
 		if (entry.type === "thinking_level_change" && typeof entry.thinkingLevel === "string") {
 			if (prevThinking && entry.thinkingLevel !== prevThinking) {
 				switches++;
@@ -128,6 +150,7 @@ export function auditSessionEntries(entries) {
 		models: Object.fromEntries(
 			[...byModel.entries()].map(([k, v]) => [k, { ...v, hitRate: v.promptTokens > 0 ? v.cacheRead / v.promptTokens : 0 }]),
 		),
+		missCauses: Object.fromEntries(missCauses.entries()),
 	};
 }
 
@@ -163,23 +186,48 @@ function collectJsonlFiles(dir, sinceMs) {
 
 function main(args) {
 	let days = 7;
-	let sessionsDir = defaultSessionsDir();
+	let allTime = false;
+	let explicitDir = null;
 	let singleSession = null;
 	let asJson = false;
 	for (let i = 0; i < args.length; i++) {
 		const a = args[i];
 		if (a === "--json") asJson = true;
-		else if (a === "--days" && args[i + 1]) days = Math.max(0, Number(args[++i]) || 7);
-		else if (a === "--dir" && args[i + 1]) sessionsDir = path.resolve(args[++i]);
+		else if (a === "--all") allTime = true;
+		else if (a === "--days" && args[i + 1] !== undefined) {
+			const parsed = Number(args[++i]);
+			if (Number.isFinite(parsed) && parsed >= 0) days = parsed;
+		}
+		else if (a === "--dir" && args[i + 1]) explicitDir = path.resolve(args[++i]);
 		else if (a === "--session" && args[i + 1]) singleSession = path.resolve(args[++i]);
 		else if (a === "--help" || a === "-h") {
-			console.log("Usage: node agent/scripts/cache-audit.mjs [--days 7] [--dir <dir>] [--session <file.jsonl>] [--json]");
+			console.log("Usage: node agent/scripts/cache-audit.mjs [--days 7 | --all] [--dir <dir>] [--session <file.jsonl>] [--json]");
 			return;
 		}
 	}
-	const files = singleSession ? [singleSession] : collectJsonlFiles(sessionsDir, Date.now() - days * 86_400_000);
+	const sinceMs = allTime ? 0 : Date.now() - days * 86_400_000;
+	let files;
+	if (singleSession) {
+		files = [singleSession];
+	} else if (explicitDir) {
+		files = collectJsonlFiles(explicitDir, sinceMs);
+	} else {
+		const seen = new Set();
+		files = [];
+		for (const dir of [defaultSessionsDir(), defaultDesktopTranscriptsDir()]) {
+			for (const file of collectJsonlFiles(dir, sinceMs)) {
+				const resolved = path.resolve(file);
+				if (!seen.has(resolved)) {
+					seen.add(resolved);
+					files.push(file);
+				}
+			}
+		}
+		files.sort();
+	}
 	let turns = 0, promptTokens = 0, cacheRead = 0, cacheWrite = 0, inputTokens = 0, realBreaks = 0, switches = 0, switchUncachedTokens = 0, costUsd = 0;
 	const perModel = new Map();
+	const missCauses = new Map();
 
 	for (const file of files) {
 		let r;
@@ -203,11 +251,19 @@ function main(args) {
 			acc.costUsd += stat.costUsd;
 			perModel.set(model, acc);
 		}
+		for (const [cause, stat] of Object.entries(r.missCauses ?? {})) {
+			const acc = missCauses.get(cause) ?? { count: 0, rebilledTokens: 0, usd: 0 };
+			acc.count += stat.count;
+			acc.rebilledTokens += stat.rebilledTokens;
+			acc.usd += stat.usd;
+			missCauses.set(cause, acc);
+		}
 	}
 
+	const missCausesObj = Object.fromEntries([...missCauses.entries()].sort((a, b) => b[1].usd - a[1].usd));
 	const summary = {
 		files: files.length,
-		days: singleSession ? null : days,
+		days: singleSession || allTime ? null : days,
 		turns,
 		hitRate: promptTokens > 0 ? cacheRead / promptTokens : 0,
 		promptTokens,
@@ -223,6 +279,7 @@ function main(args) {
 				hitRate: v.promptTokens > 0 ? v.cacheRead / v.promptTokens : 0,
 			}]),
 		),
+		...(missCauses.size > 0 ? { missCauses: missCausesObj } : {}),
 	};
 
 	if (asJson) {
@@ -234,6 +291,13 @@ function main(args) {
 	console.log(`  Prefix breaks:         ${realBreaks} (block-rounded continuity drops)`);
 	console.log(`  Effort switches:       ${switches} (${switchUncachedTokens.toLocaleString()} uncached tokens on switch turns)`);
 	console.log(`  Recorded spend:        $${costUsd.toFixed(4)}`);
+	const causeEntries = Object.entries(missCausesObj);
+	if (causeEntries.length > 0) {
+		console.log("\nCache miss causes:");
+		for (const [cause, s] of causeEntries) {
+			console.log(`  ${cause.padEnd(24)} ${String(s.count).padStart(4)}x | ${s.rebilledTokens.toLocaleString().padStart(10)} rebilled tokens | $${s.usd.toFixed(4)}`);
+		}
+	}
 	const modelEntries = Object.entries(summary.models);
 	if (modelEntries.length > 0) {
 		console.log("\nBy model:");

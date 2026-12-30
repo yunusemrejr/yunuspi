@@ -7,7 +7,7 @@ export type ThoughtLevel = ThoughtArm | 'off';
 export interface ThoughtContext {
   prompt: string; promptChars?: number; consecutiveErrors: number; turnIndex: number;
   contextUtilization: number; isLocal: boolean; currentLevel: ThoughtLevel;
-  userPinned?: boolean; availableLevels?: readonly string[]; criticalRisk?: boolean; baselineLevel?: ThoughtLevel;
+  userPinned?: boolean; availableLevels?: readonly string[]; criticalRisk?: boolean; baselineLevel?: ThoughtLevel; dryRun?: boolean;
 }
 export interface ThoughtDecision {
   level: ThoughtLevel; changed: boolean; skippedReason?: 'user_pin' | 'unsupported' | 'safety_floor';
@@ -49,8 +49,9 @@ export class ThoughtBudgetController {
   select(ctx: ThoughtContext, rng: Rng = Math.random): ThoughtDecision {
     const features = extractThoughtFeatures(ctx);
     const finish = (level: ThoughtLevel, skippedReason?: ThoughtDecision['skippedReason']): ThoughtDecision => {
-      const saved = skippedReason ? 0 : finiteNonnegative(BUDGET[ctx.baselineLevel ?? 'high'] - BUDGET[level]);
-      const decision: ThoughtDecision = { level, changed: level !== ctx.currentLevel, ...(skippedReason ? { skippedReason } : {}), features, estimatedTokensSaved: saved };
+      const changed = level !== ctx.currentLevel;
+      const saved = skippedReason || ctx.dryRun || !changed ? 0 : finiteNonnegative(BUDGET[ctx.baselineLevel ?? ctx.currentLevel] - BUDGET[level]);
+      const decision: ThoughtDecision = { level, changed, ...(skippedReason ? { skippedReason } : {}), features, estimatedTokensSaved: saved };
       this.totalDecisions++; this.estimatedTokensSaved += saved; this.lastDecision = { ...decision, features: [...features] }; return decision;
     };
     if (ctx.userPinned) return finish(ctx.currentLevel, 'user_pin');

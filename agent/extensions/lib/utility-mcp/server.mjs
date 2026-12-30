@@ -19,9 +19,19 @@ const result = (id, value) => send({ jsonrpc: '2.0', id, result: value });
 const error = (id, code, message) => send({ jsonrpc: '2.0', id, error: { code, message } });
 const failure = message => ({ content: [{ type: 'text', text: JSON.stringify({ error: message }) }], isError: true });
 
+function killChildProcess(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return;
+  try {
+    process.kill(process.platform === 'win32' ? pid : -pid, 'SIGKILL');
+  } catch (err) {
+    if (err?.code === 'ESRCH' || process.platform === 'win32') return;
+    try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ }
+  }
+}
+
 function stopJob(id, message, worker) {
   const job = jobs.get(id); if (!job || worker && job.worker !== worker) return;
-  clearTimeout(job.timer); jobs.delete(id); void job.worker.terminate();
+  clearTimeout(job.timer); jobs.delete(id); killChildProcess(job.childPid); void job.worker.terminate();
   result(id, failure(message));
 }
 function dispatch(request) {
@@ -59,10 +69,15 @@ function dispatch(request) {
   // Worker dependencies and inspection backends must never contaminate MCP stdout.
   worker.stdout.resume(); worker.stderr.resume();
   const timer = setTimeout(() => stopJob(id, 'Utility exceeded the 6 second runtime limit', worker), 6000);
-  jobs.set(id, { worker, timer });
-  worker.once('message', value => {
+  const job = { worker, timer, childPid: undefined };
+  jobs.set(id, job);
+  worker.on('message', value => {
     if (jobs.get(id)?.worker !== worker) return;
-    clearTimeout(timer); jobs.delete(id); void worker.terminate(); result(id, value);
+    if (value && typeof value === 'object' && value.type === 'child-pid') {
+      if (Number.isInteger(value.pid) && value.pid > 0) job.childPid = value.pid;
+      return;
+    }
+    clearTimeout(timer); jobs.delete(id); killChildProcess(job.childPid); void worker.terminate(); result(id, value);
   });
   worker.once('error', () => stopJob(id, 'Utility worker failed or exceeded memory limits', worker));
   worker.once('exit', () => stopJob(id, 'Utility worker exited without a result', worker));
@@ -70,7 +85,7 @@ function dispatch(request) {
 function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
-  for (const { worker, timer } of jobs.values()) { clearTimeout(timer); void worker.terminate(); }
+  for (const { worker, timer, childPid } of jobs.values()) { clearTimeout(timer); killChildProcess(childPid); void worker.terminate(); }
   jobs.clear(); process.stdin.destroy();
 }
 process.stdin.on('data', chunk => {

@@ -28,7 +28,7 @@ const ROUTE_FAILURE_CAUSES: ReadonlyArray<readonly [cause: string, pattern: RegE
 	["model not found", /\bmodel not found\b|\bmodel "[^"\r\n]{1,512}" not found\b|\bmodel[_ -]not[_ -]found\b|\bunknown model\b|\bnot in registry at launch\b|\bno such model\b/i],
 	["provider unknown", /\bunknown provider\b/i],
 	["provider refused the credentials", /\b40[13]\b|unauthori[sz]ed|forbidden|invalid[ _-]api[ _-]key|authentication[ _-](?:failed|error)|invalid[ _-]credentials|no api key|not logged in/i],
-	["model or endpoint not found (404)", /\b404\b|no endpoints found/i],
+	["model or endpoint not found (404)", /\b404\b|no endpoints found|no allowed providers|no providers available/i],
 	["provider unavailable", /\b50[234]\b|\b529\b|overloaded|service.?unavailable|temporar(?:ily)? unavailable|upstream.{0,24}unavailable|provider.{0,24}unavailable|bad gateway|\bECONNREFUSED\b|\bENOTFOUND\b/i],
 ];
 

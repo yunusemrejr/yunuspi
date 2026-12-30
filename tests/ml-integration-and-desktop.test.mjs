@@ -382,3 +382,46 @@ test('MlEngine fail-safe on malformed settings.json, unwritable state dir diagno
   const merged = JSON.parse(fs.readFileSync(path.join(concDir, 'state', 'ml-state.json'), 'utf8'));
   assert.equal(merged.algorithms.thoughtBudget.totalDecisions, 7);
 });
+
+test('Batch 3: single tool error does not poison route/thought rewards; failed tool results trigger observeToolError', async (t) => {
+  const agentDir = mkTempDir(t, 'yp-ml-batch3-');
+  const engine = new MlEngine({
+    agentDir,
+    rng: createRng(11),
+    settings: {
+      thoughtBudget: { enabled: true, mode: 'active' },
+      sessionControl: { enabled: true, mode: 'active' },
+      contextSalience: { enabled: true, mode: 'active' },
+      loopPredictor: { enabled: true, mode: 'active' },
+      tokenEconomy: { enabled: true, mode: 'active' },
+    },
+  });
+  await engine.loadState();
+  engine.onSessionStart();
+  engine.onBeforeAgentStart({
+    prompt: 'debug failing test', currentThinkingLevel: 'high',
+    availableThinkingLevels: ['low', 'medium', 'high'],
+    contextUtilization: 0.1, contextWindow: 128000, turnIndex: 0, cacheHitRate: 0, isLocal: false,
+  });
+
+  // Failed tool result stays verbatim
+  const errText = 'FAIL foo.test.mjs\n'.repeat(200);
+  const tr = engine.onToolResult({ toolCallId: 'e1', toolName: 'bash', input: { command: 'npm test' }, content: [{ type: 'text', text: errText }], isError: true });
+  assert.equal(tr.changed, false);
+  assert.equal(tr.content[0].text, errText);
+
+  // Single normal tool error -> not a stall, route outcome is success
+  engine.onTurnEnd({
+    stopReason: 'toolUse', thinkingTokens: 100, totalTokens: 500, toolCalls: 2, toolErrors: 1,
+    verifiedChecks: 1, successfulEdits: 0, provider: 'test', modelId: 'm1', latencyMs: 50, costUsd: 0,
+  });
+  const afterSingle = engine.getDashboardSnapshot().algorithms.tokenEconomy;
+  assert.equal(afterSingle.arms, 1);
+
+  // Two consecutive errors -> stalled, route outcome recorded as failure
+  engine.onTurnEnd({
+    stopReason: 'error', thinkingTokens: 100, totalTokens: 500, toolCalls: 1, toolErrors: 1,
+    provider: 'test', modelId: 'm1', latencyMs: 50, costUsd: 0,
+  });
+  assert.equal(engine.getDashboardSnapshot().algorithms.thoughtBudget.totalUpdates, 2);
+});

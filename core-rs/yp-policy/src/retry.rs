@@ -148,7 +148,7 @@ static CREDENTIALS: LazyLock<Pattern> = LazyLock::new(|| {
 
 static MODEL_UNAVAILABLE: LazyLock<Pattern> = LazyLock::new(|| {
     Pattern::any(&[
-        "model[ _-]not[ _-]found|unknown model|no endpoints found|no such model|not a valid model|model .{0,120} (?:does not exist|not found)",
+        "model[ _-]not[ _-]found|unknown model|no endpoints found|no allowed providers|no providers available|no such model|not a valid model|model .{0,120} (?:does not exist|not found)",
     ])
 });
 
@@ -605,5 +605,18 @@ mod tests {
             assistant_retry_delay(&msg, f64::INFINITY, None),
             Some(MAX_RETRY_TIMER_MS)
         );
+    }
+
+    #[test]
+    fn no_allowed_providers_is_model_unavailable_and_not_retryable() {
+        let mut fields = Map::new();
+        fields.insert("stopReason".into(), "error".into());
+        fields.insert(
+            "errorMessage".into(),
+            "No allowed providers are available for the selected model.".into(),
+        );
+        let mut msg = Message::new(fields);
+        assert_eq!(failure_kind(&msg), FailureKind::ModelUnavailable);
+        assert!(!is_retryable_assistant_error(&mut msg));
     }
 }

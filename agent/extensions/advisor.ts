@@ -301,11 +301,53 @@ export default function advisorExtension(pi: any) {
 			return refuse(`The ${target} call ${why}.`);
 		}
 		usage("completed", response?.usage);
-		const text = (response?.content ?? [])
+		let activeCap = 1_200;
+		let text = (response?.content ?? [])
 			.filter((part: any) => part?.type === "text")
 			.map((part: any) => part.text)
 			.join("\n")
 			.trim();
+		if (!text && response?.stopReason === "length" && !bounded.aborted) {
+			const retryMaxTokens = Math.min(Number.isSafeInteger(model.maxTokens) && model.maxTokens > 0 ? model.maxTokens : 4_096, 4_096);
+			const retryReasoning = level !== "off" && level !== "low" ? { reasoning: "low" } : {};
+			let retryResponse: any;
+			let retryError: unknown;
+			try {
+				retryResponse = await ctx.modelRegistry.completeSimple(
+					model,
+					{ systemPrompt: SYSTEM, messages: [{ role: "user", content: [{ type: "text", text: asked }], timestamp: Date.now() }] },
+					{ signal: bounded, maxRetries: 0, maxTokens: retryMaxTokens, ...retryReasoning },
+				);
+			} catch (err) {
+				retryError = err;
+			}
+			if (retryError !== undefined) {
+				usage(bounded.aborted ? "cancelled" : "failed");
+				if (bounded.aborted) {
+					record({ id, at: Date.now(), route, target, status: "failed" });
+					return refuse(`The ${target} call was cancelled or timed out.`);
+				}
+				const errMsg = retryError instanceof Error ? retryError.message : String(retryError);
+				const handled = await tryPolicyHandoff(errMsg);
+				if (handled) return handled;
+			} else if (bounded.aborted || ["error", "aborted", "refusal", "sensitive", "content_filter"].includes(retryResponse?.stopReason)) {
+				usage(bounded.aborted ? "cancelled" : "failed", retryResponse?.usage);
+				record({ id, at: Date.now(), route, target, status: "failed" });
+				const handled = await tryPolicyHandoff(String(retryResponse?.errorMessage ?? ""), retryResponse?.stopReason);
+				if (handled) return handled;
+				const why = bounded.aborted ? "was cancelled or timed out" : `failed: ${String(retryResponse?.errorMessage ?? retryResponse?.stopReason).slice(0, 300)}`;
+				return refuse(`The ${target} call ${why}.`);
+			} else if (retryResponse) {
+				usage("completed", retryResponse?.usage);
+				activeCap = retryMaxTokens;
+				response = retryResponse;
+				text = (response?.content ?? [])
+					.filter((part: any) => part?.type === "text")
+					.map((part: any) => part.text)
+					.join("\n")
+					.trim();
+			}
+		}
 		if (!text) {
 			record({ id, at: Date.now(), route, target, status: "failed" });
 			return refuse(
@@ -316,7 +358,7 @@ export default function advisorExtension(pi: any) {
 		}
 		record({ id, at: Date.now(), route, target, status: "answered" });
 		return {
-			content: [{ type: "text", text: response?.stopReason === "length" ? `${text}\n\n(Answer cut at the 1,200-token cap.)` : text }],
+			content: [{ type: "text", text: response?.stopReason === "length" ? `${text}\n\n(Answer cut at the ${activeCap.toLocaleString("en-US")}-token cap.)` : text }],
 		};
 	};
 

@@ -346,3 +346,57 @@ test('Performance budget: 200 full turns across all 5 algorithms stay well under
   const p99 = times[Math.ceil(times.length * 0.99) - 1];
   assert.ok(p99 < 5, `expected p99 < 5ms (target <2ms), got ${p99.toFixed(2)}ms`);
 });
+
+test('ContextSalience 250-msg steady state, ThoughtBudget dryRun/no-op savings, TokenEconomy observeToolError', () => {
+  // 1. ContextSalienceModel on 250-message transcript runs in <50ms per steady-state turn
+  const cs = new ContextSalienceModel();
+  const big = 'File: src/mod.ts\n' + 'const x = "padding line data";\n'.repeat(120);
+  const msgs = [];
+  for (let i = 0; i < 250; i++) {
+    if (i % 3 === 0) msgs.push({ role: 'user', content: `turn ${i}` });
+    else if (i % 3 === 1) msgs.push({ role: 'assistant', content: [{ type: 'toolCall', id: `c${i}`, name: 'read', arguments: { path: `src/mod${i % 10}.ts` } }] });
+    else msgs.push({ role: 'toolResult', toolCallId: `c${i - 1}`, toolName: 'read', content: [{ type: 'text', text: big }] });
+  }
+  const first = cs.distillContext({ messages: msgs, activePrompt: 'fix bug', cacheWarm: true, atCompactionBoundary: false, expectedRemainingTurns: 3 });
+  cs.markPrefixCommitted(first.messages, first.messages.length);
+  const hash1 = cs.getStats().committedPrefixHash;
+  assert.ok(hash1.length > 0);
+  const times = [];
+  for (let t = 0; t < 10; t++) {
+    msgs.push({ role: 'user', content: `follow up ${t}` });
+    const t0 = performance.now();
+    const r = cs.distillContext({ messages: msgs, activePrompt: 'fix bug', cacheWarm: true, atCompactionBoundary: false, expectedRemainingTurns: 3 });
+    cs.markPrefixCommitted(r.messages, r.messages.length);
+    times.push(performance.now() - t0);
+  }
+  const maxTurnMs = Math.max(...times);
+  assert.ok(maxTurnMs < 50, `expected <50ms per turn, got ${maxTurnMs.toFixed(2)}ms`);
+  // Truncation resets prefix hash cleanly
+  cs.markPrefixCommitted(msgs.slice(0, 5), 5);
+  assert.equal(cs.getStats().committedPrefixCount, 5);
+  assert.notEqual(cs.getStats().committedPrefixHash, hash1);
+
+  // 2. ThoughtBudgetController shadow/dryRun and no-op never inflate estimatedTokensSaved
+  const tb = new ThoughtBudgetController();
+  const shadow = tb.select({
+    prompt: 'Fix a simple typo', consecutiveErrors: 0, turnIndex: 0, contextUtilization: 0.05,
+    isLocal: false, currentLevel: 'high', availableLevels: ['minimal', 'low', 'medium', 'high'], dryRun: true,
+  }, createRng(1));
+  assert.equal(shadow.estimatedTokensSaved, 0);
+  assert.equal(tb.getStats().estimatedTokensSaved, 0);
+  const noop = tb.select({
+    prompt: 'Fix a simple typo', consecutiveErrors: 0, turnIndex: 0, contextUtilization: 0.05,
+    isLocal: false, currentLevel: shadow.level, availableLevels: ['minimal', 'low', 'medium', 'high'],
+  }, createRng(1));
+  if (!noop.changed) {
+    assert.equal(noop.estimatedTokensSaved, 0);
+    assert.equal(tb.getStats().estimatedTokensSaved, 0);
+  }
+
+  // 3. TokenEconomyModel.observeToolError updates budgetSteps without distilling
+  const te = new TokenEconomyModel();
+  te.observeToolError('bash', 'debug', 'Error: test failed\nline 2');
+  const ser = te.serialize();
+  assert.equal(ser.budgetSteps.length, 1);
+  assert.equal(te.getStats().distillations, 0);
+});

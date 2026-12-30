@@ -96,6 +96,8 @@ export class MlEngine {
     this.loadPromise = (async () => { try {
       const state = JSON.parse(await fs.readFile(this.statePath, 'utf8'));
       if (state?.version !== 1 || !object(state.models)) { this.stateError = 'Invalid ml-state.json schema'; this.stateLoadFailed = true; return; }
+      const calibrationVersion = typeof state.calibrationVersion === 'number' ? state.calibrationVersion : 0;
+      const needsRecalibration = calibrationVersion < 2;
       let anyError = false;
       for (const id of ML_ALGORITHM_IDS) {
         if (this.dirty.has(id) || !(id in state.models)) continue;
@@ -107,6 +109,13 @@ export class MlEngine {
         try {
           const ok = (this[id].deserialize as (d: unknown) => boolean | void)(state.models[id]);
           if (ok === false) throw new Error('corrupt model payload');
+          if (needsRecalibration && (id === 'thoughtBudget' || id === 'tokenEconomy')) {
+            this[id].reset();
+            this.flushedCounts[id] = { decisions: 0, saved: 0 };
+            this.dirty.add(id);
+            this.resetIds.add(id);
+            continue;
+          }
           const st = this.getDashboardSnapshot().algorithms[id];
           this.flushedCounts[id] = { decisions: number(st.totalDecisions), saved: number(st.estimatedTokensSaved) };
         } catch (err: any) {
@@ -208,6 +217,7 @@ export class MlEngine {
           }
           const snapshot = {
             version: 1,
+            calibrationVersion: 2,
             algorithms: mergedAlgorithms,
             totals: {
               totalDecisions,
@@ -239,7 +249,7 @@ export class MlEngine {
   onBeforeAgentStart(input: any) {
     this.archetype = classifyTaskArchetype(typeof input.prompt === 'string' ? input.prompt : '');
     const current = ['off', ...THOUGHT_ARMS].includes(input.currentThinkingLevel) ? input.currentThinkingLevel : 'off';
-    const thought = this.run('thoughtBudget', () => this.thoughtBudget.select({ prompt: input.prompt ?? '', currentLevel: current, availableLevels: input.availableThinkingLevels, userPinned: this.pinned || !['off', ...THOUGHT_ARMS].includes(input.currentThinkingLevel), consecutiveErrors: this.consecutiveErrors, turnIndex: number(input.turnIndex), contextUtilization: number(input.contextUtilization), isLocal: !!input.isLocal }, this.rng));
+    const thought = this.run('thoughtBudget', () => this.thoughtBudget.select({ prompt: input.prompt ?? '', currentLevel: current, availableLevels: input.availableThinkingLevels, userPinned: this.pinned || !['off', ...THOUGHT_ARMS].includes(input.currentThinkingLevel), consecutiveErrors: this.consecutiveErrors, turnIndex: number(input.turnIndex), contextUtilization: number(input.contextUtilization), isLocal: !!input.isLocal, dryRun: !this.active('thoughtBudget') }, this.rng));
     this.lastThought = thought.decision;
     this.sessionInput = {
       contextUtilization: number(input.contextUtilization),
@@ -268,10 +278,13 @@ export class MlEngine {
     const pending = this.pending.get(input.toolCallId); this.pending.delete(input.toolCallId); const args = input.input ?? pending?.input ?? {}; const name = input.toolName ?? pending?.toolName ?? '';
     let content = input.content; let changed = false;
     const failed = Boolean(input.isError) || (typeof input.exitCode === 'number' && input.exitCode !== 0);
-    // Never distill a failed tool result; preserve full diagnostics verbatim.
-    const distill = failed
-      ? { applied: false }
-      : this.run('tokenEconomy', () => this.tokenEconomy.distillToolOutput({ toolName: name, archetype: this.archetype, output: content, isError: false }));
+    // Never distill a failed tool result; preserve full diagnostics verbatim while updating error budget nudge.
+    let distill: { decision?: any; applied: boolean } = { applied: false };
+    if (failed) {
+      this.run('tokenEconomy', () => this.tokenEconomy.observeToolError(name, this.archetype, content));
+    } else {
+      distill = this.run('tokenEconomy', () => this.tokenEconomy.distillToolOutput({ toolName: name, archetype: this.archetype, output: content, isError: false }));
+    }
     if (distill.applied && (distill as any).decision?.distilled) { content = (distill as any).decision.output; changed = true; }
     const errorText = failed ? (typeof input.content === 'string' ? input.content.slice(0, 1000) : Array.isArray(input.content) ? input.content.filter((p: any) => p?.type === 'text' && typeof p.text === 'string').map((p: any) => p.text).join('\n').slice(0, 1000) : undefined) : undefined;
     const loop = this.run('loopPredictor', () => this.loopPredictor.recordToolStep({ toolName: name, path: args.path ?? args.file_path, target: args.target, command: args.command, isError: failed, error: errorText }));
@@ -283,14 +296,16 @@ export class MlEngine {
   }
   onTurnEnd(input: any) {
     const calls = number(input.toolCalls), errors = number(input.toolErrors); this.consecutiveErrors = errors ? this.consecutiveErrors + 1 : 0;
+    const stalled = input.loopOrRetryStall === true || number(input.repetitionRatio) >= 0.5 || this.consecutiveErrors >= 2 || input.stopReason === 'error';
+    const verifiedChecks = number(input.verifiedChecks), successfulEdits = number(input.successfulEdits);
     const totalTokens = number(input.totalTokens);
     this.lastToolTokenShare = Math.min(1, number(input.toolResultTokens) / Math.max(1, totalTokens));
     this.lastRepetitionRatio = Math.min(1, number(input.repetitionRatio));
     this.lastBurnVelocityNorm = Math.min(1, totalTokens / 25000);
-    if (this.enabled('thoughtBudget') && this.lastThought && THOUGHT_ARMS.includes(this.lastThought.level) && !this.lastThought.skippedReason) this.run('thoughtBudget', () => this.thoughtBudget.observe({ level: this.lastThought.level, features: this.lastThought.features, thinkingTokens: number(input.thinkingTokens), latencyMs: number(input.latencyMs), toolSuccessRatio: calls ? Math.max(0, (calls-errors)/calls) : 1, loopOrRetryStall: errors > 0, cleanCompletion: errors === 0 }));
-    if (this.enabled('sessionControl') && this.sessionInput) this.run('sessionControl', () => this.sessionControl.observe({ ...this.sessionInput, contextUtilization: number(input.contextUtilization), contextWindow: number(input.contextWindow), cacheHitRate: number(input.cacheHitRate), toolTokenShare: this.lastToolTokenShare, repetitionRatio: this.lastRepetitionRatio, burnVelocityNorm: this.lastBurnVelocityNorm, uniqueNewFiles: number(input.uniqueNewFiles), successfulEdits: number(input.successfulEdits), verifiedChecks: number(input.verifiedChecks), deltaTokens: totalTokens, slipped: errors > 0, compacted: !!input.compacted }));
+    if (this.enabled('thoughtBudget') && this.lastThought && THOUGHT_ARMS.includes(this.lastThought.level) && !this.lastThought.skippedReason) this.run('thoughtBudget', () => this.thoughtBudget.observe({ level: this.lastThought.level, features: this.lastThought.features, thinkingTokens: number(input.thinkingTokens), latencyMs: number(input.latencyMs), toolSuccessRatio: calls ? Math.max(0, (calls-errors)/calls) : 1, loopOrRetryStall: stalled, cleanCompletion: !stalled && (calls === 0 || errors === 0 || verifiedChecks > 0 || successfulEdits > 0) }));
+    if (this.enabled('sessionControl') && this.sessionInput) this.run('sessionControl', () => this.sessionControl.observe({ ...this.sessionInput, contextUtilization: number(input.contextUtilization), contextWindow: number(input.contextWindow), cacheHitRate: number(input.cacheHitRate), toolTokenShare: this.lastToolTokenShare, repetitionRatio: this.lastRepetitionRatio, burnVelocityNorm: this.lastBurnVelocityNorm, uniqueNewFiles: number(input.uniqueNewFiles), successfulEdits, verifiedChecks, deltaTokens: totalTokens, slipped: errors > 0, compacted: !!input.compacted }));
     if (this.enabled('loopPredictor')) this.run('loopPredictor', () => this.loopPredictor.observeRecovery(errors === 0 && calls > 0));
-    if (this.enabled('tokenEconomy') && input.provider && input.modelId) this.run('tokenEconomy', () => this.tokenEconomy.observeRouteOutcome({ provider: input.provider, modelId: input.modelId, isLocal: !!input.isLocal, archetype: this.archetype, success: errors === 0, costUsd: number(input.costUsd), latencyMs: number(input.latencyMs) }));
+    if (this.enabled('tokenEconomy') && input.provider && input.modelId) this.run('tokenEconomy', () => this.tokenEconomy.observeRouteOutcome({ provider: input.provider, modelId: input.modelId, isLocal: !!input.isLocal, archetype: this.archetype, success: !stalled && input.stopReason !== 'error' && input.stopReason !== 'aborted', costUsd: number(input.costUsd), latencyMs: number(input.latencyMs) }));
     this.schedule();
   }
   onBeforeCompact(input: any) { const retention = this.run('contextSalience', () => this.contextSalience.planCompactionRetention(input.messages ?? [], input.activePrompt ?? '')); return { retention, keepRecentTokens: this.active('sessionControl') ? this.lastSession?.recommendedKeepRecentTokens : undefined }; }

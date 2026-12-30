@@ -16,7 +16,30 @@ function targetOf(m: Row, text: string): string | null {
   const match = text.match(/(?:^|[\s("'`])((?:\.{0,2}\/|[A-Za-z]:[\\/])[^\s:"'`<>|]+|[\w.-]+(?:\/[\w.@+-]+)+)/m);
   return match ? match[1].replace(/\\/g, '/') : null;
 }
-function hashPrefix(messages: unknown[], count: number): string { try { return fnv1aHex(JSON.stringify(messages.slice(0, count))); } catch { return ''; } }
+type MsgDigest = { chars: number; hash: number };
+const msgDigestCache = new WeakMap<object, MsgDigest>();
+function fnv1aUpdate(h: number, s: string): number {
+  let hash = h >>> 0;
+  for (let i = 0; i < s.length; i++) {
+    hash ^= s.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash;
+}
+function getMsgDigest(msg: unknown): MsgDigest {
+  if (msg && typeof msg === 'object') {
+    const cached = msgDigestCache.get(msg);
+    if (cached) return cached;
+    let serialized = '';
+    try { serialized = JSON.stringify(msg) ?? ''; } catch { serialized = ''; }
+    const digest = { chars: serialized.length, hash: fnv1aUpdate(0x811c9dc5, serialized) };
+    msgDigestCache.set(msg, digest);
+    return digest;
+  }
+  let serialized = '';
+  try { serialized = JSON.stringify(msg) ?? ''; } catch { serialized = ''; }
+  return { chars: serialized.length, hash: fnv1aUpdate(0x811c9dc5, serialized) };
+}
 function userTurnAges(messages: unknown[]): number[] {
   const ages = Array<number>(messages.length).fill(0); let turns = 0;
   for (let i = messages.length - 1; i >= 0; i--) {
@@ -53,14 +76,15 @@ function replacementKey(m: Row, index: number, text: string): string {
 }
 export class ContextSalienceModel {
   private weights = initial.slice(); private totals = initial.slice(); private updates = 1;
-  private committedPrefixCount = 0; private committedPrefixHash = ''; private compactedTargets = new Map<string, number[]>();
+  private committedPrefixCount = 0; private committedPrefixHash = ''; private committedPrefixChars = 0; private committedPrefixRollingHash = 0x811c9dc5; private committedPrefixRefs: unknown[] = []; private compactedTargets = new Map<string, number[]>();
   private appliedReplacements = new Map<string, string>();
   private feedback = new Map<string, number[][]>(); private totalDecisions = 0; private distillations = 0; private charsSaved = 0; private estimatedTokensSaved = 0; private falsePositives = 0;
-  private analyze(messages: unknown[], activePrompt: string): Array<{ index: number; m: Row; text: string; target: string | null; x: number[]; score: number }> {
+  private analyze(messages: unknown[], activePrompt: string, skipBefore = 0): Array<{ index: number; m: Row; text: string; target: string | null; x: number[]; score: number }> {
     const query = tokenize(activePrompt || ''); const seenByTarget = new Map<string, Array<{ full: boolean; argsKey: string }>>(); const rows: Array<{ index: number; m: Row; text: string; target: string | null; x: number[]; score: number }> = [];
     const specsByCall = new Map<string, CallSpec>();
     const turnAges = userTurnAges(messages);
-    for (const message of messages) {
+    for (let i = Math.max(0, skipBefore); i < messages.length; i++) {
+      const message = messages[i];
       if (!obj(message) || message.role !== 'assistant' || !Array.isArray(message.content)) continue;
       for (const part of message.content) {
         if (!obj(part) || part.type !== 'toolCall' || typeof part.id !== 'string' || !obj(part.arguments)) continue;
@@ -69,7 +93,8 @@ export class ContextSalienceModel {
       }
     }
     const avg = this.weights.map((w, i) => (w + this.totals[i]) / (this.updates + 1));
-    for (let i = messages.length - 1; i >= 0; i--) {
+    const lowerBound = Math.max(0, skipBefore);
+    for (let i = messages.length - 1; i >= lowerBound; i--) {
       const m = messages[i]; if (!obj(m) || (m.role !== 'toolResult' && m.role !== 'tool_result')) continue;
       const text = textContent(m); if (text === null || text.startsWith('[ML-Salience:')) continue;
       const spec = typeof m.toolCallId === 'string' ? specsByCall.get(m.toolCallId) : undefined;
@@ -117,11 +142,21 @@ export class ContextSalienceModel {
       this.appliedReplacements.clear();
       this.committedPrefixCount = 0;
       this.committedPrefixHash = '';
+      this.committedPrefixChars = 0;
+      this.committedPrefixRollingHash = 0x811c9dc5;
+      this.committedPrefixRefs = [];
     }
-    const rows = this.analyze(messages, input.activePrompt); const tail = Math.max(0, Math.floor(input.protectedTailCount ?? 6));
+    const skipBefore = !input.atCompactionBoundary && this.committedPrefixCount > 0 ? this.committedPrefixCount : 0;
+    const rows = this.analyze(messages, input.activePrompt, skipBefore); const tail = Math.max(0, Math.floor(input.protectedTailCount ?? 6));
     const candidates = rows.filter(r => r.index < messages.length - tail && r.text.length >= 600 && r.score < 0.65).map(r => ({...r, replacement: makeTombstone(r.m, r.text, r.target)})).filter(r => r.replacement.length < r.text.length);
-    const prefixCount = Math.min(this.committedPrefixCount, messages.length); const prefixText = (() => { try { return JSON.stringify(messages.slice(0, prefixCount)); } catch { return ''; } })();
-    const cacheRebuildCost = estimateTokens(prefixText) * 0.9;
+    const prefixCount = Math.min(this.committedPrefixCount, messages.length);
+    let prefixChars = 0;
+    if (prefixCount === this.committedPrefixCount) {
+      prefixChars = this.committedPrefixChars;
+    } else {
+      for (let i = 0; i < prefixCount; i++) prefixChars += getMsgDigest(messages[i]).chars;
+    }
+    const cacheRebuildCost = Math.ceil(prefixChars / 4) * 0.9;
     const potentialSaved = candidates.reduce((n,r) => n + estimateTokens(r.text) - estimateTokens(r.replacement), 0);
     const projectedNetTokenSavings = potentialSaved * Math.max(0, Number.isFinite(input.expectedRemainingTurns) ? input.expectedRemainingTurns : 0) - cacheRebuildCost;
     let saved = 0; const compacted = new Map<string, number[]>();
@@ -144,8 +179,30 @@ export class ContextSalienceModel {
     return {messages, compactedTargets: compacted, charsSaved: saved, estimatedTokensSaved, projectedNetTokenSavings, cacheRebuildCost};
   }
   observeFileAccess(filePath: string): void { const key = filePath.replace(/\\/g, '/'); const examples = this.feedback.get(key); if (!examples?.length) return; for (const x of examples) { this.weights[1] += 0.2 * Math.max(x[1], 0.25); this.weights[2] += 0.2 * Math.max(x[2], 0.1); this.weights[0] += 0.05; this.totals = this.totals.map((v,i) => v + this.weights[i]); this.updates++; this.falsePositives++; } this.feedback.delete(key); }
-  markPrefixCommitted(messages: unknown[], count = messages.length): void { this.committedPrefixCount = clamp(Math.floor(count), 0, messages.length); this.committedPrefixHash = hashPrefix(messages, this.committedPrefixCount); }
-  resetSession(): void { this.committedPrefixCount = 0; this.committedPrefixHash = ''; this.compactedTargets.clear(); this.appliedReplacements.clear(); this.feedback.clear(); }
+  markPrefixCommitted(messages: unknown[], count = messages.length): void {
+    const nextCount = clamp(Math.floor(count), 0, messages.length);
+    const samePrefix =
+      nextCount >= this.committedPrefixCount &&
+      this.committedPrefixRefs.length === this.committedPrefixCount &&
+      this.committedPrefixRefs.every((ref, i) => ref === messages[i]);
+    let start = 0;
+    if (samePrefix) {
+      start = this.committedPrefixCount;
+    } else {
+      this.committedPrefixChars = 0;
+      this.committedPrefixRollingHash = 0x811c9dc5;
+      this.committedPrefixRefs = [];
+    }
+    for (let i = start; i < nextCount; i++) {
+      const d = getMsgDigest(messages[i]);
+      this.committedPrefixChars += d.chars;
+      this.committedPrefixRollingHash = Math.imul(this.committedPrefixRollingHash ^ d.hash, 0x01000193) >>> 0;
+      this.committedPrefixRefs.push(messages[i]);
+    }
+    this.committedPrefixCount = nextCount;
+    this.committedPrefixHash = nextCount === 0 ? '' : this.committedPrefixRollingHash.toString(16).padStart(8, '0');
+  }
+  resetSession(): void { this.committedPrefixCount = 0; this.committedPrefixHash = ''; this.committedPrefixChars = 0; this.committedPrefixRollingHash = 0x811c9dc5; this.committedPrefixRefs = []; this.compactedTargets.clear(); this.appliedReplacements.clear(); this.feedback.clear(); }
   getStats() { return { committedPrefixCount: this.committedPrefixCount, committedPrefixHash: this.committedPrefixHash, compactedTargets: new Map(this.compactedTargets), totalDecisions: this.totalDecisions, distillations: this.distillations, charsSaved: this.charsSaved, estimatedTokensSaved: Math.floor(this.charsSaved / 4), falsePositives: this.falsePositives }; }
   serialize() { return { weights: [...this.weights], totals: [...this.totals], updates: this.updates, totalDecisions: this.totalDecisions, distillations: this.distillations, charsSaved: this.charsSaved, estimatedTokensSaved: Math.floor(this.charsSaved / 4), falsePositives: this.falsePositives }; }
   deserialize(data: unknown): boolean { if (!obj(data) || !Array.isArray(data.weights) || !Array.isArray(data.totals) || data.weights.length !== 6 || data.totals.length !== 6 || ![...data.weights, ...data.totals].every(n => typeof n === 'number' && Number.isFinite(n)) || typeof data.updates !== 'number' || !Number.isFinite(data.updates) || data.updates < 1) return false; this.weights = [...data.weights] as number[]; this.totals = [...data.totals] as number[]; this.updates = data.updates; for (const k of ['totalDecisions','distillations','charsSaved','estimatedTokensSaved','falsePositives'] as const) if (typeof data[k] === 'number' && Number.isFinite(data[k]) && data[k] >= 0) this[k] = data[k] as number; this.resetSession(); return true; }

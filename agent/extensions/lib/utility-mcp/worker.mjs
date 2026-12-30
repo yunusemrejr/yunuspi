@@ -8,12 +8,13 @@ try {
   let result;
   if (['sqlite_probe', 'workspace_search'].includes(name)) {
     result = await new Promise((resolve, reject) => {
-      const process = execFile('python3', ['-I', fileURLToPath(new URL('./probe.py', import.meta.url))], { timeout: 5200, killSignal: 'SIGKILL', maxBuffer: 2 * 1024 * 1024 }, (error, stdout) => {
+      const child = execFile('python3', ['-I', fileURLToPath(new URL('./probe.py', import.meta.url))], { timeout: 5200, killSignal: 'SIGKILL', maxBuffer: 2 * 1024 * 1024, detached: process.platform !== 'win32' }, (error, stdout) => {
         if (error) return reject(Error('Inspection process failed or exceeded limits'));
         try { resolve(JSON.parse(stdout)); } catch { reject(Error('Invalid inspection response')); }
       });
-      process.stdin.on('error', () => {});
-      process.stdin.end(JSON.stringify({ root, name, args }));
+      if (child.pid) parentPort.postMessage({ type: 'child-pid', pid: child.pid });
+      child.stdin.on('error', () => {});
+      child.stdin.end(JSON.stringify({ root, name, args }));
     });
     if (result.error) throw Error(result.error);
   }

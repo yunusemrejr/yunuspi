@@ -119,8 +119,10 @@ function hasBrief(ctx: any, cwd: string): boolean {
 export default function registerYuncontext(pi: any, deps: { fetchBrief?: typeof fetchYuncontextBrief } = {}) {
   const fetchBrief = deps.fetchBrief ?? fetchYuncontextBrief;
   let briefFor: string | undefined;
+  let briefFailures = 0;
+  let briefFailureFor: string | undefined;
   let generation = 0;
-  const resetBrief = () => { generation++; briefFor = undefined; };
+  const resetBrief = () => { generation++; briefFor = undefined; briefFailures = 0; briefFailureFor = undefined; };
   pi.on?.("session_start", resetBrief);
   pi.on?.("session_shutdown", resetBrief);
   pi.on?.("session_compact", resetBrief);
@@ -128,14 +130,33 @@ export default function registerYuncontext(pi: any, deps: { fetchBrief?: typeof 
     // A child works from its caller's brief and can ask the tool itself; a fetch per child only adds wait and tokens.
     const cwd = ctx?.cwd ?? process.cwd();
     if (briefFor === cwd || !yuncontextBriefOn() || process.env.PI_SUBAGENT_CHILD === "1") return undefined;
-    briefFor = cwd;
-    const started = ++generation;
     // A resumed session already carries its brief; a second copy only costs tokens.
-    if (hasBrief(ctx, cwd)) return undefined;
+    if (hasBrief(ctx, cwd)) {
+      briefFor = cwd;
+      briefFailures = 0;
+      return undefined;
+    }
+    if (briefFailureFor !== cwd) {
+      briefFailureFor = cwd;
+      briefFailures = 0;
+    }
+    const started = ++generation;
     try {
       const text = await fetchBrief(cwd);
-      if (text && generation === started) return { message: { customType: "yuncontext-brief", content: text, details: { cwd }, display: false } };
+      if (generation === started) {
+        if (text) {
+          briefFor = cwd;
+          briefFailures = 0;
+          return { message: { customType: "yuncontext-brief", content: text, details: { cwd }, display: false } };
+        }
+        briefFailures++;
+        if (briefFailures >= 2) briefFor = cwd;
+      }
     } catch {
+      if (generation === started) {
+        briefFailures++;
+        if (briefFailures >= 2) briefFor = cwd;
+      }
       /* a brief that failed to arrive adds nothing */
     }
     return undefined;

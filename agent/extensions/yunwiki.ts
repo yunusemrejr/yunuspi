@@ -238,8 +238,9 @@ export default function yunwiki(pi: any) {
   });
   const seen = new Set<string>();
   let briefSent = false;
+  let briefFailures = 0;
   for (const name of ['session_start', 'session_tree', 'session_compact']) {
-    pi.on(name, () => { seen.clear(); briefSent = false; });
+    pi.on(name, () => { seen.clear(); briefSent = false; briefFailures = 0; });
   }
   pi.on('before_agent_start', async (event: any, ctx: any) => {
     const prompt = String(event?.systemPrompt ?? '');
@@ -250,9 +251,15 @@ export default function yunwiki(pi: any) {
     const signal = event.signal ?? ctx?.signal;
     const notes: string[] = [];
     if (!briefSent) {
-      briefSent = true;
       const briefText = await wikiLiveBrief(launcher, { signal });
-      if (briefText && !signal?.aborted) notes.push(briefText);
+      if (briefText && !signal?.aborted) {
+        briefSent = true;
+        briefFailures = 0;
+        notes.push(briefText);
+      } else if (!signal?.aborted) {
+        briefFailures++;
+        if (briefFailures >= 2) briefSent = true;
+      }
     }
     const topic = wikiTopic(event.prompt);
     if (topic && !seen.has(topic.query) && !signal?.aborted) {

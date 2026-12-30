@@ -994,25 +994,32 @@ function convertMessages(transformedMessages, isOAuthToken, cacheControl, allowE
             });
         }
     }
-    // Add cache_control to the last user message to cache conversation history
+    // Add cache_control to the last cacheable content block to cache conversation history
     if (cacheControl && params.length > 0) {
-        const lastMessage = params[params.length - 1];
-        if (lastMessage.role === "user") {
-            if (Array.isArray(lastMessage.content)) {
-                const lastBlock = lastMessage.content[lastMessage.content.length - 1];
-                if (lastBlock &&
-                    (lastBlock.type === "text" || lastBlock.type === "image" || lastBlock.type === "tool_result")) {
-                    lastBlock.cache_control = cacheControl;
+        const cacheableTypes = new Set(["text", "image", "tool_result", "document", "tool_use"]);
+        let placed = false;
+        for (let i = params.length - 1; i >= 0 && !placed; i--) {
+            const msg = params[i];
+            if (!msg) continue;
+            if (Array.isArray(msg.content)) {
+                for (let j = msg.content.length - 1; j >= 0; j--) {
+                    const block = msg.content[j];
+                    if (!block || !cacheableTypes.has(block.type)) continue;
+                    if (block.type === "text" && (!block.text || !block.text.trim())) continue;
+                    block.cache_control = cacheControl;
+                    placed = true;
+                    break;
                 }
             }
-            else if (typeof lastMessage.content === "string") {
-                lastMessage.content = [
+            else if ((msg.role === "user" || msg.role === "assistant") && typeof msg.content === "string" && msg.content.trim().length > 0) {
+                msg.content = [
                     {
                         type: "text",
-                        text: lastMessage.content,
+                        text: msg.content,
                         cache_control: cacheControl,
                     },
                 ];
+                placed = true;
             }
         }
     }

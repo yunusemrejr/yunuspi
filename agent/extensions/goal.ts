@@ -546,7 +546,11 @@ export default function goalExtension(pi: ExtensionAPI): void {
 				void Promise.resolve(pi.sendUserMessage(decision.nudge)).catch((error: unknown) =>
 					ctx.ui?.notify?.(`Goal ${decision.goal.id}: could not continue (${error instanceof Error ? error.message : String(error)}). ${decision.goal.criteria.filter((c) => c.status === "open").length} criteria are still open; /goal resume restarts it.`, "warning"));
 			}
-		} catch { /* a gate failure must never wedge the session */ }
+		} catch (error) {
+			/* a gate failure must never wedge the session, but surface it to the operator */
+			const detail = error instanceof Error ? error.message : String(error);
+			ctx.ui?.notify?.(`Goal gate error: ${detail}`, "warning");
+		}
 	});
 
 	// Preset goals are /goal with the aim already written: /noslop desloppifies,

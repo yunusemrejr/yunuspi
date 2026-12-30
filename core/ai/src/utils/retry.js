@@ -338,7 +338,7 @@ export function isRetryableAssistantError(message) {
 
 const PAYMENT_PATTERN = /payment required|insufficient[ _](?:credits?|balance|funds)|out of credits|credit balance|add credits|exceeded your (?:current )?quota/i;
 const CREDENTIALS_PATTERN = /invalid[ _-]api[ _-]key|incorrect api key|unauthori[sz]ed|forbidden|authentication[ _-](?:failed|error)|invalid[ _-]credentials|no api key|not logged in|permission denied/i;
-const MODEL_UNAVAILABLE_PATTERN = /model[ _-]not[ _-]found|unknown model|no endpoints found|no such model|not a valid model|model .{0,120} (?:does not exist|not found)/i;
+const MODEL_UNAVAILABLE_PATTERN = /model[ _-]not[ _-]found|unknown model|no endpoints found|no allowed providers|no providers available|no such model|not a valid model|model .{0,120} (?:does not exist|not found)/i;
 const NETWORK_PATTERN = /ETIMEDOUT|timed? out|timeout|network.?error|connection.?(?:error|refused|lost|reset)|ECONNRESET|fetch failed|getaddrinfo|ENOTFOUND|EAI_AGAIN|\bdns\b|other side closed|socket hang up|socket connection was closed|reset before headers|upstream.?connect|h2 protocol error|http2 request did not get a response|terminated|connection closed|EPIPE|websocket.?(?:closed|error)|ended the response before it was complete|stream disconnected before completion|stream ended (?:before|without)/i;
 /**
  * What went wrong with a failed response, in the terms of what to do next: "connection" (no answer or

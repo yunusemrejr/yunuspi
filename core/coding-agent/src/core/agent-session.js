@@ -857,11 +857,36 @@ export class AgentSession {
      * Changes take effect on the next agent turn.
      */
     setActiveToolsByName(toolNames) {
+        const validSet = new Set();
+        for (const name of toolNames) {
+            if (this._toolRegistry.has(name)) {
+                validSet.add(name);
+            }
+        }
+        const currentTools = Array.isArray(this.agent.state.tools) ? this.agent.state.tools : [];
+        const currentNames = currentTools.map((t) => t.name);
+        const currentSet = new Set(currentNames);
+        const sameTools = validSet.size === currentSet.size &&
+            currentTools.every((t) => this._toolRegistry.get(t.name) === t) &&
+            Boolean(this._baseSystemPrompt) &&
+            !this._refreshingTools;
+        if (sameTools) {
+            return;
+        }
+        const isSuperset = currentNames.length > 0 && currentNames.every((name) => validSet.has(name));
+        let orderedNames;
+        if (isSuperset) {
+            const added = [...validSet].filter((name) => !currentSet.has(name)).sort();
+            orderedNames = [...currentNames, ...added];
+        }
+        else {
+            // Discovery and restoration can enumerate the same set in different
+            // orders. Keep prompt snippets and wire schemas stable across them.
+            orderedNames = [...validSet].sort();
+        }
         const tools = [];
         const validToolNames = [];
-        // Discovery and restoration can enumerate the same set in different
-        // orders. Keep prompt snippets and wire schemas stable across them.
-        for (const name of [...new Set(toolNames)].sort()) {
+        for (const name of orderedNames) {
             const tool = this._toolRegistry.get(name);
             if (tool) {
                 tools.push(tool);
@@ -947,7 +972,7 @@ export class AgentSession {
     _rebuildSystemPrompt(toolNames) {
         const validToolNames = toolNames.filter((name) => this._toolRegistry.has(name));
         const promptGuidelines = [];
-        for (const name of validToolNames) {
+        for (const name of [...new Set(validToolNames)].sort()) {
             const toolGuidelines = this._toolPromptGuidelines.get(name);
             if (toolGuidelines) {
                 promptGuidelines.push(...toolGuidelines);

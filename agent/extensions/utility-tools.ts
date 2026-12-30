@@ -14,11 +14,27 @@ export default function utilityTools(pi: any) {
   registerSmallTools(pi);
   registerContextCodeTools(pi);
   registerSourceCheck(pi);
-  let client: UtilityClient | undefined;
+  const MAX_CLIENTS = 4;
+  const clients = new Map<string, UtilityClient>();
   const ensure = (cwd: string) => {
     const root = fs.realpathSync(cwd);
-    if (client && client.root !== root) { client.close(); client = undefined; }
-    return client ??= new UtilityClient(root);
+    const existing = clients.get(root);
+    if (existing) {
+      clients.delete(root);
+      clients.set(root, existing);
+      return existing;
+    }
+    if (clients.size >= MAX_CLIENTS) {
+      const oldest = clients.keys().next().value;
+      if (oldest !== undefined) {
+        const evicted = clients.get(oldest);
+        clients.delete(oldest);
+        evicted?.close();
+      }
+    }
+    const created = new UtilityClient(root);
+    clients.set(root, created);
+    return created;
   };
   // The handshake runs beside the session start instead of holding it; a call that arrives
   // meanwhile joins the same start, and a failure is still reported to the person.
@@ -28,7 +44,10 @@ export default function utilityTools(pi: any) {
     catch { failed(); }
   };
   pi.on('session_start', start);
-  pi.on('session_shutdown', () => { client?.close(); client = undefined; });
+  pi.on('session_shutdown', () => {
+    for (const c of clients.values()) c.close();
+    clients.clear();
+  });
   for (const spec of TOOLS) pi.registerTool({
     name: spec.name,
     label: spec.name.replaceAll('_', ' '),
