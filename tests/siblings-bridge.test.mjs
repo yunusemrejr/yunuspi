@@ -233,3 +233,28 @@ test("Makorin is an external next-turn peer and can exchange messages with sessi
 		await pi.fire("session_shutdown");
 	}
 });
+
+test("Basic Pi is an external next-turn peer and can exchange messages with session_coordinate", async () => {
+	const { pi, cwd, root } = fixture();
+	await pi.fire("session_start");
+	const id = "bpi-0123456789ab";
+	const name = "basicpi-89ab";
+	const bpi = bridge.openSession({ harness: "basicpi", id, name, cwd, workspace: cwd, wakes: false, shared: false, root });
+	try {
+		const status = (await pi.invoke({ action: "status" })).details;
+		assert.deepEqual(status.bridge.peers, [{ id, name, harness: "basicpi", status: "idle", wakes: false }]);
+		const sent = await pi.invoke({ action: "send", to: id, message: "Sync Basic Pi TUI tests" });
+		assert.equal(sent.isError, undefined);
+		const [received] = bpi.receive();
+		assert.equal(received.message.text, "Sync Basic Pi TUI tests");
+		received.done();
+		const reply = "Basic Pi received and verified";
+		assert.equal(bpi.send(received.message.from.id, reply).ok, true);
+		await waitFor(() => pi.messages.length === 1);
+		assert.match(pi.messages[0].message.content, /Message from basicpi session basicpi-89ab .*Basic Pi received/);
+		assert.equal(pi.messages[0].options.deliverAs, "followUp");
+	} finally {
+		bpi.close();
+		await pi.fire("session_shutdown");
+	}
+});

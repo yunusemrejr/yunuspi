@@ -1,6 +1,6 @@
 # Yunus bridge: live sessions talking to each other
 
-YunusPi, Makorin, OGPI, yunusclaude, yunuscodex and yunusantigravity sessions can see peers and exchange short text messages. Each harness implements the protocol on its own; there is no shared package and no daemon. Claude Code sessions also reach each other through Claude Code's own `SendMessage`.
+YunusPi, Basic Pi, Makorin, OGPI, yunusclaude, yunuscodex and yunusantigravity sessions can see peers and exchange short text messages. Each harness implements the protocol on its own; there is no shared package and no daemon. Claude Code sessions also reach each other through Claude Code's own `SendMessage`.
 
 ## Where it lives
 
@@ -37,15 +37,15 @@ Every file is written to a temporary name in the same directory and renamed into
 }
 ```
 
-- `id`: `[a-z0-9-]{4,64}`, unique; the harness prefixes its own (`yp-`, `mk-`, `ogpi-`, `yc-`, `ag-`, `ycx-`).
-- `harness`: `yunuspi`, `makorin`, `ogpi`, `yunusclaude`, `yunuscodex` or `yunusantigravity`. Older OGPI records use `yunuspi` with an `ogpi-` ID; YunusPi treats those as external OGPI sessions.
+- `id`: `[a-z0-9-]{4,64}`, unique; the harness prefixes its own (`yp-`, `bpi-`, `mk-`, `ogpi-`, `yc-`, `ag-`, `ycx-`).
+- `harness`: `yunuspi`, `basicpi`, `makorin`, `ogpi`, `yunusclaude`, `yunuscodex` or `yunusantigravity`. Older OGPI records use `yunuspi` with an `ogpi-` ID; YunusPi treats those as external OGPI sessions.
 - `name`: what people and models type; `<harness>-<4 hex>`.
 - `workspace`: the physical Git checkout root, else the real path of the folder. OGPI and YunusPi compare real current directories: directories in the same checkout are peers, as are equal or nested non-Git directories. Different Git checkouts, including linked or nested worktrees, are separate. The filesystem root, home, temporary root and `/var/tmp` never match other directories by ancestry. Other harnesses retain their existing exact-workspace behavior.
 - `pid`: the long-lived process of the session (the YunusPi agent process, the yunusclaude launcher, the agy CLI or the Antigravity app's language server that hosts the conversation). `procStart` is field 22 of `/proc/<pid>/stat` where `/proc` exists, else empty.
 - `heartbeat`: wall-clock ms, refreshed at least every 60 s while the process runs (yunusantigravity refreshes on each hook call instead). A laptop suspend stops it, so an old heartbeat alone never means the session is gone.
 - `awake`, `boot`: on Linux, `CLOCK_MONOTONIC` in ms at the last heartbeat and `/proc/sys/kernel/random/boot_id`. That clock does not advance during suspend, so `now_monotonic - awake` is the time the machine was awake since the heartbeat, comparable across processes of one boot. Empty elsewhere.
 - `status`: `busy` while a turn runs, `idle` otherwise.
-- `wakes`: `true` when a message reaches an idle model without anyone typing (YunusPi, yunusclaude); `false` when it waits for the session's next turn (yunusantigravity, Makorin). Makorin also reads on `/inbox`. Use the full `mk-` ID from `session_coordinate` status to address a specific session in the same checkout or exact non-Git directory.
+- `wakes`: `true` when a message reaches an idle model without anyone typing (YunusPi, yunusclaude); `false` when it waits for the session's next turn (yunusantigravity, Basic Pi, Makorin). Basic Pi (`bpi-`) and Makorin (`mk-`) also read on `/inbox`. Use the full `mk-` ID from `session_coordinate` status to address a specific Makorin session in the same checkout or exact non-Git directory.
 - `shared`: `true` when `pid` is a process that outlives the conversation (the Antigravity app's language server hosts many conversations).
 
 A session creates its inbox (and `.taken/`) before it writes its record. A sender never creates an inbox: a missing inbox means the session is gone and the send is refused. Every directory in the tree must be a real directory owned by the user, never a symlink; anything else is treated as absent.
