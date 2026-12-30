@@ -207,3 +207,29 @@ test('the first prompt sees peers from other harnesses, without repeated notices
  assert.match(joined,/yunuscodex yx-local/);
  assert.doesNotMatch(joined,/yc-9b1e/);
 });
+
+test("Makorin is an external next-turn peer and can exchange messages with session_coordinate", async () => {
+	const { pi, cwd, root } = fixture();
+	await pi.fire("session_start");
+	const id = "mk-0123456789abcdef01234567";
+	const name = "makorin-4567";
+	const mk = bridge.openSession({ harness: "makorin", id, name, cwd, workspace: cwd, wakes: false, shared: true, root });
+	try {
+		const status = (await pi.invoke({ action: "status" })).details;
+		assert.deepEqual(status.bridge.peers, [{ id, name, harness: "makorin", status: "idle", wakes: false }]);
+		const sent = await pi.invoke({ action: "send", to: id, message: "Review the staged patch" });
+		assert.equal(sent.isError, undefined);
+		const [received] = mk.receive();
+		assert.equal(received.message.text, "Review the staged patch");
+		received.done();
+		const reply = "Patch checked" + "🌍".repeat(1987);
+		assert.equal(mk.send(received.message.from.id, reply).ok, true);
+		await waitFor(() => pi.messages.length === 1);
+		assert.ok(pi.messages[0].message.content.includes(reply));
+		assert.match(pi.messages[0].message.content, /Message from makorin session makorin-4567 .*Patch checked/);
+		assert.equal(pi.messages[0].options.deliverAs, "followUp");
+	} finally {
+		mk.close();
+		await pi.fire("session_shutdown");
+	}
+});
