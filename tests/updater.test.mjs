@@ -106,6 +106,15 @@ test('explicit updates recheck the branch, isolate JSON output and clean up stag
   const stage = path.join(agent, 'stage');
   assert.equal(JSON.parse(run(['--check', '--json']).stdout).available, true);
   assert.equal(fs.existsSync(stage), false);
+  const verifier = path.join(agent, 'scripts/verify-harness.mjs');
+  fs.mkdirSync(path.dirname(verifier));
+  fs.writeFileSync(verifier, "console.log('verifier progress'); process.exitCode = 9;");
+  const failed = run(['--latest', '--json']);
+  assert.equal(failed.status, 1, failed.stderr);
+  assert.match(JSON.parse(failed.stdout).error, /installed.*verification failed.*9/i);
+  assert.match(failed.stderr, /verifier progress/);
+  assert.equal(fs.existsSync(fs.readFileSync(stage, 'utf8')), false);
+  fs.writeFileSync(verifier, "console.log('verifier progress');");
   for (const code of [0, 1]) {
     const result = run(['--latest', '--json'], code);
     assert.equal(result.status, code, result.stderr);

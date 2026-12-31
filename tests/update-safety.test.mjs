@@ -112,3 +112,27 @@ test('provider smoke executes the selected installed launcher even when PATH has
   assert.equal(broken.code,7);assert.match(broken.stderr,/selected install broken/);assert.equal(fs.existsSync(wrong),false);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('local updates report a missing or failed verifier even when installation succeeded', t => {
+ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-verify-update-'));
+ t.after(() => fs.rmSync(dir, {recursive:true, force:true}));
+ const target = path.join(dir,'target');
+ const verifier = path.join(target,'scripts','verify-harness.mjs');
+ for (const folder of ['core/coding-agent','scripts','target/scripts']) fs.mkdirSync(path.join(dir,folder),{recursive:true});
+ fs.writeFileSync(path.join(dir,'core/coding-agent/package.json'), JSON.stringify({name:'@yunuspi/coding-agent'}));
+ fs.writeFileSync(path.join(dir,'scripts/install.mjs'), "console.log('installed')");
+ const run = () => spawnSync(process.execPath, [path.join(agent,'scripts/core-update.mjs'),'--source',dir,'--offline'], {
+  encoding:'utf8', timeout:15000, env:{...process.env,PI_CODING_AGENT_DIR:target},
+ });
+ const missing=run();
+ assert.equal(missing.status,1,missing.stdout);
+ assert.match(missing.stderr,/installed.*missing/i);
+ fs.writeFileSync(verifier, 'process.exitCode = 7');
+ const failed=run();
+ assert.equal(failed.status,1,failed.stdout);
+ assert.match(failed.stderr,/installed.*verification.*7/i);
+ fs.writeFileSync(verifier, "console.log('checked target', process.env.PI_CODING_AGENT_DIR)");
+ const passed=run();
+ assert.equal(passed.status,0,passed.stderr);
+ assert.ok(passed.stdout.includes('checked target '+target));
+});

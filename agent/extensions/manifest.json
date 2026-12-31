@@ -213,6 +213,7 @@
     "render-queue.ts",
     "request-compat.ts",
     "requirement-ledger.ts",
+    "research-scope.ts",
     "review-coordinator.ts",
     "reviewer-board.ts",
     "rpc-report.ts",

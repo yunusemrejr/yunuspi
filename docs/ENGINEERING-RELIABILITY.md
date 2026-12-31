@@ -43,3 +43,7 @@ The new deterministic discovery fixture observes zero reparses on its unchanged 
 Source graph corrections increment the parser schema so previously cached relationships are re-observed once. Lexical scans do not implement every framework resolver or parser. Advanced aliases, computed imports and code beyond a reported syntax boundary still require source/parser investigation. Exit-zero receipts prove observed execution, not test coverage or correctness. Skills remain optional guidance and no change removes user controls, observers, subagents, model-provider integrations or required verification.
 
 The final publisher checks the combined commit, generated inventories, public scanner, the exported distribution tree, full regression/CI and the guarded state-preserving installation. Focused owner receipts are reused; unchanged whole suites are not run in parallel by every chat. Exact GitHub/local parity and private state preservation are independent acceptance checks.
+
+## Checking an update
+
+Both `yunuspi update --source` and `yunuspi update --latest` run the verifier from the installed tree. If verification fails or cannot start, the command returns a nonzero status. The new files may already be installed. Inspect the reported target and the previous backup before retrying or rolling back.

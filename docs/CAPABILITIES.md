@@ -1626,6 +1626,7 @@ The manifest is the source of truth for the shipped extension, library, fork, su
 - [`agent/extensions/lib/request-compat.ts`](../agent/extensions/lib/request-compat.ts)
 - [`agent/extensions/lib/requirement-ledger.ts`](../agent/extensions/lib/requirement-ledger.ts)
 - [`agent/extensions/lib/research-evidence.ts`](../agent/extensions/lib/research-evidence.ts)
+- [`agent/extensions/lib/research-scope.ts`](../agent/extensions/lib/research-scope.ts)
 - [`agent/extensions/lib/resume-snapshot.ts`](../agent/extensions/lib/resume-snapshot.ts)
 - [`agent/extensions/lib/review-coordinator.ts`](../agent/extensions/lib/review-coordinator.ts)
 - [`agent/extensions/lib/review-judge.ts`](../agent/extensions/lib/review-judge.ts)

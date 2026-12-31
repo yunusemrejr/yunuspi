@@ -93,37 +93,25 @@ export async function runGithubUpdate(options = {}) {
     ], { stdio });
     if (installed.error) throw installed.error;
     if (installed.status !== 0) throw Error(`Installer exited with ${installed.signal ?? installed.status}; the previous installation is preserved.`);
-    const verifier = path.join(agentDir, 'scripts/verify-harness.mjs');
-    if (fs.existsSync(verifier)) {
-      log(`Verifying ${agentDir} ...`);
-      const verified = spawnSync(process.execPath, [verifier], { stdio, env: { ...process.env, PI_CODING_AGENT_DIR: agentDir } });
-      if (verified.error) console.error(`Verification could not run: ${verified.error.message}`);
-      else if (verified.status !== 0 && process.platform !== 'win32') throw Error(`Verification did not pass (${verified.signal ?? verified.status}); installation completed.`);
-    }
+    log(`Verifying ${agentDir} ...`);
+    verifyInstalled(agentDir, stdio);
     return { ...check, installed: true, sha: check.latestCommit };
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 3 });
   }
 }
 
-// After a successful install, print the installed tree's own verification
-// result. The update command runs the old tree's code, so it invokes the script
-// that was just installed against the target.
-function printVerification(target) {
+// The running updater belongs to the previous version. Always run the new
+// tree's verifier and keep its progress out of the JSON response.
+function verifyInstalled(target, stdio = 'inherit') {
   const script = path.join(target, 'scripts/verify-harness.mjs');
-  if (!fs.existsSync(script)) {
-    console.log(`Verification: not run (${script} is missing from the installed tree).`);
-    return;
-  }
-  console.log(`\nVerifying ${target} ...`);
+  if (!fs.existsSync(script)) throw Error(`Installed ${target}, but the verifier is missing at ${script}.`);
   const verify = spawnSync(process.execPath, [script], {
-    stdio: 'inherit',
+    stdio,
     env: { ...process.env, PI_CODING_AGENT_DIR: target },
   });
-  if (verify.error) console.error(`Verification could not run: ${verify.error.message}`);
-  else if (process.platform === 'win32' && verify.status !== 0) {
-    console.error(`Verification did not pass (${verify.signal ?? verify.status}); installation completed.`);
-  }
+  if (verify.error) throw Error(`Installed ${target}, but verification could not run. ${verify.error.message}`);
+  if (verify.status !== 0) throw Error(`Installed ${target}, but verification failed (${verify.signal ?? verify.status}). Check the reported issues before using this installation.`);
 }
 
 function usage() {
@@ -166,7 +154,10 @@ function main() {
   const result = spawnSync(process.execPath, invocation, {stdio: 'inherit'});
   if (result.error) throw result.error;
   const target = invocation[invocation.indexOf('--target') + 1];
-  if (result.status === 0 && target) printVerification(target);
+  if (result.status === 0 && target) {
+    console.log(`Verifying ${target} ...`);
+    verifyInstalled(target);
+  }
   process.exitCode = result.status ?? 1;
 }
 

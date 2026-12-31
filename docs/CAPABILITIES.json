@@ -5314,6 +5314,10 @@
         "exists": true
       },
       {
+        "path": "agent/extensions/lib/research-scope.ts",
+        "exists": true
+      },
+      {
         "path": "agent/extensions/lib/resume-snapshot.ts",
         "exists": true
       },
