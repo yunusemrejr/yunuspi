@@ -57,7 +57,7 @@ import { uncertainChoice, fuseAnswers } from "./jev-fusion.ts";
 import { agentDir } from "./basics.ts";
 
 export const JEV_DECISIONS_URL = "https://openrouter.ai/api/alpha/decisions";
-export const JEV_MODELS_URL = "https://openrouter.ai/api/v1/models";
+export const JEV_MODELS_URL = "https://openrouter.ai/api/v1/models?output_modalities=decisions";
 /** The alias OpenRouter serves as the newest Jev; resolved decisions report the
  * dated model they actually served (e.g. typesafe/jev-1.14-20261014). */
 export const JEV_LATEST_ALIAS = "~typesafe/jev-latest";

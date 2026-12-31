@@ -85,6 +85,32 @@ test('judge resolves tiers, parses fenced JSON and accepts configured providers'
   assert.equal(calls,1);
 });
 
+test('decision calls infer the subprocess tier and allow an explicit override', async () => {
+  fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({team:{decision:'off',decisionSubagent:'other/child',decisionSubsubagent:'other/grandchild'}}));
+  const models = ['child', 'grandchild'].map(id => ({provider:'other',id,api:'openai-completions',maxTokens:1000}));
+  const sent = [];
+  const ctx = {cwd:dir,modelRegistry:{getAvailable:()=>models,completeSimple:async m => {
+    sent.push(m.id);
+    return {stopReason:'stop',content:[{type:'text',text:'{"simple":0.8}'}]};
+  }}};
+  const q = {simple:{type:'noul',instructions:'Simple?'}};
+  const oldDepth = process.env.PI_SUBAGENT_DEPTH;
+  try {
+    for (const [depth, expected] of [['0', 'disabled'], ['1', 'child'], ['2', 'grandchild'], ['3', 'grandchild'], ['invalid', 'disabled']]) {
+      process.env.PI_SUBAGENT_DEPTH = depth;
+      const result = await askEffortJudge(ctx, 'depth-test', {request:`case ${depth}`}, q, {});
+      if (expected === 'disabled') assert.equal(result.skipped, expected);
+      else { assert.equal(result.ok, true); assert.equal(sent.at(-1), expected); }
+    }
+    process.env.PI_SUBAGENT_DEPTH = '2';
+    const override = await askEffortJudge(ctx, 'depth-test', {request:'override'}, q, {tier:'subagent'});
+    assert.equal(override.ok, true);
+    assert.equal(sent.at(-1), 'child');
+  } finally {
+    if (oldDepth === undefined) delete process.env.PI_SUBAGENT_DEPTH; else process.env.PI_SUBAGENT_DEPTH = oldDepth;
+  }
+});
+
 
 test('unregistered routes are blocked for an inheriting sub-subagent', async () => {
   fs.writeFileSync(path.join(dir,'settings.json'), JSON.stringify({team:{decision:'off',decisionSubagent:'openrouter/qwen/live-only',decisionSubsubagent:'inherit'}}));
@@ -152,6 +178,32 @@ test('automatic specialists run only for their bounded sites and respect privacy
     assert.equal((await askEffortJudge({cwd:dir},'command-request',{request:'private key'},q,{})).skipped,'decision-private-or-large');
     fs.writeFileSync(path.join(dir,'settings.json'),JSON.stringify({team:{decision:'off',paidVendors:'allow'}}));
     assert.equal((await askEffortJudge({cwd:dir},'command-request',{request:'inspect'},q,{})).skipped,'disabled');
+    assert.equal(seen.length,3);
+  } finally { jev.resetJevClient(); if(oldKey===undefined) delete process.env.OPENROUTER_API_KEY; else process.env.OPENROUTER_API_KEY=oldKey; }
+});
+
+test('explicit typed choices do not silently fall back to a different model', async () => {
+  const jev = await jiti.import('../agent/extensions/lib/jev-client.ts');
+  const oldKey = process.env.OPENROUTER_API_KEY;
+  process.env.OPENROUTER_API_KEY = 'sk-or-test';
+  const seen = [];
+  jev.resetJevClient();
+  jev.configureJevClient({fetchImpl: async (_url, opts) => {
+    const model = JSON.parse(opts.body).model;
+    seen.push(model);
+    return {ok:true,status:200,json:async()=>({model,answers:{check:{type:'noul',noul:0.5}},usage:{input_tokens:10,cost:0}})};
+  }});
+  try {
+    for (const [choice, model] of [['pplx','perplexity/pplx-decider-v1.2'],['drex','nace-ai/drex-max-v2'],['liquid','liquid/d1.3-ultra']]) {
+      fs.writeFileSync(path.join(dir,'settings.json'),JSON.stringify({team:{decision:choice}}));
+      const result = await askEffortJudge({cwd:dir},`explicit-${choice}`,{request:`case ${choice}`},{check:{type:'noul'}},{});
+      assert.equal(result.ok,false);
+      assert.equal(seen.at(-1),model);
+    }
+    assert.equal(seen.length,3);
+    fs.writeFileSync(path.join(dir,'settings.json'),JSON.stringify({team:{decision:'raven'}}));
+    const result = await askEffortJudge({cwd:dir},'explicit-raven',{request:'test'}, {check:{type:'unsupported'}}, {});
+    assert.equal(result.skipped,'decision-incompatible');
     assert.equal(seen.length,3);
   } finally { jev.resetJevClient(); if(oldKey===undefined) delete process.env.OPENROUTER_API_KEY; else process.env.OPENROUTER_API_KEY=oldKey; }
 });

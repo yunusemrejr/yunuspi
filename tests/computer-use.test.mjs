@@ -32,6 +32,7 @@ const x11Lookup = name => ({
 
 function harness(overrides = {}) {
   const calls = [];
+  let activeWindow = '111';
   const windows = overrides.windows ?? [
     { id: '111', title: 'Terminal', position: { x: 0, y: 0 }, size: { width: 1280, height: 800 } },
     { id: '222', title: 'Editor', position: { x: 100, y: 50 }, size: { width: 640, height: 480 } },
@@ -40,6 +41,7 @@ function harness(overrides = {}) {
   const executor = overrides.executor ?? (async (file, args) => {
     calls.push({ file, args });
     if (args[0] === 'mousemove' && `${args[1]}x${args[2]}` === overrides.failMousemove) throw new Error('boom');
+    if (args[0] === 'type') overrides.onType?.();
     switch (args[0]) {
       case 'getdisplaygeometry': return Buffer.from(`${screen.width}x${screen.height}`);
       case 'search': return Buffer.from(windows.map(w => w.id).join('\n'));
@@ -49,7 +51,7 @@ function harness(overrides = {}) {
         if (!w) throw new Error('no such window');
         return Buffer.from(`Window ${w.id}\n  Position: ${w.position.x},${w.position.y} (screen: 0)\n  Geometry: ${w.size.width}x${w.size.height}\n`);
       }
-      case 'getactivewindow': return Buffer.from('111\n');
+      case 'getactivewindow': case 'getwindowfocus': return Buffer.from(`${activeWindow}\n`);
       case 'mousemove': return Buffer.alloc(0);
       default: {
         if (args.includes('-window')) return png(screen.width, screen.height);
@@ -70,7 +72,7 @@ function harness(overrides = {}) {
     executor,
     now: () => clock,
   });
-  return { session, calls, advance: ms => { clock += ms; }, setClock: value => { clock = value; } };
+  return { session, calls, advance: ms => { clock += ms; }, setClock: value => { clock = value; }, setActive: id => { activeWindow = id; } };
 }
 
 test('validation accepts common actions and rejects an unknown one by name', () => {
@@ -190,6 +192,69 @@ test('look before type and key, measured from the injected clock', async () => {
   assert.equal((await shot.session.execute({ action: 'type', text: 'still fresh' })).details.ok, true);
 });
 
+test('pointer input requires a recent screenshot even after listing windows', async () => {
+  const h = harness();
+  assert.equal((await h.session.execute({ action: 'screenshot' })).details.ok, true);
+  h.advance(60_001);
+  assert.equal((await h.session.execute({ action: 'windows' })).details.ok, true);
+  const actions = [
+    { action: 'move', x: 1, y: 2 }, { action: 'click', x: 1, y: 2 },
+    { action: 'drag', x: 1, y: 2, toX: 3, toY: 4 }, { action: 'scroll', x: 1, y: 2, dx: 0, dy: 1 },
+  ];
+  for (const action of actions) assert.match((await h.session.execute(action)).details.error, /take a screenshot.*last 60 seconds/);
+  const batch = await h.session.execute({ action: 'batch', steps: actions.slice(0, 2) });
+  assert.equal(batch.details.completed, 0);
+  assert.equal(h.calls.some(call => call.args[0] === 'mousemove'), false);
+  assert.equal((await h.session.execute({ action: 'screenshot' })).details.ok, true);
+  assert.equal((await h.session.execute(actions[1])).details.ok, true);
+});
+
+test('focusing a window invalidates the previous screenshot coordinates', async () => {
+  const h = harness();
+  await h.session.execute({ action: 'screenshot' });
+  assert.equal((await h.session.execute({ action: 'focus', window: '222' })).details.ok, true);
+  assert.match((await h.session.execute({ action: 'click', x: 1, y: 1 })).details.error, /take a screenshot first/);
+  assert.match((await h.session.execute({ action: 'type', text: 'x' })).details.error, /take a screenshot or list windows/);
+  assert.equal(h.calls.some(call => call.args[0] === 'mousemove'), false);
+  await h.session.execute({ action: 'screenshot' });
+  assert.equal((await h.session.execute({ action: 'click', x: 1, y: 1 })).details.ok, true);
+});
+
+test('X11 typing and keys stop when the observed active window changes or disappears', async () => {
+  const h = harness();
+  await h.session.execute({ action: 'screenshot' });
+  h.setActive('222');
+  assert.match((await h.session.execute({ action: 'type', text: 'private' })).details.error, /active window changed or could not be verified/);
+  assert.equal(h.calls.some(call => call.args[0] === 'type'), false);
+  h.setActive('111');
+  assert.match((await h.session.execute({ action: 'key', key: 'Return' })).details.error, /active window changed or could not be verified/);
+  await h.session.execute({ action: 'windows' });
+  assert.equal((await h.session.execute({ action: 'key', key: 'Return' })).details.ok, true);
+  h.setActive('');
+  const batch = await h.session.execute({ action: 'batch', steps: [{ action: 'type', text: 'more' }, { action: 'key', key: 'Return' }] });
+  assert.equal(batch.details.ok, false);
+  assert.equal(batch.details.completed, 0);
+  assert.match(batch.details.error, /active window changed or could not be verified/);
+});
+
+test('X11 checks focus again between typing chunks', async () => {
+  let h;
+  h = harness({ onType: () => h.setActive('222') });
+  await h.session.execute({ action: 'screenshot' });
+  const result = await h.session.execute({ action: 'type', text: 'a'.repeat(1000) });
+  assert.match(result.details.error, /active window changed or could not be verified/);
+  assert.equal(h.calls.filter(call => call.args[0] === 'type').length, 1);
+});
+
+test('a failed screenshot does not leave an earlier coordinate map usable', async () => {
+  const h = harness();
+  await h.session.execute({ action: 'screenshot' });
+  const failed = await h.session.execute({ action: 'screenshot', region: { x: 1000, y: 700, width: 400, height: 200 } });
+  assert.equal(failed.details.ok, false);
+  assert.match((await h.session.execute({ action: 'click', x: 1, y: 1 })).details.error, /take a screenshot first/);
+  assert.equal(h.calls.some(call => call.args[0] === 'mousemove'), false);
+});
+
 test('the input cap counts input actions and stops at 300', async () => {
   const { session } = harness();
   assert.equal((await session.execute({ action: 'screenshot' })).details.ok, true);
@@ -229,7 +294,7 @@ test('batch returns one final screenshot after all steps', async () => {
   assert.equal(result.details.completed, 2);
   assert.equal(result.details.screenshot.width, 1280);
   assert.equal(result.content.filter(part => part.type === 'image').length, 1);
-  const last = h.calls.at(-1);
+  const last = h.calls.findLast(call => call.file === '/usr/bin/import');
   assert.equal(last.file, '/usr/bin/import');
   assert.ok(last.args.includes('-window'));
 });

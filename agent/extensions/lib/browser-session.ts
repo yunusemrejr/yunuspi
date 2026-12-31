@@ -203,7 +203,7 @@ export function handleBrowserTransportDisconnect(
   session: { pending?: { reject: (error: Error) => void } },
   closeSession: () => Promise<unknown> | unknown,
 ): void {
-  session.pending?.reject(Error("Browser process disconnected; session closed"));
+  session.pending?.reject(Error("Browser process disconnected; session closed. Effects may have occurred; reconnect to a CDP browser and inspect its tabs before retrying."));
   void Promise.resolve().then(closeSession).catch(() => {});
 }
 
@@ -264,7 +264,7 @@ export function registerBrowserSession(pi: any) {
   // the last full targets JSON for one page so a repeat reply can be shortened. Bounded by
   // the two sessions and eight tabs each; every close forgets it.
   const targetMemo = new Map<string, { page: string; json: string }>();
-  async function close(id: string) {
+  async function close(id: string, abnormal = false) {
     const session = sessions.get(id);
     if (!session) return;
     sessions.delete(id);
@@ -275,7 +275,10 @@ export function registerBrowserSession(pi: any) {
     session.closed = true;
     session.pending?.reject(Error("Browser session closed"));
     session.pending = undefined;
-    stopBrowserTree(session.child.pid, "SIGTERM");
+    // A graceful close lets the runner clean up its own CDP tabs. When the
+    // transport or an action fails, SIGTERM instead preserves an uncertain tab.
+    if (abnormal) stopBrowserTree(session.child.pid, "SIGTERM");
+    else if (!session.child.stdin.destroyed) session.child.stdin.write(JSON.stringify({ id: randomUUID(), action: "close" }) + "\n", () => {});
     await Promise.race([
       new Promise((resolve) => session.child.once("close", resolve)),
       new Promise((resolve) => setTimeout(resolve, 1000)),
@@ -605,7 +608,7 @@ export function registerBrowserSession(pi: any) {
           buffer += chunk.toString();
           if (buffer.length > 2_000_000) {
             session.pending?.reject(Error("Browser response exceeded limit"));
-            void close(id).catch(() => {});
+            void close(id, true).catch(() => {});
             return;
           }
           let newline;
@@ -622,24 +625,24 @@ export function registerBrowserSession(pi: any) {
               }
             } catch {
               session.pending?.reject(Error("Invalid browser response"));
-              void close(id).catch(() => {});
+              void close(id, true).catch(() => {});
             }
           }
         });
         const disconnect = () => {
-          handleBrowserTransportDisconnect(session, () => close(id));
+          handleBrowserTransportDisconnect(session, () => close(id, true));
         };
         child.stdin.on("error", disconnect);
         child.stderr.on("data", () => {}); // Raw startup diagnostics may include environment paths.
         child.on("error", () => {
           session.pending?.reject(Error("Browser process could not start"));
-          void close(id).catch(() => {});
+          void close(id, true).catch(() => {});
         });
         child.on("exit", () => {
           session.pending?.reject(
             Error("Browser session expired or process exited; open a new session and reconcile pending work"),
           );
-          void close(id).catch(() => {});
+          void close(id, true).catch(() => {});
         });
       }
       const session = sessions.get(id);
@@ -664,9 +667,9 @@ export function registerBrowserSession(pi: any) {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const abort = () => {
         session.pending?.reject(
-          Error("Browser action cancelled; session closed"),
+          Error("Browser action cancelled; effects may have occurred. Reconnect to a CDP browser and inspect its tabs before retrying."),
         );
-        void close(id).catch(() => {});
+        void close(id, true).catch(() => {});
       };
       try {
         signal?.throwIfAborted();
@@ -688,16 +691,16 @@ export function registerBrowserSession(pi: any) {
           timer = setTimeout(() => {
             reject(
               Error(
-                `Browser action exceeded ${deadlineMs}ms; session closed, effects may be incomplete`,
+                `Browser action exceeded ${deadlineMs}ms; effects may have occurred. Reconnect to a CDP browser and inspect its tabs before retrying.`,
               ),
             );
-            void close(id).catch(() => {});
+            void close(id, true).catch(() => {});
           }, deadlineMs);
           signal?.addEventListener("abort", abort, { once: true });
           session.child.stdin.write(
             prepared.frame,
             (error) => {
-              if (error) handleBrowserTransportDisconnect(session, () => close(id));
+              if (error) handleBrowserTransportDisconnect(session, () => close(id, true));
             },
           );
           if (signal?.aborted) abort();

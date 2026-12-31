@@ -476,14 +476,26 @@ export async function runBrowserSession(input, output) {
     uploadRoots = [],
     requestId = 0;
   const agentOwnedPages = new WeakSet();
+  // A reply is acknowledged when the next request arrives. Until then a lost
+  // transport must not erase the tab needed to reconcile a possible mutation.
+  let pendingMutationPage;
   const lease = createBrowserLease();
   const tabs = new Map(), frameIds = new WeakMap();
   let tabSequence = 0, refSequence = 0, frameSequence = 0;
   let logs, network;
   const disposeTargets = async (tab) => {
     const old = [...tab.refs.values(), ...tab.markers.values()];
-    tab.refs.clear(); tab.markers.clear();
+    tab.refs.clear(); tab.retired.clear(); tab.markers.clear();
     await Promise.all(old.map(({ handle }) => handle.dispose().catch(() => {})));
+  };
+  const selectCreated = async child => {
+    agentOwnedPages.add(child);
+    const created = [...tabs.values()].find(tab => tab.page === child);
+    if (!created) {
+      await child.close({ runBeforeUnload: false }).catch(() => {});
+      throw fault("The new tab could not be tracked. Inspect tabs before navigating.");
+    }
+    selectTab(created);
   };
   const activeTab = () => [...tabs.values()].find(tab => tab.page === page);
   const selectTab = tab => { page = tab.page; logs = tab.logs; network = tab.network; };
@@ -511,12 +523,12 @@ export async function runBrowserSession(input, output) {
     finally { workspaceTrust.opening.delete(target); }
   };
   const pageKey = (target) => createHash("sha256").update(new URL(target.url()).href).digest("hex");
-  const close = async () => {
+  const close = async (preservePending = false) => {
     if (closing) return;
     closing = true;
     if (attachedOverCdp) {
       for (const tab of tabs.values()) {
-        if (agentOwnedPages.has(tab.page)) {
+        if (agentOwnedPages.has(tab.page) && !(preservePending && tab.page === pendingMutationPage)) {
           await tab.page.close({ runBeforeUnload: false }).catch(() => {});
         }
       }
@@ -527,16 +539,17 @@ export async function runBrowserSession(input, output) {
   const armExpiry = () => {
     clearTimeout(lifetime);
     lifetime = setTimeout(() => {
-      close().finally(() => process.exit(0));
+      close(true).finally(() => process.exit(0));
     }, lease.receipt().remainingMs);
     lifetime.unref();
   };
   armExpiry();
-  const terminate = () => close().finally(() => process.exit(0));
+  const terminate = () => close(true).finally(() => process.exit(0));
   process.on("SIGTERM", terminate);
   const lines = createInterface({ input, crlfDelay: Infinity });
   try {
     for await (const line of lines) {
+      pendingMutationPage = undefined;
       if (Buffer.byteLength(line, "utf8") > BROWSER_REQUEST_MAX_BYTES) {
         // Frames emitted by browser-session.ts always lead with this bounded id.
         // Keep the failure correlated and structured instead of crashing the
@@ -606,7 +619,7 @@ export async function runBrowserSession(input, output) {
               : [];
           for (const candidate of cdpCandidates) {
             try {
-              browser = await chromium.connectOverCDP(candidate, { timeout: 3000 });
+              browser = await chromium.connectOverCDP(candidate, { timeout: 3000, noDefaults: true });
               attachedOverCdp = true;
               connectionMode = "cdp";
               break;
@@ -746,12 +759,20 @@ export async function runBrowserSession(input, output) {
             }
           }
           if (tabs.size === 0 || p.url !== undefined) {
+            if (tabs.size >= 8) throw fault("Browser tab limit is 8. No page was opened or navigated.");
             const created = await context.newPage();
-            agentOwnedPages.add(created);
             attachPage(created);
-            selectTab([...tabs.values()].find(tab => tab.page === created) ?? tabs.values().next().value);
+            await selectCreated(created);
           } else {
-            selectTab(tabs.values().next().value);
+            // CDP target order is independent of the foreground tab. Probe focus
+            // without bringing any page to the front or reading its contents.
+            const attached = [...tabs.values()];
+            const focused = await Promise.all(attached.map(tab =>
+              tab.page.locator("html").evaluate(el => el.ownerDocument.hasFocus(), undefined, { timeout }).catch(() => false)));
+            const active = attached.find((tab, i) => focused[i] && tabs.has(tab.id));
+            const selected = active ?? tabs.values().next().value;
+            if (!selected) throw fault("All attached tabs closed. Reconnect and inspect tabs.");
+            selectTab(selected);
           }
         }
         if (context && p.seedCookies) cookieProblem = await seedCookies(p.seedCookies);
@@ -763,9 +784,7 @@ export async function runBrowserSession(input, output) {
         if (action === "new_tab") {
           if (tabs.size >= 8) throw fault("Browser tab limit is 8; close a tab first");
           browserUrl(p.url); // Validate before allocating a page.
-          const child = await context.newPage();
-          agentOwnedPages.add(child);
-          selectTab([...tabs.values()].find(tab => tab.page === child));
+          await selectCreated(await context.newPage());
         }
         if (!page && action !== "tabs") throw fault("No open tab; use new_tab with an HTTP(S) URL");
         let surface = page;
@@ -787,7 +806,7 @@ export async function runBrowserSession(input, output) {
         let remapped;
         const remapRetired = (tab, ref) => {
           const old = tab.retired.get(ref);
-          if (!old || !old.identity.name || old.url !== safeBrowserUrl(tab.page.url())) return undefined;
+          if (!old || !old.identity.name || old.url !== tab.page.url()) return undefined;
           const same = [...tab.refs.entries()].filter(([, row]) => row.identity.tag === old.identity.tag && row.identity.name === old.identity.name && row.identity.role === old.identity.role);
           if (same.length !== 1) return undefined;
           remapped = { ...remapped, [ref]: same[0][0] };
@@ -870,7 +889,9 @@ export async function runBrowserSession(input, output) {
               const handles = await elements.getProperties();
               const old = finding ? [] : [...store.values()];
               if (!markers && !finding) { // remember what each ref meant, for the stale-reference recovery above
-                const where = safeBrowserUrl(tab.page.url());
+                // Keep the full URL in memory for identity checks; diagnostic URLs are
+                // redacted and can collapse distinct query-string or fragment states.
+                const where = tab.page.url();
                 for (const [ref, row] of store) tab.retired.set(ref, { identity: row.identity, url: where });
                 while (tab.retired.size > 400) tab.retired.delete(tab.retired.keys().next().value);
               }
@@ -928,6 +949,7 @@ export async function runBrowserSession(input, output) {
           if ((sourceTab.logs.summary().counts['download-cancelled'] ?? 0) > before.downloads) events.push('download started (cancelled)');
           return summarizeChange(before.state, after, events);
         };
+        if (mayMutate(action, waitKind) || action === 'upload' || action === 'batch') pendingMutationPage = page;
         let changeStarted = CHANGE_ACTIONS.has(action);
         if (changeStarted) beforeChange = await prepareChange([p]).catch(() => undefined);
         let result;
@@ -950,6 +972,7 @@ export async function runBrowserSession(input, output) {
           if (!p.tab) throw fault("switch_tab requires tab from tabs");
           await page.bringToFront();
         } else if (action === "close_tab") {
+          if (attachedOverCdp && !agentOwnedPages.has(page) && !p.tab) throw fault("Name the attached tab explicitly before closing it.");
           await page.close({ runBeforeUnload: false });
           result = { tabs: tabList(), closed: true };
         } else if (["back", "forward", "reload"].includes(action)) {
@@ -1409,7 +1432,7 @@ export async function runBrowserSession(input, output) {
   } finally {
     clearTimeout(lifetime);
     process.removeListener("SIGTERM", terminate);
-    await close();
+    await close(true);
   }
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url)))

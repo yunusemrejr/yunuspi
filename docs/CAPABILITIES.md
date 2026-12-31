@@ -1145,7 +1145,7 @@ Tool names come from literal registrations and source-owned factory definitions,
 - `blender_render` — [`agent/extensions/blender-studio.ts`](../agent/extensions/blender-studio.ts) (line 58; factory)
 - `blender_run` — [`agent/extensions/blender-studio.ts`](../agent/extensions/blender-studio.ts) (line 50; factory)
 - `blender_setup` — [`agent/extensions/blender-studio.ts`](../agent/extensions/blender-studio.ts) (line 46; factory)
-- `browser_session` — [`agent/extensions/lib/browser-session.ts`](../agent/extensions/lib/browser-session.ts) (line 295; literal)
+- `browser_session` — [`agent/extensions/lib/browser-session.ts`](../agent/extensions/lib/browser-session.ts) (line 298; literal)
 - `checkpoint_read` — [`agent/extensions/checkpoints.ts`](../agent/extensions/checkpoints.ts) (line 234; literal)
 - `chrome` — [`agent/extensions/yunuschrome.ts`](../agent/extensions/yunuschrome.ts) (line 6; literal)
 - `computer_use` — [`agent/extensions/computer-use.ts`](../agent/extensions/computer-use.ts) (line 11; literal)
@@ -1216,9 +1216,11 @@ Tool names come from literal registrations and source-owned factory definitions,
 - `web_research` — [`agent/extensions/pi-web-access/research-jobs.ts`](../agent/extensions/pi-web-access/research-jobs.ts) (line 74; literal)
 - `web_search` — [`agent/extensions/pi-web-access/index.ts`](../agent/extensions/pi-web-access/index.ts) (line 27; configured-default)
 - `workspace_search` — [`agent/extensions/lib/utility-mcp/catalog.mjs`](../agent/extensions/lib/utility-mcp/catalog.mjs) (line 11; catalog)
+- `yuncomponents` — [`agent/extensions/yun-reference.ts`](../agent/extensions/yun-reference.ts) (line 31; literal)
 - `yuncontext` — [`agent/extensions/yuncontext.ts`](../agent/extensions/yuncontext.ts) (line 169; literal)
 - `yuncontext_record` — [`agent/extensions/yuncontext.ts`](../agent/extensions/yuncontext.ts) (line 187; literal)
 - `yunpowers` — [`agent/extensions/yunpowers.ts`](../agent/extensions/yunpowers.ts) (line 64; literal)
+- `yunusnotes` — [`agent/extensions/yun-reference.ts`](../agent/extensions/yun-reference.ts) (line 15; literal)
 
 ### Dynamic tool owners
 
@@ -1250,11 +1252,12 @@ Tool names come from literal registrations and source-owned factory definitions,
 - /commands — [`agent/extensions/session-signals.ts`](../agent/extensions/session-signals.ts) (line 1192)
 - /cost — [`agent/extensions/session-signals.ts`](../agent/extensions/session-signals.ts) (line 1078)
 - /curator — [`agent/extensions/pi-web-access/index.ts`](../agent/extensions/pi-web-access/index.ts) (line 108)
+- /decision — [`agent/extensions/team-command.ts`](../agent/extensions/team-command.ts) (line 585)
 - /effort — [`agent/extensions/thinking.ts`](../agent/extensions/thinking.ts) (line 49)
 - /errors — [`agent/extensions/session-signals.ts`](../agent/extensions/session-signals.ts) (line 1178)
 - /export-json — [`agent/extensions/session-export-json.ts`](../agent/extensions/session-export-json.ts) (line 72)
 - /flag — [`agent/extensions/antisabotage-flags.ts`](../agent/extensions/antisabotage-flags.ts) (line 248)
-- /goal — [`agent/extensions/goal.ts`](../agent/extensions/goal.ts) (line 672)
+- /goal — [`agent/extensions/goal.ts`](../agent/extensions/goal.ts) (line 680)
 - /google-account — [`agent/extensions/pi-web-access/index.ts`](../agent/extensions/pi-web-access/index.ts) (line 109)
 - /graph — [`agent/extensions/lib/project-intelligence-impl.ts`](../agent/extensions/lib/project-intelligence-impl.ts) (line 804)
 - /harness-backup — [`agent/extensions/harness-backup.ts`](../agent/extensions/harness-backup.ts) (line 37)
@@ -1300,7 +1303,7 @@ Tool names come from literal registrations and source-owned factory definitions,
 - /sys-prompt — [`agent/extensions/session-signals.ts`](../agent/extensions/session-signals.ts) (line 1145)
 - /task-state — [`agent/extensions/task-state.ts`](../agent/extensions/task-state.ts) (line 275)
 - /tasks — [`agent/extensions/pi-background-tasks/src/extension.ts`](../agent/extensions/pi-background-tasks/src/extension.ts) (line 672)
-- /team — [`agent/extensions/team-command.ts`](../agent/extensions/team-command.ts) (line 585)
+- /team — [`agent/extensions/team-command.ts`](../agent/extensions/team-command.ts) (line 612)
 - /turns — [`agent/extensions/session-turns.ts`](../agent/extensions/session-turns.ts) (line 73)
 - /used — [`agent/extensions/session-signals.ts`](../agent/extensions/session-signals.ts) (line 1158)
 - /vanilla — [`agent/extensions/antisabotage-flags.ts`](../agent/extensions/antisabotage-flags.ts) (line 218)
@@ -1308,7 +1311,7 @@ Tool names come from literal registrations and source-owned factory definitions,
 
 ### Dynamic command owners
 
-- [`agent/extensions/goal.ts`](../agent/extensions/goal.ts) — registerCommand() receives a computed name (lines 686)
+- [`agent/extensions/goal.ts`](../agent/extensions/goal.ts) — registerCommand() receives a computed name (lines 694)
 - [`agent/extensions/rpiv-todo/todo.ts`](../agent/extensions/rpiv-todo/todo.ts) — registerCommand() receives a computed name (lines 187)
 
 ## MCP and wrapper service owners
@@ -1447,6 +1450,7 @@ The manifest is the source of truth for the shipped extension, library, fork, su
 - [`agent/extensions/thinking.ts`](../agent/extensions/thinking.ts)
 - [`agent/extensions/utility-tools.ts`](../agent/extensions/utility-tools.ts)
 - [`agent/extensions/video-studio.ts`](../agent/extensions/video-studio.ts)
+- [`agent/extensions/yun-reference.ts`](../agent/extensions/yun-reference.ts)
 - [`agent/extensions/yuncontext.ts`](../agent/extensions/yuncontext.ts)
 - [`agent/extensions/yunpowers.ts`](../agent/extensions/yunpowers.ts)
 - [`agent/extensions/yunskills.ts`](../agent/extensions/yunskills.ts)
@@ -1512,6 +1516,7 @@ The manifest is the source of truth for the shipped extension, library, fork, su
 - [`agent/extensions/lib/declined-evidence.ts`](../agent/extensions/lib/declined-evidence.ts)
 - [`agent/extensions/lib/deliverable-inspect.ts`](../agent/extensions/lib/deliverable-inspect.ts)
 - [`agent/extensions/lib/deliverable-ledger.ts`](../agent/extensions/lib/deliverable-ledger.ts)
+- [`agent/extensions/lib/delivery-review.ts`](../agent/extensions/lib/delivery-review.ts)
 - [`agent/extensions/lib/design-direction.ts`](../agent/extensions/lib/design-direction.ts)
 - [`agent/extensions/lib/design-studio.ts`](../agent/extensions/lib/design-studio.ts)
 - [`agent/extensions/lib/diagnostic-provenance.ts`](../agent/extensions/lib/diagnostic-provenance.ts)
@@ -1830,7 +1835,7 @@ The manifest is the source of truth for the shipped extension, library, fork, su
 
 ## Skills
 
-The exporter includes 34 public skill directories. This list is a path inventory; skill contents remain in their linked `SKILL.md` files.
+The exporter includes 35 public skill directories. This list is a path inventory; skill contents remain in their linked `SKILL.md` files.
 
 - `3d-cad` — [`agent/skills/3d-cad/SKILL.md`](../agent/skills/3d-cad/SKILL.md)
 - `anatomy` — [`agent/skills/anatomy/SKILL.md`](../agent/skills/anatomy/SKILL.md)
@@ -1843,6 +1848,7 @@ The exporter includes 34 public skill directories. This list is a path inventory
 - `copywriting` — [`agent/skills/copywriting/SKILL.md`](../agent/skills/copywriting/SKILL.md)
 - `create` — [`agent/skills/create/SKILL.md`](../agent/skills/create/SKILL.md)
 - `data-science` — [`agent/skills/data-science/SKILL.md`](../agent/skills/data-science/SKILL.md)
+- `delivery-review` — [`agent/skills/delivery-review/SKILL.md`](../agent/skills/delivery-review/SKILL.md)
 - `engineering` — [`agent/skills/engineering/SKILL.md`](../agent/skills/engineering/SKILL.md)
 - `frontend` — [`agent/skills/frontend/SKILL.md`](../agent/skills/frontend/SKILL.md)
 - `git-github` — [`agent/skills/git-github/SKILL.md`](../agent/skills/git-github/SKILL.md)

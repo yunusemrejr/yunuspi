@@ -56,10 +56,41 @@ function fixture(cwd, { hasUI = true, selects = [], inputs = [] } = {}) {
   const pi = { registerCommand: (name, command) => commands.set(name, command), on: (event, handler) => hooks.set(event, handler) };
   team.default(pi);
   const ctx = { cwd, hasUI, mode: hasUI ? 'tui' : 'print', modelRegistry: { getAvailable: () => models }, ui };
-  return { command: commands.get('team'), ctx, notices, asked, hooks };
+  return { command: commands.get('team'), decisionCommand: commands.get('decision'), ctx, notices, asked, hooks };
 }
 
 const rowOption = (options, label) => options.find((option) => option.startsWith(label));
+
+test('/decision offers only confirmed implemented typed models and saves the selected tier', async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = async (_url, options) => {
+    assert.equal(new URL(_url).searchParams.get('output_modalities'), 'decisions');
+    assert.equal(options.headers, undefined, 'public discovery sends no credentials');
+    return {ok:true,json:async()=>({data:[{id:'jaredpalmer/kev-4b',architecture:{output_modalities:['decisions']}},{id:'nace-ai/drex-max-v2',architecture:{output_modalities:['decisions']},deprecated:true},{id:'typesafe/jev-1.16',architecture:{output_modalities:['text']}},{id:'qwen/chat'},{id:'typesafe/jev-router'}]})};
+  };
+  try {
+    const cwd = reset({team:{decision:'test/model-a'}});
+    const f = fixture(cwd,{selects:['Subagent',(title, options) => {
+      assert.deepEqual(options,['jaredpalmer/kev-4b','Inherit','Off']);
+      return options[0];
+    }]});
+    await f.decisionCommand.handler('',f.ctx);
+    assert.deepEqual(readAgentSettings().team,{decision:'test/model-a',decisionSubagent:'kev'});
+  } finally { globalThis.fetch = original; }
+});
+
+test('/decision leaves settings untouched when no typed model is confirmed', async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => ({ok:true,json:async()=>({data:[{id:'qwen/chat'}]})});
+  try {
+    const cwd = reset({team:{decision:'test/model-a'}});
+    const f = fixture(cwd);
+    await f.decisionCommand.handler('',f.ctx);
+    assert.match(f.notices[0].message,/unavailable/i);
+    assert.equal(f.asked.length,0);
+    assert.deepEqual(readAgentSettings().team,{decision:'test/model-a'});
+  } finally { globalThis.fetch = original; }
+});
 
 test('/team show prints the defaults when no team block exists', async () => {
   const cwd = reset(undefined);

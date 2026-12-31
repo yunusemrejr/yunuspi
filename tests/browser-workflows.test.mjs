@@ -6,9 +6,138 @@ import path from 'node:path';
 import http from 'node:http';
 import { EventEmitter } from 'node:events';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createRequire } from 'node:module';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const agent = [path.join(root, 'agent'), path.resolve(root, '..')].find(dir => fs.existsSync(path.join(dir, 'extensions/lib/browser-session.ts')));
 const { registerBrowserSession } = await import(pathToFileURL(path.join(agent, 'extensions/lib/browser-session.ts')));
+
+test('reconnect inspects the submitted form tab after its acknowledgement is lost', { timeout: 60000 }, async () => {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-form-reconnect-'));
+  let submissions = 0, receiptResponse;
+  let received;
+  const submitted = new Promise(resolve => { received = resolve; });
+  const server = http.createServer((req, res) => {
+    if (req.method === 'POST' && req.url === '/submit') {
+      req.resume();
+      req.on('end', () => { submissions++; receiptResponse = res; received(); });
+    } else {
+      res.setHeader('Content-Type', 'text/html');
+      res.end(req.url === '/form' ? '<form method="post" action="/submit"><button>Submit order</button></form>' :
+        req.url === '/receipt' ? `<h1>Order received</h1><p>Submissions: ${submissions}</p>` : '<h1>Other tab</h1>');
+    }
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const { chromium } = createRequire(path.join(agent, 'npm/package.json'))('playwright');
+  let browser;
+  const hooks = {}; let tool;
+  registerBrowserSession({ registerTool: value => tool = value, on: (name, fn) => hooks[name] = fn });
+  const ctx = { cwd: scratch };
+  const call = (p, signal) => tool.execute('fixture', p, signal, undefined, ctx);
+  try {
+    const profile = path.join(scratch, 'profile');
+    browser = await chromium.launchPersistentContext(profile, {
+      channel: process.env.PI_RENDER_BROWSER_CHANNEL ?? 'chrome', headless: true,
+      args: ['--remote-debugging-port=0'],
+    });
+    const portFile = path.join(profile, 'DevToolsActivePort');
+    const deadline = Date.now() + 5000;
+    while (!fs.existsSync(portFile) && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
+    const port = Number(fs.readFileSync(portFile, 'utf8').split('\n')[0]);
+    assert.ok(port > 0 && port <= 65535);
+    const cdpUrl = `http://127.0.0.1:${port}`;
+    const other = browser.pages()[0];
+    await other.goto(`${base}/other`);
+    const first = await call({ action: 'open', connectionMode: 'cdp', cdpUrl, url: `${base}/form` });
+    assert.equal(first.isError, undefined, JSON.stringify(first.details));
+    const form = browser.pages().find(page => page.url() === `${base}/form`);
+    assert.ok(form, 'the harness opened the submitting tab');
+    const extra = await call({ action: 'new_tab', session: first.details.session, url: `${base}/extra` });
+    assert.equal(extra.isError, undefined, JSON.stringify(extra.details));
+    const extraPage = browser.pages().find(page => page.url() === `${base}/extra`);
+    assert.ok(extraPage);
+    const controller = new AbortController();
+    const pending = call({ action: 'click', session: first.details.session, tab: first.details.tab, role: 'button', name: 'Submit order' }, controller.signal);
+    let deadlineTimer;
+    try {
+      await Promise.race([submitted, new Promise((_, reject) => { deadlineTimer = setTimeout(() => reject(Error('form was not submitted')), 10000); })]);
+    } finally { clearTimeout(deadlineTimer); }
+    controller.abort(); // The server committed, but the caller never receives the action result.
+    await assert.rejects(pending, /cancelled|closed/i);
+    receiptResponse.writeHead(303, { Location: '/receipt' });
+    receiptResponse.end();
+    await form.waitForURL(`${base}/receipt`, { timeout: 10000 });
+    if (!extraPage.isClosed()) await extraPage.waitForEvent('close', { timeout: 5000 });
+    // The test driver, unlike a user browser, enables focus emulation on
+    // every page it launches. Restore native focus before reconnecting.
+    for (const page of [other, form]) {
+      const session = await browser.newCDPSession(page);
+      await session.send('Emulation.setFocusEmulationEnabled', { enabled: false });
+      await session.detach();
+    }
+    await other.bringToFront();
+    assert.equal(await form.evaluate(() => document.hasFocus()), false, 'the receipt is in the background');
+    assert.equal(await other.evaluate(() => document.hasFocus()), true, 'the unrelated tab is active before reconnect');
+    const reconnected = await call({ action: 'open', connectionMode: 'cdp', cdpUrl });
+    assert.equal(reconnected.isError, undefined, JSON.stringify(reconnected.details));
+    assert.equal(reconnected.details.url, `${base}/other`, 'reconnect starts on the unrelated tab');
+    const session = reconnected.details.session;
+    const tabs = await call({ action: 'tabs', session });
+    const receipt = tabs.details.tabs.find(tab => tab.url === `${base}/receipt`);
+    assert.ok(receipt, JSON.stringify(tabs.details));
+    const observed = await call({ action: 'read', session, tab: receipt.tab });
+    assert.match(observed.details.reading.text, /Order received/);
+    assert.match(observed.details.reading.text, /Submissions: 1/);
+    assert.equal(submissions, 1, 'recovery did not submit again');
+    const newTab = await call({ action: 'new_tab', session, url: `${base}/normal` });
+    assert.equal(newTab.isError, undefined, JSON.stringify(newTab.details));
+    const normalPage = browser.pages().find(page => page.url() === `${base}/normal`);
+    assert.ok(normalPage);
+    await call({ action: 'close', session });
+    assert.equal(normalPage.isClosed(), true, 'normal close cleans up tabs opened by that session');
+    assert.equal(form.isClosed(), false, 'reconnecting does not take ownership of the recovered tab');
+    while (browser.pages().length < 8) await browser.newPage();
+    const urls = browser.pages().map(p => p.url());
+    const full = await call({ action:'open', connectionMode:'cdp', cdpUrl, url:base+'/must-not-navigate' });
+    assert.equal(full.isError, true);
+    assert.match(JSON.stringify(full), /tab limit/i);
+    assert.deepEqual(browser.pages().map(p => p.url()), urls, 'a full browser cannot redirect a new navigation onto an existing tab');
+  } finally {
+    receiptResponse?.destroy();
+    await hooks.session_shutdown?.();
+    await browser?.close();
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+test('retired references cannot be reused after reloading the same URL', { timeout: 60000 }, async t => {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-retired-navigation-'));
+  const server = http.createServer((_req, res) => res.end('<button onclick="window.clicked=true">Submit</button>'));
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  let tool; const hooks = {};
+  registerBrowserSession({ registerTool: value => tool = value, on: (name, fn) => hooks[name] = fn });
+  const call = p => tool.execute('fixture', p, undefined, undefined, { cwd: scratch });
+  try {
+    const opened = await call({ action: 'open', url: `http://127.0.0.1:${server.address().port}/` });
+    assert.equal(opened.isError, undefined, JSON.stringify(opened.details));
+    const session = opened.details.session;
+    const oldRef = opened.details.targets.find(row => row.name === 'Submit').ref;
+    await call({ action: 'snapshot', session }); // Retire the original reference.
+    await call({ action: 'reload', session });
+    await call({ action: 'snapshot', session });
+    const result = await call({ action: 'click', session, ref: oldRef });
+    assert.equal(result.isError, true, 'an old reference must not target the reloaded page');
+    const state = await call({ action: 'evaluate', session, script: 'return !!window.clicked' });
+    assert.equal(JSON.parse(state.details.evaluation.text), false);
+  } finally {
+    hooks.session_shutdown?.();
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+});
 
 test('popup diagnostics arrive before tab registration without loss, duplication or cross-tab attribution', async () => {
   const { createBrowserPageLogs } = await import(pathToFileURL(path.join(agent, 'scripts/browser-session-runner.mjs')));

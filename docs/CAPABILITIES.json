@@ -2950,6 +2950,11 @@
         "line": 108
       },
       {
+        "name": "decision",
+        "source": "agent/extensions/team-command.ts",
+        "line": 585
+      },
+      {
         "name": "effort",
         "source": "agent/extensions/thinking.ts",
         "line": 49
@@ -2972,7 +2977,7 @@
       {
         "name": "goal",
         "source": "agent/extensions/goal.ts",
-        "line": 672
+        "line": 680
       },
       {
         "name": "google-account",
@@ -3202,7 +3207,7 @@
       {
         "name": "team",
         "source": "agent/extensions/team-command.ts",
-        "line": 585
+        "line": 612
       },
       {
         "name": "turns",
@@ -3232,7 +3237,7 @@
           "registerCommand() receives a computed name"
         ],
         "lines": [
-          686
+          694
         ]
       },
       {
@@ -3355,7 +3360,7 @@
       {
         "name": "browser_session",
         "source": "agent/extensions/lib/browser-session.ts",
-        "line": 295,
+        "line": 298,
         "kind": "literal"
       },
       {
@@ -3783,6 +3788,12 @@
         "kind": "catalog"
       },
       {
+        "name": "yuncomponents",
+        "source": "agent/extensions/yun-reference.ts",
+        "line": 31,
+        "kind": "literal"
+      },
+      {
         "name": "yuncontext",
         "source": "agent/extensions/yuncontext.ts",
         "line": 169,
@@ -3798,6 +3809,12 @@
         "name": "yunpowers",
         "source": "agent/extensions/yunpowers.ts",
         "line": 64,
+        "kind": "literal"
+      },
+      {
+        "name": "yunusnotes",
+        "source": "agent/extensions/yun-reference.ts",
+        "line": 15,
         "kind": "literal"
       }
     ],
@@ -3841,7 +3858,7 @@
       {
         "name": "browser_session",
         "source": "agent/extensions/lib/browser-session.ts",
-        "line": 295,
+        "line": 298,
         "kind": "literal"
       },
       {
@@ -4103,6 +4120,12 @@
         "kind": "literal"
       },
       {
+        "name": "yuncomponents",
+        "source": "agent/extensions/yun-reference.ts",
+        "line": 31,
+        "kind": "literal"
+      },
+      {
         "name": "yuncontext",
         "source": "agent/extensions/yuncontext.ts",
         "line": 169,
@@ -4118,6 +4141,12 @@
         "name": "yunpowers",
         "source": "agent/extensions/yunpowers.ts",
         "line": 64,
+        "kind": "literal"
+      },
+      {
+        "name": "yunusnotes",
+        "source": "agent/extensions/yun-reference.ts",
+        "line": 15,
         "kind": "literal"
       }
     ],
@@ -4351,11 +4380,11 @@
       }
     ],
     "coverage": {
-      "sourceFiles": 788,
-      "registrationSites": 74,
+      "sourceFiles": 790,
+      "registrationSites": 76,
       "indirectRegistrationSites": 21,
-      "stableRegistrationRows": 90,
-      "uniqueStableTools": 89,
+      "stableRegistrationRows": 92,
+      "uniqueStableTools": 91,
       "dynamicOwnerCount": 17,
       "excludedGeneratedDirectories": [
         "dist",
@@ -4588,6 +4617,10 @@
       },
       {
         "path": "agent/extensions/video-studio.ts",
+        "exists": true
+      },
+      {
+        "path": "agent/extensions/yun-reference.ts",
         "exists": true
       },
       {
@@ -4838,6 +4871,10 @@
       },
       {
         "path": "agent/extensions/lib/deliverable-ledger.ts",
+        "exists": true
+      },
+      {
+        "path": "agent/extensions/lib/delivery-review.ts",
         "exists": true
       },
       {
@@ -7243,6 +7280,10 @@
       {
         "name": "data-science",
         "path": "agent/skills/data-science/SKILL.md"
+      },
+      {
+        "name": "delivery-review",
+        "path": "agent/skills/delivery-review/SKILL.md"
       },
       {
         "name": "engineering",

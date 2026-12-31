@@ -60,6 +60,7 @@
     "yunskills.ts",
     "yunpowers.ts",
     "yunwiki.ts",
+    "yun-reference.ts",
     "monid.ts",
     "ml-engine.ts"
   ],
@@ -116,6 +117,7 @@
     "decision-models.ts",
     "decision-route-holds.ts",
     "declined-evidence.ts",
+    "delivery-review.ts",
     "deliverable-inspect.ts",
     "deliverable-ledger.ts",
     "design-direction.ts",

@@ -1,6 +1,22 @@
 # Engineering reliability audit
 
-This tranche extends existing code-quality, project-intelligence, project-test, skill-discovery, research-profile and notification owners. It adds no tool, model identity policy, parallel cache manager or mandatory review gate. Multimedia, memory/lifecycle, task-state and UI changes are coordinated separately and meet at the combined release commit.
+## What a session checks
+
+The [YunusPi Constitution v1](../core/coding-agent/src/core/owner-rule.js) travels with the system prompt in both cores. It includes role duties, authority limits and the essential checks even with custom instructions or working notes disabled. The cores restore a missing block and replace stale or duplicate marked copies. Project rules and user corrections still govern the work within granted permissions.
+
+The [delivery rulebook](../agent/skills/delivery-review/SKILL.md) gives examples, exceptions and acceptance checks. Search for ENG1 when changing code or project docs, UI1–UI4 for interfaces and TXT1–TXT3 for reader copy and exports. At startup the check gate compares the installed guide with the installation receipt. If a local copy differs, the packaged reference can supply the guide in memory without changing local files. If neither copy matches, the core checks remain available and the interface reports the missing examples.
+
+An explicit request such as “Create README.md” prompts a destination check for a nonempty root file. A missing file triggers a follow-up in ordinary sessions and prevents automatic goal completion. This check cannot establish the accuracy of the instructions. Try the documented command. For short edits, the gate also flags possible drafting notes, dates styled as controls and mouse-only actions. Inspect each candidate in context. A removable filter can legitimately look interactive. Session entries named `delivery-review-v1` identify the source or the checks requested. A request for review is never a passing result.
+
+Use `tool_search` to check which local references are available. The read-only `yunusnotes` and `yuncomponents` adapters need their respective launchers. They complement `yuncontext`, `yunwiki`, `yunpowers` and the `skills` interface to YunSkills. Use public search terms, open the relevant item and check its advice against the task. Respect offline constraints. Retrieved examples grant no permission to write or publish.
+
+## Recovering an attached browser
+
+After a submission times out, reconnect to the same browser, list tabs and inspect the receipt or saved record before retrying. Select the destination by its current tab ID. Tab order, a familiar label and the foreground window alone cannot identify the record. A navigation invalidates old element references.
+
+For a browser attached over CDP, YunusPi leaves the browser’s focus settings alone. On a transport interruption it can retain a tab with an uncertain action until you check the destination. A subsequent request acknowledges the previous reply. An ordinary close cleans up tabs the session created. A fresh attachment treats surviving tabs as pre-existing. An isolated browser ends with its helper, so check the destination in a new session if necessary.
+
+## Engineering checks
 
 | Reproduced deficiency | Resulting behavior and evidence |
 | --- | --- |

@@ -1,4 +1,4 @@
-import { openRouterKey } from "./jev-client.ts";
+import { openRouterKey, jevEnabled, JEV_MODELS_URL, JEV_LATEST_VERSIONED, KEV_SLUG, FIRST_MODEL, DREX_MODEL, LIQUID_MODEL, RAVEN_MODEL } from "./jev-client.ts";
 import { forbiddenPaidRoute } from "./vendor-policy.ts";
 import type { PaidVendorSetting } from "./team.ts";
 
@@ -16,6 +16,35 @@ export interface DecisionCatalogOptions {
   paidVendors?: PaidVendorSetting;
   registry?: { getAvailable(): readonly unknown[] };
   now?: number;
+}
+
+// Only models with a dedicated decisions-API implementation are candidates;
+// the ordinary chat catalog and structured-output support do not establish that contract.
+const TYPED_MODELS = [
+  { value: "jev", id: JEV_LATEST_VERSIONED },
+  { value: "kev", id: KEV_SLUG },
+  { value: "pplx", id: FIRST_MODEL },
+  { value: "drex", id: DREX_MODEL },
+  { value: "liquid", id: LIQUID_MODEL },
+  { value: "raven", id: RAVEN_MODEL },
+] as const;
+
+/** Confirm the known decisions-API routes against the public catalog, without credentials. */
+export async function loadAvailableTypedDecisionModels(): Promise<{ value: string; id: string }[]> {
+  if (!jevEnabled()) return [];
+  try {
+    const response = await fetch(JEV_MODELS_URL, { redirect: "error", signal: AbortSignal.timeout(4000) });
+    if (!response.ok) return [];
+    const body: unknown = await response.json();
+    if (!body || typeof body !== "object" || !Array.isArray((body as { data?: unknown }).data)) return [];
+    const ids = new Set((body as { data: unknown[] }).data.flatMap(row => {
+      if (!row || typeof row !== "object") return [];
+      const model = row as RawModel;
+      const ended = (date: unknown) => typeof date === "string" && Number.isFinite(Date.parse(date)) && Date.parse(date) <= Date.now();
+      return typeof model.id === "string" && Array.isArray(model.architecture?.output_modalities) && model.architecture.output_modalities.includes("decisions") && model.deprecated !== true && !ended(model.expiration_date) && !ended(model.deprecation?.deprecation_date) ? [model.id] : [];
+    }));
+    return TYPED_MODELS.filter(model => ids.has(model.id)).map(model => ({ ...model }));
+  } catch { return []; }
 }
 
 const BUILTINS: DecisionModelOption[] = [

@@ -24,6 +24,7 @@ import { validateAcceptanceInput } from "../runs/shared/acceptance.ts";
 import { validatePermissionRules, type PermissionRules } from "../runs/shared/permissions.ts";
 import { parseThinkingLevel, type ThinkingLevel } from "../shared/thinking-ceiling.ts";
 import { parseNpmPackageName, parseGitPackagePath, getGlobalNpmRoot } from "../shared/package-source.ts";
+import { findLocalLauncher } from "../../../lib/local-cli.ts";
 
 export type AgentScope = "user" | "project" | "both";
 
@@ -1770,6 +1771,17 @@ function loadAgentsFromDefinitionFiles(files: AgentDefinitionFile[], source: Age
 		const rawTools = parseFrontmatterList(frontmatter.tools);
 		const parsedTools = splitToolList(rawTools);
 		const tools = parsedTools.tools ?? [];
+		// Built-in roles use these optional local references when installed. User
+		// overrides and inherited capability ceilings still narrow the final list.
+		if (source === "builtin" && tools.includes("yuncontext")) {
+			for (const [name, launcher] of [["skills", "yunskills"], ["yunpowers", "yunpowers"], ["yunusnotes", "yunusnotes"], ["yuncomponents", "yuncomponents"]]) {
+				if (findLocalLauncher(launcher) && !tools.includes(name)) tools.push(name);
+			}
+			if (!findLocalLauncher("yunwiki")) {
+				const index = tools.indexOf("yunwiki");
+				if (index !== -1) tools.splice(index, 1);
+			}
+		}
 		const mcpDirectTools = parsedTools.mcpDirectTools ?? [];
 		const excludeTools = parseFrontmatterList(frontmatter.excludeTools);
 		const defaultReads = parseFrontmatterList(frontmatter.defaultReads);

@@ -36,7 +36,7 @@ const all = name => ({ xdotool: '/usr/bin/xdotool', import: '/usr/bin/import', c
 const portalFacts = { version: 2, devices: 7, monitor: true };
 
 // A desktop with the portal helper mocked: the probe answers with `facts`, a run is recorded or fails.
-function portalHarness({ env, lookup = all, facts = portalFacts, screen = { width: 2560, height: 1440 }, failRun } = {}) {
+function portalHarness({ env, lookup = all, facts = portalFacts, screen = { width: 2560, height: 1440 }, failRun, now = () => 1_000 } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), 'cu-portal-'));
   const calls = [];
   const executor = async (file, args, _signal, input, timeoutMs) => {
@@ -48,10 +48,25 @@ function portalHarness({ env, lookup = all, facts = portalFacts, screen = { widt
     if (args.includes('-resize')) return png(1280, Math.round(1280 * screen.height / screen.width));
     return png(screen.width, screen.height);
   };
-  const session = createComputerUseSession({ env: env ?? waylandEnv(dir), lookup, executor, now: () => 1_000 });
+  const session = createComputerUseSession({ env: env ?? waylandEnv(dir), lookup, executor, now });
   const helperRuns = () => calls.filter(c => c.args.includes('--token-file'));
   return { session, calls, dir, helperRuns, done: () => rmSync(dir, { recursive: true, force: true }) };
 }
+
+test('portal pointer actions reject expired screenshots without invoking the input helper', async () => {
+  let clock = 1000;
+  const h = portalHarness({ now: () => clock });
+  try {
+    assert.equal((await h.session.execute({ action: 'screenshot' })).details.ok, true);
+    clock += 60_001;
+    const result = await h.session.execute({ action: 'click', x: 1, y: 1 });
+    assert.match(result.details.error, /take a screenshot.*last 60 seconds/);
+    assert.equal(h.helperRuns().length, 0);
+    assert.equal((await h.session.execute({ action: 'screenshot' })).details.ok, true);
+    assert.equal((await h.session.execute({ action: 'click', x: 1, y: 1 })).details.ok, true);
+    assert.equal(h.helperRuns().length, 1);
+  } finally { h.done(); }
+});
 
 test('keysyms: letters, digits, named keys, function and keypad keys, and the X11 values', () => {
   assert.equal(keysymFor('a'), 0x61);

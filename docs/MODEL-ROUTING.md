@@ -124,9 +124,15 @@ Codex discovery uses the official authenticated account catalog rather than a ge
 
 ## Decision model and Claude-harness equivalents
 
-Use **Settings → Team → Decision model** or `/team` to select Auto (the typed
-available route), Jev only, Kev only, Raven 1, Off, an exact registry route, or a
-`provider/latest-<tier>` selector. This role handles advisory effort for
+Use `/decision` to choose a supported typed decision model for the main session,
+subagent or sub-subagent. It checks the public OpenRouter catalog against the
+models implemented by the decisions client; if none can be confirmed, the
+picker reports unavailable and leaves the existing setting alone. A catalog
+listing does not prove that an account can access a model or that a request
+will succeed. `/team` and **Settings → Team** retain the broader advisory route
+settings, including registered general language models and Auto. These paths
+edit the same per-tier settings, so a deliberate choice in either replaces that
+tier's previous route. This role handles advisory effort for
 prompts, worker assignments and advisor questions. A small main model such as
 DeepSeek Flash stays selected. The deterministic difficulty and prompt-cache
 gates still own its effort, and the decision model never gets tools. A custom
@@ -136,7 +142,7 @@ blocked routes. OpenRouter selections require its OpenAI Chat Completions path
 with data collection denied; standard paid-vendor and subscription guards
 still apply. Set Off to keep the deterministic policy without these advisory
 calls. Security and permission decisions, and other unrelated typed judges,
-are not switched by this setting. Auto uses Raven for compatible course checkpoints when paid vendors are allowed and the privacy gate permits it; an unavailable or uncertain Raven falls back to the existing Auto route. Raven costs $0.00075 per request plus input, so other automatic decisions retain their usual route. Explicit Raven selection accepts compatible yes/no, choice (up to 16 options), and score questions (up to 10 levels); unsupported questions fall back to Auto.
+are not switched by this setting. Auto uses Raven for compatible course checkpoints when the privacy gate permits it; an unavailable or uncertain Raven falls back to the existing Auto route. Raven is configured with a $0.00075 per-request estimate plus input; actual charges depend on the provider. Explicit Raven selection accepts compatible yes/no, choice (up to 16 options), and score questions (up to 10 levels); unsupported or uncertain questions abstain. Explicit Perplexity, Drex and Liquid selections also abstain when unavailable or uncertain instead of switching models.
 
 For YunusClaude users, Pi already has cache-aware effort, team role pickers,
 bounded worker runs and waits, a question tool, a separate advisor, and

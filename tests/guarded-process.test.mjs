@@ -86,11 +86,11 @@ async function deadlineAfterLeaderExit(t, { descriptor = 1, miss = 'none' } = {}
     fired = true;
     const bound = new Promise((_, reject) => { watchdog = setTimeout(() => reject(Error('guarded deadline did not settle')), 2_500); });
     if (miss === 'all') {
-      await assert.rejects(Promise.race([pending, bound]), { message: 'node exceeded 0s. Could not confirm that inherited output writers exited.' });
+      await assert.rejects(Promise.race([pending, bound]), { message: 'node exceeded 137ms. Could not confirm that inherited output writers exited.' });
       assert.equal(processIdentity(writer), writerIdentity, 'no unverified PID was signaled');
       assert.ok(missed >= 2);
     } else {
-      await assert.rejects(Promise.race([pending, bound]), { message: 'node exceeded 0s' });
+      await assert.rejects(Promise.race([pending, bound]), { message: 'node exceeded 137ms' });
       await assertOrphanStopped(writer);
       if (miss === 'first') assert.equal(missed, 1);
     }

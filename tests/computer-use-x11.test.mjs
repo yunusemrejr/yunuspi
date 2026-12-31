@@ -144,6 +144,7 @@ test('computer_use drives a real X server: windows, screenshots, click, type, ke
       // The click is inside the client window; its Binding focuses the Entry.
       const focused = await session.execute({ action: 'focus', title: 'computer use test' });
       assert.equal(focused.details.ok, true, focused.details.error);
+      assert.equal((await session.execute({ action: 'screenshot' })).details.ok, true);
       assert.equal((await session.execute({ action: 'click', x: 100, y: 100 })).details.ok, true);
       assert.equal((await session.execute({ action: 'type', text: 'hello world' })).details.ok, true);
       await waitFor(() => readFileSync(dataFile, 'utf8') === 'hello world', 5_000);

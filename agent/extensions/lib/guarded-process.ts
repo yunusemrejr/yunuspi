@@ -76,7 +76,8 @@ export async function runGuarded(command: string, args: string[], options: { cwd
         } catch { /* already exited */ }
       }
     };
-    const timer = options.timeoutMs > 0 ? setTimeout(() => { stop(new Error(`${path.basename(command)} exceeded ${Math.round(options.timeoutMs / 1000)}s`)); }, options.timeoutMs) : undefined;
+    const deadline = options.timeoutMs < 1000 ? `${options.timeoutMs}ms` : `${options.timeoutMs / 1000}s`;
+    const timer = options.timeoutMs > 0 ? setTimeout(() => { stop(new Error(`${path.basename(command)} exceeded ${deadline}`)); }, options.timeoutMs) : undefined;
     timer?.unref();
     const stopWatching = child.pid ? watchMemory(child.pid, options.memoryMb ?? memoryBudgetMb(), (message) => {
       stop(new Error(`${path.basename(command)} stopped: ${message}. Nothing else was affected. Lower the resolution (render scale), render scene by scene with scene/from/to, or shorten the audio, then retry.`));

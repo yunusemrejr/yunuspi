@@ -33,7 +33,7 @@ import {
 	type TeamPatch,
 	type TeamRole,
 } from "./lib/team.ts";
-import { loadLiveDecisionModelOptions } from "./lib/decision-models.ts";
+import { loadLiveDecisionModelOptions, loadAvailableTypedDecisionModels } from "./lib/decision-models.ts";
 import { freeSummary } from "./lib/free-models.ts";
 import { tierOptions, type TierOption } from "./lib/model-tiers.ts";
 import { paidRouteRefusal, type PolicyModel } from "./lib/vendor-policy.ts";
@@ -45,8 +45,8 @@ export const USAGE = "Usage: /team [show]";
 
 export const ROW_LABELS = {
  helper: "Helper model", legwork: "Legwork model", taste: "Taste model", sublegwork: "Sub-legwork model",
- advisor: "Advisor model", consultant: "Consultant model", judge: "Judge model", decision: "Main decision model",
- decisionSubagent: "Subagent decision model", decisionSubsubagent: "Sub-subagent decision model",
+ advisor: "Advisor model", consultant: "Consultant model", judge: "Judge model", decision: "Main advisory decision route",
+ decisionSubagent: "Subagent advisory decision route", decisionSubsubagent: "Sub-subagent advisory decision route",
  helperThinking: "Helper thinking ceiling", legworkThinking: "Legwork thinking ceiling",
  sideCalls: "Side calls", free: "Free models", subscriptionPoints: "ChatGPT quota points per session",
  paidVendors: "Paid Claude, GPT and Gemini", minutes: "Run checkpoint: minutes", usd: "Run checkpoint: dollars", ceiling: "Goal ceiling: dollars", roles: "Agent roles",
@@ -581,6 +581,33 @@ export default function teamCommand(pi: ExtensionAPI) {
 	});
 	pi.on("before_auxiliary_provider_request", (event, ctx) => {
 		guardPaidVendors(event.model, ctx);
+	});
+	pi.registerCommand("decision", {
+		description: "Select a confirmed typed decision model for an advisory tier",
+		async handler(_args, ctx) {
+			if (!ctx.hasUI) { ctx.ui.notify("The decision model picker requires an interactive session.", "warning"); return; }
+			try { loadTeamConfig(ctx.cwd); } catch (error) { ctx.ui.notify(errorText(error), "error"); return; }
+			const models = await loadAvailableTypedDecisionModels();
+			if (!models.length) {
+				ctx.ui.notify("Typed decision model selection is unavailable: no supported models could be confirmed in the public catalog. Existing settings were not changed.", "warning");
+				return;
+			}
+			const tiers = ["Main", "Subagent", "Sub-subagent"] as const;
+			const tier = await ctx.ui.select("Decision model tier", [...tiers]);
+			const index = tiers.findIndex(item => item === tier);
+			if (index < 0) return;
+			const row = (["decision", "decisionSubagent", "decisionSubsubagent"] as const)[index];
+			const entries = [...models.map(model => ({ label: model.value === "jev" ? `Jev family (preferred ${model.id}; version fallback)` : model.id, value: model.value })),
+				...(index ? [{ label: "Inherit", value: "inherit" }] : []), { label: "Off", value: "off" }];
+			const picked = await ctx.ui.select("Typed decision model", entries.map(entry => entry.label));
+			const entry = entries.find(item => item.label === picked);
+			if (!entry) return;
+			const change: TeamChange = { row, value: entry.value };
+			try { await writeChange(ctx, change); }
+			catch (error) { ctx.ui.notify(errorText(error), "error"); return; }
+			const note = projectOverrideNote(ctx.cwd, change);
+			ctx.ui.notify(["Decision route saved.", note].filter(Boolean).join(" "), "info");
+		},
 	});
 	pi.registerCommand("team", {
 		description: "Which model takes each kind of delegated work, the soft budget of one run, and whether paid Claude, GPT and Gemini are blocked",
