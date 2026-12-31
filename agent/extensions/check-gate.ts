@@ -268,7 +268,7 @@ export default function checkGate(pi: ExtensionAPI, getReach?: (cwd: string) => 
 			const answer = finalTurn.report.length <= 24_000 ? finalTurn.report.trim() : "";
 			const fence = /```(?:js|javascript|mjs|cjs)?[ \t]*\r?\n([\s\S]+?)\n```/i.exec(answer);
 			const module = fence && (sourceOnly || fence[0] === answer) ? fence[1] : answer;
-			if (!reviewedCues.has("answer-policy") && /^(?:export|import|function|const)\b/.test(module)) {
+			if (!reviewedCues.has("answer-policy")) {
 				const policy = await repeatedPolicy(module);
 				if (policy) {
 					reviewedCues.add("answer-policy");

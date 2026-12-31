@@ -896,3 +896,18 @@ test('explicit file-only delivery asks once for runnable source and leaves examp
     assert.equal(clean.sent.some(m => /TXT3/.test(m.message.content)), false, request);
   }
 });
+
+test('a module prologue cannot hide repeated policy behind a format reminder', async () => {
+  for (const prologue of ['class PriceAdapter { apply(n) { return offer(n) } }', '// Fees', '"use strict";']) {
+    const h = harness();
+    await h.ready();
+    await h.prompt('interactive', 'Return only the complete contents of fees.mjs.');
+    await h.reply(['```js', prologue, 'export function offer(n){return n>=5?0:350}',
+      'export function quote(n){return n>=5?0:350}', '```'].join('\n'));
+    await h.settle();
+    const reviews = h.sent.filter(m => m.message.content.includes('[delivery-review-v1]'));
+    assert.equal(reviews.length, 1);
+    assert.match(reviews[0].message.content, /ENG1.*offer.*quote/, prologue);
+    assert.match(reviews[0].message.content, /TXT3.*source/, prologue);
+  }
+});
