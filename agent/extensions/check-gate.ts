@@ -17,7 +17,7 @@ import type { ExtensionAPI } from "@yunuspi/coding-agent";
 import { armCheckGate, checkGateOn, clearHeld, finalTurn, isImageFile, isPublishCommand, lookGateOn, noteHeld, sharedCheckLedger, shellWrittenFiles, wasHeld } from "./lib/check-evidence.ts";
 import { collectVerificationReceipts, resumesElsewhere } from "./lib/continuation-notice.ts";
 import { isEditTool } from "./lib/moments.ts";
-import { DELIVERY_VERSION, documentationGap, installedReview, readmeRequirement, repeatedPolicy } from "./lib/delivery-review.ts";
+import { DELIVERY_VERSION, documentationGap, installedReview, readmeRequirement, repeatedPolicy, sourceOnlyRequest } from "./lib/delivery-review.ts";
 import { isPromptAmendment } from "./lib/intent-context.ts";
 import { slopGuidanceSignals } from "./lib/slop-guidance-signals.ts";
 import { SELF_REVIEW, sharedSelfReview } from "./lib/self-review.ts";
@@ -105,7 +105,7 @@ export default function checkGate(pi: ExtensionAPI, getReach?: (cwd: string) => 
 	const switches = () => ({ check: checkGateOn(), look: lookGateOn() });
 	let publishRan = false, subagents = 0;
 	let uiPromptActive = false;
-	let readmeRequired = false, readmeReported = false;
+	let readmeRequired = false, readmeReported = false, sourceOnly = false;
 	const candidates = new Map<string, string[]>();
 	const reviewedCues = new Set<string>();
 	const backups = new Set<string>(), unanswered: string[] = [];
@@ -118,7 +118,7 @@ export default function checkGate(pi: ExtensionAPI, getReach?: (cwd: string) => 
 	const resetReview = () => {
 		candidates.clear();
 		reviewedCues.clear();
-		readmeRequired = readmeReported = false;
+		readmeRequired = readmeReported = sourceOnly = false;
 	};
 	for (const name of ["session_start", "session_switch", "session_tree"] as const) pi.on(name as any, () => {
 		ledger.reset();
@@ -133,6 +133,8 @@ export default function checkGate(pi: ExtensionAPI, getReach?: (cwd: string) => 
 		const prompt = typeof event.text === "string" ? event.text : "";
 		if (!event.streamingBehavior && !isPromptAmendment(prompt)) resetReview();
 		readmeRequired = readmeRequirement(prompt, readmeRequired);
+		if (sourceOnlyRequest(prompt)) sourceOnly = true;
+		else if (/\b(?:explain|markdown|code block|fenced)\b/i.test(prompt)) sourceOnly = false;
 		readmeReported = false;
 		uiPromptActive = uiPromptCue(prompt).strength !== "none";
 		ledger.newPrompt(prompt);
@@ -264,13 +266,18 @@ export default function checkGate(pi: ExtensionAPI, getReach?: (cwd: string) => 
 			const bearings = endBearings({ changed: ledger.snapshot().anyThisPrompt, remote: reach.remote, unpushed: reach.unpushed, liveSigns: reach.liveSigns, cacheLayers: reach.cacheLayers, publishRan, backups: remaining, signInCopies: signIns, unanswered, subagents, minutes });
 			const reminders: string[] = [];
 			const answer = finalTurn.report.length <= 24_000 ? finalTurn.report.trim() : "";
-			const module = /^```(?:js|javascript|mjs)?[ \t]*\r?\n([\s\S]*?)\n```$/i.exec(answer)?.[1] ?? answer;
+			const fence = /```(?:js|javascript|mjs|cjs)?[ \t]*\r?\n([\s\S]+?)\n```/i.exec(answer);
+			const module = fence && (sourceOnly || fence[0] === answer) ? fence[1] : answer;
 			if (!reviewedCues.has("answer-policy") && /^(?:export|import|function|const)\b/.test(module)) {
 				const policy = await repeatedPolicy(module);
 				if (policy) {
 					reviewedCues.add("answer-policy");
 					reminders.push(policy);
 				}
+			}
+			if (sourceOnly && fence && !reviewedCues.has("answer-format")) {
+				reviewedCues.add("answer-format");
+				reminders.push("TXT3. Return only the requested JavaScript source. Omit Markdown fences, notes and commentary. The entire reply must work as the file.");
 			}
 			const missing = documentationGap(ctx.cwd, readmeRequired && !readmeReported);
 			if (missing.length) { reminders.push(missing[0].line); readmeReported = true; }

@@ -872,3 +872,27 @@ test('independent policies, examples and shared calls do not trigger a duplicate
     assert.equal(h.sent.some(m => /ENG1/.test(m.message.content)),false);
   }
 });
+
+test('explicit file-only delivery asks once for runnable source and leaves examples alone', async () => {
+  const mixed = 'Notes for the draft.\n```js\nexport const id = 1;\n```';
+  const h = harness();
+  await h.ready();
+  await h.prompt('interactive', 'Return only the complete contents of id.mjs. Preserve the identifier.');
+  const reviews = () => h.sent.filter(m => /TXT3.*source/.test(m.message.content));
+  await h.reply(mixed + '\nEnd of example.');
+  await h.settle();
+  assert.equal(reviews().length, 1);
+  await h.reply(mixed);
+  await h.settle();
+  assert.equal(reviews().length, 1, 'bounded follow-up');
+  for (const [request, reply] of [
+    ['Return only the contents of id.mjs.', 'export const id = 1;'],
+    ['Explain this example in a fenced block.', mixed],
+    ['Return only the contents of guide.md.', mixed],
+    ['Return only the contents of id.mjs. Use a Markdown code block.', mixed],
+  ]) {
+    const clean = harness();
+    await clean.ready(); await clean.prompt('interactive',request); await clean.reply(reply); await clean.settle();
+    assert.equal(clean.sent.some(m => /TXT3/.test(m.message.content)), false, request);
+  }
+});

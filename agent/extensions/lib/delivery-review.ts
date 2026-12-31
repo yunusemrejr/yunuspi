@@ -51,6 +51,14 @@ export function installedReview(agent: string): { source: "skill" | "recovered" 
 	return { source: "core" };
 }
 
+/** Only an explicit request for the file itself justifies a source-only retry.
+ * Examples and documentation can legitimately include Markdown fences. */
+export function sourceOnlyRequest(text: string): boolean {
+	const instruction = text.split("\n", 1)[0].trim();
+	return /^(?:please\s+)?(?:return|output|give me)\s+(?:only|just)\s+(?:the\s+)?(?:complete\s+|full\s+|raw\s+)?contents of\s+`?[\w./-]+\.[cm]?js`?(?=[\s.,!]|$)/i.test(instruction)
+		&& !/\b(?:in|as|use|include|with)\s+(?:a\s+)?(?:markdown|fenced|code block)\b/i.test(text);
+}
+
 /** Large clones belong to code_quality. Two single-expression functions can
  * duplicate a business rule below its line threshold. Inspect complete JS only. */
 export async function repeatedPolicy(source: string): Promise<string | undefined> {

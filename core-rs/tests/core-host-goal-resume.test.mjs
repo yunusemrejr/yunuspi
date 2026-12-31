@@ -400,10 +400,12 @@ test("a fresh coding session rechecks a duplicated rule before returning the mod
 	const corrected = "export function price(n){return n>=3?0:8}\nexport function estimate(n){return price(n)}";
 	answer = (req, index) => {
 		if (index > 3) core.child.kill("SIGKILL");
-		return say(index && /ENG1.*price.*estimate/.test(sinceLastReply(req)) ? corrected : original, usage);
+		const review = sinceLastReply(req);
+		const ready = index && /ENG1.*price.*estimate/.test(review) && /TXT3.*source/.test(review);
+		return say(ready ? corrected : "```js\n" + original + "\n```", usage);
 	};
 	try {
-		await core.ask({ type: "prompt", message: "Simplify these functions. Return the module only.\n" + original });
+		await core.ask({ type: "prompt", message: "Return only the complete contents of prices.mjs. Simplify these functions.\n" + original });
 		const first = await core.next(line => line.type === "agent_settled", "first answer");
 		await core.next(line => line.type === "agent_settled", "policy correction", { from: core.lines.indexOf(first) + 1 });
 		assert.equal(seen.length, 2);
