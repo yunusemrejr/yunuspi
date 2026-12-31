@@ -37,6 +37,20 @@ def save(_=None):
 def grab(_=None):
     entry.focus_force()
 entry.bind('<KeyRelease>', save)
+def switch(_):
+    other = tk.Toplevel(root)
+    other.title('Unrelated destination')
+    other.geometry('320x150+600+40')
+    field = tk.Entry(other)
+    field.pack()
+    def record(_):
+        with open(data+'.other', 'w') as f:
+            f.write(field.get())
+    field.bind('<KeyRelease>', record)
+    other.update()
+    field.focus_force()
+    open(data+'.switched', 'w').close()
+entry.bind('<KeyRelease-z>', switch)
 entry.bind('<Button-1>', grab)
 root.bind('<Button-1>', grab)
 def chord(_=None):
@@ -95,7 +109,7 @@ test('computer_use drives a real X server: windows, screenshots, click, type, ke
   const env = { ...process.env, DISPLAY: display, WAYLAND_DISPLAY: '', XDG_SESSION_TYPE: 'x11' };
   try {
     assert.notEqual(display, ':0');
-    xvfb = spawn(resolved.xvfb, [display, '-screen', '0', '1280x800x24', '-nolisten', 'tcp'], { env, stdio: 'ignore' });
+    xvfb = spawn(resolved.xvfb, [display, '-screen', '0', '1280x800x24', '-screen', '1', '640x480x24', '-nolisten', 'tcp'], { env, stdio: 'ignore' });
     await waitFor(() => existsSync(`/tmp/.X11-unix/X${displayNumber}`), 10_000);
     await waitFor(() => spawnSync(resolved.xdotool, ['getdisplaygeometry'], { env, encoding: 'utf8' }).status === 0, 10_000);
 
@@ -174,6 +188,26 @@ test('computer_use drives a real X server: windows, screenshots, click, type, ke
       assert.equal(batch.content.filter(part => part.type === 'image').length, 1);
       await waitFor(() => readFileSync(dataFile, 'utf8').includes('batch'), 5_000);
       assert.ok(batch.details.inputActions <= batch.details.inputLimit);
+
+      // The first key changes focus while the same type command is in flight.
+      const interrupted = await session.execute({ action: 'type', text: 'z' + 'x'.repeat(50) });
+      await waitFor(() => existsSync(dataFile + '.switched'));
+      assert.equal(interrupted.details.ok, false);
+      assert.match(interrupted.details.error, /active window changed/);
+      assert.equal(existsSync(dataFile + '.other'), false, 'no keystroke reached the other window');
+
+      const secondEnv = { ...env, DISPLAY: display + '.1' };
+      const second = createComputerUseSession({ env: secondEnv });
+      try {
+        const view = await second.execute({ action: 'screenshot' });
+        assert.equal(view.details.screenshot.width, 640);
+        assert.equal((await second.execute({ action:'type', text:'wrong screen' })).details.ok, false);
+        assert.equal((await second.execute({ action:'move', x:600, y:400 })).details.ok, true);
+        const pointer = execFileSync(resolved.xdotool, ['getmouselocation', '--shell'], { env: secondEnv, encoding: 'utf8' });
+        assert.match(pointer, /^SCREEN=1$/m);
+        assert.match(pointer, /^X=600$/m);
+        assert.match(pointer, /^Y=400$/m);
+      } finally { second.close(); }
     } finally {
       session.close();
     }

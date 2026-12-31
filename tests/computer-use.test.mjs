@@ -166,8 +166,8 @@ test('input arguments per action, with modifiers, clamping and chunking', () => 
   ]]);
   assert.deepEqual(inputArguments({ action: 'key', key: 'ctrl+shift+t' }), [['key', '--clearmodifiers', 'ctrl+shift+t']]);
   const typed = inputArguments({ action: 'type', text: 'a'.repeat(2000) });
-  assert.equal(typed.length, 3);
-  assert.deepEqual(typed.map(args => args.at(-1).length), [800, 800, 400]);
+  assert.equal(typed.length, 2000);
+  assert.ok(typed.every(args => args.at(-1).length === 1));
   assert.equal(typed.map(args => args.at(-1)).join(''), 'a'.repeat(2000));
   const emoji = inputArguments({ action: 'type', text: '😀'.repeat(1000) });
   assert.equal(emoji.map(args => [...args.at(-1)].join('')).join(''), '😀'.repeat(1000));
@@ -237,13 +237,15 @@ test('X11 typing and keys stop when the observed active window changes or disapp
   assert.match(batch.details.error, /active window changed or could not be verified/);
 });
 
-test('X11 checks focus again between typing chunks', async () => {
+test('X11 checks focus again between individual characters', async () => {
   let h;
   h = harness({ onType: () => h.setActive('222') });
   await h.session.execute({ action: 'screenshot' });
   const result = await h.session.execute({ action: 'type', text: 'a'.repeat(1000) });
   assert.match(result.details.error, /active window changed or could not be verified/);
-  assert.equal(h.calls.filter(call => call.args[0] === 'type').length, 1);
+  assert.deepEqual(h.calls.filter(call => call.args[0] === 'type').map(c => c.args), [
+    ['type', '--window', '111', '--clearmodifiers', '--delay', '12', '--', 'a'],
+  ]);
 });
 
 test('a failed screenshot does not leave an earlier coordinate map usable', async () => {

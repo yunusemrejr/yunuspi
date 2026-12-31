@@ -136,8 +136,8 @@ export function createExecutor(env: Environment): Execution {
 }
 
 const buttonIds = { left: '1', middle: '2', right: '3' };
-export function inputArguments(p: any, capture?: Capture): string[][] {
-  const move = (x: number, y: number, xField?: string, yField?: string) => ['mousemove', ...mapCoordinate(capture, x, y, xField, yField).map(String)];
+export function inputArguments(p: any, capture?: Capture, screen = 0): string[][] {
+  const move = (x: number, y: number, xField?: string, yField?: string) => ['mousemove', ...(screen ? ['--screen', String(screen)] : []), ...mapCoordinate(capture, x, y, xField, yField).map(String)];
   const mod = (m: keyof typeof modKeys) => modKeys[m];
   switch (p.action) {
     case 'move': return [move(p.x, p.y)];
@@ -151,9 +151,9 @@ export function inputArguments(p: any, capture?: Capture): string[][] {
       return [[...move(p.x, p.y), ...ticks(p.dx, '6', '7'), ...ticks(p.dy, '4', '5')]];
     }
     case 'type': {
-      const chars = [...p.text];
-      // 2,000 characters at 12 ms/key cannot fit one 15-second process.
-      return Array.from({ length: Math.ceil(chars.length / 800) }, (_, i) => ['type', '--clearmodifiers', '--delay', '12', '--', chars.slice(i * 800, (i + 1) * 800).join('')]);
+      // A toolkit may redirect even window-addressed input to a sibling
+      // window after the first key. Check focus between Unicode code points.
+      return [...p.text].map(char => ['type', '--clearmodifiers', '--delay', '12', '--', char]);
     }
     case 'key': return [['key', '--clearmodifiers', p.key]];
     default: return [];
@@ -266,7 +266,9 @@ export function parseWindowGeometry(output: string): Box {
 
 export function createComputerUseSession(options: { env?: Environment; lookup?: Lookup; executor?: Execution; now?: () => number; platform?: NodeJS.Platform } = {}) {
   const platform = options.platform ?? process.platform;
-  const env = options.env ?? process.env;
+  const env = { ...(options.env ?? process.env) };
+  // xdotool defaults pointer moves to screen 0 even when DISPLAY ends in .1.
+  const screen = Number(/:\d+\.(\d+)$/.exec(env.DISPLAY ?? '')?.[1] ?? 0);
   const lookup = options.lookup ?? ((name: string) => findExecutable(name, env));
   const run = options.executor ?? createExecutor(env);
   const now = options.now ?? (() => performance.now());
@@ -309,7 +311,12 @@ export function createComputerUseSession(options: { env?: Environment; lookup?: 
         const python = portalProbe?.python;
         const cfg = python ? selectComputerUseBackend(env, lookup, true, !portalProbe!.inputReason) : probable;
         const xd = (args: string[], abort: AbortSignal = signal) => run(cfg.xdotool!, args, abort);
-        const geometry = async (window: string) => parseWindowGeometry((await xd(['getwindowgeometry', window])).toString());
+        const geometry = async (window: string) => {
+          const output = (await xd(['getwindowgeometry', window])).toString();
+          const index = /\(screen: (\d+)\)/.exec(output)?.[1];
+          if (index === undefined || Number(index) !== screen) throw new Error('Window is outside the observed X screen or its screen is unknown.');
+          return parseWindowGeometry(output);
+        };
         const activeWindow = async () => {
           try {
             const id = (await xd(['getwindowfocus'])).toString().trim();
@@ -378,6 +385,9 @@ export function createComputerUseSession(options: { env?: Environment; lookup?: 
           const size = pngSize(output);
           const focusAfter = cfg.backend === 'x11' ? await activeWindow() : undefined;
           observedFocus = focusBefore && focusBefore === focusAfter && (!p.window || p.window === focusAfter) ? focusAfter : undefined;
+          if (observedFocus && !p.window) {
+            try { await geometry(observedFocus); } catch { signal.throwIfAborted(); observedFocus = undefined; }
+          }
           capture = captureGeometry(box, size.width, size.height, p.window ? `window:${p.window}` : p.region ? 'region' : 'screen');
           lookedAt = capturedAt = now();
           return output;
@@ -415,18 +425,27 @@ export function createComputerUseSession(options: { env?: Environment; lookup?: 
             }
             return;
           }
-          const commands = inputArguments(p, capture);
+          const commands = inputArguments(p, capture, screen);
           count++;
-          try { for (const args of commands) {
+          try {
             if (p.action === 'type' || p.action === 'key') {
-              const active = await activeWindow();
-              if (!observedFocus || active !== observedFocus) {
-                observedFocus = undefined;
-                throw new Error(`${p.action}: active window changed or could not be verified; take a screenshot or list windows again.`);
+              const target = observedFocus;
+              const checkFocus = async () => {
+                if (!target || await activeWindow() !== target) {
+                  observedFocus = undefined;
+                  throw new Error(`${p.action}: active window changed or could not be verified. Inspect any partial input before retrying.`);
+                }
+              };
+              await checkFocus();
+              for (const args of commands) {
+                // Bind events to the observed window even if focus changes mid-command.
+                await xd([args[0], '--window', target!, ...args.slice(1)]);
+                await checkFocus();
               }
+            } else {
+              for (const args of commands) await xd(args);
             }
-            await xd(args);
-          } } catch (error) {
+          } catch (error) {
             // Release a held synthetic button or modifier even when the originating call was cancelled.
             const release = p.action === 'drag' ? ['mouseup', '1'] : p.action === 'click' ? (p.modifiers ?? []).flatMap((key: keyof typeof modKeys) => ['keyup', modKeys[key]]) : [];
             if (release.length) await xd(release, AbortSignal.timeout(1000)).catch(() => {});

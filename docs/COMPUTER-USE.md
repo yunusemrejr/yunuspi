@@ -34,7 +34,7 @@ Screenshots are scaled so the longer side is at most 1280 px. Coordinates in eve
 ## Bounds
 
 - Pointer coordinates require a screenshot from the last 60 seconds. Listing windows does not refresh the image. Observe again after changing focus.
-- `type` and `key` require a recent screenshot or window list. On X11, YunusPi checks the focused window before typing and between chunks. If the window changes or its identity is unknown, inspect the current application before continuing. Verify the text already entered before retrying. These checks cannot detect a different field inside the same window or an input race between a check and a keystroke.
+- `type` and `key` require a recent screenshot or window list. On X11, YunusPi addresses keyboard events to the observed window, checks focus before input and rechecks after each chord or Unicode code point. Pointer actions use the X screen that supplied the screenshot. If the window changes or its identity is unknown, inspect the current application before continuing. Verify the text already entered before retrying. An event already in flight can still reach the application. Some applications ignore directed events. Verify the result in the application. A different field in the same window can still receive input.
 - The Wayland portal does not supply equivalent focus identity. Verify the target visually and yield input if the person at the computer changes focus.
 - 300 input actions per session.
 - Every helper process is stopped after 15 seconds, and when the call is aborted; a portal input call that still needs its first consent answer gets the 80 seconds of the dialog on top.
