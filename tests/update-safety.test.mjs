@@ -136,3 +136,13 @@ test('local updates report a missing or failed verifier even when installation s
  assert.equal(passed.status,0,passed.stderr);
  assert.ok(passed.stdout.includes('checked target '+target));
 });
+
+test('launching the updater through a linked installation still runs the CLI', t => {
+ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-update-link-'));
+ t.after(() => fs.rmSync(dir,{recursive:true,force:true}));
+ const link = path.join(dir,'linked-agent');
+ fs.symlinkSync(agent, link, process.platform === 'win32' ? 'junction' : 'dir');
+ const result = spawnSync(process.execPath, [path.join(link,'scripts/core-update.mjs'),'--help'], {encoding:'utf8',timeout:15000});
+ assert.equal(result.status,0,result.stderr);
+ assert.match(result.stdout,/yunuspi update --source/);
+});

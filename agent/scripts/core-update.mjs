@@ -161,7 +161,7 @@ function main() {
   process.exitCode = result.status ?? 1;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (import.meta.main ?? (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
   try { main(); } catch (error) {
     if (process.argv.slice(2).includes('--json')) console.log(JSON.stringify({ status: 'error', available: false, error: error.message }));
     else console.error(error.message);
