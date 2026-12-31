@@ -284,8 +284,12 @@ function normalizeStoredCleanupEligibility(value: unknown): CleanupEligibility {
 
 const STORED_CHILD_STATUSES = new Set(["pending", "running", "completed", "complete", "failed", "paused", "stopped", "detached", "rejected"]);
 
+export function isCompletedParallelHandoffChildStatus(status: unknown): boolean {
+	return status === "completed" || status === "complete";
+}
+
 export function isTerminalParallelHandoffChildStatus(status: unknown): boolean {
-	return status === "completed" || status === "complete" || status === "failed" || status === "paused" || status === "stopped" || status === "rejected";
+	return isCompletedParallelHandoffChildStatus(status) || status === "failed" || status === "paused" || status === "stopped" || status === "rejected";
 }
 
 function hasValidStoredLaneShape(manifest: ParallelHandoffManifest): boolean {

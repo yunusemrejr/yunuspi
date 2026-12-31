@@ -16,7 +16,7 @@ const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=Fixture", "-
 const write = (dir, file, data) => fs.writeFileSync(path.join(dir, file), data);
 const read = (dir, file) => fs.readFileSync(path.join(dir, file), "utf8");
 
-function fixture(t, changes) {
+function fixture(t, changes, statuses = []) {
 	const temp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-integrate-test-"));
 	t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
 	const cwd = path.join(temp, "parent");
@@ -33,7 +33,7 @@ function fixture(t, changes) {
 	const diffs = diffWorktrees(setup, agents, path.join(temp, "patches with spaces"));
 	assert.deepEqual(diffs.map(diff => diff.error), agents.map(() => undefined));
 	const handoffPath = path.join(temp, "handoff.json");
-	writeParallelHandoffGroup({ manifestPath: handoffPath, runId: "worktree-fixture", mode: "parallel", source: "foreground", cwd, stepIndex: 0, flatStartIndex: 0, setup, diffs, results: agents.map(agent => ({ agent, status: "completed", summary: "done" })) });
+	writeParallelHandoffGroup({ manifestPath: handoffPath, runId: "worktree-fixture", mode: "parallel", source: "foreground", cwd, stepIndex: 0, flatStartIndex: 0, setup, diffs, results: agents.map((agent, index) => ({ agent, status: statuses[index] ?? "completed", summary: "done" })) });
 	return { cwd, handoffPath, diffs, integrate: (mode, children) => integrateWorktreeHandoff({ cwd, handoffPath, mode, children }) };
 }
 
@@ -101,6 +101,20 @@ test("colliding patches are skipped atomically and Task 1 remains applied", t =>
 	assert.match(integrate("apply"), /Task 1: applied\nTask 2: skipped: collides: a.txt/);
 	assert.equal(read(cwd, "a.txt"), "first\n");
 	assert.equal(read(cwd, "b.txt"), "base\n");
+});
+
+test("a stopped worker cannot replace a corrected result or apply its other edits", t => {
+	const { cwd, integrate, handoffPath } = fixture(t, [
+		dir => { write(dir, "a.txt", "obsolete\n"); write(dir, "b.txt", "partial\n"); },
+		dir => write(dir, "a.txt", "corrected\n"),
+	], ["stopped", "completed"]);
+	assert.match(integrate("check"), /Task 1: skipped: stopped\nTask 2: applies/);
+	assert.match(integrate("apply", [1]), /Task 1: skipped: stopped/);
+	assert.equal(read(cwd, "a.txt"), "base\n");
+	assert.match(integrate("apply"), /Task 1: skipped: stopped\nTask 2: applied/);
+	assert.equal(read(cwd, "a.txt"), "corrected\n");
+	assert.equal(read(cwd, "b.txt"), "base\n");
+	assert.deepEqual([...integratedHandoffChildren(readParallelHandoffManifest(handoffPath))], [1]);
 });
 
 test("apply refuses dirty tracked files and children selects only the requested task", t => {

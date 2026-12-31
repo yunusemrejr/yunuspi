@@ -3,7 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { selfMutationDenial } from "../../../../lib/self-mutation-guard.ts";
 import { managedRepositoryIdentity, runManagedGit } from "./git-command.ts";
-import { readParallelHandoffManifest, recordParallelHandoffIntegration } from "./parallel-handoff.ts";
+import { isCompletedParallelHandoffChildStatus, readParallelHandoffManifest, recordParallelHandoffIntegration } from "./parallel-handoff.ts";
 import { formatWorktreePath } from "./worktree-overlaps.ts";
 
 function checked(cwd: string, args: string[]): string {
@@ -142,6 +142,7 @@ export function integrateWorktreeHandoff(input: { cwd: string; handoffPath: stri
 			const label = `Task ${child.index + 1}: `;
 			const patch = child.patch.path;
 			const skipped = "skipped: ";
+			if (!isCompletedParallelHandoffChildStatus(child.status)) { lines.push(label + skipped + child.status); continue; }
 			if (child.patch.error) { lines.push(label + skipped + formatWorktreePath(String(child.patch.error))); continue; }
 			if (typeof patch !== "string" || !path.isAbsolute(patch)) { lines.push(label + skipped + "invalid patch path"); continue; }
 			let stat;

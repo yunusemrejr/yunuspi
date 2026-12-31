@@ -12,6 +12,10 @@ Use `tool_search` to check which local references are available. The read-only `
 
 An explicit “Work offline.” or “Stay offline.” on the current branch blocks web research tools, keeps owner-note and component searches local and limits `http_request` to loopback. Stored results remain readable. “Go online.” lifts this restriction. The launcher’s `--offline` switch suppresses startup network operations. Neither feature provides OS network isolation. Check delegated work, browser navigation and shell commands separately.
 
+## Applying parallel work
+
+Both the preview and the apply step of `worktree.integrate` skip unfinished, failed, rejected and stopped tasks, even when selected by number. The report identifies the skipped task and its status. Inspect its worktree before deciding whether to recover partial changes. Check the parent diff and run the affected tests after integration.
+
 ## Recovering an attached browser
 
 After a submission times out, reconnect to the same browser, list tabs and inspect the receipt or saved record before retrying. Select the destination by its current tab ID. Tab order, a familiar label and the foreground window alone cannot identify the record. A navigation invalidates old element references.
