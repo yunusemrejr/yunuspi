@@ -158,3 +158,7 @@ test("the goal's own 'continuing (n)' notice is not repeated beside its continua
   applyAgentEvent(state, { type: "notice", text: "Goal g1: could not continue (offline). 3 criteria are still open; /goal resume restarts it.", tone: "warning" });
   assert.equal(state.messages.at(-1).kind, "notice", "a failed continuation is still said");
 });
+
+test("a continuing goal has no artificial finish line", () => {
+  assert.deepEqual(goalMessage("[goal g9, continuation 41] The goal is not finished: 2 criteria have no evidence yet."), { type: "continuation", id: "g9", step: 41, limit: null, open: 2 });
+});

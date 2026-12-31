@@ -514,8 +514,22 @@ export function collectSessionStats(entries) {
   const counts = {userMessages:0, assistantMessages:0, toolCalls:0, toolResults:0, totalMessages:0};
   const usageTotals = createUsageTotals();
   const auxiliaryRequests = collectAuxiliaryModelUsage(entries);
+  const toolIds = new Set(), toolCounts = new Map(), decisionEntries = new Set();
+  const decisionReceiptIds = new Set(auxiliaryRequests.rows.filter(row => row.owner === 'jev').map(row => row.id));
+  let unnamedTools = 0, decisionResponses = 0, cachedDecisionResponses = 0, unlinkedDecisionRequests = 0;
   for (const entry of entries) {
     if (!entry) continue;
+    if (entry.type === 'custom' && entry.customType === 'jev-usage-v1') {
+      if (typeof entry.id !== 'string' || !decisionEntries.has(entry.id)) {
+        if (typeof entry.id === 'string') decisionEntries.add(entry.id);
+        const data = entry.data ?? {};
+        if (data.outcome === undefined || data.outcome === 'ok') {
+          decisionResponses++;
+          if (data.cached === true) cachedDecisionResponses++;
+        }
+        if (data.cached !== true && !decisionReceiptIds.has(data.billingReceiptId)) unlinkedDecisionRequests++;
+      }
+    }
     let usage;
     if ((entry.type === 'compaction' || entry.type === 'branch_summary') && !auxiliaryRequests.coveredSummaries.has(entry)) usage = entry.usage;
     if (entry.type === 'message' && entry.message) {
@@ -525,7 +539,17 @@ export function collectSessionStats(entries) {
       if (message.role === 'assistant') {
         counts.assistantMessages++;
         if (Array.isArray(message.content)) {
-          for (const part of message.content) if (part?.type === 'toolCall') counts.toolCalls++;
+          for (const part of message.content) if (part?.type === 'toolCall') {
+            if (typeof part.id === 'string' && part.id) {
+              const identity = typeof entry.id === 'string' ? JSON.stringify([entry.id, part.id]) : undefined;
+              if (identity && toolIds.has(identity)) continue;
+              if (identity) toolIds.add(identity);
+            }
+            counts.toolCalls++;
+            const name = typeof part.name === 'string' && /^[\w.-]{1,160}$/.test(part.name) ? part.name : undefined;
+            if (name && (toolCounts.has(name) || toolCounts.size < 256)) toolCounts.set(name, (toolCounts.get(name) ?? 0) + 1);
+            else unnamedTools++;
+          }
         }
         usage = message.usage;
       }
@@ -544,6 +568,13 @@ export function collectSessionStats(entries) {
   const {input, output, cacheRead, cacheWrite} = usageTotals;
   return {
     ...counts,
+    activity: {
+      tools: [...toolCounts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([name, calls]) => ({name, calls})),
+      ...(unnamedTools ? { otherToolCalls: unnamedTools } : {}),
+      ...(decisionResponses ? { decisionResponses, cachedDecisionResponses } : {}),
+      ...(auxiliaryRequests.rows.length ? { auxiliaryRequests: auxiliaryRequests.rows.length } : {}),
+      ...(decisionReceiptIds.size || unlinkedDecisionRequests ? { decisionRequests: decisionReceiptIds.size + unlinkedDecisionRequests } : {}),
+    },
     tokens: {input, output, cacheRead, cacheWrite, total: input + output + cacheRead + cacheWrite},
     cost: accounting.total,
     costLabel: accounting.formatted,

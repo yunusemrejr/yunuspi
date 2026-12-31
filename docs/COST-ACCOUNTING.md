@@ -2,6 +2,8 @@
 
 The footer's `total` covers recorded main responses, delegated runs and auxiliary usage across the session, including model switches and retries. Desktop shows the saved total when you open history, and refreshes it when a child or helper records usage after a turn. Run `/cost` for a breakdown by provider/model and main, child or auxiliary work.
 
+Open the desktop context panel for route subtotals and named tool counts. Decision attempts include failed provider calls. Decision responses can include cache hits, which require no new request. A missing price leaves the amount incomplete. Counts reflect the receipts available to the session.
+
 - `$…`: provider-reported charges, or an attested zero-activity run.
 - `$~…`: includes estimates derived from response usage and model rates.
 - `+?`: the total is partial because a child is pending, usage is missing or a price is unknown.

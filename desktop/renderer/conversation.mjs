@@ -73,7 +73,8 @@ export function parseToolDiff(diffText, maxRows = 400) {
     else if (raw[0] === '-') { removed++; push('del', '', raw.slice(1)); }
     else if (raw[0] === ' ') push('ctx', '', raw.slice(1));
   }
-  return drawn ? { added, removed, rows, truncated: total > maxRows } : null;
+  const sourceTruncated = lines.some(line => /^\[Diff truncated/.test(line));
+  return drawn ? { added, removed, rows, truncated: total > maxRows || sourceTruncated, sourceTruncated } : null;
 }
 
 /** The files a session changed, oldest first, with how many edits each took. A failed edit changed nothing. */
@@ -208,10 +209,10 @@ export function workBlocks(messages, busy = false) {
  */
 export function goalMessage(text) {
   const value = String(text ?? '');
-  const continuation = /^\[goal (\w+), continuation (\d+)\/(\d+)\] ([^\n]*)/.exec(value);
+  const continuation = /^\[goal (\w+), continuation (\d+)(?:\/(\d+))?\] ([^\n]*)/.exec(value);
   if (continuation) {
     const open = /^The goal is not finished: (\d+) criteria/.exec(continuation[4]);
-    return { type: 'continuation', id: continuation[1], step: Number(continuation[2]), limit: Number(continuation[3]), open: open ? Number(open[1]) : 0 };
+    return { type: 'continuation', id: continuation[1], step: Number(continuation[2]), limit: continuation[3] ? Number(continuation[3]) : null, open: open ? Number(open[1]) : 0 };
   }
   const kickoff = /^\[goal-tracked (\w+)\] Goal: ([\s\S]*?)\n\nAcceptance criteria[^\n]*\n((?:- [^\n]*\n?)+)/.exec(value);
   if (!kickoff) return null;

@@ -12,6 +12,7 @@ import { motion } from './motion.mjs';
 import { describeTurn, counterText, countdownLeft, isLive, lineName } from './status-line.mjs';
 import { createTicker, watchWindowPause } from './ticker.mjs';
 import { createArchitecture } from './architecture/index.mjs';
+import { activityLines, costRouteLines, costText, formatCostAmount } from './usage.mjs';
 
 const architecture = createArchitecture();
 
@@ -47,18 +48,6 @@ function costExplanation(stats) {
   const sources = ['main', 'delegated', 'helpers'].filter(key => gaps[key]);
   return [gaps.pending ? `${gaps.pending} pending` : '', sources.length ? `Missing prices for ${sources.join(', ')}` : ''].filter(Boolean).join(' · ');
 }
-// The core's cost label is a compact footer token ("sub", "$?", "$~1.20+?"); spell it out here.
-const costText = stats => {
-  // No label means the accounting could not be read: say nothing rather than "unknown".
-  if (!stats?.costLabel) return '';
-  const rawLabel = String(stats.costLabel);
-  const label = /^\$~?-/.test(rawLabel) || Number(stats.cost) < 0 || Number(stats.cost?.total) < 0 || Number(stats.totalCost) < 0 ? '$0.00' : rawLabel;
-  if (label.startsWith('sub')) return `subscription${label.includes('+?') ? ', some cost unknown' : ''}`;
-  if (label === '$?') return 'cost unknown';
-  // "$~0.002000" reads as "~$0.0020": the tilde leads, and the figure keeps at most four decimals.
-  const figure = label.replace(/^\$(~?)(\d+)\.(\d+)/, (_, tilde, whole, decimals) => `${tilde}$${decimals.length > 4 && Number(`${whole}.${decimals}`) >= 0.0001 ? Number(`${whole}.${decimals}`).toFixed(4) : `${whole}.${decimals}`}`);
-  return `${figure.replace(' (sub)', ' incl. subscription').replace('+?', ' + unknown')} total`;
-};
 const tryAction = task => Promise.resolve().then(task).catch(error => toast(safeError(error), 'error'));
 const warming = new Set();
 
@@ -584,6 +573,7 @@ function renderMessage(message, existing) {
       const counting = message.status === 'running' && Number.isFinite(message.startedAt) && conversationOf(activeId).busy;
       if (diff) {
         const stat = element('span', 'tool-diff-stat');
+        if (diff.sourceTruncated) stat.append(element('span', '', 'at least '));
         if (diff.added) stat.append(element('span', 'diff-add', `+${diff.added}`));
         if (diff.removed) stat.append(element('span', 'diff-del', `−${diff.removed}`));
         summary.classList.add('has-diff'); summary.append(stat);
@@ -601,7 +591,7 @@ function renderMessage(message, existing) {
   } else if (message.kind === 'activity') {
     node.append(activityRow(message.items));
   } else if (message.kind === 'user' && message.goal?.type === 'continuation') {
-    node.append(icon('restore'), element('span', 'notice-text', `Goal continuing on its own · step ${message.goal.step} of ${message.goal.limit}${message.goal.open ? ` · ${message.goal.open} criteria open` : ' · closing'}`));
+    node.append(icon('restore'), element('span', 'notice-text', `Goal continuing on its own · step ${message.goal.step}${message.goal.limit ? ` of ${message.goal.limit}` : ''}${message.goal.open ? ` · ${message.goal.open} criteria open` : ' · closing'}`));
   } else if (message.kind === 'user' && message.goal?.type === 'kickoff') {
     node.append(goalCard(message));
   } else if (message.kind === 'user') {
@@ -714,13 +704,13 @@ function updateJumpPosition() {
 function renderActivity() {
   // Read from the transcript, newest first, so a reopened session lists what it did as a running one does.
   const list = $('activity-list'), tools = activeId ? recentTools(conversationOf(activeId)) : [];
-  const signature = tools.map(tool => `${tool.key}:${tool.revision}`).join(' ');
+  const signature = `${activeId} ${tools.map(tool => `${tool.key}:${tool.revision}`).join(' ')}`;
   if (list.dataset.signature === signature && list.childElementCount) return;
   list.dataset.signature = signature;
   if (!tools.length) { list.replaceChildren(element('p', 'empty-hint', 'Tool runs and file changes appear here.')); return; }
   const fragment = document.createDocumentFragment(), changed = filesChanged(conversationOf(activeId).messages).reverse();
   if (changed.length) {
-    fragment.append(element('h3', 'activity-heading', `Files changed · ${changed.length}`));
+    fragment.append(element('h3', 'activity-heading', `Files changed in loaded history · ${changed.length}`));
     for (const file of changed.slice(0, 40)) {
       const row = element('div', 'activity-row'); row.append(icon('code'));
       const detail = element('div'); detail.append(element('span', 'code', file.path)); if (file.edits > 1) detail.append(element('small', '', `${file.edits} edits`)); row.append(detail); fragment.append(row);
@@ -754,10 +744,32 @@ function renderContext() {
     for (const peer of peers) { const p = workspace.sessions.find(s => s.id === peer.id); const button = element('button', 'quiet-button', p.title); button.onclick = () => tryAction(() => openSession(peer.id)); collaboration.append(button); } fragment.append(collaboration);
     const resources = contextCard('Skills & tools', 'compass', 'Available through the harness’s on-demand discovery. Tool schemas enter context when needed.');
     const browse = element('button', 'quiet-button', 'Browse commands'); browse.onclick = () => tryAction(showCommands); resources.append(browse); fragment.append(resources);
-    if (state.stats) fragment.append(contextCard('This session', 'chat', `${state.stats.userMessages} requests · ${state.stats.toolCalls} tool calls · ${state.stats.totalMessages} messages`));
+    if (state.stats) {
+      const stats = state.stats;
+      const card = contextCard('This session', 'chat', `${stats.userMessages} requests · ${stats.assistantMessages} assistant messages · ${stats.toolCalls} tool calls · ${stats.totalMessages} messages`);
+      for (const line of activityLines(stats)) card.append(element('p', '', line));
+      const tools = stats.activity?.tools;
+      if (Array.isArray(tools) && tools.length) {
+        const detail = element('details'), summary = element('summary', '', 'Recorded parent tool calls by name');
+        const list = element('ul');
+        for (const tool of tools) list.append(element('li', '', `${tool.name}: ${tool.calls}`));
+        if (stats.activity.otherToolCalls) list.append(element('li', '', `Other or unnamed: ${stats.activity.otherToolCalls}`));
+        detail.append(summary, list); card.append(detail);
+      }
+      if (stats.accountingIncomplete) card.append(element('p', '', 'Some saved records could not be read; counts may be incomplete.'));
+      fragment.append(card);
+    }
     if (state.stats?.costLabel) {
       const parts = Object.entries({ Main: state.stats.costParts?.main, Delegated: state.stats.costParts?.delegated, Helpers: state.stats.costParts?.helpers }).filter(([, cost]) => cost > 0);
-      fragment.append(contextCard('Total cost', 'chat', `${[costText(state.stats), costExplanation(state.stats)].filter(Boolean).join(' · ')}${parts.length > 1 ? ` · ${parts.map(([name, cost]) => `${name} $${cost.toFixed(3)}`).join(' · ')}` : ''}`));
+      const card = contextCard('Total cost', 'chat', `${[costText(state.stats), costExplanation(state.stats)].filter(Boolean).join(' · ')}${parts.length > 1 ? ` · ${parts.map(([name, cost]) => `${name} ${formatCostAmount(cost)}`).join(' · ')}` : ''}`);
+      const routes = costRouteLines(state.stats);
+      if (routes.length) {
+        card.append(element('p', '', `Provider / model${String(state.stats.costLabel).includes('~') ? ' · includes estimates' : ''}`));
+        const list = element('ul');
+        for (const route of routes) list.append(element('li', '', route));
+        card.append(list);
+      }
+      fragment.append(card);
     }
     for (const [key, value] of viewOf(activeId).widgets) {
       if (!value) continue;
@@ -2096,6 +2108,7 @@ $('load-earlier').onclick = () => tryAction(async () => {
       if (activeId !== id || conversations.get(id) !== state) return;
       if (page.reset) { await openSession(id, true); return; }
       prependConversation(state, page.messages); state.historyBefore = page.before; state.historyAnchor = page.anchor; state.hasMore = page.hasMore;
+      $('activity-list').dataset.signature = ''; renderActivity();
     } catch (error) {
       if (activeId !== id) return;
       throw error;

@@ -63,11 +63,15 @@
   margin-left: auto;
 }
 
+.workbench .icon-button,
+.workbench .quiet-button,
 .sidebar .icon-button,
 .sidebar .quiet-button {
   color: var(--field-muted);
 }
 
+.workbench .icon-button:hover,
+.workbench .quiet-button:hover,
 .sidebar .icon-button:hover,
 .sidebar .quiet-button:hover {
   background: var(--field-hover);

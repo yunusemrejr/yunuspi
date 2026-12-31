@@ -47,6 +47,8 @@ test('parseToolDiff reads a standard unified diff and the truncation notice', ()
   assert.deepEqual(parsed.rows.map(row => row.kind), ['meta', 'meta', 'meta', 'ctx', 'del', 'add', 'meta', 'meta']);
   assert.equal(parsed.added, 1);
   assert.equal(parsed.removed, 1);
+  assert.equal(parsed.sourceTruncated, true);
+  assert.equal(parsed.truncated, true);
   assert.deepEqual(parsed.rows[5], { kind: 'add', line: '', text: '  new' });
   assert.deepEqual(parsed.rows[3], { kind: 'ctx', line: '', text: 'keep' });
   assert.equal(parsed.rows.at(-1).text.startsWith('[Diff truncated'), true);
@@ -57,8 +59,12 @@ test('parseToolDiff caps the rows but counts every change, and returns null for 
   const parsed = parseToolDiff(diff);
   assert.equal(parsed.rows.length, 400);
   assert.equal(parsed.truncated, true);
+  assert.equal(parsed.sourceTruncated, false, 'a row display limit does not make the counts partial');
   assert.equal(parsed.added, 500);
   assert.equal(parsed.removed, 500);
+  const cut = parseToolDiff(`${diff}\n[Diff truncated; full diff is retained in session history.]`);
+  assert.equal(cut.sourceTruncated, true, 'the source notice still marks partial counts beyond the row display limit');
+  assert.equal(cut.rows.length, 400);
   assert.equal(parseToolDiff(diff, 5).rows.length, 5);
   for (const value of ['', undefined, null, 5, 'just a sentence', '[Diff truncated; full diff is retained in session history.]']) assert.equal(parseToolDiff(value), null, String(value));
 });

@@ -197,6 +197,15 @@ export interface SessionStats {
     toolCalls: number;
     toolResults: number;
     totalMessages: number;
+    /** Retained parent transcript activity; direct MCP tool names may not identify their origin. */
+    activity?: {
+        tools: { name: string; calls: number }[];
+        otherToolCalls?: number;
+        decisionResponses?: number;
+        cachedDecisionResponses?: number;
+        auxiliaryRequests?: number;
+        decisionRequests?: number;
+    };
     tokens: {
         input: number;
         output: number;

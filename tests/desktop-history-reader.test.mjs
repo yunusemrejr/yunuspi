@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
 import { readHistory, closeHistoryReaders, cancelPendingHistoryReads, withTranscriptAccounting } from '../desktop/history-reader.mjs';
+import { costText } from '../desktop/renderer/usage.mjs';
 
 const coreRoot = process.env.YUNUSPI_HISTORY_TEST_CORE_ROOT || path.resolve(import.meta.dirname, '../core/coding-agent');
 after(closeHistoryReaders);
@@ -53,6 +54,8 @@ test('saved stats preserve readable history and flag damaged billing records', a
   const result = await readHistory(f);
   assert.equal(result.stats.accountingIncomplete, true);
   assert.equal(result.stats.costLabel, '$?');
+  const live = withTranscriptAccounting({ costLabel: '$0.500000', cost: 0.5 }, result.stats);
+  assert.equal(costText(live), 'cost unknown', 'incomplete saved accounting cannot make live cost look exact');
   assert.equal(result.messages[0].content, 'Recorded request.');
   assert.equal((await readHistory({ ...f, statsOnly: true })).stats.accountingIncomplete, true);
 });
@@ -109,6 +112,23 @@ test('passive totals refresh without transferring messages after a late saved ch
   assert.notEqual(result.revision, initial.revision);
   assert.equal(result.stats.cost, 0.125);
   assert.deepEqual((await readHistory(f)).messages, initial.messages);
+});
+
+test('reopening and resuming retains provider and model subtotals including a worker', async t => {
+  const message = (id, parentId, provider, model, cost) => ({ type: 'message', id, parentId, timestamp: new Date().toISOString(), message: { role: 'assistant', provider, model, content: [], usage: { cost: { total: cost, source: 'provider-reported' } } } });
+  const f = fixture(t, { entries: [message('first', null, 'openai', 'model-a', 0.2)] });
+  const initial = await readHistory(f);
+  assert.deepEqual(initial.stats.costRoutes, [{ route: 'openai/model-a', cost: 0.2 }]);
+  const resumed = [message('second', 'first', 'anthropic', 'model-b', 0.3), {
+    type: 'custom', id: 'worker', parentId: 'second', timestamp: new Date().toISOString(), customType: 'subagent-cost-v1',
+    data: { runId: 'worker', results: [{ index: 0, runId: 'worker', model: 'openai/child', usage: { cost: 0.4, costDetails: { reported: 0.4, estimated: 0, unknown: false, subscription: false, seen: true } } }] },
+  }];
+  fs.appendFileSync(f.file, resumed.map(record => JSON.stringify(record)).join('\n') + '\n');
+  const reopened = await readHistory({ ...f, revision: initial.revision });
+  assert.deepEqual(reopened.stats.costRoutes, [
+    { route: 'openai/child', cost: 0.4 }, { route: 'anthropic/model-b', cost: 0.3 }, { route: 'openai/model-a', cost: 0.2 },
+  ]);
+  assert.deepEqual((await readHistory({ ...f, statsOnly: true })).stats.costRoutes, reopened.stats.costRoutes);
 });
 
 test('passive totals refresh an owned child receipt even when the parent revision stays the same', async t => {
@@ -351,8 +371,13 @@ test('live stats without a cost label take the transcript accounting, so live an
   assert.deepEqual(merged.costParts, saved.costParts);
   assert.deepEqual(merged.contextUsage, rust.contextUsage, 'live context use is kept');
   assert.equal(merged.toolCalls, 0);
-  // A core that already accounts (the JS core) and an unreadable transcript both leave live stats as sent.
+  // A core that already accounts (the JS core) keeps its cost while gaining transcript activity.
   const js = { ...rust, costLabel: '$0.001600' };
-  assert.equal(withTranscriptAccounting(js, saved), js);
+  assert.equal(withTranscriptAccounting(js, saved).costLabel, js.costLabel);
+  assert.deepEqual(withTranscriptAccounting(js, saved).activity, saved.activity);
   assert.equal(withTranscriptAccounting(rust, undefined), rust);
+  const activity = {tools:[{name:'mcp',calls:2}],decisionRequests:1};
+  assert.deepEqual(withTranscriptAccounting(js, {...saved,activity}).activity, activity, 'live accounting still gets transcript activity');
+  assert.equal(withTranscriptAccounting(js, {...saved,activity}).costLabel, js.costLabel);
+  assert.equal(withTranscriptAccounting(js, {...saved,activity,accountingIncomplete:true}).accountingIncomplete, true);
 });

@@ -62,8 +62,10 @@ export function readHistory({ directory, sessionId, cwd, before, revision, stats
 // their cost fields from it and a session shows one label live and reloaded.
 const accountingKeys = ['cost', 'costLabel', 'costParts', 'costRoutes', 'accountingIncomplete'];
 export function withTranscriptAccounting(live, saved) {
-  if (!saved?.costLabel || live?.costLabel) return live;
-  return { ...live, ...Object.fromEntries(accountingKeys.filter(key => saved[key] !== undefined).map(key => [key, saved[key]])) };
+  if (!saved) return live;
+  const cost = saved.costLabel && !live?.costLabel ? Object.fromEntries(accountingKeys.filter(key => saved[key] !== undefined).map(key => [key, saved[key]])) : {};
+  const activity = { ...(saved.activity ? { activity: saved.activity } : {}), ...(saved.accountingIncomplete ? { accountingIncomplete: true } : {}) };
+  return Object.keys(cost).length || Object.keys(activity).length ? { ...live, ...cost, ...activity } : live;
 }
 
 export async function closeHistoryReaders() {

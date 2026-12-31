@@ -96,7 +96,6 @@ const accountingEntries = new Set(['auxiliary-model-usage-v1', 'subagent-cost-v1
 // collector when the core sends none (see withTranscriptAccounting).
 async function liveStats(id, worker) {
   const live = await worker.request('get_session_stats', {}, 10_000);
-  if (live?.costLabel) return live;
   return withTranscriptAccounting(live, await savedHistory(id, { statsOnly: true }).then(history => history?.stats, () => undefined));
 }
 function refreshWorkerStats(id, worker) {
