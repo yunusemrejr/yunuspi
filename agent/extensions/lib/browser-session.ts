@@ -237,6 +237,7 @@ export function registerBrowserSession(pi: any) {
     {
       child: ChildProcessWithoutNullStreams;
       dir: string;
+      shortTemp?: string;
       queue: ReturnType<typeof createRenderQueue>;
       pending?: {
         id: string;
@@ -284,7 +285,8 @@ export function registerBrowserSession(pi: any) {
       new Promise((resolve) => setTimeout(resolve, 1000)),
     ]);
     stopBrowserTree(session.child.pid, "SIGKILL");
-    await fs.rm(session.dir, { recursive: true, force: true, maxRetries: 5 });
+    try { await fs.rm(session.dir, { recursive: true, force: true, maxRetries: 5 }); }
+    finally { if (session.shortTemp) await fs.rm(session.shortTemp, { recursive: true, force: true, maxRetries: 5 }); }
   }
   const closeAll = async () => {
     aliases.clear();
@@ -573,7 +575,28 @@ export function registerBrowserSession(pi: any) {
           await fs.rm(dir, { recursive: true, force: true });
           throw Error("Browser opening cancelled or owner changed");
         }
-        // mkdtemp already creates a private 0700 directory.
+        // Chrome puts a Unix-domain singleton socket under TMPDIR; a long
+        // inherited path can exceed its socket limit. A private short alias
+        // keeps browser files inside the original 0700 session directory.
+        let shortTemp: string | undefined;
+        let browserEnv = isolatedBrowserEnvironment(dir, p.visible === true);
+        // sockaddr_un.sun_path holds 108 bytes on Linux and 104 on macOS,
+        // including the terminator. Account for Chrome's generated suffix.
+        const socketBytes = Buffer.byteLength(path.join(dir, "com.google.Chrome.XXXXXX", "SingletonSocket"));
+        if (process.platform !== "win32" && socketBytes >= (process.platform === "darwin" ? 104 : 108)) {
+          try {
+            shortTemp = await fs.mkdtemp("/tmp/ypb-");
+            const alias = path.join(shortTemp, "t");
+            await fs.symlink(dir, alias, "dir");
+            browserEnv = { ...browserEnv, TMPDIR: alias };
+            if (owner !== scope || signal?.aborted) throw Error("Browser opening cancelled or owner changed");
+          } catch (error) {
+            if (shortTemp) await fs.rm(shortTemp, { recursive: true, force: true });
+            await fs.rm(dir, { recursive: true, force: true });
+            if (aliases.get(p.session) === id) aliases.delete(p.session);
+            throw error;
+          }
+        }
 
         const child = spawn(
           process.execPath,
@@ -589,7 +612,7 @@ export function registerBrowserSession(pi: any) {
             cwd: dir,
             detached: true,
             windowsHide: true,
-            env: isolatedBrowserEnvironment(dir, p.visible === true),
+            env: browserEnv,
             stdio: ["pipe", "pipe", "pipe"],
           },
         );
@@ -597,6 +620,7 @@ export function registerBrowserSession(pi: any) {
         const session = {
           child,
           dir,
+          ...(shortTemp ? { shortTemp } : {}),
           queue: createRenderQueue(4),
           closed: false,
           alias: p.session,

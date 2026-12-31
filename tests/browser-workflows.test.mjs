@@ -7,9 +7,45 @@ import http from 'node:http';
 import { EventEmitter } from 'node:events';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
+import { spawnSync } from 'node:child_process';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const agent = [path.join(root, 'agent'), path.resolve(root, '..')].find(dir => fs.existsSync(path.join(dir, 'extensions/lib/browser-session.ts')));
 const { registerBrowserSession } = await import(pathToFileURL(path.join(agent, 'extensions/lib/browser-session.ts')));
+
+test('private browser works with a long TMPDIR and removes its short alias', { timeout: 60000, skip: process.platform === 'win32' }, () => {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-long-tmp-'));
+  const longTemp = path.join(scratch, 'nested-'.repeat(16));
+  fs.mkdirSync(longTemp);
+  fs.writeFileSync(path.join(scratch, 'page.html'), '<h1>Long temporary path fixture</h1>');
+  const moduleUrl = pathToFileURL(path.join(agent, 'extensions/lib/browser-session.ts')).href;
+  const script = `
+    import assert from 'node:assert/strict';
+    import fs from 'node:fs';
+    import path from 'node:path';
+    import { registerBrowserSession } from ${JSON.stringify(moduleUrl)};
+    const root = ${JSON.stringify(scratch)}, tmp = ${JSON.stringify(longTemp)};
+    let tool; const hooks = {};
+    registerBrowserSession({registerTool: value => tool = value, on: (name, fn) => hooks[name] = fn});
+    const call = p => tool.execute('fixture', p, undefined, undefined, {cwd:root});
+    const aliases = () => fs.readdirSync('/tmp').filter(name => name.startsWith('ypb-')).filter(name => {
+      try { return fs.readlinkSync(path.join('/tmp', name, 't')).startsWith(tmp + '/pi-browser-'); } catch { return false; }
+    });
+    try {
+      const opened = await call({action:'open', url:'page.html'});
+      assert.equal(opened.isError, undefined, JSON.stringify(opened.details));
+      assert.match((await call({action:'read', session:opened.details.session})).details.reading.text, /Long temporary path fixture/);
+      assert.equal(aliases().length, 1, 'one private short alias points to this session');
+      await call({action:'close', session:opened.details.session});
+      assert.equal(aliases().length, 0, 'normal close removes the alias');
+    } finally { await hooks.session_shutdown?.(); }
+  `;
+  try {
+    const child = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+      cwd: scratch, env: { ...process.env, TMPDIR: longTemp }, encoding: 'utf8', timeout: 45000,
+    });
+    assert.equal(child.status, 0, `${child.stdout}\n${child.stderr}`);
+  } finally { fs.rmSync(scratch, { recursive: true, force: true }); }
+});
 
 test('reconnect inspects the submitted form tab after its acknowledgement is lost', { timeout: 60000 }, async () => {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-form-reconnect-'));
