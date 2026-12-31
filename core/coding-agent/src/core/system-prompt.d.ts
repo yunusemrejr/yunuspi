@@ -2,6 +2,7 @@
  * System prompt construction and project context loading
  */
 import { type Skill } from "./skills.ts";
+export declare function ensureOwnerRule(prompt: string): string;
 export interface BuildSystemPromptOptions {
     /** Custom system prompt (replaces default). */
     customPrompt?: string;

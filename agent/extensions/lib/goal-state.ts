@@ -7,7 +7,7 @@
  * real blocker. Pure and I/O-free: the extension owns persistence, delivery and
  * the tool. Continuations are bounded: a goal that keeps producing no new
  * evidence gets a course check from its owner, and only a looping verdict (or
- * several blind stalls) blocks it; a safety cap bounds every resume.
+ * several blind stalls) blocks it; a favorable judgment cannot excuse indefinite stalls.
  */
 import { extractRequirements } from "./requirement-ledger.ts";
 import { promptRequestFocus } from "./prompt-interpretation.ts";
@@ -59,9 +59,8 @@ export interface GoalState {
 	boosts?: string[];
 }
 
+/** Evidence batch and compact reminder size. The durable checklist can span many batches. */
 export const MAX_CRITERIA = 12;
-/** Safety cap on continuations since the goal was set or last resumed. */
-export const MAX_NUDGES = 40;
 /** Continuations without new evidence before the owner runs a course check. */
 export const MAX_STALLS = 2;
 /** Without a decision model to ask, this many stalled continuations in a row block the goal. */
@@ -93,7 +92,7 @@ const verbatim = (text: string) => {
 export function createGoal(text: string, now = Date.now()): GoalState {
 	const goalText = verbatim(text);
 	// Quoted logs, code fences, pasted content and injected guidance are context, not requirements.
-	const focus = promptRequestFocus(String(text ?? "")).replace(/<pasted_content\b[^>]*>[\s\S]*?<\/pasted_content\s*>/gi, " ");
+	const focus = promptRequestFocus(goalText).replace(/<pasted_content\b[^>]*>[\s\S]*?<\/pasted_content\s*>/gi, " ");
 	const listed = focus.split(/\r?\n/).map((line) => LIST_ITEM.exec(line)?.[1]).filter((item): item is string => !!item);
 	const prose = focus.split(/\r?\n/).filter((line) => !LIST_ITEM.test(line)).join(" ");
 	// A short goal is all requirement: "TTS narration elevenlabs." or "ends on example.com" carry no verb but are
@@ -103,9 +102,8 @@ export function createGoal(text: string, now = Date.now()): GoalState {
 	const own = short ? sentences : prose.trim() ? extractRequirements(prose).items : [];
 	// Listed items keep their slots; repeats count once.
 	const seen = new Set<string>();
-	const extracted = [...own.slice(0, Math.max(0, MAX_CRITERIA - 2 - listed.length)), ...listed]
-		.filter((item) => { const key = item.toLowerCase().replace(/\s+/g, " ").replace(/[.!?;\s]+$/, ""); return !seen.has(key) && !!seen.add(key); })
-		.slice(0, MAX_CRITERIA - 2);
+	const extracted = [...own, ...listed]
+		.filter((item) => { const key = item.toLowerCase().replace(/\s+/g, " ").replace(/[.!?;\s]+$/, ""); return !seen.has(key) && !!seen.add(key); });
 	const items = extracted.length ? extracted : [clip(goalText, 240)];
 	const criteria: GoalCriterion[] = items.map((item, index) => ({ id: `C${index + 1}`, text: clip(item, 240), status: "open" }));
 	criteria.push({ id: VERIFY_ID, text: VERIFY_TEXT, status: "open" });
@@ -114,7 +112,7 @@ export function createGoal(text: string, now = Date.now()): GoalState {
 
 /** A goal whose criteria are given rather than extracted from prose — preset aims such as /noslop, where the text is a working brief full of sentences that are instructions to the agent, not acceptance criteria. The verification criterion is appended as usual. */
 export function createPresetGoal(text: string, items: readonly string[], now = Date.now()): GoalState {
-	const criteria: GoalCriterion[] = items.slice(0, MAX_CRITERIA - 1).map((item, index) => ({ id: `C${index + 1}`, text: clip(item, 240), status: "open" }));
+	const criteria: GoalCriterion[] = items.map((item, index) => ({ id: `C${index + 1}`, text: clip(item, 240), status: "open" }));
 	criteria.push({ id: VERIFY_ID, text: VERIFY_TEXT, status: "open" });
 	return { version: 1, id: `g${now.toString(36)}`, text: verbatim(text), status: "active", criteria, nudges: 0, progressMark: "", stalls: 0, createdAt: now, updatedAt: now };
 }
@@ -150,7 +148,7 @@ export function parseGoalArgs(args: string, hasGoal = false): GoalCommand {
 	if (hasGoal && (word === "resume" || word === "retry") && rest.length) return { kind: word, note: clip(text.slice(head.length), 600) };
 	if (word === "criteria" && rest.length) {
 		const items = text.slice(head.length).trim().split(/\s*(?:;|\n)\s*/).map((item) => clip(item, 240)).filter((item) => item.length >= 4);
-		if (items.length) return { kind: "criteria", items: items.slice(0, MAX_CRITERIA - 1) };
+		if (items.length) return { kind: "criteria", items };
 	}
 	return { kind: "set", text };
 }
@@ -162,15 +160,27 @@ const open = (goal: GoalState) => goal.criteria.filter((criterion) => criterion.
 
 /** Fingerprint of everything that counts as progress: evidence state, not chatter. */
 export function progressMark(goal: GoalState): string {
-	return JSON.stringify([goal.verification?.checked ?? 0, goal.criteria.map((criterion) => [criterion.id, criterion.status, criterion.evidence ?? ""])]);
+	return JSON.stringify([goal.verification?.checked ?? 0, goal.criteria.filter(c => c.status !== "open").map(c => [c.id, c.status])]);
 }
 
-/** Replace the open criteria (met and waived ones keep their record). The verification criterion always remains. */
-export function setCriteria(goal: GoalState, items: readonly string[], now = Date.now()): GoalState {
-	const settled = goal.criteria.filter((criterion) => criterion.status !== "open" && criterion.id !== VERIFY_ID);
+/** Only delivered instructions enter the checklist. Earlier steering stays visible in order. */
+export function addGoalSteering(goal: GoalState, text: string, now = Date.now()): GoalState {
+	const words = verbatim(text);
+	if (!words || goal.status !== "active") return goal;
+	const body = goal.criteria.filter(c => c.id !== VERIFY_ID);
+	const count = body.reduce((max, c) => Math.max(max, Number(/^S(\d+)$/.exec(c.id)?.[1] ?? 0)), 0);
+	const criteria: GoalCriterion[] = [...body, { id: "S" + (count + 1), text: words, status: "open" },
+	 { id: VERIFY_ID, text: VERIFY_TEXT, status: "open" }];
+	return { ...goal, criteria, stalls: 0, progressMark: "", updatedAt: now };
+}
+
+/** Only a user checklist replacement may drop an earlier open requirement. */
+export function setCriteria(goal: GoalState, items: readonly string[], now = Date.now(), mode: "replace" | "extend" = "replace"): GoalState {
+	const retained = goal.criteria.filter((criterion) => (mode === "extend" || criterion.status !== "open" || criterion.id.startsWith("S")) && criterion.id !== VERIFY_ID);
 	const verify = goal.criteria.find((criterion) => criterion.id === VERIFY_ID) ?? { id: VERIFY_ID, text: VERIFY_TEXT, status: "open" as const };
 	let counter = goal.criteria.reduce((max, criterion) => Math.max(max, Number(/^C(\d+)$/.exec(criterion.id)?.[1] ?? 0)), 0);
-	const known = new Set(settled.map((criterion) => criterion.text.toLowerCase()));
+	const existing = new Map(open(goal).filter(c => c.id !== VERIFY_ID).map(c => [c.text.toLowerCase(), c]));
+	const known = new Set(retained.map((criterion) => criterion.text.toLowerCase()));
 	const added: GoalCriterion[] = [];
 	for (const item of items) {
 		// Agents often number their items ("C1: …"); the owner assigns ids, so a
@@ -178,13 +188,10 @@ export function setCriteria(goal: GoalState, items: readonly string[], now = Dat
 		const text = clip(String(item).replace(/^\s*(?:C\d+|V)\s*[:.)-]\s*/, ""), 240);
 		if (text.length < 4 || known.has(text.toLowerCase())) continue;
 		known.add(text.toLowerCase());
-		added.push({ id: `C${++counter}`, text, status: "open" });
+		added.push(existing.get(text.toLowerCase()) ?? { id: `C${++counter}`, text, status: "open" });
 	}
-	// `verify` is last, so a plain slice dropped it exactly when the list filled up —
-	// the one moment the end-to-end check matters most. Reserve its slot up front.
-	const room = MAX_CRITERIA - 1;
-	const kept = settled.slice(0, room);
-	const criteria = [...kept, ...added.slice(0, room - kept.length), verify];
+	if (!added.length) return goal;
+	const criteria = [...retained, ...added, { ...verify, status: "open" as const, evidence: undefined }];
 	return { ...goal, criteria, updatedAt: now };
 }
 
@@ -263,45 +270,23 @@ export function setAsideOutages<T extends Pick<GateReceipt, "source" | "state" |
 export const goalGateReceipts = (goal: GoalState, context: CompletionContext): GateReceipt[] =>
 	[...goalCompletionReceipts(goal, context), ...(context.verification ?? [])];
 
-/** Identical refused closes in a row, nothing changed between them, after which the agent's stated assurance closes the goal. */
-export const ASSURED_CLOSE_AFTER = 3;
-/** Receipt states of a check that ran and said no. An assurance never closes over those. */
-// Receipt states are free strings ("failed", "terminal-blocked", "needs_work"): a state counts as a failed check
-// when one of its words says so, so "unblocked" or "unfailed-run" never does.
 const FAILED_WORDS = new Set(["fail", "failed", "failing", "revise", "blocked", "reject", "rejected"]);
 const ranAndFailed = (state: string) => {
 	const words = state.toLowerCase().split(/[^a-z]+/).filter(Boolean);
 	return words.some((word, at) => FAILED_WORDS.has(word) || word === "needs" && words[at + 1] === "work");
 };
 
-export interface CloseAttempts { key: string; count: number }
-
-/** The same refusal again (same gaps, same write revision) extends the streak; any change starts a new one. */
-export const countCloseAttempt = (previous: CloseAttempts | undefined, key: string): CloseAttempts =>
-	previous?.key === key ? { key, count: previous.count + 1 } : { key, count: 1 };
-
-export const ASSURANCE_HINT = `If you are certain the goal is met and these checks cannot apply to it, call complete again with reason saying why. After ${ASSURED_CLOSE_AFTER} identical refusals with nothing changed, your assurance closes the goal and each unverified check is reported to the user. A check that ran and failed is never closed this way.`;
-
-/**
- * Repeated identical refusals mean the harness is looping, not the work: a misread task can demand reviews that
- * do not apply and only the user may waive. The goal closes on the agent's assurance, recorded as completed with
- * unverified checks so the report stays honest. A failed check is evidence against "done": then the goal stops
- * as blocked with the failures named, and only the user can accept the work.
- */
-export function assuredClose(goal: GoalState, receipts: readonly GateReceipt[], attempts: number, reason: string, now = Date.now()): GoalState {
-	const label = (receipt: GateReceipt) => clip(receipt.brief ?? receipt.line, 120);
-	const failed = receipts.filter((receipt) => ranAndFailed(receipt.state));
-	if (failed.length) return block(goal, `The agent reports the goal done, but these checks failed: ${failed.map(label).join("; ")}. Fix them, or /goal done accepts the work as it is.`, now);
-	const unverified = receipts.map(label).join("; ") || "none listed";
-	return { ...goal, status: "achieved", note: `Completed with unverified checks, on the agent's assurance after ${attempts} identical refused closes: ${unverified}. Reason given: ${clip(reason, 300)}`, updatedAt: now };
-}
-
-/** Completion is refused once per distinct set of gaps; the same call repeated is a recorded waiver so the user is never deadlocked. */
+/** Repeating the request cannot change the facts that prevented completion. */
 export function goalCompletionGate(goal: GoalState, context: CompletionContext): GateDecision {
 	const receipts = goalGateReceipts(goal, context);
 	// Every goal criterion needs its own result, including an explicit waiver.
 	const criteria = open(goal);
-	if (!criteria.length) return completionGateReceipts("plan-complete", receipts, context.refused);
+	if (!criteria.length) {
+		const blocking = receipts.some(r => r.requiresUserWaiver || ranAndFailed(r.state) || r.source === "goal" || r.source === "static-audit" || r.source === "syntax");
+		const gate = completionGateReceipts("plan-complete", receipts, blocking ? new Set() : context.refused);
+		if (blocking) gate.reason = ["Completion refused. Resolve these checks on the current result before retrying. Only the user can accept unresolved work with /goal done.", ...receipts.map(r => "- " + r.line)].join("\n");
+		return gate;
+	}
 	const decision = completionGateReceipts("plan-complete", receipts, new Set());
 	return { ...decision, reason: [
 		"Completion refused: these goal criteria still need their own observed evidence or a criterion-specific waiver.",
@@ -374,10 +359,6 @@ export function stopGate(goal: GoalState | undefined, context: StopContext, now 
 	}
 	if (context.hasPendingMessages || !["stop", "length", "error"].includes(context.lastStop ?? "")) return undefined;
 	const remaining = open(goal);
-	if (goal.nudges >= MAX_NUDGES) {
-		const note = `${MAX_NUDGES} continuations used since it was set or last resumed, with ${remaining.length} criteria still open.`;
-		return { goal: { ...goal, status: "paused", note, updatedAt: now }, notice: { level: "warning", text: `Goal paused: ${note} /goal resume continues.` } };
-	}
 	// The output limit and provider errors end a turn without a clean stop.
 	if (context.lastStop === "length" || context.lastStop === "error") {
 		const cause = faultCause(context.lastStop, context.lastError);
@@ -404,13 +385,15 @@ export function stopGate(goal: GoalState | undefined, context: StopContext, now 
 	let advice: string | undefined;
 	if (stalls >= MAX_STALLS) {
 		const looping = course?.verdict === "looping";
-		if (looping || (!course || course.verdict === "unavailable") && stalls >= MAX_BLIND_STALLS) {
+		if (looping || stalls >= MAX_BLIND_STALLS * 2 || (!course || course.verdict === "unavailable") && stalls >= MAX_BLIND_STALLS) {
 			const note = looping
 				? `No new evidence across ${stalls} continuations and the run is going in circles${course?.reason ? ` (${course.reason})` : ""}; ${remaining.length} criteria still open.`
 				: `No new evidence across ${stalls} continuations; ${remaining.length} criteria still open.`;
 			return { goal: { ...goal, status: "blocked", stalls, faults: undefined, faultSignature: undefined, note, updatedAt: now }, notice: { level: "warning", text: `Goal stalled: ${note} /goal retry gives it a fresh start, /goal clear drops it.` } };
 		}
-		if (course?.verdict === "off_track") {
+		if (stalls >= MAX_BLIND_STALLS) {
+			advice = "The course check has not led to new evidence. Inspect the latest result, try a different tool or delegate a narrow check, and verify the effect before repeating a write.";
+		} else if (course?.verdict === "off_track") {
 			advice = `Course check: ${course.reason ?? "the recent steps do not seem to serve the request"}. Re-read the request and return to what was asked.`;
 		} else if (stalls === MAX_STALLS && (!course || course.verdict === "unavailable") && stalls < MAX_BLIND_STALLS) {
 			advice = "Strategy revision required: the last continuations produced no new evidence. Diagnose why evidence did not advance, inspect the real files or command output, and change your approach (or report the exact blocker with goal blocked).";
@@ -441,21 +424,34 @@ export function raiseCeiling(goal: GoalState, step: number, spend: number | unde
 	return { ...goal, ceilingUsd: ceiling };
 }
 
+function reminderRows(goal: GoalState): string[] {
+	const pending = open(goal);
+	const batch = goal.criteria.length <= MAX_CRITERIA ? goal.criteria : [
+		...pending.filter(c => c.id.startsWith("S")).slice(-3),
+		...pending.filter(c => !c.id.startsWith("S")),
+	].slice(0, MAX_CRITERIA);
+	const rows = batch.map(c => `${c.status === "open" ? "[ ]" : c.status === "met" ? "[x]" : "[~]"} ${c.id} ${clip(c.text, 180)}`);
+	if (pending.length > batch.length || batch.some(c => c.text.length > 180)) {
+		rows.push(`${pending.length} open. Read goal({action:"status"}) for full items. Record up to ${MAX_CRITERIA} results per call. Later user corrections take precedence.`);
+	}
+	return rows;
+}
+
 function continuationPrompt(goal: GoalState, advice?: string): string {
 	const remaining = open(goal);
 	const lines = remaining.length
-		? [...(advice ? [advice] : []), `The goal is not finished: ${remaining.length} criteria have no evidence yet.`, ...remaining.map((criterion) => `- ${criterion.id}: ${criterion.text}`),
-			"Use the latest user instructions. Finish the open work, reuse current checks, and submit all evidence in one goal complete call. Use goal blocked only when the user must act."]
-		: ["Every criterion has evidence. Call goal({action:\"complete\", summary}) to close the goal; it re-checks that nothing changed since the last verification."];
-	return `[goal ${goal.id}, continuation ${goal.nudges}/${MAX_NUDGES}] ${lines.join("\n")}`;
+		? [`The goal is not finished: ${remaining.length} criteria have no evidence yet.`, ...(advice ? [advice] : []), ...reminderRows(goal),
+			"Follow the latest instructions, finish the open work and reuse current checks. Record evidence in batches, then call goal complete. Use goal blocked only when the user must act."]
+		: [...(advice ? [advice] : []), "Every criterion has evidence. Resolve outstanding verification and review findings before calling goal({action:\"complete\", summary})."];
+	return `[goal ${goal.id}, continuation ${goal.nudges}] ${lines.join("\n")}`;
 }
 
 /** Ephemeral per-turn context: the definition of done, kept tiny. */
 export function goalAnchor(goal: GoalState | undefined): string | undefined {
 	if (!goal || goal.status !== "active") return undefined;
-	const rows = goal.criteria.map((criterion) => `${criterion.status === "open" ? "[ ]" : criterion.status === "met" ? "[x]" : "[~]"} ${criterion.id} ${criterion.text}`);
+	const rows = reminderRows(goal);
 	const standards = goal.boosts?.length ? `\nStandards in force: ${goal.boosts.join(", ")} (goal adopt with a name returns it again).` : "";
-	return `[Goal ${goal.id} — automatic harness reminder, not a new user message; the session continues until every criterion has evidence]\n${clip(goal.text, 1_600)}\n${rows.join("\n")}${standards}\nWork directly on the request. When finished, record all criterion evidence and close in one goal({action:"complete", results:[{id,evidence},…]}) call. check is optional diagnostics; do not add a check/status turn just to finish.`;
+	return `[Goal ${goal.id} — automatic harness reminder, not a new user message; the session continues until every criterion has evidence]\n${clip(goal.text, 1_600)}\n${rows.join("\n")}${standards}\nWork directly on the request. When finished, record evidence in batches of up to ${MAX_CRITERIA} and finish with goal({action:"complete", results:[{id,evidence},…]}) call. check is optional diagnostics; do not add a check/status turn just to finish.`;
 }
 
 /** The message that starts work on a freshly set goal; the marker stages the goal tool. */

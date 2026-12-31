@@ -82,7 +82,7 @@ test('a spend figure that is not a number never becomes the baseline of the spen
   assert.equal(watch.spiral(50), undefined, 'progress at an unknown spend leaves no baseline to measure from');
 });
 
-test('stop gate: weak progress is counted, a course check decides, 40 continuations is the safety cap', () => {
+test('stop gate: weak progress is counted, a course check decides, fresh evidence keeps a long goal active', () => {
   const stop = { lastStop: 'stop', hasPendingMessages: false };
   let goal = goalWith();
   goal = gs.stopGate(goal, stop).goal;
@@ -100,10 +100,10 @@ test('stop gate: weak progress is counted, a course check decides, 40 continuati
   assert.equal(blind.goal.status, 'active', 'two stalls without a decision model keep going');
   const strong = gs.recordEvidence(goal, goal.criteria[0].id, 'met', 'npm test: 12 passed, exit 0').goal;
   assert.equal(gs.stalledContinuations(strong), 0, 'new evidence is strong progress');
-  const capped = gs.stopGate({ ...strong, nudges: gs.MAX_NUDGES }, stop);
-  assert.equal(capped.goal.status, 'paused');
-  assert.match(capped.notice.text, new RegExp(`${gs.MAX_NUDGES} continuations used.*resume`));
-  assert.equal(gs.MAX_NUDGES, 40);
+  const continued = gs.stopGate({ ...strong, nudges: 40 }, stop);
+  assert.equal(continued.goal.status, 'active');
+  assert.match(continued.nudge, /continuation 41/);
+  assert.equal(continued.goal.stalls, 0);
 });
 
 test('stop gate: an output-limit or provider-error stop gets one continuation, then the cause', () => {
@@ -115,7 +115,11 @@ test('stop gate: an output-limit or provider-error stop gets one continuation, t
   assert.equal(second.goal.status, 'blocked');
   assert.match(second.goal.note, /output limit/i);
   const error = gs.stopGate(first.goal, { lastStop: 'error', lastError: '529 overloaded', hasPendingMessages: false });
-  assert.match(error.goal.note, /529 overloaded/);
+  assert.equal(error.goal.status, 'active', 'a transient overload after an overrun is recoverable');
+  assert.match(error.notice.text, /529 overloaded/);
+  const repeated = gs.stopGate(error.goal, { lastStop: 'error', lastError: '529 overloaded', hasPendingMessages: false });
+  assert.equal(repeated.goal.status, 'blocked');
+  assert.match(repeated.goal.note, /529 overloaded/);
 });
 
 test('goal spend is measured from the baseline kept in the goal, across restore, and the ceiling is raised by a step on resume', () => {

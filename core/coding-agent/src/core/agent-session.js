@@ -37,7 +37,7 @@ import { exportSessionToJsonl } from "./session-export.js";
 import { getLatestCompactionEntry } from "./session-manager.js";
 import { createSyntheticSourceInfo } from "./source-info.js";
 import { parseSlashCommand } from "./slash-commands.js";
-import { buildSystemPrompt } from "./system-prompt.js";
+import { buildSystemPrompt, ensureOwnerRule } from "./system-prompt.js";
 import { createLocalBashOperations } from "./tools/bash.js";
 import { createAllToolDefinitions } from "./tools/index.js";
 import { createToolDefinitionFromAgentTool } from "./tools/tool-definition-wrapper.js";
@@ -906,13 +906,13 @@ export class AgentSession {
      * the carried additions are re-applied to the new base when they were pure appends.
      */
     _effectiveSystemPrompt() {
-        if (this._systemPromptOverride !== undefined) return this._systemPromptOverride;
+        if (this._systemPromptOverride !== undefined) return ensureOwnerRule(this._systemPromptOverride);
         const carried = this._carriedSystemPrompt;
         if (carried) {
-            if (carried.base === this._baseSystemPrompt) return carried.prompt;
-            if (carried.prompt.startsWith(carried.base)) return this._baseSystemPrompt + carried.prompt.slice(carried.base.length);
+            if (carried.base === this._baseSystemPrompt) return ensureOwnerRule(carried.prompt);
+            if (carried.prompt.startsWith(carried.base)) return ensureOwnerRule(this._baseSystemPrompt + carried.prompt.slice(carried.base.length));
         }
-        return this._baseSystemPrompt;
+        return ensureOwnerRule(this._baseSystemPrompt);
     }
     /** Whether compaction or branch summarization is currently running */
     get isCompacting() {
@@ -1277,15 +1277,15 @@ export class AgentSession {
             }
             // Apply extension-modified system prompt, or reset to base
             if (result?.systemPrompt !== undefined) {
-                this._systemPromptOverride = result.systemPrompt;
-                this._carriedSystemPrompt = { base: this._baseSystemPrompt, prompt: result.systemPrompt };
-                this.agent.state.systemPrompt = result.systemPrompt;
+                this._systemPromptOverride = ensureOwnerRule(result.systemPrompt);
+                this._carriedSystemPrompt = { base: this._baseSystemPrompt, prompt: this._systemPromptOverride };
+                this.agent.state.systemPrompt = this._systemPromptOverride;
             }
             else {
                 // Ensure we're using the base prompt (in case previous turn had modifications)
                 this._systemPromptOverride = undefined;
                 this._carriedSystemPrompt = undefined;
-                this.agent.state.systemPrompt = this._baseSystemPrompt;
+                this.agent.state.systemPrompt = ensureOwnerRule(this._baseSystemPrompt);
             }
             carriedBeforeStart = undefined;
         }

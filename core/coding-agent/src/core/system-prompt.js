@@ -4,6 +4,29 @@
 import { getAgentDir, getDocsPath, getReadmePath } from "../config.js";
 import { formatSkillsForPrompt } from "./skills.js";
 import { loadWorkingNotes, STANDING_RULES } from "./working-notes.js";
+import { OWNER_RULE } from "./owner-rule.js";
+
+// Extensions and custom prompts can replace, retain an old copy, or duplicate
+// the rule. Keep one current block at its first position; retain other text.
+export function ensureOwnerRule(prompt) {
+    const open = "<yunuspi-owner-rule>", close = "</yunuspi-owner-rule>";
+    let text = String(prompt ?? ""), result = "", inserted = false;
+    while (text.length) {
+        const start = text.indexOf(open), orphan = text.indexOf(close);
+        if (orphan !== -1 && (start === -1 || orphan < start)) {
+            result += text.slice(0, orphan);
+            text = text.slice(orphan + close.length);
+        } else if (start !== -1) {
+            result += text.slice(0, start);
+            const end = text.indexOf(close, start + open.length);
+            const nested = text.indexOf(open, start + open.length);
+            if (end === -1 || (nested !== -1 && nested < end)) { text = text.slice(start + open.length); continue; }
+            if (!inserted) { result += OWNER_RULE; inserted = true; }
+            text = text.slice(end + close.length);
+        } else { result += text; break; }
+    }
+    return inserted ? result : `${result}${result ? "\n\n" : ""}${OWNER_RULE}`;
+}
 /** Build the system prompt with tools, guidelines, and context */
 export function buildSystemPrompt(options) {
     const { customPrompt, selectedTools, promptGuidelines, appendSystemPrompt, cwd, contextFiles: providedContextFiles, skills: providedSkills, } = options;
@@ -23,7 +46,7 @@ export function buildSystemPrompt(options) {
         if (delegatedNotes) {
             prompt += `\n\n${delegatedNotes}`;
         }
-        return finish(prompt) + "\n";
+        return ensureOwnerRule(finish(prompt) + "\n");
     }
     // Get absolute paths to documentation and examples
     const readmePath = getReadmePath();
@@ -84,7 +107,7 @@ YunusPi's own documentation, for questions about this harness and before changin
     if (appendSection) {
         prompt += appendSection;
     }
-    return finish(prompt);
+    return ensureOwnerRule(finish(prompt));
 
     function finish(prompt) {
         // Append project context files

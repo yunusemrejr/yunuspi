@@ -240,7 +240,8 @@ impl Session {
             }
             None => base,
         };
-        self.agent.set_system_prompt(prompt_now);
+        self.agent
+            .set_system_prompt(crate::prompt::ensure_owner_rule(&prompt_now));
         let mut messages = vec![prompt];
         let held = std::mem::take(&mut *lock(&self.next_turn));
         for message in held {
@@ -392,10 +393,8 @@ mod tests {
 
     #[test]
     fn host_cooldown_until_reads_provider_health_and_fails_open() {
-        let dir = std::env::temp_dir().join(format!(
-            "yunuspi-cooldown-test-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("yunuspi-cooldown-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
 

@@ -16,6 +16,9 @@ export const SELF_REVIEW =
 	+ "no needless work in hot paths, no shortcut or dead code left behind. Confirm that the check that proves the work ran after the last edit, "
 	+ "that every child's changes and claims were inspected rather than taken on trust, that anything judged by look, sound or voice has the taste agent's current verdict, "
 	+ "and that every copy the change must reach was reached. A demand the owner withdrew is not owed. "
+	+ "Apply delivery-review v1 to the current result. ENG1: check ownership, duplication, failure paths and project docs against a working example. "
+	+ "UI1–UI4: verify meaningful controls, keyboard recovery and the rendered layout. TXT1–TXT3: check reader copy, material caveats and the reopened export for drafting notes or hidden data. "
+	+ "For each applicable finding record its location, harm, fix or justified exception and retest. "
 	+ "Then write the final message for the owner: the result they asked for first, the checklist of demands, and one bold status as the last line. "
 	+ "The review itself is not the message: mention only what it changed.";
 

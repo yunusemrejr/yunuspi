@@ -22,6 +22,7 @@ import { StringEnum } from "@yunuspi/ai";
 import { RATIONALE_INTAKE } from "./lib/tool-schema.ts";
 import { isTestLikeCommand, uncountedCheck } from "./lib/task-state/ingest.ts";
 import { collectVerificationReceipts, resumesElsewhere } from './lib/continuation-notice.ts';
+import { documentationGap, readmeRequirement } from "./lib/delivery-review.ts";
 import { withoutDeclined } from './lib/declined-evidence.ts';
 import { completionReport, createStaticCompletionCheck } from "./lib/completion-check.ts";
 import { isPromptAmendment, isPromptPivot, isReferentialFollowup } from "./lib/intent-context.ts";
@@ -36,7 +37,7 @@ import {
 import {
 	block, complete, createGoal, goalAnchor, goalCompletionGate, goalCompletionReceipts, goalIsLive, goalKickoff, goalRestoreNotice, goalStatusText, goalSummary,
 	parseGoalArgs, GOAL_USAGE, recordEvidence, recordEvidenceBatch, restoreGoal, setCriteria, stopGate, reopenRejectedGoal, MAX_CRITERIA, MAX_GOAL_TEXT, MAX_STALLS, type GoalState,
-	assuredClose, countCloseAttempt, goalGateReceipts, ASSURANCE_HINT, ASSURED_CLOSE_AFTER, type CloseAttempts,
+	addGoalSteering,
 	goalCeiling, goalResumeMessage, goalSpend, raiseCeiling, setAsideOutages, stalledContinuations, withSpendBaseline,
 } from "./lib/goal-state.ts";
 import { sessionObservability } from "./lib/session-observability.ts";
@@ -102,7 +103,6 @@ export default function goalExtension(pi: ExtensionAPI): void {
 		while (map.size > 64) map.delete(map.keys().next().value!);
 	};
 	const refused = new Set<string>();
-	let closeAttempts: CloseAttempts | undefined;
 	let lastStop: string | undefined;
 	let lastError: string | undefined;
 	// Spend, time and trouble of the live goal; the course check reads them (lib/course-check.ts).
@@ -165,7 +165,12 @@ export default function goalExtension(pi: ExtensionAPI): void {
 			persist({ ...reopened, verification: { revision: 0, checked: 0 } }, ctx);
 			ctx.ui?.notify?.("Goal reopened for your correction. Verify the revised result.", "info");
 		} else {
-			detour ||= pivot || !(input.steer || isPromptAmendment(input.text) || isReferentialFollowup(input.text));
+			const amendment = isPromptAmendment(input.text);
+			detour ||= pivot || !(input.steer || amendment || isReferentialFollowup(input.text));
+			if (!detour && goal.status === "active" && (input.steer || amendment)) {
+				refused.clear();
+				persist(addGoalSteering(goal, input.text), ctx);
+			}
 		}
 	});
 	// A cleared queue (Stop, session switch) delivers nothing; forget what was waiting.
@@ -325,7 +330,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 	const resetChecks = () => {
 		checkStatic = createStaticCompletionCheck();
 		checkStarts.clear(); backgroundChecks.clear(); planCandidates.clear(); passedPlanCalls.clear();
-		lastCtx = undefined; uncounted = undefined; pointedOut = -1; refused.clear(); closeAttempts = undefined;
+		lastCtx = undefined; uncounted = undefined; pointedOut = -1; refused.clear();
 	};
 	const startGoal = (next: GoalState, ctx: ExtensionContext) => {
 		resetChecks();
@@ -336,8 +341,11 @@ export default function goalExtension(pi: ExtensionAPI): void {
 		detour = ctx.isIdle?.() === false;
 		persist(next, ctx);
 	};
-	const currentVerification = (ctx: ExtensionContext) => collectVerificationReceipts(32, ctx.sessionManager)
-		.filter((receipt) => receipt.source !== "deliverables");
+	const currentVerification = (ctx: ExtensionContext) => {
+		const instructions = goal ? [goalAssignment(goal.text) || goal.text, ...goal.criteria.filter(c => c.id.startsWith("S")).map(c => c.text)] : [];
+		const required = instructions.reduce((prior, text) => readmeRequirement(text, prior), false);
+		return [...documentationGap(ctx.cwd, required), ...collectVerificationReceipts(32, ctx.sessionManager).filter(r => r.source !== "deliverables")];
+	};
 	const restore = (ctx: ExtensionContext) => {
 		try { goal = restoreGoal(ctx.sessionManager.getBranch()); } catch { goal = undefined; }
 		sharedSelfReview().goal(goal?.status === "active");
@@ -601,7 +609,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 			if (command.kind === "pause") { persist({ ...goal, status: "paused", updatedAt: now }, ctx); return notify("Goal paused. /goal resume continues it."); }
 			if (command.kind === "clear") { persist({ ...goal, status: "cleared", updatedAt: now }, ctx); return notify("Goal cleared."); }
 			if (command.kind === "done") { persist(complete(goal, true, now), ctx); return notify("Goal marked achieved by you."); }
-			// resume and retry both re-arm the continuation budget and fingerprint. A goal that stopped at its spend ceiling gets another full step.
+			// resume and retry both reset the stall counter and fingerprint. A goal that stopped at its spend ceiling gets another full step.
 			loadLimits(ctx);
 			const raised = raiseCeiling(withSpendBaseline(goal, spendNow(ctx, true)), limits.hardUsd, goalSpend(goal, spendNow(ctx)));
 			const rearmed: GoalState = { ...raised, status: "active", nudges: 0, stalls: 0, faults: undefined, progressMark: "", note: undefined, updatedAt: now };
@@ -611,7 +619,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 			persist(rearmed, ctx);
 			const open = rearmed.criteria.filter((criterion) => criterion.status === "open").length;
 			const note = "note" in command ? command.note : undefined;
-			notify(`Goal ${rearmed.id} resumed: ${open} of ${rearmed.criteria.length} criteria open, continuation budget reset.${raised.ceilingUsd !== goal.ceilingUsd ? ` Its spend ceiling is now $${raised.ceilingUsd}.` : ""}${note ? " Your note goes with it." : ""}`);
+			notify(`Goal ${rearmed.id} resumed: ${open} of ${rearmed.criteria.length} criteria open, stall and retry counters reset.${raised.ceilingUsd !== goal.ceilingUsd ? ` Its spend ceiling is now $${raised.ceilingUsd}.` : ""}${note ? " Your note goes with it." : ""}`);
 			void Promise.resolve(pi.sendUserMessage(goalResumeMessage({ ...rearmed, text: goalAssignment(rearmed.text) || rearmed.text }, standardsInForce(rearmed), note, STANDARD_IDS.filter((id) => !standardsInForce(rearmed).includes(id))), { authored: true, userText: note ?? rearmed.text, deliverAs: "followUp" }))
 				.catch((error) => notify(`Goal resume failed: ${error instanceof Error ? error.message : String(error)}`, "warning"));
 		} catch (error) {
@@ -699,12 +707,10 @@ export default function goalExtension(pi: ExtensionAPI): void {
 		label: "goal",
 		// Check and commit against the results of earlier calls in the same batch.
 		executionMode: "sequential",
-		description: "Track the user's /goal. adopt with items:[standard names from the kickoff] returns each standard in full and tracks its checks. Finish in one call: complete with results:[{id,evidence}] records observed evidence for every criterion and checks completion. Per-result status may be met (default) or waived with a reason. Existing single-criterion met/waive calls also work. check is optional diagnostics for unresolved criteria, tests, reviews, delivery, audit and syntax; it is not a prerequisite. Reuse current passing checks. criteria refines open criteria; blocked reports a concrete user-action blocker (credentials, a decision, access) — difficulty, uncertainty or remaining work is not a blocker; status shows progress.",
+		description: "Track the user's /goal. adopt with items:[standard names from the kickoff] returns each standard in full and tracks its checks. Record up to 12 results per call. Use met for earlier batches, then complete with results:[{id,evidence}] for the last batch. Per-result status may be met (default) or waived with a reason. Existing single-criterion met/waive calls also work. check is optional diagnostics for unresolved criteria, tests, reviews, delivery, audit and syntax; it is not a prerequisite. Reuse current passing checks. criteria adds steps without removing existing requirements; blocked reports a concrete user-action blocker (credentials, a decision, access) — difficulty, uncertainty or remaining work is not a blocker; status shows progress.",
 		parameters: Type.Object({
 			action: StringEnum(["status", "check", "adopt", "met", "waive", "criteria", "blocked", "complete"] as const),
 			id: Type.Optional(Type.String({ maxLength: 8, description: "Criterion id such as C1 or V" })),
-			// The owner clips each text and keeps at most MAX_CRITERIA - 1 items; a
-			// schema refusal of longer input only cost a retry turn per call.
 			evidence: Type.Optional(Type.String({ maxLength: 500 * RATIONALE_INTAKE, description: "What was observed: command and result, file and line, screenshot finding" })),
 			results: Type.Optional(Type.Array(Type.Object({
 				id: Type.String({ maxLength: 8 }),
@@ -717,6 +723,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 		}),
 		async execute(_id: string, params: any, signal: AbortSignal | undefined, _update: unknown, ctx: ExtensionContext) {
 			if (params.action === "status") return text(goalSummary(goal));
+			if (goal?.status === "paused" && params.action !== "check") return text("The goal is paused. Only the user can resume it with /goal resume.");
 			if (goal?.status === "blocked") return text("This goal is blocked. /goal resume or /goal retry reactivates it.");
 			if (!goal || !goalIsLive(goal)) return text("No live goal in this session; nothing to record.");
 			switch (params.action) {
@@ -733,7 +740,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 					return text(`${report.lines.join("\n")}\n${report.clear ? "Every step is settled; call goal complete." : "Resolve the open steps and use goal complete with the observed evidence."}`);
 				}
 				case "criteria": {
-					persist(setCriteria(goal, params.items ?? []), ctx);
+					persist(setCriteria(goal, params.items ?? [], Date.now(), "extend"), ctx);
 					return text(goalSummary(goal));
 				}
 				case "adopt": {
@@ -777,7 +784,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 						persist(outcome.goal, ctx);
 					}
 					if (goal.criteria.some(criterion => criterion.status === "open")) {
-						return text(goalCompletionGate(goal, { unverifiedWrites: 0, refused }).reason!);
+						return { ...text(goalCompletionGate(goal, { unverifiedWrites: 0, refused }).reason!), isError: true };
 					}
 					if (ctx.hasPendingMessages()) return text("Read the queued messages before completing the goal.");
 					const closing = goal;
@@ -796,24 +803,12 @@ export default function goalExtension(pi: ExtensionAPI): void {
 					// needs the reason each gap cannot close here; it is recorded on the goal and shown
 					// to the user.
 					if (decision.block || decision.waived && why.length < 12) {
-						closeAttempts = countCloseAttempt(closeAttempts, `${goal.verification?.revision ?? 0}\0${decision.key}`);
-						if (closeAttempts.count >= ASSURED_CLOSE_AFTER && why.length >= 12) {
-							const closed = assuredClose(goal, goalGateReceipts(goal, gate), closeAttempts.count, why);
-							closeAttempts = undefined;
-							refused.clear();
-							persist(closed, ctx);
-							noteSessionStopped(ctx, `goal:${closed.id}:${closed.status}`);
-							ctx.ui?.notify?.(`Goal ${closed.id} ${closed.status === "achieved" ? "closed" : "stopped"}: ${closed.note}`, "warning");
-							return text(closed.status === "achieved"
-								? "Goal closed on your assurance. In the final report, name each unverified check and why it does not apply."
-								: `Goal stopped as blocked: ${closed.note} Report the failed checks to the user and stop.`);
-						}
+						const refusedBefore = refused.has(decision.key);
 						if (decision.block) refused.add(decision.key);
 						const refusal = decision.block ? decision.reason ?? "Completion refused: verification is unresolved."
 							: "The same checks are still unresolved. Resolve the ones that bear on the requested deliverable, or call complete again with reason naming each remaining item and why. That waiver is recorded and shown to the user.";
-						return text(closeAttempts.count >= ASSURED_CLOSE_AFTER - 1 ? `${refusal}\n${ASSURANCE_HINT}` : refusal);
+						return { ...text(refusedBefore ? refusal + "\nThe same checks are still open. Stop retrying complete. Inspect the failed check or destination, fix the cause and run a new check." : refusal), isError: true };
 					}
-					closeAttempts = undefined;
 					if (reviewFirst()) return text(`${SELF_REVIEW} Then call complete again.`);
 					refused.clear();
 					const done = decision.waived ? { ...complete(goal, true), note: `Completed with a recorded waiver: ${why.slice(0, 380)}` } : complete(goal, false);

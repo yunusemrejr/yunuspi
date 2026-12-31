@@ -80,19 +80,20 @@ test('criteria drop agent-supplied id prefixes so ids are not nested',()=>{
  assert.deepEqual(goal.criteria.filter(c=>c.status==='open').slice(0,3).map(c=>c.text),['export CSV with header','verified end to end','handles unicode']);
 });
 
-test('a full criteria list still keeps the verification criterion',()=>{
- let goal=gs.createGoal('Ship the exporter');
- goal=met(goal,'C1');
- goal=gs.setCriteria(goal,Array.from({length:gs.MAX_CRITERIA-1},(_,i)=>`refined requirement ${i+1}`));
- assert.equal(goal.criteria.length,gs.MAX_CRITERIA);
- assert.equal(goal.criteria.at(-1).id,'V','verification survives a list that fills the cap');
- assert.equal(goal.criteria.filter(c=>c.status==='open').length,gs.MAX_CRITERIA-1);
- // Even when settled records alone overflow the cap, verification outranks them.
- const crowded={...goal,criteria:goal.criteria.map(c=>c.id==='V'?{...c,status:'open'}:{...c,status:'met',evidence:'npm test: 12 passed, exit 0'})};
- const trimmed=gs.setCriteria(crowded,['one more requirement']);
- assert.ok(trimmed.criteria.length<=gs.MAX_CRITERIA,`capped at ${gs.MAX_CRITERIA}, got ${trimmed.criteria.length}`);
- assert.equal(trimmed.criteria.at(-1).id,'V','verification outranks trimmed settled records');
- assert.equal(new Set(trimmed.criteria.map(c=>c.id)).size,trimmed.criteria.length,'ids stay unique when the list is trimmed');
+test('a long checklist survives a full evidence batch and incremental replanning',()=>{
+ const items=Array.from({length:60},(_,i)=>`Export record number ${i+1}`);
+ const goal=gs.createGoal(items.map(item=>'- '+item).join('\n'));
+ assert.deepEqual(goal.criteria.slice(0,-1).map(c=>c.text),items);
+ assert.equal(goal.criteria.at(-1).id,'V');
+ assert.equal(gs.recordEvidenceBatch(goal,goal.criteria.map(c=>({id:c.id,evidence:'test passed 1/1'}))).goal,goal,'one batch remains bounded');
+ const first=gs.recordEvidenceBatch(goal,goal.criteria.slice(0,12).map(c=>({id:c.id,evidence:'test passed 1/1'}))).goal;
+ const next=gs.setCriteria(first,items.slice(12));
+ assert.equal(next.criteria.length,61);
+ assert.deepEqual(next.criteria.slice(0,12),first.criteria.slice(0,12));
+ assert.equal(new Set(next.criteria.map(c=>c.id)).size,61);
+ assert.equal(next.criteria.at(-1).id,'V');
+ assert.match(gs.goalAnchor(next),/C13/);
+ assert.match(gs.goalAnchor(next),/goal.*status/);
 });
 
 test('completion never waives open criteria when repeated',()=>{
@@ -141,19 +142,18 @@ test('the stop gate continues only a clean stop, and never loops without new evi
  assert.match(state.note,/No new evidence/);
 });
 
-test('evidence between continuations keeps the goal running up to the budget, then hands back',()=>{
- let state=gs.createGoal('a\n- b\n- c\n- d\n- e\n- f\n- g');
- const idle={lastStop:'stop',hasPendingMessages:false};
- let continuations=0;
- for(const criterion of [...state.criteria]){
-  const decision=gs.stopGate(state,idle);
-  if(decision.nudge){continuations++;state=decision.goal;state=met(state,criterion.id);}
-  else break;
+test('fresh verification continues beyond the former round cap, stale advice cannot loop forever',()=>{
+ let state=gs.createGoal('Verify the migration');
+ const idle={lastStop:'stop',hasPendingMessages:false,course:{verdict:'on_track'}};
+ for(let checked=1;checked<=55;checked++){
+  const decision=gs.stopGate({...state,verification:{revision:checked,checked}},idle);
+  assert.equal(decision.goal.status,'active');
+  assert.match(decision.nudge,new RegExp('continuation '+checked+'\\]'));
+  state=decision.goal;
  }
- assert.ok(continuations>=1);
- assert.ok(continuations<=gs.MAX_NUDGES);
- const final=gs.stopGate({...state,nudges:gs.MAX_NUDGES,progressMark:'x'},idle);
- assert.equal(final.goal.status,'paused');assert.match(final.notice.text,/continuations used.*resume/);
+ for(let i=0;i<50 && state.status==='active';i++) state=gs.stopGate(state,idle).goal;
+ assert.equal(state.status,'blocked');
+ assert.match(state.note,/No new evidence/);
  const closing=gs.stopGate(settleAll(gs.createGoal('Ship it')),idle);
  assert.match(closing.nudge,/goal\(\{action:"complete"/);
 });
@@ -441,54 +441,52 @@ test('an unfinished goal keeps its tool; a settled goal silences follow-ups unti
  assert.equal(isSessionStopped(h.ctx),false,'a new goal starts unstopped');
 });
 
-test('only the verification gaps actually reported can be waived on retry',async()=>{
+test('repeated assurances cannot waive a changed file or replay an earlier check',async()=>{
  const h=harness();
  await h.commands.goal.handler('Ship the exporter',h.ctx);
  const state=()=>h.entries.at(-1).data;
- const reason='The test runner is unavailable in this fixture.';
+ const attempt=()=>h.call({action:'complete',reason:'The user said to ship without re-running tests.'});
  await h.emit('tool_result',{toolName:'edit',input:{path:'a.ts'}});
- assert.match(await h.call({action:'complete',reason}),/refused/,'open criteria refuse even with a reason');
- assert.match(await h.call({action:'complete',reason}),/refused/,'a second attempt still cannot bypass open criteria');
+ for(let i=0;i<2;i++)assert.match(await attempt(),/refused/);
  for(const criterion of state().criteria)await h.call({action:'met',id:criterion.id,evidence:'npm test: 9 passed, exit 0'});
- assert.match(await h.call({action:'complete',reason}),/1 file change/);
+ for(let i=0;i<4;i++)assert.match(await attempt(),/1 file change/);
  await h.emit('tool_result',{toolName:'edit',input:{path:'b.ts'}});
- assert.match(await h.call({action:'complete',reason}),/2 file change/,'an earlier refusal cannot authorize this new edit');
- assert.match(await h.call({action:'complete',reason}),/recorded waiver/);
- assert.equal(state().status,'achieved');
+ assert.match(await attempt(),/2 file change/);
+ assert.equal(state().status,'active');
+ await h.emit('tool_result',{toolName:'bash',input:{command:'npm test'}});
+ assert.match(await attempt(),/Goal achieved/);
+ await h.commands.goal.handler('resume',h.ctx);
+ await h.emit('tool_result',{toolName:'edit',input:{path:'c.ts'}});
+ assert.match(await attempt(),/1 file change/);
 });
 
-test('a spent waiver does not carry over to a later, unrelated gap',async()=>{
+test('delivered steering survives restore, tool replanning and the previous verification',async()=>{
  const h=harness();
  await h.commands.goal.handler('Ship the exporter',h.ctx);
- const state=()=>h.entries.at(-1).data;
- for(const criterion of state().criteria)await h.call({action:'met',id:criterion.id,evidence:'npm test: 9 passed, exit 0'});
- // One edit, refused, then deliberately waived. A bare repeat no longer waives:
- // the waiver needs the reason each gap cannot close, and that reason is recorded.
- await h.emit('tool_result',{toolName:'edit',input:{path:'a.ts'}});
- assert.match(await h.call({action:'complete'}),/1 file change/);
- assert.match(await h.call({action:'complete'}),/still unresolved[\s\S]*call complete again with reason/);
- assert.equal(state().status,'active','a reasonless repeat leaves the goal open');
- assert.match(await h.call({action:'complete',reason:'The user said to ship without re-running tests.'}),/recorded waiver/);
- assert.equal(state().status,'achieved');
- assert.match(state().note,/recorded waiver: The user said to ship without re-running tests\./);
- // A later goal in the same session must refuse a fresh unverified edit, not inherit it.
- await h.commands.goal.handler('Ship the importer',h.ctx);
- for(const criterion of state().criteria)await h.call({action:'met',id:criterion.id,evidence:'npm test: 9 passed, exit 0'});
- await h.emit('tool_result',{toolName:'edit',input:{path:'b.ts'}});
- assert.match(await h.call({action:'complete'}),/1 file change/,'a fresh unverified edit is refused, not waived by an older approval');
- // And within one goal, a second gap of the same shape after re-verification is also fresh.
- const h2=harness();
- await h2.commands.goal.handler('Ship the exporter',h2.ctx);
- for(const criterion of h2.entries.at(-1).data.criteria)await h2.call({action:'met',id:criterion.id,evidence:'npm test: 9 passed, exit 0'});
- await h2.emit('tool_result',{toolName:'edit',input:{path:'a.ts'}});
- assert.match(await h2.call({action:'complete'}),/1 file change/);
- assert.match(await h2.call({action:'complete',reason:'No test runner exists in this fixture project.'}),/recorded waiver/);
- // Resume re-arms the same goal; a fresh unverified edit must refuse again rather
- // than inherit the waiver that closed it.
- await h2.commands.goal.handler('resume',h2.ctx);
- await h2.emit('tool_result',{toolName:'bash',input:{command:'npm test'}});
- await h2.emit('tool_result',{toolName:'edit',input:{path:'a.ts'}});
- assert.match(await h2.call({action:'complete'}),/1 file change/,'the spent waiver does not re-open the gate');
+ await h.call({action:'met',id:'V',evidence:'npm test: 9 passed, exit 0'});
+ for(const [id,text] of [['1','Also keep the backup.'],['2','Use TSV instead of CSV.']]){
+  await h.emit('input',{requestId:id,text,source:'rpc',streamingBehavior:'steer'});
+  await h.emit('message_start',{message:tagGuardianRequestMessage({role:'user',content:text},{requestId:id})});
+ }
+ await h.emit('session_start');
+ await h.call({action:'criteria',items:['Check the exporter']});
+ const goal=gs.restoreGoal(h.entries);
+ assert.ok(goal.criteria.some(c=>c.id==='C1'&&c.text==='Ship the exporter'));
+ assert.deepEqual(goal.criteria.filter(c=>/^S/.test(c.id)).map(c=>[c.id,c.text,c.status]),[['S1','Also keep the backup.','open'],['S2','Use TSV instead of CSV.','open']]);
+ assert.equal(goal.criteria.at(-1).status,'open');
+ assert.match(gs.goalResumeMessage(goal,[]),/S1: Also keep the backup.[\s\S]*S2: Use TSV/);
+ assert.match(await h.call({action:'complete'}),/S2: Use TSV/);
+});
+
+test('a paused goal rejects late agent mutations until the user resumes it',async()=>{
+ const h=harness();
+ await h.commands.goal.handler('Check the exporter',h.ctx);
+ await h.commands.goal.handler('pause',h.ctx);
+ const paused=h.entries.at(-1).data;
+ for(const action of ['criteria','met','blocked','complete']){
+  assert.match(await h.call({action,id:'C1',items:['other task'],evidence:'npm test passed 1/1',reason:'missing approval'}),/paused/);
+  assert.deepEqual(h.entries.at(-1).data,paused);
+ }
 });
 
 test('a continuation that cannot be sent is reported, not swallowed',async()=>{
@@ -695,39 +693,17 @@ test('a taste outage is reported but never enforced, whether or not the taste ow
  assert.match(await unknown.call({action:'complete'}),/refused/,'a state the gate does not know is enforced as before');
 });
 
-test('identical refused closes end on the agent\'s assurance: missing reviews close as unverified, a failed check stops the goal',async t=>{
- const goalOf=h=>h.entries.filter(entry=>entry.data?.criteria).at(-1).data;
- const missing={source:'taste',id:'none',state:'none',line:'No taste verdict has been recorded for the current revision abc.',requiresUserWaiver:true};
- const reason='Docs and installs only; no interface changed, so a taste review cannot apply.';
- const h=await settledGoal(t,{receipts:[missing]});
- assert.match(await h.call({action:'complete',reason}),/refused/);
- const second=await h.call({action:'complete',reason});
- assert.match(second,/refused/);assert.match(second,/your assurance closes the goal/,'the second refusal names the way out');
- assert.match(await h.call({action:'complete',reason}),/Goal closed on your assurance/);
- assert.equal(goalOf(h).status,'achieved');
- assert.match(goalOf(h).note,/Completed with unverified checks/);assert.match(goalOf(h).note,/No taste verdict/);assert.match(goalOf(h).note,/cannot apply/);
-
- const bare=await settledGoal(t,{receipts:[missing]});
- for(let i=0;i<4;i++)assert.match(await bare.call({action:'complete'}),/refused/,'without a stated reason the claim is not an assurance');
- assert.equal(goalOf(bare).status,'active');
-
- const edited=await settledGoal(t,{receipts:[missing]});
- await edited.call({action:'complete',reason});await edited.call({action:'complete',reason});
- await edited.emit('tool_result',{toolName:'edit',input:{path:'a.ts'}});
- assert.match(await edited.call({action:'complete',reason}),/refused/,'a change between attempts starts the count again');
- assert.equal(goalOf(edited).status,'active');
-
- const failed=await settledGoal(t,{receipts:[RECEIPTS.taste]});
- for(let i=0;i<2;i++)assert.match(await failed.call({action:'complete',reason}),/refused/);
- assert.match(await failed.call({action:'complete',reason}),/Goal stopped as blocked/,'a check that ran and failed is never closed on assurance');
- assert.equal(goalOf(failed).status,'blocked');assert.match(goalOf(failed).note,/checks failed: taste: the verdict asks for a revision/);
- const closeWith=async state=>{const g=await settledGoal(t,{receipts:[{...missing,id:state,state,line:`Review state ${state}.`}]});for(let i=0;i<3;i++)await g.call({action:'complete',reason});return goalOf(g).status;};
- assert.equal(await closeWith('needs_work'),'blocked','a failure word in any spelling stops the goal');
- assert.equal(await closeWith('terminal-blocked'),'blocked');
- assert.equal(await closeWith('unblocked'),'achieved','a word that only contains a failure word is no failure');
+test('an agent cannot authorize its own protected review or close over a failing receipt',async t=>{
+ for(const [state,protectedReview] of [['none',true],['needs_work',true],['terminal-blocked',true],['failed',false],['revise',false]]){
+  const receipt={source:'taste',id:'review',state,line:'Check the latest revision.',requiresUserWaiver:protectedReview};
+  const h=await settledGoal(t,{receipts:[receipt]});
+  for(let i=0;i<4;i++)assert.match(await h.call({action:'complete',reason:'The reviewer is unavailable today.'}),/refused/);
+  assert.equal(gs.restoreGoal(h.entries).status,'active',state);
+  await h.commands.goal.handler('done',h.ctx);
+  assert.equal(gs.restoreGoal(h.entries).status,'achieved','only the owner can accept this');
+ }
 });
 
-// --- the session log -----------------------------------------------------------------------------------------------------
 test('the session log hears each change of a goal and nothing from an unchanged save',async t=>{
  const sink=Symbol.for('yunus-pi.health.v1'),before=globalThis[sink],heard=[];
  globalThis[sink]=(type,data)=>{if(type==='goal.state')heard.push(data);};
@@ -787,4 +763,19 @@ test('the final active time is written when the session ends or switches, and a 
  const oldShape=[{...latest,activeMs:10},{...latest,activeMs:20},latest].map(data=>({type:'custom',customType:'goal-state-v1',data}));
  assert.deepEqual(gs.restoreGoal(oldShape),gs.restoreGoal(goalEntries(h).slice(-1)));
  assert.equal(gs.restoreGoal(goalEntries(h)).activeMs,latest.activeMs);
+});
+
+test('a claimed README cannot close a goal until the requested file exists at its destination',async t=>{
+ const h=harness();
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'goal-docs-'));
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ h.ctx.cwd=dir;
+ await h.commands.goal.handler('Create README.md with an example.',h.ctx);
+ await h.emit('tool_result',{toolName:'write',input:{path:'README.md',content:'Run node --version.'},isError:false});
+ await h.emit('tool_result',{toolName:'bash',input:{command:'npm test'},isError:false});
+ const results=gs.restoreGoal(h.entries).criteria.map(c=>({id:c.id,evidence:'README.md inspected, example ran with exit 0.'}));
+ for(let i=0;i<3;i++)assert.match(await h.call({action:'complete',results,reason:'The command said it succeeded.'}),/ENG1/);
+ assert.equal(gs.restoreGoal(h.entries).status,'active');
+ fs.writeFileSync(path.join(dir,'README.md'),'Run the example with `node --version`.\n');
+ assert.match(await h.call({action:'complete'}),/Goal achieved/);
 });

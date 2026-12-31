@@ -610,6 +610,10 @@ try {
   if (preserveState) deferredState = carryState(target, stage, managedFiles, managedCoreFiles, managedDesktopFiles);
   const runtime = path.join(stage, 'runtime');
   fs.mkdirSync(path.join(runtime, 'scripts'), { recursive: true });
+  // The mixed skills directory can contain local overrides. Keep the shipped
+  // reference available without ever repairing a user's files in place.
+  const rulebook = 'skills/delivery-review/SKILL.md';
+  if (managedFiles[rulebook]) fs.copyFileSync(path.join(source, rulebook), path.join(runtime, 'delivery-review.md'));
   fs.writeFileSync(path.join(runtime, '.npmrc'), 'ignore-scripts=true\naudit=false\nfund=false\n');
   fs.mkdirSync(path.join(runtime, 'agent/npm'), { recursive: true });
   for (const name of ['package.json', 'package-lock.json', 'scripts/build-core.mjs']) fs.copyFileSync(path.join(repo, name), path.join(runtime, name));

@@ -131,6 +131,15 @@ export function slopGuidanceSignals(file: string, value: unknown, limit = 3): Co
   // Examples and comments are not authored product presentation.
   const text = value.replace(/```[\s\S]*?```|<!--[\s\S]*?-->|\/\*[\s\S]*?\*\//g,'').replace(/^\s*>.*$/gm,'').replace(/^\s*\/\/.*$/gm,'');
   const out: CodeSignal[] = [];
+  if (prose && /(?:^|[>\n])\s*\[?(?:drafting note|internal note|note to (?:editor|designer)|remove before (?:sending|publishing))\s*[:\]]/im.test(text)) {
+    out.push({key:'prose-drafting-note', skill:'delivery-review', check:'TXT3. A possible production note appears in reader copy. Check the audience, remove leaked instructions, preserve material caveats and reopen the export. Internal editorial documents can legitimately contain notes.'});
+  }
+  if (ui && /<(?:div|span)\b(?=[^>]{0,500}\bonclick\s*=)(?![^>]{0,500}\bonkey(?:down|up|press)\s*=)[^>]{0,500}>/i.test(text)) {
+    out.push({key:'ui-keyboard-action', skill:'delivery-review', check:'UI3. A clickable non-native element has no local keyboard handler. Verify focus, Enter and Space in the rendered page. Use a button for actions unless another accessible control or delegated handler already covers the interaction.'});
+  }
+  if (ui && /<(?:span|div|time)\b[^>]{0,300}class(?:Name)?\s*=\s*["'][^"']*\b(?:badge|pill)\b[^"']*["'][^>]{0,300}>\s*\d{4}-\d\d-\d\d\s*<\//i.test(text)) {
+    out.push({key:'ui-date-affordance', skill:'delivery-review', check:'UI2. A static date looks like a control. Check the rendered affordance and remove misleading styling. Keep a working removable filter or an intentional date marker.'});
+  }
   if (ui || script) {
     const add = (key: string, check: string) => out.push({key, skill:'ui-design', check});
     // Require a short markup region containing the label, enclosure and motion.

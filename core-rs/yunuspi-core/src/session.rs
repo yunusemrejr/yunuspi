@@ -35,7 +35,7 @@ use crate::args::Args;
 use crate::config::{Config, split_level};
 use crate::host;
 use crate::port::HostPort;
-use crate::prompt::system_prompt;
+use crate::prompt::{ensure_owner_rule, system_prompt};
 use actions::{Busy, Compacting, Run};
 pub use actions::{Origin, Routed};
 use desktop_queue::DesktopQueue;
@@ -95,13 +95,14 @@ impl State {
     /// additions follow it if they were pure appends; otherwise the base itself.
     fn effective_prompt(&self) -> String {
         let base = lock(&self.base_prompt).clone();
-        match &*lock(&self.carried_prompt) {
+        let prompt = match &*lock(&self.carried_prompt) {
             Some(carried) if carried.base == base => carried.prompt.clone(),
             Some(carried) if carried.prompt.starts_with(&carried.base) => {
                 format!("{base}{}", &carried.prompt[carried.base.len()..])
             }
             _ => base,
-        }
+        };
+        ensure_owner_rule(&prompt)
     }
 }
 

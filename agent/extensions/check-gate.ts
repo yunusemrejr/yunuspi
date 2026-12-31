@@ -17,6 +17,9 @@ import type { ExtensionAPI } from "@yunuspi/coding-agent";
 import { armCheckGate, checkGateOn, clearHeld, finalTurn, isImageFile, isPublishCommand, lookGateOn, noteHeld, sharedCheckLedger, shellWrittenFiles, wasHeld } from "./lib/check-evidence.ts";
 import { collectVerificationReceipts, resumesElsewhere } from "./lib/continuation-notice.ts";
 import { isEditTool } from "./lib/moments.ts";
+import { DELIVERY_VERSION, documentationGap, installedReview, readmeRequirement } from "./lib/delivery-review.ts";
+import { isPromptAmendment } from "./lib/intent-context.ts";
+import { slopGuidanceSignals } from "./lib/slop-guidance-signals.ts";
 import { SELF_REVIEW, sharedSelfReview } from "./lib/self-review.ts";
 import { isSessionStopped } from "./lib/session-stop.ts";
 import { isDeployCommand } from "./lib/session-hooks.ts";
@@ -78,6 +81,22 @@ function isLook(name: string, input: Record<string, unknown> | undefined, conten
 
 export default function checkGate(pi: ExtensionAPI, getReach?: (cwd: string) => ReachFacts | Promise<ReachFacts>): void {
 	pi.on("tool_result", (event: any, ctx: any) => inspectChildResult(event, ctx?.cwd, process.env.PI_SUBAGENT_CHILD !== "1" ? sharedCheckLedger() : undefined));
+	let guide: string | undefined;
+	pi.on("session_start", (_event, ctx) => {
+		const agent = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
+		guide = undefined;
+		if (!existsSync(join(agent, "installation.json"))) return;
+		const review = installedReview(agent);
+		guide = review.guide;
+		pi.appendEntry?.(DELIVERY_VERSION, {
+			role: process.env.PI_SUBAGENT_CHILD === "1" ? "delegate" : "main",
+			trigger: "start", source: review.source,
+		});
+		if (review.source === "core") ctx?.ui?.notify?.("Delivery examples could not be verified. The core checks remain active. Run yunuspi update to restore the guide.", "warning");
+	});
+	pi.on("before_agent_start", event => {
+		if (guide && !event.systemPrompt.includes(guide)) return { systemPrompt: event.systemPrompt + "\n\n" + guide };
+	});
 	// A child's caller checks its work.
 	if (process.env.PI_SUBAGENT_CHILD === "1" || !checkGateOn()) return;
 	const ledger = sharedCheckLedger();
@@ -86,6 +105,9 @@ export default function checkGate(pi: ExtensionAPI, getReach?: (cwd: string) => 
 	const switches = () => ({ check: checkGateOn(), look: lookGateOn() });
 	let publishRan = false, subagents = 0;
 	let uiPromptActive = false;
+	let readmeRequired = false, readmeReported = false;
+	const candidates = new Map<string, string[]>();
+	const reviewedCues = new Set<string>();
 	const backups = new Set<string>(), unanswered: string[] = [];
 	/** Browser sign-in copies: announced by the command review, kept once that command has run. */
 	const reviewed = new Map<string, string[][]>(), signInCopies: string[][] = [];
@@ -93,8 +115,32 @@ export default function checkGate(pi: ExtensionAPI, getReach?: (cwd: string) => 
 	let factsSince = Date.now();
 	const resetFacts = () => { publishRan = false; subagents = 0; backups.clear(); unanswered.length = 0; reviewed.clear(); signInCopies.length = 0; factsSince = Date.now(); };
 
-	for (const name of ["session_start", "session_switch", "session_tree"] as const) pi.on(name as any, () => { ledger.reset(); resetFacts(); selfReview.newPrompt(); finalTurn.report = ""; finalTurn.stop = undefined; });
-	pi.on("input", (event: any) => { if (event?.source !== "extension") { const prompt = typeof event.text === "string" ? event.text : ""; uiPromptActive = uiPromptCue(prompt).strength !== "none"; ledger.newPrompt(prompt); resetFacts(); selfReview.newPrompt(); clearHeld(); finalTurn.report = ""; } });
+	const resetReview = () => {
+		candidates.clear();
+		reviewedCues.clear();
+		readmeRequired = readmeReported = false;
+	};
+	for (const name of ["session_start", "session_switch", "session_tree"] as const) pi.on(name as any, () => {
+		ledger.reset();
+		resetReview();
+		resetFacts();
+		selfReview.newPrompt();
+		finalTurn.report = "";
+		finalTurn.stop = undefined;
+	});
+	pi.on("input", (event: any) => {
+		if (event?.source === "extension") return;
+		const prompt = typeof event.text === "string" ? event.text : "";
+		if (!event.streamingBehavior && !isPromptAmendment(prompt)) resetReview();
+		readmeRequired = readmeRequirement(prompt, readmeRequired);
+		readmeReported = false;
+		uiPromptActive = uiPromptCue(prompt).strength !== "none";
+		ledger.newPrompt(prompt);
+		resetFacts();
+		selfReview.newPrompt();
+		clearHeld();
+		finalTurn.report = "";
+	});
 	pi.on("message_end", (event: any) => {
 		if (event?.message?.role !== "assistant") return;
 		ledger.turnEnded();
@@ -136,6 +182,13 @@ export default function checkGate(pi: ExtensionAPI, getReach?: (cwd: string) => 
 					let visible = true;
 					if (ctx?.cwd && /\.(?:css|scss|sass|less)$/i.test(file)) try { visible = !isConfirmedPrintOnlyCss(file, readFileSync(resolve(ctx.cwd, file), 'utf8'), ctx.cwd, { uiPromptActive }); } catch { /* retain the look when uncertain */ }
 					ledger.change(file, ctx?.cwd, { visible }); publishRan = false;
+					if (name === "write") candidates.delete(file);
+					const snippets = name === "write" ? [input?.content] : Array.isArray(input?.edits) ? input.edits.slice(0, 32).map(e => e?.newText) : [input?.newText];
+					for (const snippet of snippets) {
+						if (typeof snippet !== "string") continue;
+						const cues = slopGuidanceSignals(file, snippet).filter(c => c.skill === "delivery-review");
+						if (cues.length && candidates.size < 32) candidates.set(file, [...new Set([...(candidates.get(file) ?? []), ...cues.map(c => c.check)])]);
+					}
 				}
 				return;
 			}
@@ -205,7 +258,23 @@ export default function checkGate(pi: ExtensionAPI, getReach?: (cwd: string) => 
 			const remaining = [...backups].filter(fresh).map(short);
 			const signIns = [...new Set(signInCopies.flatMap(places => places.find(fresh) ?? []))].map(short);
 			const bearings = endBearings({ changed: ledger.snapshot().anyThisPrompt, remote: reach.remote, unpushed: reach.unpushed, liveSigns: reach.liveSigns, cacheLayers: reach.cacheLayers, publishRan, backups: remaining, signInCopies: signIns, unanswered, subagents, minutes });
-			const text = ledger.finish(switches(), lookOwned, finalTurn.report, bearings) || (selfReview.take("settle") ? SELF_REVIEW : "");
+			const reminders: string[] = [];
+			const missing = documentationGap(ctx.cwd, readmeRequired && !readmeReported);
+			if (missing.length) { reminders.push(missing[0].line); readmeReported = true; }
+			for (const [file, checks] of candidates) for (const check of checks) {
+				const key = file + "\0" + check;
+				if (reviewedCues.has(key) || reminders.length >= 5) continue;
+				reviewedCues.add(key);
+				reminders.push(short(file) + " — " + check);
+			}
+			if (reminders.length) {
+				pi.appendEntry?.(DELIVERY_VERSION, {
+					role: "main", trigger: "settle", outcome: "review_requested",
+					checks: [...new Set(reminders.flatMap(line => line.match(/\b(?:UI|TXT|ENG)\d+\b/g) ?? []))],
+				});
+			}
+			const guidance = ledger.finish(switches(), lookOwned, finalTurn.report, bearings);
+			const text = [guidance, reminders.length ? `[${DELIVERY_VERSION}] Check the current result. Record any exception and verify corrections.\n${reminders.join("\n")}` : ""].filter(Boolean).join("\n") || (selfReview.take("settle") ? SELF_REVIEW : "");
 			if (!text) return;
 			await pi.sendMessage({ customType: "check-gate", content: text, display: false }, { deliverAs: "followUp", triggerTurn: true });
 		} catch { /* a gate failure must never wedge the session */ }

@@ -415,7 +415,7 @@ const perBoost = (count: number) => (count === 1 ? 3 : count === 2 ? 2 : 1);
 function chainCriteria(task: string, ids: readonly PresetId[], now: number): string[] {
 	const fronts = ids.flatMap((id) => labelledFronts(id, perBoost(ids.length), ids));
 	const own = task ? createGoal(task, now).criteria.filter((criterion) => criterion.id !== VERIFY_ID).map((criterion) => criterion.text) : [];
-	return [...own.slice(0, Math.max(3, MAX_CRITERIA - 1 - fronts.length)), ...fronts];
+	return [...own, ...fronts];
 }
 
 /**

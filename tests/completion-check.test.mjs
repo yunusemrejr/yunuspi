@@ -103,7 +103,7 @@ test('the report lists criteria first and every open step after them', () => {
   assert.equal(completionReport(settled, steps).clear, false);
 });
 
-test('static steps gate goal completion once and a repeated call is a recorded waiver', () => {
+test('repetition cannot waive a current high-severity audit finding', () => {
   const goal = { ...createGoal('Ship the fix'), criteria: createGoal('Ship the fix').criteria.map(criterion => ({ ...criterion, status: 'met', evidence: 'npm test: ok exit 0' })) };
   const step = { source: 'static-audit', id: 'high-severity', state: 'unresolved', count: 1, line: 'static audit: 1 high-severity finding(s) in changed files: a.js:3 sql-injection.' };
   assert.deepEqual(goalCompletionReceipts(goal, { unverifiedWrites: 0 }), []);
@@ -113,7 +113,7 @@ test('static steps gate goal completion once and a repeated call is a recorded w
   assert.match(first.reason, /static audit/);
   refused.add(first.key);
   const second = goalCompletionGate(goal, { unverifiedWrites: 0, refused, verification: [step] });
-  assert.deepEqual([second.block, second.waived], [false, true]);
+  assert.deepEqual([second.block, second.waived], [true, false]);
 });
 
 test('completion reuses current parse results but catches same-size same-mtime edits and cached failures', async t => {

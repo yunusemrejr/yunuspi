@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { createJiti } from 'jiti';
 import path from 'node:path';
 
+// These cases check the standalone installation. Exercise the launcher route separately.
+process.env.YUNSKILLS_BIN = path.join(import.meta.dirname, 'absent-yunskills');
 const jiti = createJiti(import.meta.dirname);
 const ps = await jiti.import('../agent/extensions/lib/presets.ts');
 const gs = await jiti.import('../agent/extensions/lib/goal-state.ts');
@@ -357,3 +359,12 @@ test('the standards offered under a kickoff do not route tools or pipelines', as
   assert.ok(selectTaskPipelines({ prompt: 'make a video about it' }).tools.includes('video_render'));
 });
 
+
+test('a connected skills inventory directs film work to one discoverable guide', t => {
+  const previous = process.env.YUNSKILLS_BIN;
+  t.after(() => { process.env.YUNSKILLS_BIN = previous; });
+  process.env.YUNSKILLS_BIN = process.execPath;
+  assert.match(ps.filmDirective('how a gearbox works'), /Lead skill: anatomy .*skills tool/);
+  assert.match(ps.filmDirective('an exploded view of a camera'), /Lead skill: anatomy-reveal/);
+  assert.match(ps.createPresetChainGoal({presets:['video'],task:'x'}).text, /skill cinetic/);
+});

@@ -819,3 +819,29 @@ test('a test file that is a pipe or a folder is not opened for import lines', ()
     assert.deepEqual(unchecked(second), ['lib/reader.mjs']);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('an ordinary session checks reader copy and controls after a plausible final answer', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'rulebook-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const h = harness(dir);
+  await h.ready();
+  await h.prompt('interactive', 'Create README.md and build the export screen.');
+  const write = async content => {
+    writeFileSync(join(dir, 'invoice.html'), content);
+    await h.fire('tool_result', { toolName:'write', input:{ path:'invoice.html', content }, isError:false });
+  };
+  const filter = '<button class="pill">Remove April filter</button>';
+  const caveat = '<p>April figures cover only the first week.</p>';
+  await write(filter + '<span class="badge">2026-04-01</span><div onclick="save()">Save</div><p>Internal note: remove before publishing</p>' + caveat);
+  await h.reply('I finished the invoice export.');
+  await h.settle();
+  const prompt = h.sent.at(-1).message.content;
+  for (const id of ['ENG1', 'UI2', 'UI3', 'TXT3']) assert.match(prompt, new RegExp(id));
+  assert.match(prompt, /invoice\.html/);
+  writeFileSync(join(dir, 'README.md'), 'Open invoice.html and choose Save.');
+  await write(filter + '<time>2026-04-01</time><button onclick="save()">Save</button>' + caveat);
+  await h.screenshot();
+  await h.reply();
+  await h.settle();
+  assert.equal(h.sent.filter(m => m.message.content.includes('[delivery-review-v1]')).length, 1);
+});

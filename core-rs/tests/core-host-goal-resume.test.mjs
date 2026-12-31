@@ -4,6 +4,7 @@
 // after the resume spends its whole output limit on reasoning (stopReason "length", output == reasoning, no text,
 // no tool call). The goal must carry on by itself.
 import assert from "node:assert/strict";
+import { OWNER_RULE } from "../../core/coding-agent/src/core/owner-rule.js";
 import { execFileSync, spawn } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -258,6 +259,11 @@ test("a goal paused, restarted and resumed carries on past a reasoning overrun w
 		const done = await core.next((line) => line.type === "extension_ui_request" && /^Goal g\w+ achieved\.$/.test(line.message ?? ""), "the goal achieved on its own", { from, timeout: 60_000 });
 		await core.next((line) => line.type === "agent_settled" && core.lines.indexOf(line) > core.lines.indexOf(done), "the closing turn settled", { from });
 		const afterResume = seen.slice(3);
+		for (const [index, request] of seen.entries()) {
+			const system = request.messages.filter(m => m.role === "system" || m.role === "developer").map(m => m.content).join("\n");
+			assert.equal(system.split(OWNER_RULE).length - 1, 1, `exactly one full constitution on request ${index}`);
+		}
+		assert.equal(readFileSync(join(box.cwd, "note.txt"), "utf8"), "final\n");
 
 		// The retry: the overrun reply, then the harness's follow-up one thinking step lower.
 		assert.equal(afterResume[0].reasoning_effort, "high");
@@ -297,6 +303,90 @@ test("a goal paused, restarted and resumed carries on past a reasoning overrun w
 		assert.deepEqual(changes().at(-1), ["low", false]);
 	} finally {
 		core.child.kill("SIGKILL");
+		await core.exited;
+	}
+});
+
+for (const tracked of [false, true]) test(`${tracked ? 'goal' : 'ordinary'} preserves both steers and verifies the edited file`, { timeout: 60_000 }, async t => {
+	seen.length = 0;
+	const box = sandbox();
+	const core = new Core(box, 'low');
+	const usage = { prompt: 250, completion: 50 };
+	t.after(() => core.child.kill('SIGKILL'));
+	const first = Promise.withResolvers();
+	const gate = Promise.withResolvers();
+	const edits = ["Also keep the original in backup.txt.", "Use final instead of ready."];
+	const initial = "Make note.txt say ready and run note.test.mjs";
+	const verified = "node --test note.test.mjs passed and backup.txt contained draft.";
+	let wrote = false, checked = false;
+	answer = async (request, index) => {
+		if (index === 0) {
+			first.resolve();
+			await gate.promise;
+			return act([["read", { path: "note.txt" }]], usage);
+		}
+		if (index > 14) { core.child.kill('SIGKILL'); return say('Unexpected loop', usage); }
+		const input = JSON.stringify(request.messages);
+		if (!wrote && edits.every(e => input.includes(e)) && input.includes('note.test.mjs')) {
+			wrote = true;
+			return act([["write", { path: "backup.txt", content: "draft\n" }], ["write", { path: "note.txt", content: "final\n" }]], usage);
+		}
+		if (!wrote) return act([["read", { path: "note.txt" }]], usage);
+		if (!checked) {
+			checked = true;
+			return act([["bash", { command: 'node --test note.test.mjs && cat backup.txt' }]], usage);
+		}
+		const result = lastToolResult(request);
+		if (tracked && result?.name === 'bash') {
+			const results = goalStates(box).at(-1).criteria.map(({ id }) => ({ id, evidence: verified }));
+			return act([["goal", { action: "complete", results }]], usage);
+		}
+		if (tracked && result?.name === 'goal' && !/Goal achieved/.test(result.text)) return act([["goal", { action: "complete" }]], usage);
+		return say(verified, usage);
+	};
+	try {
+		assert.equal((await core.ask({ type:'prompt', message:(tracked ? '/goal ' : '') + initial })).success, true);
+		await first.promise;
+		for (const message of edits) assert.equal((await core.ask({ type:'prompt', message, streamingBehavior:'steer' })).success, true);
+		gate.resolve();
+		await core.next(line => line.type === 'agent_settled', 'steered run settled');
+		assert.equal(readFileSync(join(box.cwd, 'backup.txt'),'utf8'), 'draft\n');
+		assert.equal(readFileSync(join(box.cwd, 'note.txt'),'utf8'), 'final\n');
+		assert.ok(seen.map(lastToolResult).some(r => r?.name === 'bash' && /pass 1/.test(r.text) && /draft/.test(r.text)), modelView());
+		if (tracked) {
+			const goal = goalStates(box).at(-1);
+			assert.deepEqual(goal.criteria.filter(c => /^S/.test(c.id)).map(c => c.text), edits);
+			assert.equal(goal.status, 'achieved');
+		}
+	} finally {
+		gate.resolve();
+		core.child.kill('SIGKILL');
+		await core.exited;
+	}
+});
+
+test('ordinary session rechecks a claimed README against the actual destination', async () => {
+	seen.length = 0;
+	const box = sandbox();
+	const core = new Core(box, 'low');
+	const usage = { prompt: 350, completion: 30 };
+	answer = (request, index) => {
+		if (index > 8) core.child.kill('SIGKILL');
+		if (index && /ENG1.*nonempty README/.test(sinceLastReply(request))) {
+			return act([['write', { path:'README.md', content:'# Note\n\nRead the current note with `cat note.txt`.\n' }]], usage);
+		}
+		if (lastToolResult(request)?.name === 'write') return act([['read', { path:'README.md' }]], usage);
+		return say('The README is ready.', usage);
+	};
+	try {
+		await core.ask({type:'prompt', message:'Create README.md with the command to read note.txt.'});
+		await core.next(line => line.type === 'agent_settled' && core.lines.filter(x => x.type === 'agent_settled').indexOf(line) >= 1, 'documentation check');
+		assert.ok(seen.slice(1).some(req => /ENG1.*nonempty README/.test(sinceLastReply(req))), modelView());
+		assert.ok(seen.map(lastToolResult).some(r=>r?.name==='write' && /Successfully wrote/.test(r.text)), modelView());
+		assert.match(readFileSync(join(box.cwd, 'README.md'), 'utf8'), /cat note.txt/);
+		assert.equal(execFileSync('cat', ['note.txt'], { cwd:box.cwd, encoding:'utf8' }), 'draft\n');
+	} finally {
+		core.child.kill('SIGKILL');
 		await core.exited;
 	}
 });

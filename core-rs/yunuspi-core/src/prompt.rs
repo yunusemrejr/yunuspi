@@ -3,6 +3,7 @@
 //! in, so both cores send the same words.
 
 use std::path::Path;
+use std::sync::OnceLock;
 
 use serde_json::Value;
 
@@ -55,15 +56,65 @@ fn unescape(text: &str) -> String {
 fn owner_rule() -> Option<String> {
     let iterate = literal(RULE_SOURCE, "export const ITERATE_RULE = '", "';")?;
     let list = literal(RULE_SOURCE, "export const OWNER_RULE = [", "].join")?;
-    let lines = list.lines().filter_map(|line| {
-        let line = line.trim().trim_end_matches(',');
-        if line == "ITERATE_RULE" {
-            return Some(unescape(iterate));
+    let lines = list
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| {
+            let line = line.trim().trim_end_matches(',');
+            if line == "ITERATE_RULE" {
+                return Some(unescape(iterate));
+            }
+            let quote = line.chars().next().filter(|c| matches!(c, '\'' | '"'))?;
+            Some(unescape(line.strip_prefix(quote)?.strip_suffix(quote)?))
+        });
+    Some(lines.collect::<Option<Vec<_>>>()?.join("\n"))
+}
+
+/// Restore the current owner rule after a custom prompt or extension override.
+/// Orphan markers are removed without deleting adjacent user text.
+pub(crate) fn ensure_owner_rule(prompt: &str) -> String {
+    const OPEN: &str = "<yunuspi-owner-rule>";
+    const CLOSE: &str = "</yunuspi-owner-rule>";
+    static OWNER: OnceLock<String> = OnceLock::new();
+    let owner = OWNER
+        .get_or_init(|| owner_rule().expect("owner-rule.js has a shape this build cannot read"));
+    let mut text = prompt;
+    let mut result = String::new();
+    let mut inserted = false;
+    while !text.is_empty() {
+        let start = text.find(OPEN);
+        let orphan = text.find(CLOSE);
+        if let Some(at) = orphan.filter(|at| start.is_none_or(|start| *at < start)) {
+            result.push_str(&text[..at]);
+            text = &text[at + CLOSE.len()..];
+        } else if let Some(at) = start {
+            result.push_str(&text[..at]);
+            let tail = &text[at + OPEN.len()..];
+            if let Some(end) = tail.find(CLOSE) {
+                if tail.find(OPEN).is_some_and(|nested| nested < end) {
+                    text = tail;
+                    continue;
+                }
+                if !inserted {
+                    result.push_str(owner);
+                    inserted = true;
+                }
+                text = &tail[end + CLOSE.len()..];
+            } else {
+                text = tail;
+            }
+        } else {
+            result.push_str(text);
+            break;
         }
-        let quote = line.chars().next().filter(|c| matches!(c, '\'' | '"'))?;
-        Some(unescape(line.strip_prefix(quote)?.strip_suffix(quote)?))
-    });
-    Some(lines.collect::<Vec<_>>().join("\n"))
+    }
+    if !inserted {
+        if !result.is_empty() {
+            result.push_str("\n\n");
+        }
+        result.push_str(owner);
+    }
+    result
 }
 
 /// `STANDING_RULES`: whose word counts, then the owner's rule. A main session carries them
@@ -186,10 +237,10 @@ pub fn system_prompt(
     // A replacement prompt keeps the standing rules and the project notes.
     if let Some(custom) = file("SYSTEM.md") {
         let rule = standing_rules()?;
-        return Ok(format!(
+        return Ok(ensure_owner_rule(&format!(
             "{custom}{append}\n\n{rule}{}\nCurrent working directory: {shown_cwd}\n",
             project_context(agent_dir, cwd)
-        ));
+        )));
     }
     let has = |name: &str| specs.iter().any(|spec| spec["name"] == name);
     let mut guidelines: Vec<&str> = Vec::new();
@@ -240,12 +291,33 @@ pub fn system_prompt(
     prompt.push_str(&append);
     prompt.push_str(&project_context(agent_dir, cwd));
     prompt.push_str(&format!("\nCurrent working directory: {shown_cwd}"));
-    Ok(prompt)
+    Ok(ensure_owner_rule(&prompt))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{owner_rule, standing_rules};
+    use super::{ensure_owner_rule, owner_rule, standing_rules};
+
+    #[test]
+    fn prompt_boundary_restores_one_current_rule() {
+        let owner = owner_rule().unwrap();
+        let open = "<yunuspi-owner-rule>";
+        let close = "</yunuspi-owner-rule>";
+        for input in [
+            "custom".to_owned(),
+            format!("before {open}stale{close} after"),
+            format!("before {owner} middle {owner} after"),
+            format!("before {open}orphan text"),
+            format!("before {close}orphan text"),
+            format!("before {open}keep this {owner} after"),
+        ] {
+            let output = ensure_owner_rule(&input);
+            assert_eq!(output.matches(open).count(), 1);
+            assert_eq!(output.matches(close).count(), 1);
+            assert_eq!(output.matches(&owner).count(), 1);
+            assert_eq!(ensure_owner_rule(&output), output);
+        }
+    }
 
     #[test]
     fn the_standing_rules_are_the_authority_rule_then_the_owners() {

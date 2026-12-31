@@ -30,6 +30,9 @@ fs.copyFileSync(path.join(source,'agent/scripts/pi-launch.sh'),path.join(repo,'a
 fs.mkdirSync(path.join(repo,'core-rs/target'),{recursive:true});fs.writeFileSync(path.join(repo,'core-rs/Cargo.toml'),'[workspace]\n');fs.writeFileSync(path.join(repo,'core-rs/target/leftover'),'build output');
 fs.mkdirSync(path.join(repo,'config'));for(const name of ['settings','models'])fs.writeFileSync(path.join(repo,'config',name+'.example.json'),'{}');
 fs.mkdirSync(path.join(repo,'agent/npm'),{recursive:true});fs.writeFileSync(path.join(repo,'agent/npm/package.json'),'{}');fs.writeFileSync(path.join(repo,'agent/test.txt'),'public');
+const guide='skills/delivery-review/SKILL.md';
+fs.mkdirSync(path.join(repo,'agent/skills/delivery-review'),{recursive:true});
+fs.copyFileSync(path.join(source,'agent',guide),path.join(repo,'agent',guide));
 const target=path.join(root,'target');
 const bin=path.join(root,'bin');fs.mkdirSync(bin);
 fs.writeFileSync(path.join(bin,'npm'),`#!${process.execPath}\nconst fs=require('node:fs');const a=process.argv.slice(2);if(a[0]==='run'&&process.env.YUNUSPI_TEST_BUILD_FAIL)process.exit(7);fs.appendFileSync(${JSON.stringify(path.join(root,'npm.log'))},JSON.stringify(a)+'\\n');if(a[0]==='run'){fs.mkdirSync('core/coding-agent/dist',{recursive:true});fs.copyFileSync('core/coding-agent/src/cli.js','core/coding-agent/dist/cli.js');}`,{mode:0o755});
@@ -40,6 +43,7 @@ try {
 assert.equal(run().status,0);assert(!fs.existsSync(target));
 const outsideDocsDependency=path.join(root,'outside-docs-dependency');fs.mkdirSync(outsideDocsDependency);fs.writeFileSync(path.join(outsideDocsDependency,'private.txt'),'private fixture');fs.symlinkSync(outsideDocsDependency,path.join(repo,'docs/node_modules'));fs.symlinkSync(outsideDocsDependency,path.join(repo,'docs/__pycache__'));
 assert.equal(run('--apply').status,0);assert.equal(fs.readFileSync(path.join(target,'test.txt'),'utf8'),'public');
+assert.equal(fs.readFileSync(path.join(target,'runtime/delivery-review.md'),'utf8'),fs.readFileSync(path.join(source,'agent',guide),'utf8'));
 for(const docs of ['runtime/docs','runtime/release-template/docs'])
   for(const cache of ['node_modules','__pycache__'])assert.equal(fs.existsSync(path.join(target,docs,cache)),false);
 assert.deepEqual(JSON.parse(fs.readFileSync(path.join(target,'settings.json'))),{});
