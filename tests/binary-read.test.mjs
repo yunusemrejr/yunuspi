@@ -76,6 +76,18 @@ test('PDF: text by page with a continuation offset, no text layer and damaged fi
   assert.doesNotMatch(next.text, /Use offset=/);
   const blank = path.join(dir, 'scan.pdf'); fs.writeFileSync(blank, pdf(['']));
   assert.match((await describeBinary(blank)).text, /No text layer found.*scanned images/s);
+  const mixed = path.join(dir, 'mixed.pdf');
+  fs.writeFileSync(mixed, pdf(['Invoice 14', '', 'A long line describing the order and its total. '.repeat(2)]));
+  const pages = await describeBinary(mixed);
+  assert.deepEqual(pages.facts.pagesWithoutText, [2]);
+  assert.match(pages.text, /page 2.*scanned images.*OCR/s);
+  assert.match(pages.text, /Invoice 14/);
+  const short = path.join(dir, 'short.pdf'); fs.writeFileSync(short, pdf(['A1']));
+  const label = await describeBinary(short);
+  assert.match(label.text, /A1/);
+  assert.doesNotMatch(label.text, /No text layer/);
+  const batch = path.join(dir, 'batch.pdf'); fs.writeFileSync(batch, pdf([...Array(25).fill(''), 'Latest record']));
+  assert.match((await describeBinary(batch)).text, /No text layer.*offset=26/s);
   const cut = path.join(dir, 'cut.pdf'); fs.writeFileSync(cut, Buffer.concat([Buffer.from('%PDF-1.4\n1 0 obj\n'), Buffer.alloc(300, 1)]));
   const damaged = await describeBinary(cut);
   assert.equal(damaged.opened, false); assert.match(damaged.text, /could not be opened|Text extraction failed/);

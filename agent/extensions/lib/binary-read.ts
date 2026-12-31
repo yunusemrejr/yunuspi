@@ -77,10 +77,12 @@ async function pdfView(file: string, offset: number | undefined, maxChars: numbe
   }
   const lastShown = first + shown - 1;
   facts.shownPages = shown ? `${first}-${lastShown}` : undefined;
-  const letters = raw.replace(/\s/g, "").length;
-  if (letters < 20 * Math.max(shown, 1)) {
-    facts.textLayer = false;
-    return { text: `${out}No text layer found on these pages: the PDF is probably scanned images. Render pages to PNG (pdftoppm -png -r 80 -f ${first} -l ${last} file.pdf out) and look at them with render_see, or run OCR (tesseract) if it is installed.`, opened: true, facts };
+  const empty = chunks.slice(0, shown).flatMap((chunk, index) => chunk.trim() ? [] : [first + index]);
+  if (empty.length) {
+    facts.pagesWithoutText = empty;
+    if (empty.length === shown) facts.textLayer = false;
+    const where = empty.length === 1 ? `page ${empty[0]}` : `pages ${empty.join(", ")}`;
+    out += `No text layer found by pdftotext on ${where}. These pages may be blank or contain scanned images. Render and inspect them with render_see or run OCR (tesseract) before relying on this extract. Check uncertain readings against the page image.\n`;
   }
   const more = pages && lastShown < pages ? `[Pages ${first}-${lastShown} of ${pages} shown. Use offset=${lastShown + 1} to continue from page ${lastShown + 1}.]` : pages ? `[All ${pages} pages shown.]` : "";
   return { text: `${out.trimEnd()}\n\n${more}`.trimEnd(), opened: true, facts };

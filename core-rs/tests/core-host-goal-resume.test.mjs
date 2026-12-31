@@ -390,3 +390,31 @@ test('ordinary session rechecks a claimed README against the actual destination'
 		await core.exited;
 	}
 });
+
+test("a fresh coding session rechecks a duplicated rule before returning the module", async () => {
+	seen.length = 0;
+	const box = sandbox();
+	const core = new Core(box, "low");
+	const usage = { prompt: 300, completion: 60 };
+	const original = "export function price(n){return n>=3?0:8}\nexport function estimate(n){return n>=3?0:8}";
+	const corrected = "export function price(n){return n>=3?0:8}\nexport function estimate(n){return price(n)}";
+	answer = (req, index) => {
+		if (index > 3) core.child.kill("SIGKILL");
+		return say(index && /ENG1.*price.*estimate/.test(sinceLastReply(req)) ? corrected : original, usage);
+	};
+	try {
+		await core.ask({ type: "prompt", message: "Simplify these functions. Return the module only.\n" + original });
+		const first = await core.next(line => line.type === "agent_settled", "first answer");
+		await core.next(line => line.type === "agent_settled", "policy correction", { from: core.lines.indexOf(first) + 1 });
+		assert.equal(seen.length, 2);
+		const messages = sessionLines(box).filter(row => row.message?.role === "assistant");
+		const delivered = messages.at(-1).message.content.find(part => part.type === "text").text;
+		assert.equal(delivered, corrected);
+		// Only execute the exact fixture asserted above.
+		const module = await import("data:text/javascript," + encodeURIComponent(delivered));
+		for (const fn of [module.price, module.estimate]) assert.deepEqual([2, 3, 4].map(fn), [8, 0, 0]);
+	} finally {
+		core.child.kill("SIGKILL");
+		await core.exited;
+	}
+});

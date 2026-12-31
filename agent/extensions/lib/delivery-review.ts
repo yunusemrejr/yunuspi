@@ -50,3 +50,25 @@ export function installedReview(agent: string): { source: "skill" | "recovered" 
 	}
 	return { source: "core" };
 }
+
+/** Large clones belong to code_quality. Two single-expression functions can
+ * duplicate a business rule below its line threshold. Inspect complete JS only. */
+export async function repeatedPolicy(source: string): Promise<string | undefined> {
+	if (source.length > 24_000 || !source.includes("?") || !source.includes("function")) return;
+	try {
+		const { parse } = await import("acorn");
+		const program = parse(source, { ecmaVersion: "latest", sourceType: "module" });
+		const owners = new Map<string, string>();
+		for (const statement of program.body) {
+			const fn = statement.type === "ExportNamedDeclaration" ? statement.declaration : statement;
+			if (fn?.type !== "FunctionDeclaration" || !fn.id || fn.body.body.length !== 1) continue;
+			const ret = fn.body.body[0];
+			if (ret.type !== "ReturnStatement" || ret.argument?.type !== "ConditionalExpression") continue;
+			// Compare the syntax tree including names, literal values and defaults.
+			const key = JSON.stringify([fn.params, ret.argument], (k, v) => k === "start" || k === "end" ? undefined : v);
+			const previous = owners.get(key);
+			if (previous) return `ENG1. ${previous} and ${fn.id.name} repeat a conditional. If both implement the same rule, give it one owner and verify both entry points around its boundary. Preserve independent rules and the requested output format.`;
+			owners.set(key, fn.id.name);
+		}
+	} catch { /* Partial edits and unsupported syntax need the language's own checker. */ }
+}

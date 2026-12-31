@@ -845,3 +845,30 @@ test('an ordinary session checks reader copy and controls after a plausible fina
   await h.settle();
   assert.equal(h.sent.filter(m => m.message.content.includes('[delivery-review-v1]')).length, 1);
 });
+
+test('a code-only answer gets one review when two public functions repeat a policy', async () => {
+  const h = harness();
+  await h.ready();
+  await h.prompt('interactive','Simplify these functions. Return just the module.');
+  const answer = ['```js', 'export function offer(n) { return n >= 5 ? 0 : 350 }',
+    'export function quote(n) { return n>=5 ? 0 : 350; }', '```'].join('\n');
+  await h.reply(answer);
+  await h.settle();
+  const reviews = () => h.sent.filter(m => /ENG1.*offer.*quote/.test(m.message.content));
+  assert.equal(reviews().length, 1);
+  await h.reply(answer);
+  await h.settle();
+  assert.equal(reviews().length, 1, 'a deliberate exception cannot loop');
+});
+
+test('independent policies, examples and shared calls do not trigger a duplicate rule review', async () => {
+  for (const text of [
+    'export function offer(n){return n>4?0:50} export function quote(n){return n>4?0:500}',
+    'export function offer(n){return fee(n)} export function quote(n){return fee(n)}',
+    'export function a(n){return n?"left":"right"} export function b(n){return n?"up":"down"}',
+    'Example of the original code:\n```js\nexport function a(n){return n>4?0:50} export function b(n){return n>4?0:50}\n```',
+  ]) {
+    const h = harness(); await h.ready(); await h.prompt(); await h.reply(text); await h.settle();
+    assert.equal(h.sent.some(m => /ENG1/.test(m.message.content)),false);
+  }
+});

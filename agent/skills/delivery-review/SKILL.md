@@ -13,7 +13,7 @@ Before implementing, inspect the owning component, public contract, callers, tes
 
 Run the project checks and a realistic failure followed by recovery. Review the diff for compatibility, authorization, data integrity, cancellation, cleanup and avoidable work. For a new project, document prerequisites, setup, a working invocation and how to verify it. For changed public behavior, update the affected README, examples, API or migration notes. Follow a documented path from a clean start. A private refactor may leave those instructions correct. Check before deciding.
 
-## UI1 · Task and hierarchy
+## UI1 · Task and hierarchy (UI01 Meaning)
 
 Identify the audience, brand, primary action, information density and delivery size. A repair queue needs affected equipment, downtime and an action. A generic welcome banner and invented uptime metric obscure the decision. Use real states and follow the highest-priority task to its saved result.
 
@@ -21,7 +21,7 @@ Identify the audience, brand, primary action, information density and delivery s
 
 A static date that looks clickable wastes a click. Render it as text. A removable filter can keep its pill shape when its action and accessible name are clear. Check badges against the actual source of state. Review borders, nesting, gradients, radii, icons, shadows and motion for a specific role in identity, navigation or feedback. Keep intentional expression.
 
-## UI3 · Interaction
+## UI3 · Interaction (UX01 Interaction)
 
 A clickable div may exclude keyboard users. Prefer a native control. Tab through the task, activate buttons with Enter and Space, dismiss a dialog and verify focus returns. Check shortcut conflicts, validation, selection scope, costs, cancellation, undo and recovery. Exercise empty, loading, long, partial, stale, offline, denied, error and success states where supported.
 

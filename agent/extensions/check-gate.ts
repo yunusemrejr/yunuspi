@@ -17,7 +17,7 @@ import type { ExtensionAPI } from "@yunuspi/coding-agent";
 import { armCheckGate, checkGateOn, clearHeld, finalTurn, isImageFile, isPublishCommand, lookGateOn, noteHeld, sharedCheckLedger, shellWrittenFiles, wasHeld } from "./lib/check-evidence.ts";
 import { collectVerificationReceipts, resumesElsewhere } from "./lib/continuation-notice.ts";
 import { isEditTool } from "./lib/moments.ts";
-import { DELIVERY_VERSION, documentationGap, installedReview, readmeRequirement } from "./lib/delivery-review.ts";
+import { DELIVERY_VERSION, documentationGap, installedReview, readmeRequirement, repeatedPolicy } from "./lib/delivery-review.ts";
 import { isPromptAmendment } from "./lib/intent-context.ts";
 import { slopGuidanceSignals } from "./lib/slop-guidance-signals.ts";
 import { SELF_REVIEW, sharedSelfReview } from "./lib/self-review.ts";
@@ -161,7 +161,7 @@ export default function checkGate(pi: ExtensionAPI, getReach?: (cwd: string) => 
 
 	pi.events?.on?.("sign-in-copy", (data: any) => { if (typeof data?.toolCallId === "string" && Array.isArray(data.copies)) reviewed.set(data.toolCallId, data.copies); });
 
-	pi.on("tool_result", (event: any, ctx: any) => {
+	pi.on("tool_result", async (event: any, ctx: any) => {
 		const name = String(event.toolName ?? "");
 		// A failed command may still have copied part of it; what is left on disk is checked at the end.
 		signInCopies.push(...reviewed.get(event.toolCallId) ?? []);
@@ -186,8 +186,12 @@ export default function checkGate(pi: ExtensionAPI, getReach?: (cwd: string) => 
 					const snippets = name === "write" ? [input?.content] : Array.isArray(input?.edits) ? input.edits.slice(0, 32).map(e => e?.newText) : [input?.newText];
 					for (const snippet of snippets) {
 						if (typeof snippet !== "string") continue;
-						const cues = slopGuidanceSignals(file, snippet).filter(c => c.skill === "delivery-review");
-						if (cues.length && candidates.size < 32) candidates.set(file, [...new Set([...(candidates.get(file) ?? []), ...cues.map(c => c.check)])]);
+						const cues = slopGuidanceSignals(file, snippet).filter(c => c.skill === "delivery-review").map(c => c.check);
+						if (/\.[cm]?js$/i.test(file) && name === "write") {
+							const policy = await repeatedPolicy(snippet);
+							if (policy) cues.push(policy);
+						}
+						if (cues.length && candidates.size < 32) candidates.set(file, [...new Set([...(candidates.get(file) ?? []), ...cues])]);
 					}
 				}
 				return;
@@ -259,6 +263,15 @@ export default function checkGate(pi: ExtensionAPI, getReach?: (cwd: string) => 
 			const signIns = [...new Set(signInCopies.flatMap(places => places.find(fresh) ?? []))].map(short);
 			const bearings = endBearings({ changed: ledger.snapshot().anyThisPrompt, remote: reach.remote, unpushed: reach.unpushed, liveSigns: reach.liveSigns, cacheLayers: reach.cacheLayers, publishRan, backups: remaining, signInCopies: signIns, unanswered, subagents, minutes });
 			const reminders: string[] = [];
+			const answer = finalTurn.report.length <= 24_000 ? finalTurn.report.trim() : "";
+			const module = /^```(?:js|javascript|mjs)?[ \t]*\r?\n([\s\S]*?)\n```$/i.exec(answer)?.[1] ?? answer;
+			if (!reviewedCues.has("answer-policy") && /^(?:export|import|function|const)\b/.test(module)) {
+				const policy = await repeatedPolicy(module);
+				if (policy) {
+					reviewedCues.add("answer-policy");
+					reminders.push(policy);
+				}
+			}
 			const missing = documentationGap(ctx.cwd, readmeRequired && !readmeReported);
 			if (missing.length) { reminders.push(missing[0].line); readmeReported = true; }
 			for (const [file, checks] of candidates) for (const check of checks) {
