@@ -1,4 +1,5 @@
 import type { ExtensionAPI, ExtensionContext } from "@yunuspi/coding-agent";
+import { researchOffline } from "../lib/research-scope.ts";
 import { resetActivityWidget, toggleActivityWidget } from "./activity-widget.ts";
 import { curateShortcut } from "./curated-search.ts";
 import { closeCurator } from "./curator-session.ts";
@@ -50,6 +51,14 @@ export default function (pi: ExtensionAPI) {
 	const initConfig = loadConfigForExtensionInit();
 	installGlobalProxyFetch();
 	const toolNames = resolveToolNames(initConfig, DEFAULT_TOOL_NAMES);
+	// Keep cached reads and cancellation available under a user research limit.
+	const remoteTools = new Set([toolNames.webSearch, toolNames.fetchContent, toolNames.sourceCheck,
+		"web_probe", "seo_toolkit", "github_search", "web_research"]);
+	pi.on("tool_call", (event, ctx) => {
+		if (!remoteTools.has(event.toolName)) return;
+		if (event.toolName === "web_research" && event.input.action !== "start") return;
+		if (researchOffline(ctx)) return { block: true, reason: "Web research is restricted. Use local sources and identify any evidence you could not check." };
+	});
 	const webSearchEnabled = isToolEnabled(initConfig, "webSearch");
 	const sourceCheckEnabled = isToolEnabled(initConfig, "sourceCheck");
 	const fetchContentEnabled = isToolEnabled(initConfig, "fetchContent");

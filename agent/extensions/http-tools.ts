@@ -10,6 +10,7 @@
  * fetch_content remains the tool for readable pages; this one is for APIs.
  */
 
+import { researchOffline } from "./lib/research-scope.ts";
 import { compactJsonWhitespace } from "./lib/compact-tool-json.ts";
 import { askJev, jevMark, tooShort } from "./lib/jev-client.ts";
 import { needleClassify } from "./lib/needle-runtime.ts";
@@ -517,7 +518,13 @@ export default function httpTools(pi: any) {
         Type.Integer({ minimum: 1024, maximum: MAX_BYTES, description: "Response byte cap; defaults to 16384. Increase explicitly when more body content is needed; check truncated." }),
       ),
     }),
-    async execute(_id: any, params: HttpRequestBody, signal: any) {
+    async execute(_id: any, params: HttpRequestBody, signal: any, _update?: unknown, ctx?: Parameters<typeof researchOffline>[0]) {
+      if (researchOffline(ctx, "network")) {
+        const host = URL.canParse(params.url) ? normalizeHostname(new URL(params.url).hostname) : "";
+        if (host !== "localhost" && !isLoopbackAddress(host)) {
+          return { isError: true, content: [{ type: "text", text: "Offline work allows only local HTTP requests. No request was sent." }], details: { offline: true } };
+        }
+      }
       try {
         const result = await performHttp(params, signal);
         return {

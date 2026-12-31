@@ -50,10 +50,8 @@ const messageText = (content: unknown): string => typeof content === "string" ? 
 /** What identifies one message across the input event and the session entry. */
 export const inputDigest = (text: string): string => createHash("sha256").update(text.trim()).digest("hex").slice(0, 24);
 
-/** The user's own messages on a session branch, oldest first, with secrets
- * masked. A message goal mode sent in the user's name contributes the goal
- * the user typed, not the criteria and instructions wrapped around it. */
-export function userWords(entries: unknown): string[] {
+/** Unabridged branch text for local policy checks only. Never log or send it. */
+export function localUserInstructions(entries: unknown): string[] {
 	if (!Array.isArray(entries)) return [];
 	const texts: string[] = [];
 	// Counted, so a message the user later types with the same text still counts.
@@ -71,6 +69,14 @@ export function userWords(entries: unknown): string[] {
 		const own = (goal === undefined ? raw : goalAssignment(goal)).trim();
 		if (own) texts.push(own);
 	}
+	return texts;
+}
+
+/** The user's own messages on a session branch, oldest first, with secrets
+ * masked. A message goal mode sent in the user's name contributes the goal
+ * the user typed, not the criteria and instructions wrapped around it. */
+export function userWords(entries: unknown): string[] {
+	const texts = localUserInstructions(entries);
 	const kept = texts.length > MAX_MESSAGES ? [texts[0], ...texts.slice(1 - MAX_MESSAGES)] : texts;
 	return kept.map((text) => safeText(text, MAX_MESSAGE_CHARS));
 }
