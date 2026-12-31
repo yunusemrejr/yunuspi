@@ -2947,7 +2947,7 @@
       {
         "name": "curator",
         "source": "agent/extensions/pi-web-access/index.ts",
-        "line": 108
+        "line": 117
       },
       {
         "name": "decision",
@@ -2982,7 +2982,7 @@
       {
         "name": "google-account",
         "source": "agent/extensions/pi-web-access/index.ts",
-        "line": 109
+        "line": 118
       },
       {
         "name": "graph",
@@ -3132,7 +3132,7 @@
       {
         "name": "search",
         "source": "agent/extensions/pi-web-access/index.ts",
-        "line": 110
+        "line": 119
       },
       {
         "name": "self",
@@ -3227,7 +3227,7 @@
       {
         "name": "websearch",
         "source": "agent/extensions/pi-web-access/index.ts",
-        "line": 107
+        "line": 116
       }
     ],
     "commandDynamicOwners": [
@@ -3360,7 +3360,7 @@
       {
         "name": "browser_session",
         "source": "agent/extensions/lib/browser-session.ts",
-        "line": 298,
+        "line": 300,
         "kind": "literal"
       },
       {
@@ -3408,7 +3408,7 @@
       {
         "name": "fetch_content",
         "source": "agent/extensions/pi-web-access/index.ts",
-        "line": 29,
+        "line": 30,
         "kind": "configured-default",
         "configurable": true
       },
@@ -3427,7 +3427,7 @@
       {
         "name": "get_search_content",
         "source": "agent/extensions/pi-web-access/index.ts",
-        "line": 30,
+        "line": 31,
         "kind": "configured-default",
         "configurable": true
       },
@@ -3452,7 +3452,7 @@
       {
         "name": "http_request",
         "source": "agent/extensions/http-tools.ts",
-        "line": 496,
+        "line": 497,
         "kind": "literal"
       },
       {
@@ -3638,7 +3638,7 @@
       {
         "name": "source_check",
         "source": "agent/extensions/pi-web-access/index.ts",
-        "line": 28,
+        "line": 29,
         "kind": "configured-default",
         "configurable": true
       },
@@ -3777,7 +3777,7 @@
       {
         "name": "web_search",
         "source": "agent/extensions/pi-web-access/index.ts",
-        "line": 27,
+        "line": 28,
         "kind": "configured-default",
         "configurable": true
       },
@@ -3790,7 +3790,7 @@
       {
         "name": "yuncomponents",
         "source": "agent/extensions/yun-reference.ts",
-        "line": 31,
+        "line": 33,
         "kind": "literal"
       },
       {
@@ -3814,7 +3814,7 @@
       {
         "name": "yunusnotes",
         "source": "agent/extensions/yun-reference.ts",
-        "line": 15,
+        "line": 17,
         "kind": "literal"
       }
     ],
@@ -3858,7 +3858,7 @@
       {
         "name": "browser_session",
         "source": "agent/extensions/lib/browser-session.ts",
-        "line": 298,
+        "line": 300,
         "kind": "literal"
       },
       {
@@ -3918,7 +3918,7 @@
       {
         "name": "http_request",
         "source": "agent/extensions/http-tools.ts",
-        "line": 496,
+        "line": 497,
         "kind": "literal"
       },
       {
@@ -4122,7 +4122,7 @@
       {
         "name": "yuncomponents",
         "source": "agent/extensions/yun-reference.ts",
-        "line": 31,
+        "line": 33,
         "kind": "literal"
       },
       {
@@ -4146,7 +4146,7 @@
       {
         "name": "yunusnotes",
         "source": "agent/extensions/yun-reference.ts",
-        "line": 15,
+        "line": 17,
         "kind": "literal"
       }
     ],
@@ -4311,10 +4311,10 @@
           "registration uses configurable toolNames; checked-in defaults are enumerated"
         ],
         "lines": [
-          92,
-          93,
-          94,
-          104
+          101,
+          102,
+          103,
+          113
         ],
         "knownNames": [
           "fetch_content",
@@ -4380,7 +4380,7 @@
       }
     ],
     "coverage": {
-      "sourceFiles": 790,
+      "sourceFiles": 791,
       "registrationSites": 76,
       "indirectRegistrationSites": 21,
       "stableRegistrationRows": 92,
