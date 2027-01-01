@@ -3,13 +3,15 @@ import { spawn } from 'node:child_process';
 /** One bounded stdio exchange. The server owns workspace confinement. */
 export function callReadyUse(launcher: string, cwd: string, args: unknown, signal?: AbortSignal): Promise<any> {
   if (signal?.aborted) return Promise.reject(Error('yunreadyuse: cancelled'));
+  if (Buffer.byteLength(JSON.stringify(args)) > 1024 * 1024) return Promise.reject(Error('yunreadyuse: request too large'));
   return new Promise((resolve, reject) => {
-    const child = spawn(launcher, ['mcp'], { cwd, stdio: ['pipe', 'pipe', 'pipe'], env: { HOME: process.env.HOME, PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', PYTHONNOUSERSITE: '1', PYTHONDONTWRITEBYTECODE: '1' } });
+    const child = spawn(launcher, ['mcp'], { cwd, detached: true, stdio: ['pipe', 'pipe', 'pipe'], env: { HOME: process.env.HOME, PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', PYTHONNOUSERSITE: '1', PYTHONDONTWRITEBYTECODE: '1' } });
     let buffer = '', done = false, step = 0;
     const finish = (error?: Error, result?: unknown) => {
       if (done) return;
       done = true; clearTimeout(timer); signal?.removeEventListener('abort', abort);
-      child.kill('SIGKILL');
+      // The MCP server can spawn a bounded script worker; stop its group on all exits.
+      if (child.pid) { try { process.kill(-child.pid, 'SIGKILL'); } catch { child.kill('SIGKILL'); } }
       if (error) reject(error); else resolve(result);
     };
     const abort = () => finish(Error('yunreadyuse: cancelled'));

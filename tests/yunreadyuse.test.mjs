@@ -30,3 +30,9 @@ test('tool observes offline and worker tool restrictions', { skip: !existsSync(l
   const result = await tool.execute('x', { action: 'run', name: 'example', args: {}, network: true }, undefined, undefined, { cwd: process.cwd() });
   assert.equal(result.isError, true);
 });
+
+test('transport rejects oversized and cancelled requests before spawning', async () => {
+  await assert.rejects(callReadyUse('/missing', process.cwd(), { q: 'x'.repeat(1024 * 1024) }), /request too large/);
+  const controller = new AbortController(); controller.abort();
+  await assert.rejects(callReadyUse('/missing', process.cwd(), {}, controller.signal), /cancelled/);
+});
