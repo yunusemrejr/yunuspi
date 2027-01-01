@@ -127,6 +127,52 @@
       "commands": []
     },
     {
+      "id": "yunreadyuse",
+      "group": "discovery",
+      "summary": "Discover and run read-only scripts for workspace comparisons, counts, Git, data and explicitly permitted public research.",
+      "entrypoints": [
+        "yunreadyuse"
+      ],
+      "tools": [
+        "yunreadyuse"
+      ],
+      "options": [
+        {
+          "name": "action",
+          "summary": "Search, list, describe or run a script."
+        },
+        {
+          "name": "q",
+          "summary": "Search words."
+        },
+        {
+          "name": "name",
+          "summary": "Script name returned by discovery."
+        },
+        {
+          "name": "args",
+          "summary": "Arguments returned by describe."
+        },
+        {
+          "name": "cwd",
+          "summary": "Absolute workspace directory."
+        },
+        {
+          "name": "network",
+          "summary": "Explicitly enable permitted public lookups."
+        }
+      ],
+      "related": [
+        "tool-catalog"
+      ],
+      "sourceFiles": [
+        "agent/extensions/utility-tools.ts",
+        "agent/extensions/lib/yunreadyuse-client.ts"
+      ],
+      "doc": "docs/SKILLS-AND-CHECKS.md",
+      "commands": []
+    },
+    {
       "id": "tool-catalog",
       "group": "discovery",
       "summary": "Preview active tool schemas by group or query, then explicitly enable selected names while preserving the host's original authority.",
@@ -3812,6 +3858,12 @@
         "kind": "literal"
       },
       {
+        "name": "yunreadyuse",
+        "source": "agent/extensions/utility-tools.ts",
+        "line": 18,
+        "kind": "literal"
+      },
+      {
         "name": "yunusnotes",
         "source": "agent/extensions/yun-reference.ts",
         "line": 17,
@@ -4144,6 +4196,12 @@
         "kind": "literal"
       },
       {
+        "name": "yunreadyuse",
+        "source": "agent/extensions/utility-tools.ts",
+        "line": 18,
+        "kind": "literal"
+      },
+      {
         "name": "yunusnotes",
         "source": "agent/extensions/yun-reference.ts",
         "line": 17,
@@ -4354,11 +4412,12 @@
           "registration loops over the static TOOLS catalog; catalog names are enumerated"
         ],
         "lines": [
-          51
+          68
         ],
         "knownNames": [
           "sqlite_probe",
-          "workspace_search"
+          "workspace_search",
+          "yunreadyuse"
         ]
       },
       {
@@ -4380,11 +4439,11 @@
       }
     ],
     "coverage": {
-      "sourceFiles": 791,
-      "registrationSites": 76,
+      "sourceFiles": 792,
+      "registrationSites": 77,
       "indirectRegistrationSites": 21,
-      "stableRegistrationRows": 92,
-      "uniqueStableTools": 91,
+      "stableRegistrationRows": 93,
+      "uniqueStableTools": 92,
       "dynamicOwnerCount": 17,
       "excludedGeneratedDirectories": [
         "dist",
@@ -5607,6 +5666,10 @@
       },
       {
         "path": "agent/extensions/lib/xml-lite.ts",
+        "exists": true
+      },
+      {
+        "path": "agent/extensions/lib/yunreadyuse-client.ts",
         "exists": true
       },
       {
@@ -6937,6 +7000,13 @@
         "source": "agent/extensions/lib/utility-mcp/worker.mjs",
         "signals": [
           "MCP"
+        ]
+      },
+      {
+        "source": "agent/extensions/lib/yunreadyuse-client.ts",
+        "signals": [
+          "MCP",
+          "wrapper/adapter"
         ]
       },
       {

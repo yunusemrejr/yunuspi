@@ -178,6 +178,17 @@ export const HARNESS_CAPABILITIES: readonly HarnessCapability[] = Object.freeze(
 		doc: "agent/public-template/docs/SKILLS-AND-CHECKS.md",
 	}),
 	capability({
+		id: "yunreadyuse",
+		group: "discovery",
+		summary: "Discover and run read-only scripts for workspace comparisons, counts, Git, data and explicitly permitted public research.",
+		entrypoints: ["yunreadyuse"],
+		tools: ["yunreadyuse"],
+		options: [option("action", "Search, list, describe or run a script."), option("q", "Search words."), option("name", "Script name returned by discovery."), option("args", "Arguments returned by describe."), option("cwd", "Absolute workspace directory."), option("network", "Explicitly enable permitted public lookups.")],
+		related: ["tool-catalog"],
+		sourceFiles: ["agent/extensions/utility-tools.ts", "agent/extensions/lib/yunreadyuse-client.ts"],
+		doc: "agent/public-template/docs/SKILLS-AND-CHECKS.md",
+	}),
+	capability({
 		id: "tool-catalog",
 		group: "discovery",
 		summary: "Preview active tool schemas by group or query, then explicitly enable selected names while preserving the host's original authority.",

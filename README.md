@@ -153,6 +153,8 @@ When the local `yunpowers` launcher is installed, YunusPi exposes a `yunpowers` 
 
 ### Yunwiki
 
+When `yunreadyuse` is installed, the `yunreadyuse` tool searches its dynamic catalog of read-only scripts for file comparisons, counts, Git, data and public research. Search with `action: "search"` and `q`, describe a result by `name`, then run it with its described `args`. The session workspace bounds file access; public lookups require an explicit `network: true` and the session's web permissions. The CLI provides the same catalog with `yunreadyuse search "compare files"`. Set `YUNREADYUSE_BIN` to select an executable.
+
 The `yunwiki` tool reads the offline reference wiki installed at `~/.local/bin/yunwiki`. It is read-only and returns JSON for practical entries on software engineering, computer science, AI/ML, harness engineering, AI slop, mathematics, physics, design, hardware, networking, security, data centers, cloud and IT operations. Search with `q` (optional `category`, `sort` of `relevance`, `title`, `updated` or `size`, `limit` 1 to 20 default 5, and `offset`), read with `ref` (`slug` for summary and outline, `slug#section` for one section, `slug#*` for the whole entry), browse with `list` (`"categories"` or a category id), or call it with no arguments for a short brief from `stats` and `categories`. Set `YUNWIKI_BIN` to select a launcher explicitly.
 
 ## Local references and browser retries

@@ -283,6 +283,29 @@ Search and read the offline semantic reference wiki (yunwiki) with live pack bri
 
 **Documentation:** [`docs/SKILLS-AND-CHECKS.md`](SKILLS-AND-CHECKS.md)
 
+#### yunreadyuse
+
+Discover and run read-only scripts for workspace comparisons, counts, Git, data and explicitly permitted public research.
+
+**Entrypoints:** `yunreadyuse`
+
+**Catalog tool pointers:** `yunreadyuse`
+
+**Options:**
+
+- `action`: Search, list, describe or run a script.
+- `q`: Search words.
+- `name`: Script name returned by discovery.
+- `args`: Arguments returned by describe.
+- `cwd`: Absolute workspace directory.
+- `network`: Explicitly enable permitted public lookups.
+
+**Related records:** `tool-catalog`
+
+**Source:** [`agent/extensions/utility-tools.ts`](../agent/extensions/utility-tools.ts), [`agent/extensions/lib/yunreadyuse-client.ts`](../agent/extensions/lib/yunreadyuse-client.ts)
+
+**Documentation:** [`docs/SKILLS-AND-CHECKS.md`](SKILLS-AND-CHECKS.md)
+
 #### tool-catalog
 
 Preview active tool schemas by group or query, then explicitly enable selected names while preserving the host's original authority.
@@ -1220,6 +1243,7 @@ Tool names come from literal registrations and source-owned factory definitions,
 - `yuncontext` — [`agent/extensions/yuncontext.ts`](../agent/extensions/yuncontext.ts) (line 169; literal)
 - `yuncontext_record` — [`agent/extensions/yuncontext.ts`](../agent/extensions/yuncontext.ts) (line 187; literal)
 - `yunpowers` — [`agent/extensions/yunpowers.ts`](../agent/extensions/yunpowers.ts) (line 64; literal)
+- `yunreadyuse` — [`agent/extensions/utility-tools.ts`](../agent/extensions/utility-tools.ts) (line 18; literal)
 - `yunusnotes` — [`agent/extensions/yun-reference.ts`](../agent/extensions/yun-reference.ts) (line 17; literal)
 
 ### Dynamic tool owners
@@ -1239,7 +1263,7 @@ Tool names come from literal registrations and source-owned factory definitions,
 - [`agent/extensions/pi-web-access/index.ts`](../agent/extensions/pi-web-access/index.ts) — registration uses configurable toolNames; checked-in defaults are enumerated; known tools: `fetch_content`, `get_search_content`, `source_check`, `web_search` (lines 101, 102, 103, 113)
 - [`agent/extensions/rpiv-todo/todo.ts`](../agent/extensions/rpiv-todo/todo.ts) — registration uses the source-owned TOOL_NAME constant; known tools: `todo` (lines 126)
 - [`agent/extensions/taste.ts`](../agent/extensions/taste.ts) — registerTool() receives a computed or indirect definition; the runtime name is not inferred; known tools: `taste_notes`, `taste_verdict` (lines 461)
-- [`agent/extensions/utility-tools.ts`](../agent/extensions/utility-tools.ts) — registration loops over the static TOOLS catalog; catalog names are enumerated; known tools: `sqlite_probe`, `workspace_search` (lines 51)
+- [`agent/extensions/utility-tools.ts`](../agent/extensions/utility-tools.ts) — registration loops over the static TOOLS catalog; catalog names are enumerated; known tools: `sqlite_probe`, `workspace_search`, `yunreadyuse` (lines 68)
 - [`agent/extensions/video-studio.ts`](../agent/extensions/video-studio.ts) — registration passes names through a local factory; literal factory call sites are enumerated; known tools: `audio_generate`, `narration_tts`, `video_browser`, `video_project`, `video_qa`, `video_render` (lines 44)
 
 ### Literal slash commands
@@ -1338,6 +1362,7 @@ This section reports source owners with explicit MCP or wrapper/adapter/client e
 - [`agent/extensions/lib/utility-mcp/files.mjs`](../agent/extensions/lib/utility-mcp/files.mjs) — `MCP`
 - [`agent/extensions/lib/utility-mcp/server.mjs`](../agent/extensions/lib/utility-mcp/server.mjs) — `MCP`
 - [`agent/extensions/lib/utility-mcp/worker.mjs`](../agent/extensions/lib/utility-mcp/worker.mjs) — `MCP`
+- [`agent/extensions/lib/yunreadyuse-client.ts`](../agent/extensions/lib/yunreadyuse-client.ts) — `MCP`, `wrapper/adapter`
 - [`agent/extensions/lib/yunskills.ts`](../agent/extensions/lib/yunskills.ts) — `MCP`
 - [`agent/extensions/live-models.ts`](../agent/extensions/live-models.ts) — `wrapper/adapter`
 - [`agent/extensions/micro-intelligence.ts`](../agent/extensions/micro-intelligence.ts) — `wrapper/adapter`
@@ -1700,6 +1725,7 @@ The manifest is the source of truth for the shipped extension, library, fork, su
 - [`agent/extensions/lib/workspace-write-lease.ts`](../agent/extensions/lib/workspace-write-lease.ts)
 - [`agent/extensions/lib/worktree-checkpoint.ts`](../agent/extensions/lib/worktree-checkpoint.ts)
 - [`agent/extensions/lib/xml-lite.ts`](../agent/extensions/lib/xml-lite.ts)
+- [`agent/extensions/lib/yunreadyuse-client.ts`](../agent/extensions/lib/yunreadyuse-client.ts)
 - [`agent/extensions/lib/yunskills-active.ts`](../agent/extensions/lib/yunskills-active.ts)
 - [`agent/extensions/lib/yunskills.ts`](../agent/extensions/lib/yunskills.ts)
 - [`agent/extensions/lib/yunusbridge.ts`](../agent/extensions/lib/yunusbridge.ts)

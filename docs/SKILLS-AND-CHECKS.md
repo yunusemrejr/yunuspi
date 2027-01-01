@@ -163,3 +163,7 @@ Semantic radar also records a digest of JSX tags, attributes and text. A changed
 Successful SVG edits and writes are inspected automatically; see [static audits and SVG review](CODE-AUDIT.md) for the findings and their limits. SVG review is not an XML validator, sanitizer or proof of geometry, accessibility or visual quality, so inspect rendered output at the intended sizes as a separate acceptance check.
 
 Contextual guidance covers GPU allocation lifetime/readback, frame clocks, SVG references, embedded target identity and physics invariants. Existing hooks deduplicate these cues and cap delivery; they add no model calls. Existing Lens diagnostics continue to own language-server and linter evidence. Host/device facts and workspace deployment/embedded markers help select the actual target; a configuration marker is neither a live deployment nor verified hardware. The `systems-languages` skill joins these facts to compile-only checks, exact board/electrical identity, port ownership, watchdog/interrupt contracts and scoped hardware verification.
+
+## YunReadyUse
+
+If installed, search `yunreadyuse` for read-only workspace comparisons, counts, Git and data checks. Describe a result before running it. File reads are confined to the session workspace; public lookups require `network: true` and the session's web permissions.

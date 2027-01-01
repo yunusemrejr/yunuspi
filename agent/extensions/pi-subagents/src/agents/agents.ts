@@ -1774,7 +1774,7 @@ function loadAgentsFromDefinitionFiles(files: AgentDefinitionFile[], source: Age
 		// Built-in roles use these optional local references when installed. User
 		// overrides and inherited capability ceilings still narrow the final list.
 		if (source === "builtin" && tools.includes("yuncontext")) {
-			for (const [name, launcher] of [["skills", "yunskills"], ["yunpowers", "yunpowers"], ["yunusnotes", "yunusnotes"], ["yuncomponents", "yuncomponents"]]) {
+			for (const [name, launcher] of [["skills", "yunskills"], ["yunpowers", "yunpowers"], ["yunusnotes", "yunusnotes"], ["yuncomponents", "yuncomponents"], ["yunreadyuse", "yunreadyuse"]]) {
 				if (findLocalLauncher(launcher) && !tools.includes(name)) tools.push(name);
 			}
 			if (!findLocalLauncher("yunwiki")) {
